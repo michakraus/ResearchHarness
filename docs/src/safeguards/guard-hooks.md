@@ -868,7 +868,8 @@ process group, which holds the programs that it started, such as the `git` insid
 where it has not ended, unless a signal ends the stop first, as the open cases below say. A
 `SIGINT`, `SIGTERM` or `SIGHUP` of the hook stops its running `git`'s group the same way, within
 0.25 seconds, because a signal to the hook's own process group, as `harness worktree` sends it,
-does not reach that session. A `SIGTERM` or `SIGHUP` during a stop that a `SIGTERM` or `SIGHUP` began is ignored, and
+does not reach that session. A `SIGTERM` or `SIGHUP` during a stop that a `SIGTERM` or `SIGHUP`
+began is ignored, and
 a `git` that the hook starts after the signal, such as the `git worktree prune` of a failed
 create, gets the default handlers of both signals. Four cases stay open: a `SIGKILL` of the hook
 leaves its `git` running; a signal that arrives after `git` starts and before the hook waits for

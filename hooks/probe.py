@@ -425,7 +425,7 @@ def manifest_cases():
 
     def stuck(*args: object, **kwargs: object) -> FakeGit:
         del args, kwargs
-        return FakeGit(["git", "rev-parse"], 3, [])
+        return FakeGit(["git", "rev-parse"], 2, [], getattr(hook, "TICK", None))
 
     with (
         mock.patch.object(subprocess, "Popen", side_effect=stuck),
