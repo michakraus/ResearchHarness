@@ -106,7 +106,7 @@ Judge `cd <worktree> && git diff origin/main...HEAD`.
    whose test you doubt, together as one list in your round's directory: check it with
    `mutate.jl <worktree> --check <list>`, then run it once with
    `mutate.jl <worktree> --warm <list> <unit> ...`. A mutant that SURVIVES shows a test that does
-   not test what it claims. Run no sweep of the whole diff.
+   not test what it claims. Run no generated sweep of the whole diff.
 4. **Probe adversarially, and broadly: this is the one broad search of the loop.** Probe every
    edge of `~/.claude/skills/build-part/edges.md` for the part's kind that its section does not
    decide, then inputs the builder did not try, in each clause's domain first, then beyond it:
