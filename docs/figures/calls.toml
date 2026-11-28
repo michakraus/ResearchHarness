@@ -61,7 +61,7 @@ label = "full suite"
 [[call]]
 caller = "build-part"
 callee = "advisor"
-at = "skills/build-part/SKILL.md:388"
+at = "skills/build-part/SKILL.md:405"
 label = "a question"
 
 [[call]]
@@ -69,6 +69,12 @@ caller = "build-part"
 callee = "arbitrator"
 at = "skills/build-part/SKILL.md:297"
 label = "no convergence"
+
+[[call]]
+caller = "build-part"
+callee = "python-branch-verifier"
+at = "skills/build-part/SKILL.md:348"
+label = "an edges pull request"
 
 [[call]]
 caller = "build-reviewed"

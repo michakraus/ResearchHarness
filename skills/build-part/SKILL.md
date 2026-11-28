@@ -345,15 +345,16 @@ an uncommitted edit in its main checkout blocks the user's `harness update --app
    branch `edges/<slug>` as `name`, the slug from the classes.
 2. In the worktree, add the lines to `skills/build-part/edges.md`, and add the changelog fragment
    that `changelog.d/README.md` names for the branch.
-3. Run `python-branch-verifier` on the branch. Commit the paths that it returns, push the branch,
-   and open the pull request with `gh pr create -R <owner>/<repo>`, the repository from
-   `git remote get-url origin`. Never merge it: the user merges, and the user's
-   `harness install --apply` installs the lines.
+3. Run `python-branch-verifier` on the branch. On `clear to open`, commit `edges.md`, the
+   fragment and each path that the verifier returns, and push the branch. Open the pull request
+   with `gh pr create -R <owner>/<repo>`, the repository from `git remote get-url origin`, and
+   the verifier's block in its body. Never merge it: the user merges it, and the user's
+   `harness update --apply` installs the lines.
 4. Call `ExitWorktree` with `keep`, and write the pull request's URL into the part's section.
 
-When you cannot open the pull request — you work in a worktree already, an agent still runs in
-your tree, or a step above fails — put each line, with its section, into the part's section and
-into your report for the user.
+When you cannot open the pull request, put each line into the part's section and into your
+report for the user, with the name of its section of `edges.md`. You cannot open it when you work
+in a worktree already, when an agent that you spawned still runs, or when a step above fails.
 
 **7 · Before the merge, each CodeRabbit comment has an answer.** After the builder reports `PR
 open`, background `gh pr checks <NN> -R <owner>/<repo> --watch --interval 60`, the one waiter of

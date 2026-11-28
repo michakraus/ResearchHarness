@@ -7,8 +7,8 @@ section does not decide.
 
 **An edge that a later round finds joins this list.** After a loop, the dispatcher adds each class
 of a *found late* defect that is not here yet, in one line, with the part that found it, through a
-pull request to the harness, as step 6 of the build-part skill says; the user's `harness install
---apply` installs it.
+pull request to the harness, as step 6 of the build-part skill says; after the merge, the user's
+`harness update --apply` installs it.
 
 **Contents**
 
