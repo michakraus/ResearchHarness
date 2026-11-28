@@ -11,9 +11,11 @@
 #
 # The model and the effort of each node come from its source's frontmatter and from
 # examples/models.toml, never from this file. A caller that spawns one callee at two efforts has
-# two entries. Two spawns have no entry, because the figures cannot draw them without crossing
+# two entries. Three spawns have no entry, because the figures cannot draw them without crossing
 # edges: build-part's of part-builder and part-critic for a repository with neither manifest,
-# which the entries of build-reviewed draw; and editor's of changelog-scribe. With that entry, the
+# which the entries of build-reviewed draw; build-part's of python-branch-verifier for a pull
+# request of edges.md lines, which crosses build-part → python-builder and → python-critic; and
+# editor's of changelog-scribe. With that entry, the
 # figure of every edge puts editor between julia-pr-shepherd and julia-builder in one column, and
 # all three spawn changelog-scribe and other agents, so two of their edges must cross.
 
@@ -69,12 +71,6 @@ caller = "build-part"
 callee = "arbitrator"
 at = "skills/build-part/SKILL.md:297"
 label = "no convergence"
-
-[[call]]
-caller = "build-part"
-callee = "python-branch-verifier"
-at = "skills/build-part/SKILL.md:348"
-label = "an edges pull request"
 
 [[call]]
 caller = "build-reviewed"
