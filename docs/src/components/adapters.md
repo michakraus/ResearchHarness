@@ -554,8 +554,7 @@ It states the facts of Antigravity:
 - the two controls: the terminal sandbox of `agy`, with the rules of its `settings.json`, and the
   guard hook on every tool call, in the app and in `agy`;
 - the guard hook decides the sandbox of each command, so the agent does not set `BypassSandbox`;
-- git runs as the whole command, `git -C <repository> …`, because the guard refuses a git line
-  that stays in the sandbox, where git cannot read `~/.gitconfig`;
+- git runs as `git -C <repo> …` alone;
 - in the app, a call of a subagent that needs a grant shows the app's dialog, as a call of the
   main agent does;
 - Antigravity runs no RTK rewrite, so a command runs as typed;

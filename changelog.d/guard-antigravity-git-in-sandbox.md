@@ -5,5 +5,5 @@
   subagent's prompt timed out after 60 s. A top-level part led by `git` in a line that the lift
   keeps inside now gets a `deny` that points to `git -C <repository> …` as the whole command, and
   to `commit -F <file>` for a message with a character that the lift's grammar does not admit.
-  `ANTIGRAVITY-DELTA.md` states the rule, and 32 records of the guard corpus move from `ask` to
-  `deny`, with six new records.
+  `ANTIGRAVITY-DELTA.md` names the form `git -C <repo> …`, and 32 records of the guard corpus move
+  from `ask` or `force_ask` to `deny`, with six new records.
