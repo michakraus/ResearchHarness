@@ -496,7 +496,8 @@ read `~/.gitconfig` there and stops with `Operation not permitted`, and a retry 
 `GIT_CONFIG_GLOBAL=/dev/null` in front matches no grant, so the app asks the user. The reason
 names the forms that the lift takes, `git -C <repository> …` alone or joined by `&&`, and
 `commit -F <file>` for a message that the grammar does not admit. A git inside `$( … )`,
-backticks or a loop body is no top-level part, and runs in the sandbox as before.
+backticks or a compound command such as a loop is no top-level part, and runs in the sandbox;
+`x=$(git …)` is a `deny`, because its reading has `x=$` as an assignment before `git`.
 
 Last in `deny`, each entry of the template's `sandbox.filesystem.denyWrite`, the paths that Claude
 Code's sandbox does not let a command write, becomes a `read_file(<path>)` rule, with `~` as the

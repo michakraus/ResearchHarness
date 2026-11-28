@@ -23,7 +23,8 @@ A line that stays in the sandbox and has a top-level part that `git` leads, in a
 refused (`git_kept`): the sandbox mounts only the workspace, so git cannot read `~/.gitconfig` and
 stops with `Operation not permitted`, and a retry with `GIT_CONFIG_GLOBAL=/dev/null` in front
 matches no grant, so the app asks the user. The reason names the forms that the lift takes. Git
-inside `$( … )`, backticks or a loop body is no top-level part and still runs in the sandbox.
+inside `$( … )`, backticks or a compound command such as a loop is no top-level part and runs in
+the sandbox; `x=$(git …)` is refused, because its reading has `x=$` as an assignment before `git`.
 
 THE CALL. The working directory is the call's `Cwd`, its home form expanded and resolved against
 the first of `workspacePaths`, else that first path (a sub-agent's `run_command` has a `Cwd`, the
@@ -120,10 +121,11 @@ WEB_TOOLS = {"read_url_content": "web.fetch", "search_web": "web.search"}
 GIT_KEPT_MESSAGE = """Refused: git in a line that stays in Antigravity's sandbox
 
 The sandbox mounts only the workspace, so git cannot read ~/.gitconfig there and stops with
-`Operation not permitted`. A `cd`, an assignment such as `GIT_CONFIG_GLOBAL=/dev/null`, a pipe, a
-redirection or another program on the line keeps it in the sandbox. So does a `#`, `$`, backtick,
-backslash, glob or non-ASCII character anywhere on the line, also inside quotes, and a git option
-before the subcommand that takes a value, `-C` aside.
+`Operation not permitted`. A `cd`, an assignment such as `GIT_CONFIG_GLOBAL=/dev/null`, a
+redirection to a file or another program on the line keeps it in the sandbox. So does a `#` or
+non-ASCII character anywhere on the line, a `$`, `!`, backtick or backslash outside single quotes,
+a glob or brace outside quotes, and a git option before the subcommand that takes a value, `-C`
+aside.
 
 Run git as the whole command, which the guard runs outside the sandbox and `command(git)` grants:
 
