@@ -561,6 +561,21 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   forms that the signature accepts and the options and back ends that read the datum, and run each
   form through each of them, with a check of the result, not only of the absence of an error (CO
   after the pull request opened, the solver package)
+- **a rejection sampler whose acceptance region a parameter can empty or shrink:** a draw of
+  `|v| ≤ V` from a normal never returns at `V ≤ 0` and does not finish at `V = 1e-12`, so the box
+  guard that runs after the draw is never reached. Check the parameter before the draw, and refuse
+  a parameter whose acceptance probability falls below a stated floor (I rounds 1a and 1b, *a
+  rework of particle-remapping examples*)
+- **a guard computed from a quadrature on a fixed number of cells:** a midpoint rule on 10 000
+  cells over `[-V, V]` misses the mass of a normal for `V ≳ 4e4`, so a floor on that mass refuses a
+  box the sampler takes at once. Run a guard's input at both ends of its range, the large end too
+  (I verify 2, the same plan)
+- **a step count converted to `Int` from a floating-point input:** `Int(T/Δt)` throws an
+  `InexactError` for `T = 1e20`, not the part's `ArgumentError`. Bound the count before the
+  conversion (I round 1b, the same plan)
+- **a relative measure whose scale is a total of the input:** with every velocity zero, the scales
+  `Σ m|w||v|` and the kinetic energy are zero and the measure is `Inf`. State the domain where the
+  scales are positive in the statement (I round 1a, the same plan)
 
 ## A type or an interface
 
