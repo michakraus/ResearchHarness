@@ -536,6 +536,13 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   changes the next inner tolerance. For every field that a step writes and only a later step reads,
   run two steps or more with a consumer that reads it, and compare the later step's value with one
   computed by hand from the earlier step's record (KM verify 2, the solver package)
+- **an order that a page states for a whole family, where the members differ:** a branch added a
+  linear-order test that asserts `2s` for Lobatto IIIF and IIIF̄ and `2s−2` for IIIG. The audit
+  page's sentence "the construction gives linear order 2s" stayed, both critics passed it, and a
+  review bot found it after the pull request opened. When a branch asserts an order per member,
+  grep every page for the family's name beside "order", and check each sentence member by member
+  and for which order it states, classical or linear (H fix 3, *a stability-diagnostics plan*,
+  the integrator package)
 - **the arithmetic that a fix adds, judged only against the reproducer it closes:** a fix that
   rescales, lifts or guards a value writes new quotients, products and exponent shifts, and these
   reach extreme ranges that the reproducer does not. An exponent shift added against a `Float16`
