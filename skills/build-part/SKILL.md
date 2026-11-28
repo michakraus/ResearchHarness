@@ -334,10 +334,26 @@ section before the round starts.
 **6 · After the loop, record what it measured**, in the part's section, one line each: the rounds
 to the end, each advisor decision, and each arbitrator ruling with its trigger, its move and the
 cause that dominated. For each *found late* defect whose class is not in
-`~/.claude/skills/build-part/edges.md`, add one line to the section for the part's kind in that
-file's source, `~/Research/Harness/skills/build-part/edges.md`, with the part that found
-it and each package named by its role, as the tree instructions name it. The installed copy is
-overwritten by the user's `harness install --apply`, which installs the line.
+`~/.claude/skills/build-part/edges.md`, write one line for the section of the part's kind, with
+the part that found it and each package named by its role, as the tree instructions name it.
+
+The lines go to the harness through a pull request of their own. Edit neither the installed copy
+nor the main checkout `~/Research/Harness`: the harness takes a change only through a branch, and
+an uncommitted edit in its main checkout blocks the user's `harness update --apply`.
+
+1. Run `cd ~/Research/Harness` as a Bash call of its own, then call `EnterWorktree` with the
+   branch `edges/<slug>` as `name`, the slug from the classes.
+2. In the worktree, add the lines to `skills/build-part/edges.md`, and add the changelog fragment
+   that `changelog.d/README.md` names for the branch.
+3. Run `python-branch-verifier` on the branch. Commit the paths that it returns, push the branch,
+   and open the pull request with `gh pr create -R <owner>/<repo>`, the repository from
+   `git remote get-url origin`. Never merge it: the user merges, and the user's
+   `harness install --apply` installs the lines.
+4. Call `ExitWorktree` with `keep`, and write the pull request's URL into the part's section.
+
+When you cannot open the pull request — you work in a worktree already, an agent still runs in
+your tree, or a step above fails — put each line, with its section, into the part's section and
+into your report for the user.
 
 **7 · Before the merge, each CodeRabbit comment has an answer.** After the builder reports `PR
 open`, background `gh pr checks <NN> -R <owner>/<repo> --watch --interval 60`, the one waiter of

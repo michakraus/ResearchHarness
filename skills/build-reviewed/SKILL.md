@@ -123,8 +123,8 @@ the user.
 
 Write the state cell from the builder's report, and add one line to the part's section:
 `**The loop:**` the rounds, each decision, and each defect the critic found, with its class. For a
-defect class that is not in `~/.claude/skills/build-part/edges.md`, add one line to that file's
-source, `~/Research/Harness/skills/build-part/edges.md`.
+defect class that is not in `~/.claude/skills/build-part/edges.md`, write one line and send it to
+the harness through a pull request, as step 6 of `~/.claude/skills/build-part/SKILL.md` says.
 
 ## What this skill does not do
 
