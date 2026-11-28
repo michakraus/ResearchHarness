@@ -1276,7 +1276,7 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls ~/.gemini/config"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls src/*.jl"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -r foo src"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd ~/Research && git status"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd ~/Research && git status"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -r Bearer ~/.GEMINI/config"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat /*"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls /"}, "decision": "ask", "bypass": false}
@@ -1288,7 +1288,7 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh pr merge 1"}, "decision": "force_ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "sed -i 's/a;b/c/' f"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo 'a; git push --force origin x'"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git push origin main && ls -f"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git push origin main && ls -f"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C . reset --hard"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status; git push --force origin x"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status & git push --force origin x"}, "decision": "deny", "bypass": null}
@@ -1315,38 +1315,38 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git commit -m \"git push --force\""}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git commit -m \"x --amend\""}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh pr merge 1 && git init sub"}, "decision": "deny", "bypass": null}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status # x\njulia --version"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status#x; julia --version"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status # x\njulia --version"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status#x; julia --version"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh pr view $(echo 1)"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh pr view '$(echo 1)'"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -c alias.x='!julia -e 1' x"}, "decision": "force_ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git --git-dir=x status"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C x -c a=b log"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C log -c a=b log"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git --config-env=a=B status"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "FOO=1 git status"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "./git status"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git clone https://example.com/r.git /tmp/r"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -c alias.x='!julia -e 1' x"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git --git-dir=x status"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C x -c a=b log"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C log -c a=b log"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git --config-env=a=B status"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "FOO=1 git status"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "./git status"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git clone https://example.com/r.git /tmp/r"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd a\u0000b"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh pr create --repo own-org/X.jl --title \"Fix #12\""}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log $'\\'' ; julia --version ; true \\'"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log $'\\'' ; julia --version ; true \\'"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh pr view 1 $'\\'' ; julia --version ; true \\'"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status $'\\''\njulia --version\ntrue \\'"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log =(julia --version)"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log *(e:'julia --version':)"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log -- *.md"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log $'x'"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log \"$(julia -e 1)\""}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log \"`julia`\""}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log a\\b"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log ${x:-y}"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status $'\\''\njulia --version\ntrue \\'"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log =(julia --version)"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log *(e:'julia --version':)"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log -- *.md"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log $'x'"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log \"$(julia -e 1)\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log \"`julia`\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log a\\b"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log ${x:-y}"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd a\ud800b"}, "decision": "deny", "bypass": null, "differs": "The guard denies a command that holds a lone surrogate, which no UTF-8 encodes; the old hook asked on it."}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log \"a\\b\""}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log \"a!b\""}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log '\u00e9'"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log \"\u00e9\""}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git fetch & git status"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git fetch\ngit status"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log \"a\\b\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log \"a!b\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log '\u00e9'"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log \"\u00e9\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git fetch & git status"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git fetch\ngit status"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C ~/Research/Harness status --short --branch"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh auth status"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh auth status --hostname github.com"}, "decision": "ask", "bypass": true}
@@ -1367,9 +1367,15 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git fetch && git status"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd @@CWD@@ && git status"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh pr merge 1"}, "decision": "force_ask", "bypass": true}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd x && git status"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd x && git status"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "GIT_CONFIG_GLOBAL=/dev/null git status"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd x && GIT_CONFIG_GLOBAL=/dev/null git status && GIT_CONFIG_GLOBAL=/dev/null git log --oneline"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C x status --short && git -C x log --oneline"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C x commit -F msg.txt"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -rn git src && ls"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo $(git log)"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "julia --version"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status | cat"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status | cat"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log --oneline '"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log --format=\"%h"}, "decision": "force_ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "julia --version", "BypassSandbox": true}, "decision": "ask", "bypass": false}
@@ -1381,7 +1387,7 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rg Bearer", "Cwd": ".gemini/config"}, "workspace": "@@AGYHOME@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rg Bearer", "Cwd": "config"}, "workspace": "@@AGYHOME@@/.gemini", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .netrc", "Cwd": "@@AGYHOME@@"}, "decision": "deny", "bypass": null}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status > f"}, "workspace": "@@AGYHOME@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status > f"}, "workspace": "@@AGYHOME@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd @@AGYHOME@@/sub && git status", "Cwd": "@@AGYHOME@@/sub"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "call_mcp_tool", "args": {"ServerName": "kaimon", "ToolName": "ex"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "call_mcp_tool", "args": {"ServerName": "kaimon", "ToolName": "ex", "Arguments": "null"}, "decision": "deny", "bypass": null}
@@ -1422,7 +1428,7 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo $(cat ~/.netrc)"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log --oneline"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh pr view 1 && julia --version"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git commit -m \"x # y\""}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git commit -m \"x # y\""}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "view_file", "args": {"AbsolutePath": "~/.netrc"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "list_dir", "args": {"DirectoryPath": "~/.aws"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "find_by_name", "args": {"Pattern": "*.pem", "SearchDirectory": "~/.gnupg"}, "decision": "deny", "bypass": null}

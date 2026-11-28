@@ -208,6 +208,12 @@ interpreter. With the new shell of each call, the lifted program is the installe
 takes its working directory from the call's
 `Cwd`, and checks the name, the path and the repository itself.
 
+**Antigravity's table refuses a git line that the lift keeps inside**: a line with a top-level
+part that `git` leads, after any assignment or directory. Its sandbox mounts only the workspace, so
+git there cannot read `~/.gitconfig`. The reason names `git -C <repository> …` as the whole command;
+[the adapters page](../components/adapters.md) gives the rule in the section on
+`antigravity/adapter.py`.
+
 ### The `gh api` check
 
 `gh_api_writes.py` asks before a `gh api` write that is not a review or a comment in an own
