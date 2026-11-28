@@ -694,6 +694,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   `!occursin("Core.Box", string(Base.uncompressed_ir(m)))`, with an anti-vacuity assert on the
   count of methods and on named methods; it runs on Julia 1.12 and 1.13 (C verify 2 and verify 3,
   *a stability-diagnostics plan*)
+- a positional argument of a Makie recipe that the caller replaces after the plot is made: Makie
+  0.24 stores each argument with its concrete type, so `p[1][] = x` with a value of another
+  concrete type, such as a tableau of another stage count, throws a `MethodError` from
+  `ComputePipeline` (`Cannot convert`), while a value of the same type recomputes. Decide the edge
+  in the spec (a documented limit or a looser argument type), and test both a same-type and an
+  other-type replacement (E round 1, both critics, *a stability-diagnostics plan*)
 
 ## A tool that reads files or a tree
 
