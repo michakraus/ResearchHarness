@@ -490,7 +490,13 @@ not deny, a `force_ask` included, also gets `"overwrite": {"BypassSandbox": …}
 the guard's lift check lifts the command, where Claude Code's sandbox rule lifts it, the whole line
 matches a closed grammar and none of the screens applies, or where the line is the installed
 worktree hook's `add` or `remove` alone, under `env -i`, else false; a deny and a call of any other tool carry no
-`overwrite`.
+`overwrite`. A line that stays in the sandbox and has a top-level part that `git` leads, after any
+assignment or directory, is a `deny`: the app's sandbox mounts only the workspace, so git cannot
+read `~/.gitconfig` there and stops with `Operation not permitted`, and a retry with
+`GIT_CONFIG_GLOBAL=/dev/null` in front matches no grant, so the app asks the user. The reason
+names the forms that the lift takes, `git -C <repository> …` alone or joined by `&&`, and
+`commit -F <file>` for a message that the grammar does not admit. A git inside `$( … )`,
+backticks or a loop body is no top-level part, and runs in the sandbox as before.
 
 Last in `deny`, each entry of the template's `sandbox.filesystem.denyWrite`, the paths that Claude
 Code's sandbox does not let a command write, becomes a `read_file(<path>)` rule, with `~` as the
@@ -547,6 +553,8 @@ It states the facts of Antigravity:
 - the two controls: the terminal sandbox of `agy`, with the rules of its `settings.json`, and the
   guard hook on every tool call, in the app and in `agy`;
 - the guard hook decides the sandbox of each command, so the agent does not set `BypassSandbox`;
+- git runs as the whole command, `git -C <repository> …`, because the guard refuses a git line
+  that stays in the sandbox, where git cannot read `~/.gitconfig`;
 - in the app, a call of a subagent that needs a grant shows the app's dialog, as a call of the
   main agent does;
 - Antigravity runs no RTK rewrite, so a command runs as typed;

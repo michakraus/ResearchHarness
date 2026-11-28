@@ -19,6 +19,12 @@ So the guard, not the agent, decides the sandbox of a command, as Claude Code's
 `sandbox.excludedCommands` does, and an agent's own `BypassSandbox` on any other command is dropped.
 A deny, and a call of any other tool, carries no `overwrite`.
 
+A line that stays in the sandbox and has a top-level part that `git` leads, in any reading, is
+refused (`git_kept`): the sandbox mounts only the workspace, so git cannot read `~/.gitconfig` and
+stops with `Operation not permitted`, and a retry with `GIT_CONFIG_GLOBAL=/dev/null` in front
+matches no grant, so the app asks the user. The reason names the forms that the lift takes. Git
+inside `$( … )`, backticks or a loop body is no top-level part and still runs in the sandbox.
+
 THE CALL. The working directory is the call's `Cwd`, its home form expanded and resolved against
 the first of `workspacePaths`, else that first path (a sub-agent's `run_command` has a `Cwd`, the
 main agent's does not); with neither, the call names none, and a check that must place a relative
@@ -70,8 +76,10 @@ from guard import (
     token_forms,
     web_identity,
 )
-from guard.contract import Action, Call, Verdict, strongest
+from guard.contract import PASS, Action, Call, Verdict, strongest
 from guard.jsonio import JsonValue, loads
+from guard.sandbox_semantics import part_head, parts
+from guard.shell import readings
 
 type Check = Callable[[Call], Verdict]
 
@@ -108,6 +116,24 @@ KAIMON = "kaimon"
 KAIMON_TOOLS = ("ex", "manage_repl")
 # The neutral names of Antigravity's web tools.
 WEB_TOOLS = {"read_url_content": "web.fetch", "search_web": "web.search"}
+# The reason of `git_kept`.
+GIT_KEPT_MESSAGE = """Refused: git in a line that stays in Antigravity's sandbox
+
+The sandbox mounts only the workspace, so git cannot read ~/.gitconfig there and stops with
+`Operation not permitted`. A `cd`, an assignment such as `GIT_CONFIG_GLOBAL=/dev/null`, a pipe, a
+redirection or another program on the line keeps it in the sandbox. So does a `#`, `$`, backtick,
+backslash, glob or non-ASCII character anywhere on the line, also inside quotes, and a git option
+before the subcommand that takes a value, `-C` aside.
+
+Run git as the whole command, which the guard runs outside the sandbox and `command(git)` grants:
+
+    git -C <repository> <subcommand> ...
+
+Several git commands may share the line, joined by `&&`. With the call's `Cwd` set to the
+repository, `-C` is not needed. Run any other program in a call of its own. For a commit message
+with such a character, write the message to a file in the workspace and run
+`git -C <repository> commit -F <file>`."""
+GIT_KEPT = Verdict("deny", GIT_KEPT_MESSAGE)
 
 
 def listed(call: Call) -> Verdict:
@@ -230,16 +256,29 @@ def call_of(name: str, args: dict[str, JsonValue], workspace: str | None) -> Cal
     return Call("mcp", f"{server}.{tool}", paths, cwd, "main", arguments, wide)
 
 
+def git_kept(command: str) -> Verdict:
+    """`deny` for `command` when a top-level part of any of its readings has the program `git`, a
+    leading assignment or directory skipped; else `PASS`, also for a line that no reading reads.
+    The caller asks only for a line that stays in the sandbox."""
+    for tokens in readings(command) or ():
+        if any(part_head(words)[0] == "git" for words in parts(tokens)[0]):
+            return GIT_KEPT
+    return PASS
+
+
 def decide(data: bytes) -> tuple[Verdict, bool]:
     """The guard's verdict on the payload bytes `data`, the strongest verdict of the tool's checks,
-    with the `sandbox` of `sandbox_lift` on a shell call that it does not deny; and whether the call
-    is a shell call."""
+    with the `sandbox` of `sandbox_lift` on a shell call that it does not deny, and `git_kept` on
+    one that stays in the sandbox; and whether the call is a shell call."""
     name, args, workspace = read(data)
     call = call_of(name, args, workspace)
     verdict = strongest(check(call) for check in CHECKS[call.action])
     shell = call.action == "shell"
     if shell and verdict.decision != "deny":
-        verdict = replace(verdict, sandbox=sandbox_lift.check(call).sandbox)
+        sandbox = sandbox_lift.check(call).sandbox
+        if sandbox == "keep":
+            verdict = strongest((verdict, git_kept(call.command)))
+        verdict = replace(verdict, sandbox=sandbox)
     return verdict, shell
 
 

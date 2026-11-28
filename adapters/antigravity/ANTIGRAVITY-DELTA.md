@@ -17,6 +17,13 @@ that cannot run refuses the call. Change a file with the edit tool, never with `
 
 The guard hook decides the sandbox of each command (`BypassSandbox`); do not set it yourself.
 
+**Run git as the whole command**: `git -C <repository> <subcommand> …`, or several such commands
+joined by `&&`, with plain words only. The guard runs that line outside the sandbox. In the sandbox,
+git cannot read `~/.gitconfig`, so the guard refuses a git line that a `cd`, an assignment, a pipe,
+a redirection, another program or a `#`, `$`, backtick, backslash, glob or non-ASCII character
+keeps there. Write a commit message with such a character to a file in the workspace, and commit
+with `-F <file>`.
+
 In the app, a call of a subagent that needs a grant shows the app's dialog, as a call of the main
 agent does.
 
