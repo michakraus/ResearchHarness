@@ -101,7 +101,8 @@ Every git, and the srt of a boxed git, starts in a session of its own (`run_git`
 outlives its timeout is stopped with its process group, which holds the programs that it started,
 such as the git inside srt or the ssh of a fetch: SIGTERM, then SIGKILL where it has not ended
 after GRACE seconds. A SIGINT, SIGTERM or SIGHUP of the hook stops the group of its running git
-the same way (`main`), since a signal to the hook's own group does not reach that session.
+the same way (`main`), within TICK seconds, since a signal to the hook's own group does not reach
+that session.
 
 A worktree made with `--relative-paths`, or in a repository or git config with
 `worktree.useRelativePaths=true`, is refused, even one this hook made itself: `main_checkout`
@@ -119,6 +120,7 @@ Test the parts that need no repository:
 
 import contextlib
 import json
+import math
 import os
 import re
 import shutil
@@ -147,6 +149,9 @@ LOCAL = 60
 NETWORK = 300
 # Seconds between the SIGTERM and the SIGKILL to the process group of a git past its timeout.
 GRACE = 5
+# Seconds of one wait for git. A signal that lands after the interpreter's last check and before
+# the wait's `poll` starts does not end the wait: its handler runs when the wait ends.
+TICK = 0.25
 # The runs of a fetch that another fetch of the same repository can make fail with git's LOCKED,
 # and the seconds between two runs.
 FETCHES = 3
@@ -288,8 +293,9 @@ def run_git(
     worktree of `repo`, GIT_DIR is its admin directory and GIT_WORK_TREE its path, so that git
     reads that worktree's HEAD and index. With a `profile`, the boxed
     child's, git runs as `SRT --settings <profile> -- git …`, inside srt, with the same `cwd`,
-    environment and timeout. git, or the srt of a boxed git, starts in a session of its own: where
-    it outlives `timeout`, `stop_group` stops its process group, the programs that it started
+    environment and timeout. git, or the srt of a boxed git, starts in a session of its own, and
+    the hook waits for it in waits of TICK seconds (`wait_git`): where it outlives `timeout`,
+    `stop_group` stops its process group, the programs that it started
     included, and the subprocess.TimeoutExpired of the git command is raised. Any other exception
     that ends the wait, such as the KeyboardInterrupt of a SIGINT or the SystemExit of
     `interrupted`, stops the group the same way and passes on. A program that cannot start is a
@@ -316,7 +322,7 @@ def run_git(
     except OSError as err:
         raise Refusal(f"{command[0]} cannot start: {err}") from None
     try:
-        stdout, stderr = proc.communicate(timeout=timeout)
+        stdout, stderr = wait_git(proc, timeout)
     except subprocess.TimeoutExpired:
         stop_group(proc)
         raise
@@ -324,6 +330,17 @@ def run_git(
         stop_group(proc)
         raise
     return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+
+
+def wait_git(proc: subprocess.Popen[str], timeout: int) -> tuple[str, str]:
+    """The stdout and stderr of `proc`, a git or the srt of a boxed git, once it ends, in waits of
+    TICK seconds each, so that the handler of a signal runs within TICK seconds; the
+    subprocess.TimeoutExpired of the git command with `timeout` where it still runs after `timeout`
+    seconds."""
+    for _ in range(math.ceil(timeout / TICK)):
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            return proc.communicate(timeout=TICK)
+    raise subprocess.TimeoutExpired(proc.args, timeout)
 
 
 def stop_group(proc: subprocess.Popen[str]) -> None:

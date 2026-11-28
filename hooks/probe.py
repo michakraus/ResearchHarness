@@ -31,6 +31,7 @@ import getpass
 import importlib.util
 import io
 import json
+import math
 import os
 import pathlib
 import pwd
@@ -1955,21 +1956,27 @@ def boxed_dirty_case(report: Callable[[object, str], None]) -> None:
 
 
 class FakeGit:
-    """A git that `run_git` starts in place of a real one: its `communicate` appends its timeout to
-    `waits`, raises subprocess.TimeoutExpired with `args` for each of its first `timeouts` calls,
-    and then returns no output. It starts no process; its `pid` reaches only the `os.killpg`
-    recorder of a case, never the real `os.killpg`."""
+    """A git that `run_git` starts in place of a real one, and that runs until its group is stopped:
+    its `communicate` appends its timeout to `waits` and raises subprocess.TimeoutExpired with
+    `args` for each wait of `tick` seconds, the waits of `run_git`, and for each of its first
+    `timeouts` other waits, those of the group stop; then it returns no output. It starts no
+    process; its `pid` reaches only the `os.killpg` recorder of a case, never the real `os.killpg`."""
 
     pid = 99999
 
-    def __init__(self, args: list[str], timeouts: int, waits: list[float | None]) -> None:
+    def __init__(
+        self, args: list[str], timeouts: int, waits: list[float | None], tick: float | None = None
+    ) -> None:
         self.args = args
         self.timeouts = timeouts
         self.waits = waits
+        self.tick = tick
         self.returncode: int | None = None
 
     def communicate(self, timeout: float | None = None) -> tuple[str, str]:
         self.waits.append(timeout)
+        if timeout is not None and timeout == self.tick:
+            raise subprocess.TimeoutExpired(self.args, timeout)
         if self.timeouts > 0:
             self.timeouts -= 1
             raise subprocess.TimeoutExpired(self.args, timeout or 0)
@@ -1979,20 +1986,24 @@ class FakeGit:
 
 def run_git_timeout_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """`run_git` in this process with `subprocess.Popen` patched to start a FakeGit and `os.killpg`
-    patched to a recorder: a git that times out, with a profile and without, gets SIGTERM to its
-    process group and, where it outlives GRACE seconds, SIGKILL; a group that is gone or that holds
-    only the unreaped child is no error; and `run_git` raises the subprocess.TimeoutExpired of the
-    git command. A program that cannot start is a Refusal that names it."""
+    patched to a recorder: the hook waits for git in waits of TICK seconds up to LOCAL seconds; a
+    git that times out, with a profile and without, gets SIGTERM to its process group and, where it
+    outlives GRACE seconds, SIGKILL; a group that is gone or that holds only the unreaped child is
+    no error; and `run_git` raises the subprocess.TimeoutExpired of the git command with LOCAL. A
+    program that cannot start is a Refusal that names it."""
     profile = pathlib.Path(WT_PROFILE)
     repo = pathlib.Path(WT_REPO)
     grace = getattr(hook, "GRACE", None)
+    tick: float | None = getattr(hook, "TICK", None)
+    local: int = hook.LOCAL
+    ticks: list[float | None] = [tick] * math.ceil(local / tick) if tick else []
     term, kill = signal.SIGTERM, signal.SIGKILL
     for label, given, timeouts, failure, want in [
-        ("with a profile", profile, 1, None, [term]),
-        ("without a profile", None, 1, None, [term]),
-        ("that outlives the SIGTERM", None, 2, None, [term, kill]),
-        ("whose group is gone", profile, 2, ProcessLookupError, [term, kill]),
-        ("whose group holds only the unreaped child", None, 1, PermissionError, [term]),
+        ("with a profile", profile, 0, None, [term]),
+        ("without a profile", None, 0, None, [term]),
+        ("that outlives the SIGTERM", None, 1, None, [term, kill]),
+        ("whose group is gone", profile, 1, ProcessLookupError, [term, kill]),
+        ("whose group holds only the unreaped child", None, 0, PermissionError, [term]),
     ]:
         starts: list[object] = []
         waits: list[float | None] = []
@@ -2002,7 +2013,7 @@ def run_git_timeout_cases(hook: types.ModuleType, report: Callable[[object, str]
             args: list[str], timeouts: int = timeouts, waits: list[float | None] = waits, **kwargs: Any
         ) -> FakeGit:
             starts.append(kwargs.get("start_new_session"))
-            return FakeGit([str(a) for a in args], timeouts, waits)
+            return FakeGit([str(a) for a in args], timeouts, waits, tick)
 
         def killpg(
             pid: int,
@@ -2030,13 +2041,16 @@ def run_git_timeout_cases(hook: types.ModuleType, report: Callable[[object, str]
         report(
             isinstance(outcome, subprocess.TimeoutExpired)
             and "git" in command
+            and outcome.timeout == hook.LOCAL
             and starts == [True]
             and signals == [(FakeGit.pid, signum) for signum in want]
             and grace == 5
-            and waits == [hook.LOCAL, *[grace] * len(want)],
-            f"run_git {label}, whose git times out: started in a session of its own, {want} to its "
-            f"process group, GRACE (5) seconds after each, and the git command's TimeoutExpired: "
-            f"{outcome!r}, start_new_session {starts}, signals {signals}, waits {waits}",
+            and tick == 0.25
+            and waits == [*ticks, *[grace] * len(want)],
+            f"run_git {label}, whose git times out: started in a session of its own, waited for in "
+            f"waits of TICK (0.25) seconds up to LOCAL, {want} to its process group, GRACE (5) "
+            f"seconds after each, and the git command's TimeoutExpired with LOCAL: {outcome!r}, "
+            f"start_new_session {starts}, signals {signals}, waits {len(waits)}: {sorted(set(map(str, waits)))}",
         )
     for given, program, error in [
         (profile, WT_SRT, FileNotFoundError(errno.ENOENT, "No such file or directory", WT_SRT)),
@@ -2175,10 +2189,12 @@ def run_git_signal_cases(hook: types.ModuleType, report: Callable[[object, str],
         after = {s: signal.getsignal(s) for s in (term, hup)}
         want = "KeyboardInterrupt" if code is None else code
         stops = [(FakeGit.pid, term)] if again is None else [(FakeGit.pid, term), (FakeGit.pid, kill)]
+        tick = getattr(hook, "TICK", None)
         report(
-            outcome == want and signals[: len(stops)] == stops and after == before,
-            f"a {label} while the hook waits for git stops git's process group with {stops} and ends "
-            f"with {want}, and the signal handlers are those of before: {outcome}, {signals}, "
+            outcome == want and signals[: len(stops)] == stops and after == before and waits[:1] == [tick],
+            f"a {label} while the hook waits for git, whose handler runs when a wait of TICK seconds "
+            f"ends, stops git's process group with {stops} and ends with {want}, and the signal "
+            f"handlers are those of before: {outcome}, {signals}, first wait {waits[:1]}, "
             f"{'kept' if after == before else (before, after)}",
         )
 
