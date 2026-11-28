@@ -106,23 +106,33 @@ Judge `cd <worktree> && git diff origin/main...HEAD`.
    whose test you doubt, together as one list in your round's directory: check it with
    `mutate.jl <worktree> --check <list>`, then run it once with
    `mutate.jl <worktree> --warm <list> <unit> ...`. A mutant that SURVIVES shows a test that does
-   not test what it claims. Run no sweep of the whole diff.
+   not test what it claims. Run no generated sweep of the whole diff.
 4. **Probe adversarially, and broadly: this is the one broad search of the loop.** Probe every
    edge of `~/.claude/skills/build-part/edges.md` for the part's kind that its section does not
    decide, then inputs the builder did not try, in each clause's domain first, then beyond it:
    *Hostile inputs* in `evidence.md`, the other precision, an empty or a one-element case, an edge
    of a grid, a device array under `allowscalar(false)` where the part claims device support.
-5. **Look for a hidden failure**: a widened tolerance, a swallowed error, a guard over a bad value,
+5. **Sweep every line that the diff adds or changes in `src/`.** Step 4 probes by clause; this step
+   reaches the lines that no clause names. Write one row of the *Line sweep* table for each
+   arithmetic expression and each argument entry; one row may group lines of one form, such as one
+   scale in three kernels. For an expression, run the *Hostile inputs* of `evidence.md` that reach
+   it, in each precision the part claims, against D10, D32 and D33 of
+   `~/.claude/skills/build-part/defensive-julia.md`. For an argument entry, run other axes and
+   lengths, an output that aliases an input, an overlapping view and the ends of its domain, against
+   D1, D8 and D13; where the argument takes several forms, such as a value, a callable or an
+   in-place map, run each form through each option that reads it. A row names the inputs it ran and
+   their results; a row with no input run is not swept.
+6. **Look for a hidden failure**: a widened tolerance, a swallowed error, a guard over a bad value,
    a skipped case, `@test_broken` without a reason, error handling for a case that cannot occur.
-6. **Check the house rules the part touches**: `@inferred` and `@allocated` in a cold process on a
+7. **Check the house rules the part touches**: `@inferred` and `@allocated` in a cold process on a
    hot path; every allocation assertion in the form of *Allocation assertions* in `evidence.md`,
    which you check by reading, with no second Julia; Aqua; no comment between a docstring and its definition; comments in present tense
    with no history. Formatting and the CHANGELOG's wording are the verifier's, after the last
    round, and the full docs build is the pull request's Documentation workflow (`Documenter.yml`),
    not CI's Doctests job, which runs only `doctest`; judge only that a CHANGELOG
    entry exists where the part asks for one.
-7. **Check the scope.** Quote anything in the diff that the part does not name.
-8. **Check the size.** Quote code that could be shorter and as easy to read, and say by how much.
+8. **Check the scope.** Quote anything in the diff that the part does not name.
+9. **Check the size.** Quote code that could be shorter and as easy to read, and say by how much.
    For each new name, run `julia --startup-file=no
    ~/Research/Harness/scripts/julia-methods.jl <dir> <name>` on the package and on the
    dependency that would own the name: multiple dispatch means a grep cannot say whether a method
@@ -135,7 +145,7 @@ Judge `cd <worktree> && git diff <previous head>..HEAD`: the fix, not the part a
 
 1. **Re-run every reproducer of the earlier rounds.** Each earlier blocking defect gets a row:
    fixed, or not fixed, with the reproducer's output.
-2. **Judge the fix diff as round 1 judges a diff**, steps 1–8, but only for the lines it changes and
+2. **Judge the fix diff as round 1 judges a diff**, steps 1–9, but only for the lines it changes and
    the clauses they reach. Step 2 holds: run the test files that the fix diff reaches. A fix can
    break a clause that passed: re-run the evidence command of each clause whose code or test the
    fix touches.
@@ -193,6 +203,10 @@ Spec bundle: <its path, and the sha256 that its header gives; you read it whole>
 ### Evidence
 | clause | domain | my command | on origin/main | on the branch | verdict |
 |:--|:--|:--|:--|:--|:--|
+
+### Line sweep
+| file:line | expression or argument | inputs run | rules | result |
+|:--|:--|:--|:--|:--|
 
 ### Earlier blocking defects (verify rounds)
 | round | defect | reproducer | now |

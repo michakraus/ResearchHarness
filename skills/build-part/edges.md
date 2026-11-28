@@ -536,6 +536,24 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   changes the next inner tolerance. For every field that a step writes and only a later step reads,
   run two steps or more with a consumer that reads it, and compare the later step's value with one
   computed by hand from the earlier step's record (KM verify 2, the solver package)
+- **the arithmetic that a fix adds, judged only against the reproducer it closes:** a fix that
+  rescales, lifts or guards a value writes new quotients, products and exponent shifts, and these
+  reach extreme ranges that the reproducer does not. An exponent shift added against a `Float16`
+  overflow in BiCGStab formed `α / ω` and `ω` before the shift, so the overflow moved two lines; a
+  subnormal lift of the right-hand side ignored pivot growth and returned `x = 0` with SUCCESS where
+  the base was exact; an alias guard missed an overlapping view. In one week CodeRabbit found a
+  defect in the fix commit itself on ten pull requests, each after the verify critic had passed the
+  fix. Probe every expression that the fix adds on *Hostile inputs* in `evidence.md`, in each
+  precision the part claims, as round 1 probes a new line, and compare it with the base on the same
+  input (KM, SN and S4 after the pull request opened, the solver package)
+- **a datum that the method accepts in several forms, tested in one form per option:** a
+  continuation took its parameter datum as a vector, a callable or an in-place map. The callable
+  skipped the parameter map, so a mapped homotopy reached a wrong root with SUCCESS; a map that
+  mutated and returned one vector left the end parameter pointing at its last value; a callable that
+  returned a CPU array failed under a device iterate. Each form passed its own testset. List the
+  forms that the signature accepts and the options and back ends that read the datum, and run each
+  form through each of them, with a check of the result, not only of the absence of an error (CO
+  after the pull request opened, the solver package)
 
 ## A type or an interface
 
