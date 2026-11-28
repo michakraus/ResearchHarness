@@ -73,8 +73,9 @@ diff as found late. A found-late defect shows an input class that the spec did n
 After the loop, `build-part` records each class of a found-late defect that the catalogue does not
 hold, as one line in the section of the part's kind, with the part that found it. `build-reviewed`
 adds each class of defect that its critic found and that the catalogue does not hold. The line
-goes into the source of the catalogue in the harness, with a changelog fragment, and the next
-`harness install --apply` installs it.
+goes to the harness in a pull request of its own, with a changelog fragment, and after you merge
+it, `harness update --apply` installs it. A skill that cannot open the pull request puts the line
+into its report.
 
 ## The limits
 
