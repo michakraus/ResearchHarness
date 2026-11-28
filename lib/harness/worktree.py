@@ -21,8 +21,8 @@ hook's dry run lists the worktrees and exits 1, and so does `sweep`. A missing h
 exits other than 0 (other than 1 for the dry run of `sweep`) or runs longer than TIMEOUT seconds,
 a NAME or a PATH that is empty or holds a line break, and a working directory that no longer
 exists are a HarnessError, so `harness` exits 2. A SIGINT, SIGTERM or SIGHUP during the hook's run,
-the stop after a timeout included, goes on to the hook's process group, and `harness` then exits
-128 + the signal's number, not 2.
+the stop after a timeout included, goes on to the hook's process group, within TICK seconds while
+the hook runs, and `harness` then exits 128 + the signal's number, not 2.
 
 The hook refuses a remove that it cannot finish, so run `remove --apply` and `sweep --apply` under
 `agentbox` or from a terminal, not from a sandboxed call: there the hook's own git runs in the
@@ -34,6 +34,7 @@ import contextlib
 import dataclasses
 import io
 import json
+import math
 import os
 import pathlib
 import shutil
@@ -49,6 +50,9 @@ from . import REPO, HarnessError, changing, fmt, jsonio
 
 # Seconds for the hook's run: the hook's client of the broker waits up to 420 s for an answer.
 TIMEOUT = 480
+# Seconds of one wait for the hook's output. A signal that lands after the interpreter's last check
+# and before the wait's `poll` starts does not end the wait: its handler runs when the wait ends.
+TICK = 0.25
 # Seconds between the SIGTERM and the SIGKILL of the hook's process group after the timeout.
 GRACE = 5
 DRY = 1  # the exit status of a dry run
@@ -99,6 +103,19 @@ def stop(proc: subprocess.Popen[str]) -> tuple[str, str]:
     return "", ""
 
 
+def wait(proc: subprocess.Popen[str], text: str) -> tuple[str, str] | None:
+    """Send `text` to the hook's stdin and return its stdout and stderr once it ends, in waits of
+    TICK seconds each, so that a signal's handler runs within TICK seconds; None where the hook
+    still runs after TIMEOUT seconds."""
+    sent: str | None = text
+    for _ in range(math.ceil(TIMEOUT / TICK)):
+        try:
+            return proc.communicate(sent, timeout=TICK)
+        except subprocess.TimeoutExpired:
+            sent = None  # the first call took the input, and a later one resumes it
+    return None
+
+
 @dataclasses.dataclass(frozen=True)
 class Ran:
     """The hook's run: its exit status, None where it did not end; its stdout and stderr; and the
@@ -114,9 +131,9 @@ def run_hook(script: pathlib.Path, payload: dict[str, str] | None, argv: tuple[s
     """Run the hook with the arguments `argv` and `payload` on its stdin, an empty stdin for None,
     in the working directory and in a session of its own; its output is decoded with replacement
     characters. A SIGINT, SIGTERM or SIGHUP meanwhile
-    goes on to the hook's process group: one that arrives before the hook's process starts goes
-    on right after the start. A hook that runs longer than TIMEOUT seconds is stopped, and is a
-    HarnessError where no signal arrived."""
+    goes on to the hook's process group within TICK seconds: one that arrives before the hook's
+    process starts goes on right after the start. A hook that runs longer than TIMEOUT seconds is
+    stopped, and is a HarnessError where no signal arrived."""
     cwd = here()
     received: list[int] = []
     missed: list[int] = []
@@ -146,12 +163,9 @@ def run_hook(script: pathlib.Path, payload: dict[str, str] | None, argv: tuple[s
         # A signal before the line above went to no process group; one after it goes on in `forward`.
         if missed:
             signal_group(proc, missed[0])
-        try:
-            out, err = proc.communicate("" if payload is None else json.dumps(payload), timeout=TIMEOUT)
-            timed_out = False
-        except subprocess.TimeoutExpired:
-            out, err = stop(proc)
-            timed_out = True
+        ended = wait(proc, "" if payload is None else json.dumps(payload))
+        timed_out = ended is None
+        out, err = stop(proc) if ended is None else ended
     finally:
         for s, handler in previous.items():
             signal.signal(s, handler)
@@ -499,8 +513,9 @@ def signal_cases(check: Callable[[object, str], None], f: Fixture) -> None:
 
 
 def timeout_cases(check: Callable[[object, str], None], f: Fixture) -> None:
-    """The hook runs with this interpreter, in a session of its own, for at most 480 s; a hook
-    that runs longer is stopped with its process group, and its stderr up to then is passed on."""
+    """The hook runs with this interpreter, in a session of its own, in waits of TICK seconds for at
+    most TIMEOUT seconds; a hook that runs longer is stopped with its process group, and its stderr
+    up to then is passed on."""
     runs: list[dict[str, object]] = []
 
     class Fake:
@@ -525,8 +540,8 @@ def timeout_cases(check: Callable[[object, str], None], f: Fixture) -> None:
         request(payload, "", apply=True)
     check(
         [(r.get("command"), r.get("start_new_session"), r.get("cwd"), r.get("timeout")) for r in runs]
-        == [([sys.executable, str(f.stub)], True, f.work, None), (None, None, None, 480)],
-        f"the hook runs with this interpreter, in a session of its own, with a timeout of 480 s: {runs}",
+        == [([sys.executable, str(f.stub)], True, f.work, None), (None, None, None, TICK)],
+        f"the hook runs with this interpreter, in a session of its own, in waits of {TICK} s: {runs}",
     )
     after = [signal.getsignal(s) for s in signals]
     check(after == before, f"the handlers of SIGINT, SIGTERM and SIGHUP are restored after the run: {after}")
@@ -673,6 +688,64 @@ def window_cases(check: Callable[[object, str], None], f: Fixture) -> None:
         and err == "worktree hook: stopped\n",
         f"{what} is the HarnessError of the timeout, and the hook's stderr is passed on: "
         f"{status} {message!r} {sent} {err!r}",
+    )
+
+
+def late_cases(check: Callable[[object, str], None], f: Fixture) -> None:
+    """A signal whose handler runs only when a wait for the hook ends, as for one that lands just
+    before the wait's `poll` starts, goes on to the hook's process group within TICK seconds, not
+    when the hook ends. `signal_group` is a recorder, so that no signal reaches the test runner."""
+    module = sys.modules[__name__]
+    payload: dict[str, str] = {"hook_event_name": "WorktreeRemove", "worktree_path": "/x"}
+    sent: list[tuple[object, int]] = []
+
+    class Slow:
+        """A hook that prints `done` and ends after ENDS seconds of waits, or ends at once when a
+        signal has gone on to its process group. A SIGINT arrives during the first wait, and the
+        installed handler runs when that wait ends."""
+
+        ENDS = 20.0
+
+        def __init__(self, command: list[str], **_kwargs: object) -> None:
+            self.command, self.pid, self.returncode = command, 0, None
+            self.waited, self.out = 0.0, ""
+            hooks.append(self)
+
+        def communicate(self, _payload: str | None = None, timeout: float | None = None) -> tuple[str, str]:
+            if sent:
+                self.returncode = -signal.SIGINT
+                return self.out, ""
+            first = self.waited == 0
+            self.waited += min(self.ENDS - self.waited, TIMEOUT if timeout is None else timeout)
+            handler = signal.getsignal(signal.SIGINT)
+            if first and callable(handler):
+                handler(signal.SIGINT, None)
+            if self.waited < self.ENDS:
+                raise subprocess.TimeoutExpired(self.command, timeout or 0)
+            self.returncode, self.out = 0, "done\n"
+            return self.out, ""
+
+    hooks: list[Slow] = []
+
+    def record(proc: object, signum: int) -> None:
+        sent.append((proc, signum))
+
+    f.install()
+    with (
+        mock.patch.dict(os.environ, {"HOME": str(f.home)}),
+        mock.patch.object(subprocess, "Popen", Slow),
+        mock.patch.object(module, "signal_group", record),
+        contextlib.chdir(f.work),
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        status = request(payload, "", apply=True)
+    check(
+        status == 128 + signal.SIGINT
+        and sent == [(hooks[0], signal.SIGINT)]
+        and [(h.waited, h.out) for h in hooks] == [(TICK, "")],
+        f"a SIGINT whose handler runs only when a wait for the hook ends goes on to the hook's "
+        f"process group after {TICK} s, before the hook ends, and request returns 130: {status} "
+        f"{sent} {[(h.waited, h.out) for h in hooks]}",
     )
 
 
@@ -834,6 +907,7 @@ def selftest() -> tuple[int, int]:
         signal_cases(check, Fixture(tmp / "signal"))
         timeout_cases(check, Fixture(tmp / "timeout"))
         window_cases(check, Fixture(tmp / "window"))
+        late_cases(check, Fixture(tmp / "late"))
         sweep_cases(check, Fixture(tmp / "sweep"))
     for delta in DELTAS:
         text = delta.read_text()
