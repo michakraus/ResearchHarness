@@ -77,8 +77,10 @@ loop goes to the `advisor` agent, not to the user. A loop that does not converge
 `arbitrator` agent. For a part whose spec is in the spec-delta format, each round also pushes the
 branch, waits for its CI jobs, and runs every `check:` of the delta with `spec-validate.py --head`;
 a failed check or CI job blocks the round. At the end, a builder opens the pull request, whose body
-lists every decision taken without the user and every clause the head does not meet as written. The skill writes only the `state` cell of the task file and the
-lines that record the loop.
+lists every decision taken without the user and every clause the head does not meet as written. In
+the task file, the skill writes only the `state` cell and the lines that record the loop. Each
+class of a found-late defect that `edges.md` does not hold goes to the harness in a pull request
+of its own, which the skill opens from a worktree and never merges.
 
 Three other files belong to the skill. `edges.md` is the catalogue of edge cases by kind of part.
 `defensive-julia.md` is the catalogue of how a builder writes Julia code that holds against the
