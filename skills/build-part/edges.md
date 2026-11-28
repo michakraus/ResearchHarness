@@ -309,6 +309,13 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   the reduced basis packages*)
 - a tie that round-off decides, for example a safeguard of the form `w <= wprev / 2`
 - a square or a product of unscaled quantities, which overflows at extreme scales
+- **a relative test `abs(r) <= rtol * bound` whose residual and bound grow from the same
+  products:** both overflow to `Inf` together, and `Inf <= Inf` passes the test. A tree condition
+  of an order check held for every order-2 tree of a tableau with `floatmax` coefficients, so the
+  computed order was 2, and a tableau with `1e200` entries gave order 3 in `Float64` where
+  `BigFloat` gave its true order 2. Decide whether a non-finite residual or bound fails the
+  condition, and run an overflowing input (B rounds 1a and 1b, *the order diagnostics of a tableau
+  package*)
 - one scale formed as a scalar and applied to the whole gradient: `1/(‖R‖‖Y‖)` is subnormal in
   `Float32` once its product passes `1/floatmin(Float32)` and is zero at an extreme `Y` scale, where
   dividing each gradient entry by the two norms on its own leaves every entry finite. Divide per
@@ -581,6 +588,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
 
 - an argument of another integer type, such as `Int32`, where the code widened `Int`
 - a concrete storage type passed through `Type{<:X{T}}`, which a method may ignore
+- **a keyword that a method forwards to a sub-call whose result it returns as a field:** a test
+  that reads the field only at the keyword's default cannot see the keyword dropped. A pair's
+  `computed_order` returned each tableau's own result as `q` and `p`, and both mutants that left
+  `rtol` out of those calls survived, because every test of `q` and `p` used the default `rtol`.
+  Read the forwarded fields at a non-default value that changes them (B round 1a, *the order
+  diagnostics of a tableau package*)
 - every structured leaf of a container, such as a skew-symmetric or a triangular leaf beside the
   symmetric one
 - **a validity check written against an interface wider than the arithmetic that uses the
