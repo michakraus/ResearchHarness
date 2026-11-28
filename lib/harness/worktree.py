@@ -513,8 +513,9 @@ def signal_cases(check: Callable[[object, str], None], f: Fixture) -> None:
 
 
 def timeout_cases(check: Callable[[object, str], None], f: Fixture) -> None:
-    """The hook runs with this interpreter, in a session of its own, for at most 480 s; a hook
-    that runs longer is stopped with its process group, and its stderr up to then is passed on."""
+    """The hook runs with this interpreter, in a session of its own, in waits of TICK seconds for at
+    most TIMEOUT seconds; a hook that runs longer is stopped with its process group, and its stderr
+    up to then is passed on."""
     runs: list[dict[str, object]] = []
 
     class Fake:
