@@ -1273,15 +1273,3 @@
   only in `.scratch/x`. The same holds on `origin/main`.
 - kind: defect
 - found: 2026-11-27, the verifier of the branch `guard/zsh-close-brace`
-
-### K222 · A signal to the worktree hook while it waits for git can reach git's process group only when git ends, up to 300 s later.
-
-- location: `hooks/worktree.py:319`
-- evidence: `run_git` waits for git with one `proc.communicate(timeout=timeout)`, of 60 s, or
-  300 s for a fetch. A SIGINT or SIGTERM that lands after the interpreter's last signal check
-  and before the `poll` inside `communicate` starts does not end that `poll`, so the hook's
-  Python handler, and the `stop_group` after it, run only when git writes or ends. The same race
-  in `run_hook` of `lib/harness/worktree.py` let a stub hook run its 20 s sleep to the end after
-  a SIGINT; `late_cases` there models it with a fake process. Not reproduced on a real git.
-- kind: defect
-- found: 2026-11-28, the verifier of the branch `worktree/sigint-race`
