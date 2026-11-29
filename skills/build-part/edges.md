@@ -535,6 +535,13 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   round-off and no step reduces it by `√eps`; a composite method that runs it as its last
   corrector inherits the stall. Test the member and the composite from a start within a few ulps
   of the root (CO verify 2, the solver package)
+- **a solve whose relative stop is measured against a start residual that the state's scale
+  inflates:** an implicit-midpoint substep set `f_reltol = tol` beside `f_abstol = tol ‖y₀‖`, and
+  started from an explicit-Euler predictor. With the state scaled by `1e8`, the predictor's
+  residual reached about `5e17 ‖y₀‖`, so the solve returned `SUCCESS` at `‖R‖/‖y₀‖ = 19.5`. The
+  step raised no error and moved the `L²` norm by a factor of about `5e12`, while `3e8` threw as
+  decided. Decide in the spec which stop a `SUCCESS` must meet, and test a scale between the
+  decided extremes where only the relative stop is met (S1c2 round 1b, the solver package)
 - **a record that one step writes for the next step, read by no test:** a refactor moved the
   writes of the forcing record into a helper. The next Newton step's Eisenstat–Walker term reads
   that record: the step count, the previous residual norm and the linear residual. Three mutants
