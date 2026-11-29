@@ -583,6 +583,18 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
 - **a relative measure whose scale is a total of the input:** with every velocity zero, the scales
   `Σ m|w||v|` and the kinetic energy are zero and the measure is `Inf`. State the domain where the
   scales are positive in the statement (I round 1a, the same plan)
+- **a test that pins the class of a dense solve on a matrix that is singular in exact arithmetic:**
+  where lattice columns sit on grid nodes, a constraint matrix loses rank (24 of 32) and its Schur
+  matrix has a smallest LU pivot near `1e-18`. Whether that pivot rounds to zero, so that `\`
+  throws `SingularException`, depends on the CPU and the BLAS kernel: macOS and some x86 runners
+  passed, other x86 runners threw, on the same head. A local pass is no evidence. Compute the rank
+  of the input in the test, accept both classes on a rank-deficient case with the exception named,
+  pin the class only on a full-rank case, and read every CI runner before the critic (L1, found in
+  CI after verify 2, the same plan)
+- **a text check that counts a name with a fixed-string match:** `grep -cF 'function plan'` also
+  counts `function plans`, so a new name that extends a counted one fails the check while the
+  counted function is still defined once. Count a name with a word boundary, and run each count
+  check on the head after every rename (L1 verify 3, the same plan)
 
 ## A type or an interface
 
