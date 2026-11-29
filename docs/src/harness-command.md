@@ -1032,7 +1032,7 @@ report to `$RESEARCH_ROOT/.scratch/skill-triggers/<date>-<model>.md`.
 | `network.toml` beside the profile | the overlay of the network lists of the settings; `examples/network.toml` |
 | `repositories.toml` beside the profile | the repository table; `examples/repositories.toml` |
 | `~/.claude/.harness-install.json` | the stamp of the last `install --apply` |
-| `~/.claude.json` | Claude Code's state, which `trust` writes |
+| `~/.claude.json` | Claude Code's state, in which `trust` sets the trust and `install` the Kaimon entry |
 
 ## Exit status
 

@@ -836,6 +836,34 @@ If `~/.claude/settings.json` is not a JSON object, is a symbolic link, or holds 
 sections as a value that is not an object, the install stops with exit status 2, an error, and
 writes no file.
 
+After the two settings files, the install writes the Kaimon entry into the two files where Claude
+Code keeps its servers of user scope: `~/.claude.json` for `claude`, and
+`~/.config/claudex/.claude.json` for `claudex`. In each file it sets the server `kaimon` below
+`mcpServers` and keeps every other byte. The entry connects to `http://127.0.0.1:2828/`. Its
+`headersHelper` is a shell command that Claude Code runs at each connection: it prints the header
+`Authorization: Bearer <token>` with the token of `~/.config/kaimon/auth-token`. So neither file
+holds the token, and a new token needs no new install. The install writes each file with mode 600
+and keeps no backup of it, because a backup beside the file would be outside the sandbox's read
+deny of the file. An entry `kaimon` that you added with `claude mcp add` is replaced.
+
+Claude Code writes `.claude.json` at its first start, and the install never creates it. On a new
+machine, the dry run warns until then, for example
+`~/.claude.json does not exist, so claude has no Kaimon entry.` Start `claude` once, and `claudex`
+once, then run `harness install --apply` again. A `.claude.json` that is not a JSON object, a
+symbolic link, or a file whose `mcpServers` is not an object is a `REFUSED` line: the install
+leaves that file as it is, installs the other files, and exits with status 2. A dry run in a
+session shows both files as `REFUSED`, because the sandbox hides them; run the install in your own
+terminal. Claude Code writes `.claude.json` often, so a change that a running session writes while
+`--apply` runs can be lost, as for the settings.
+
+**Check.** Each command lists `kaimon` as connected, once the server of [The jobs](#the-jobs) runs
+and [The Kaimon token](#the-kaimon-token) is in place:
+
+```bash
+claude mcp list
+CLAUDE_CONFIG_DIR=~/.config/claudex claude mcp list
+```
+
 ### OpenCode
 
 `harness install` writes the OpenCode configuration into the OpenCode configuration directory:
@@ -985,7 +1013,7 @@ repositories of your research tree in one step, so that a session in any of them
 
 Claude Code writes `~/.claude.json` at its first start, and the harness does not write that file
 before Claude Code has made it. On a new machine, start `claude` once in a terminal, then run
-`harness trust --apply`; `harness trust` alone, without that file, stops with exit status 2. Run
+`harness trust --apply`, and `harness install --apply` for the Kaimon entry; `harness trust` alone, without that file, stops with exit status 2. Run
 `harness trust --apply` again after `harness clone`, because a new clone is not trusted.
 
 **Check.** `harness trust` prints `0 untrusted` and exits with status 0.
@@ -1206,8 +1234,7 @@ systemctl --user list-timers --no-pager | grep julia-update
 
 ## The Kaimon token
 
-**With Kaimon and OpenCode or Antigravity only.** Skip this step without Kaimon, or without both
-frontends.
+**With Kaimon only.** Skip this step without Kaimon.
 
 **What `harness setup` does.** With the component `julia`, it writes the token file
 `~/.config/kaimon/auth-token`, mode 600, from the first key of `~/.config/kaimon/config.json`, when
@@ -1222,8 +1249,8 @@ keys. Kaimon keeps its mode and its keys in `~/.config/kaimon/config.json`, and 
 at its first start: the server of [The jobs](#the-jobs) starts with `--headless`, and then Kaimon
 writes a configuration in the strict mode with one new key, `kaimon_` followed by 40 hexadecimal
 digits. `kaimon` started in a terminal asks the questions of its setup wizard instead. The Kaimon
-entry of OpenCode sends a key in the header `Authorization: Bearer`, and it reads the key from the
-file `~/.config/kaimon/auth-token`. These commands write the first key of the configuration
+entries of Claude Code and OpenCode send a key in the header `Authorization: Bearer`, and they
+read the key from the file `~/.config/kaimon/auth-token`. These commands write the first key of the configuration
 into that file, the key alone, with mode 600. They write a temporary file first, and move it into
 place only when the key is not empty. Without `config.json`, or without a key in it, they leave no
 token file, and the dry run keeps its warning:
@@ -1233,8 +1260,9 @@ token file, and the dry run keeps its warning:
 rm -f ~/.config/kaimon/auth-token.new
 ```
 
-**Why.** Without the file, OpenCode sends no key, and Kaimon answers each request with 401. The
-settings do not let a session read either file. Antigravity expands no shell form in its MCP
+**Why.** Without the file, Claude Code and OpenCode send no key, and Kaimon answers each request
+with 401. The settings do not let a session read either file. Claude Code reads the file again at
+each connection, so a session that starts after this step finds Kaimon. Antigravity expands no shell form in its MCP
 configuration, so `harness install` writes the key itself into `~/.gemini/config/mcp_config.json`,
 with mode 600; without the file, the install writes no Kaimon entry there and warns. The token
 step of `harness setup` comes after its install, so with Antigravity, run

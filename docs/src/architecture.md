@@ -29,8 +29,9 @@ So a user adapts the harness without a change of the repository.
 | the sections `permissions`, `hooks`, `sandbox` and `modelSettings` of `settings.json` | `harness install --apply`, from the settings template | edit the template, then install; the install keeps the other keys of the file |
 | everything else: the other keys of `settings.json`, the memory and the sessions below `projects/`, the plans | Claude Code | the harness does not write them |
 
-`~/.claude.json` belongs to Claude Code too. Only `harness trust --apply` writes it, and it
-changes only the trust of each repository of the research tree. The Julia environment of the
+`~/.claude.json` belongs to Claude Code too. The harness changes two things in it: `harness trust
+--apply` sets the trust of each repository of the research tree, and `harness install --apply`
+sets the Kaimon entry below `mcpServers`, as it does in `~/.config/claudex/.claude.json`. The Julia environment of the
 scripts is outside `~/.claude/`, in `~/.local/share/research-harness/julia/`, and the Python
 environment of the harness is in `~/.local/share/research-harness/python/`.
 
@@ -49,7 +50,9 @@ The install writes `~/.claude/settings.json` first, so that a new deny rule is i
 the files that it protects. It replaces the sections `permissions`, `hooks`, `sandbox` and
 `modelSettings` with those of the settings template, rendered with the profile, keeps all other
 keys, and saves the old file as a backup. When it cannot merge `settings.json`, the install exits
-with status 2 before it writes anything. The install neither reads nor writes `~/.claude.json`.
+with status 2 before it writes anything. In `~/.claude.json` and `~/.config/claudex/.claude.json`
+it sets only `mcpServers.kaimon`, an entry whose header command reads the Kaimon token at each
+connection; it never creates either file.
 After the layer, `--apply` writes the stamp `~/.claude/.harness-install.json`: the sources and a
 SHA-256 over the paths, modes and source bytes that it installs. At each session start the
 `SessionStart` hook `hooks/install-drift.py` computes the same digest from the sources and warns

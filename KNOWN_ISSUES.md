@@ -1273,3 +1273,18 @@
   only in `.scratch/x`. The same holds on `origin/main`.
 - kind: defect
 - found: 2026-11-27, the verifier of the branch `guard/zsh-close-brace`
+
+### K225 · The PATH of each systemd unit holds the macOS directory `/opt/homebrew/bin`.
+
+- location: `systemd/kaimon.service:35`
+- evidence: `grep -n homebrew systemd/*.service` names `kaimon.service:35`,
+  `julia-update.service:27`, `claude-autocommit.service:18` and `worktree-sweep.service:20`, each
+  with `Environment=PATH=…:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`. The units copy the
+  PATH of the LaunchAgents of `launchagents/`, where `/opt/homebrew/bin` is the Homebrew
+  directory of macOS on Apple silicon. On Linux the directory does not exist, so the entry finds
+  nothing. A program of a Linux install that is neither in those directories nor in
+  `~/.juliaup/bin`, such as one below `/usr/local/bin` or `/home/linuxbrew/.linuxbrew/bin`, is not
+  found by a job. No job is known to fail from it. Seen in the rendered
+  `~/.config/systemd/user/kaimon.service` of an Ubuntu 24.04 host.
+- kind: defect
+- found: 2026-11-29
