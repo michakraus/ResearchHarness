@@ -1468,3 +1468,14 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   section on the same area still described the package before the part. Search the README and the
   docs index for the summary of the area that the part extends, and add each hit to the part's
   *Files* or to a named follow-up (F, after the merge, *a Runge–Kutta diagnostics plan*)
+- **a quoted number checked against its committed table by a search of the whole page:** a test
+  that asserts each quoted value occurs somewhere on its page passes when the value moves to
+  another row, or when a row's own cell changes while the same digits stand elsewhere on the page,
+  and four mutants of that kind survived. Bind each entry to its row or its sentence: find the row
+  by its label, then assert the cell, and assert that each row holds exactly its entries (L2 round
+  1, *a remapping benchmark plan*)
+- **a cell of a results table that the list of checked entries does not name:** a test that
+  iterates over the listed entries cannot see a cell that has no entry, and ten cells of one page
+  had none. Add a completeness test that walks every number row of each page and requires an
+  entry, a range entry or a whole-row class test for each cell (L2 round 1, *a remapping benchmark
+  plan*)
