@@ -1252,9 +1252,10 @@ keys. Kaimon keeps its mode and its keys in `~/.config/kaimon/config.json`, and 
 at its first start: the server of [The jobs](#the-jobs) starts with `--headless`, and then Kaimon
 writes a configuration in the strict mode with one new key, `kaimon_` followed by 40 hexadecimal
 digits. `kaimon` started in a terminal asks the questions of its setup wizard instead. The Kaimon
-entries of Claude Code and OpenCode send a key in the header `Authorization: Bearer`, and they
-read the key from the file `~/.config/kaimon/auth-token`. These commands write the first key of
-the configuration into that file, the key alone, with mode 600. They write a temporary file first, and move it into
+entries of Claude Code and OpenCode send a key in the header `Authorization: Bearer`. OpenCode
+reads the key from the file `~/.config/kaimon/auth-token`, and `harness install` copies it from
+that file into the entry of Claude Code. These commands write the first key of the configuration
+into that file, the key alone, with mode 600. They write a temporary file first, and move it into
 place only when the key is not empty. Without `config.json`, or without a key in it, they leave no
 token file, and the dry run keeps its warning:
 

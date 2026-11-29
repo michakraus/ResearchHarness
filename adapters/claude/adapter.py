@@ -82,13 +82,12 @@ HTTP entry of `kaimon_entry` and keeps every other byte (`kaimon_files`). The en
 token of ~/.config/kaimon/auth-token as its bearer, as the Antigravity layer's does. Under
 agentbox the whole Claude Code process runs inside srt, whose file for `claude` denies reads of the
 token file, so no header command could read it at a connection. A new token therefore needs an
-install. The file is written
-through a temporary name with mode 0600 and no backup, because a backup beside it is outside the
-sandbox's read deny of the file. The app writes the file at each start, and the install makes
-none: a missing file is a warning, and so is a token file that gives no token. A file that cannot
-be merged is a refusal: the install leaves that file as it is, installs the others, and exits with
-status 2 after its count line. A change that the app writes between the plan and the write is
-lost, as for the settings.
+install. The file is written through a temporary name with mode 0600 and no backup, because a
+backup beside it is outside the sandbox's read deny of the file. The app writes the file at each
+start, and the install makes none: a missing file is a warning, and so is a token file that gives
+no token. A file that cannot be merged is a refusal: the install leaves that file as it is,
+installs the others, and exits with status 2 after its count line. A change that the app writes
+between the plan and the write is lost, as for the settings.
 
 Stamp. After the layer, the install writes the stamp: the sources and a digest over their
 files. The `SessionStart` hook hooks/install-drift.py computes the digest again at each session
