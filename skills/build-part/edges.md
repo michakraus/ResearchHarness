@@ -595,6 +595,20 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   counts `function plans`, so a new name that extends a counted one fails the check while the
   counted function is still defined once. Count a name with a word boundary, and run each count
   check on the head after every rename (L1 verify 3, the same plan)
+- **a computed property stated without the problem class that its derivation assumes:** the order
+  conditions of a Runge–Kutta tableau read the row sums `A𝟙`, not the stored nodes `c`, so the
+  computed classical order is the order on an autonomous problem; a page stated it unqualified,
+  and where `c ≠ A𝟙` the order on `y' = f(t, y)` can be lower. In the same way, a docstring said
+  that the amplification matrix of a pair depends on the step `ν` alone, which holds only in the
+  scaled variables `(ωq, p)`. Name the problem class, the variables and the endpoints of an
+  interval in each sentence that states a computed property, and check each against the code
+  path that computes it (G, a review after verify 3, and F, after the merge, *a Runge–Kutta
+  diagnostics plan*)
+- **a cell formatter that writes a high-precision infinite value through a `printf` format:** an
+  error constant of `BigFloat` `Inf` went through `%.4g`, while the decided format writes "∞". The
+  tests built the cells through the generated pages, which hold no infinite value, so every test
+  passed. Convert once to the display type, test `isinf` on the result, and call the formatter
+  directly with an infinite and a zero value (G, the finish after verify 2, the same plan)
 
 ## A type or an interface
 
@@ -1442,3 +1456,8 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   factor does not change, so dropping $k$ survived. Give the fixture a value of each factor other
   than 1, with the expected value worked by hand (I1 round 1, *Implement multi-modal symplectic
   autoencoders*)
+- **a feature summary outside the part's files that the new feature makes stale:** a part added
+  theory pages and diagnostics, and its *Files* named only the docs and the source; the README's
+  section on the same area still described the package before the part. Search the README and the
+  docs index for the summary of the area that the part extends, and add each hit to the part's
+  *Files* or to a named follow-up (F, after the merge, *a Runge–Kutta diagnostics plan*)
