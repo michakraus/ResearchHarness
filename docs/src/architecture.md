@@ -31,9 +31,10 @@ So a user adapts the harness without a change of the repository.
 
 `~/.claude.json` belongs to Claude Code too. The harness changes two things in it: `harness trust
 --apply` sets the trust of each repository of the research tree, and `harness install --apply`
-sets the Kaimon entry below `mcpServers`, as it does in `~/.config/claudex/.claude.json`. The Julia environment of the
-scripts is outside `~/.claude/`, in `~/.local/share/research-harness/julia/`, and the Python
-environment of the harness is in `~/.local/share/research-harness/python/`.
+sets the Kaimon entry below `mcpServers`, as it does in `~/.config/claudex/.claude.json`. The
+Julia environment of the scripts is outside `~/.claude/`, in
+`~/.local/share/research-harness/julia/`, and the Python environment of the harness is in
+`~/.local/share/research-harness/python/`.
 
 ## The Claude Code layer
 
@@ -51,8 +52,8 @@ the files that it protects. It replaces the sections `permissions`, `hooks`, `sa
 `modelSettings` with those of the settings template, rendered with the profile, keeps all other
 keys, and saves the old file as a backup. When it cannot merge `settings.json`, the install exits
 with status 2 before it writes anything. In `~/.claude.json` and `~/.config/claudex/.claude.json`
-it sets only `mcpServers.kaimon`, an entry whose header command reads the Kaimon token at each
-connection; it never creates either file.
+it sets only `mcpServers.kaimon`, an entry with the Kaimon token as its bearer; it never creates
+either file.
 After the layer, `--apply` writes the stamp `~/.claude/.harness-install.json`: the sources and a
 SHA-256 over the paths, modes and source bytes that it installs. At each session start the
 `SessionStart` hook `hooks/install-drift.py` computes the same digest from the sources and warns

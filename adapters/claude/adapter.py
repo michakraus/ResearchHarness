@@ -78,15 +78,17 @@ The permission rules of the other settings files of the research tree give a war
 
 Kaimon. Claude Code keeps its user-scope MCP servers in .claude.json: ~/.claude.json for claude,
 ~/.config/claudex/.claude.json for claudex. The install sets `mcpServers.kaimon` in each to the
-HTTP entry of `kaimon_entry` and keeps every other byte (`kaimon_files`). The entry's
-`headersHelper` reads ~/.config/kaimon/auth-token each time Claude Code connects, so the file holds
-no token and a new token needs no install. The file is written through a temporary name with mode
-0600 and no backup, because a backup beside it is outside the sandbox's read deny of the file. The
-app writes the file at each start, and the install makes none: a missing file is a warning. A file
-that cannot be merged is a refusal: the install leaves that file as it is, installs the others,
-and exits with status 2 after its count line. A session's dry run, where the sandbox hides the
-file, so still shows its plan. A change that the app writes between the plan and the write is lost, as for the
-settings.
+HTTP entry of `kaimon_entry` and keeps every other byte (`kaimon_files`). The entry holds the
+token of ~/.config/kaimon/auth-token as its bearer, as the Antigravity layer's does. Under
+agentbox the whole Claude Code process runs inside srt, whose file for `claude` denies reads of the
+token file, so no header command could read it at a connection. A new token therefore needs an
+install. The file is written
+through a temporary name with mode 0600 and no backup, because a backup beside it is outside the
+sandbox's read deny of the file. The app writes the file at each start, and the install makes
+none: a missing file is a warning, and so is a token file that gives no token. A file that cannot
+be merged is a refusal: the install leaves that file as it is, installs the others, and exits with
+status 2 after its count line. A change that the app writes between the plan and the write is
+lost, as for the settings.
 
 Stamp. After the layer, the install writes the stamp: the sources and a digest over their
 files. The `SessionStart` hook hooks/install-drift.py computes the digest again at each session
@@ -1121,14 +1123,11 @@ def render_source(src: pathlib.Path, data: bytes, tiers: dict[str, str]) -> byte
     return "\n".join(lines).encode("utf-8")
 
 
-def kaimon_entry(home: pathlib.Path) -> dict[str, JsonValue]:
-    """The user-scope MCP entry of Kaimon at the URL of the Antigravity layer. Its `headersHelper`
-    is a shell command that Claude Code runs at each connection: it prints the bearer header with
-    the token of the token file below `home`, so the configuration holds no token."""
-    antigravity = frontends.adapter("antigravity")
-    token = shlex.quote(str(home / antigravity.KAIMON_TOKEN))
-    helper = f'printf \'{{"Authorization": "Bearer %s"}}\' "$(cat {token})"'
-    return {"type": "http", "url": antigravity.KAIMON_URL, "headersHelper": helper}
+def kaimon_entry(token: str) -> dict[str, JsonValue]:
+    """The user-scope MCP entry of Kaimon: an HTTP server at the URL of the Antigravity layer, with
+    `token` as its bearer, as `claude mcp add --transport http --header` writes it."""
+    url = frontends.adapter("antigravity").KAIMON_URL
+    return {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}
 
 
 def kaimon_files(
@@ -1137,27 +1136,38 @@ def kaimon_files(
     """(files, warnings, refused): the file of the plan for each .claude.json, Claude Code's own
     and claudex's, with `mcpServers.kaimon` set to `kaimon_entry` and every other byte kept
     (antigravity's `merge_mcp`), mode 0600, written through a temporary name and with no backup
-    beside it, outside the sandbox's read deny of the file. A missing file is a warning, not a
-    file: Claude Code writes it at its first start, and the install makes none. A file that
-    `merge_mcp` refuses is a refusal of the plan: the install leaves that file as it is, installs
-    the others, and exits 2 after its count line, so a session's dry run, where the sandbox hides
-    the file, still prints its plan."""
-    merge_mcp = frontends.adapter("antigravity").merge_mcp
+    beside it, outside the sandbox's read deny of the file. The token is that of the token file
+    below `home` (antigravity's `kaimon_token`). A missing .claude.json is a warning, not a file:
+    Claude Code writes it at its first start, and the install makes none. A token file that gives
+    no token is one warning, and no .claude.json is read or written. A file that `merge_mcp`
+    refuses is a refusal of the plan: the install leaves that file as it is, installs the others,
+    and exits 2 after its count line, so a dry run still prints its plan."""
+    antigravity = frontends.adapter("antigravity")
     files: list[tuple[Any, ...]] = []
     warnings: list[tuple[str, ...]] = []
     refused: list[tuple[str, list[str], str]] = []
+    present: list[tuple[pathlib.Path, str]] = []
     for config, program in ((home / ".claude.json", "claude"), (home / CLAUDEX / ".claude.json", "claudex")):
         label = f"~/{config.relative_to(home).as_posix()}"
-        if not config.exists(follow_symlinks=False):
+        if config.exists(follow_symlinks=False):
+            present.append((config, label))
+        else:
             warnings.append(
                 (
                     f"{label} does not exist, so {program} has no Kaimon entry.",
                     f"Start {program} once, then run `harness install` again.",
                 )
             )
-            continue
+    if not present:
+        return files, warnings, refused
+    none = "; the install writes no Kaimon entry into a .claude.json and leaves each as it is"
+    token, warning = antigravity.kaimon_token(home, none)
+    if token is None:
+        warnings.append(warning)
+        return files, warnings, refused
+    for config, label in present:
         try:
-            files.append((config, merge_mcp(config, kaimon_entry(home)), 0o600, label))
+            files.append((config, antigravity.merge_mcp(config, kaimon_entry(token)), 0o600, label))
         except HarnessError as e:
             refused.append((label, ["REFUSED — the Kaimon entry cannot be merged"], str(e)))
     return files, warnings, refused
@@ -3219,8 +3229,9 @@ def layer_cases(check, tmp):
 
 
 def kaimon_cases(scratch: Any) -> None:
-    """The Kaimon entry of each .claude.json: no file, no entry and a warning; the entry set and
-    every other byte kept, mode 600, no backup, no token in the file; an old entry replaced; and a
+    """The Kaimon entry of each .claude.json: no file, no entry and a warning; no token file, each
+    file left and one warning; the entry with the token of the file set and every other byte kept,
+    mode 600, no backup, the token never printed; an old entry and an old token replaced; and a
     file that the install cannot merge left as it is, as a refusal of the plan."""
     fresh, run, case, refused, tail, mode = (
         scratch.fresh,
@@ -3247,31 +3258,47 @@ def kaimon_cases(scratch: Any) -> None:
         f"without a .claude.json, the install warns for each and makes none: {code}, {line.findall(out)}, {tail(out)!r}",
     )
 
-    token = home / ".config" / "kaimon" / "auth-token"
-    token.parent.mkdir(parents=True)
-    fsutil.write_private(token, b"fake-token-of-the-cases\n")
     own = (
         '{\n  "numStartups": 3,\n  "mcpServers": {\n    "other": {"command": "x"}\n  },\n  "userID": "u"\n}\n'
     )
     configs[0].write_text(own)
     configs[0].chmod(0o644)
     old = {"type": "http", "url": "http://127.0.0.1:2828", "headers": {"Authorization": "Bearer old"}}
-    configs[1].write_text(json.dumps({"mcpServers": {"kaimon": old}}, indent=2) + "\n")
+    claudex = json.dumps({"mcpServers": {"kaimon": old}}, indent=2) + "\n"
+    configs[1].write_text(claudex)
+    code, out = run(base, "--apply")
+    case(
+        lambda: (
+            code == 0
+            and not line.findall(out)
+            and "auth-token does not exist; the install writes no Kaimon entry into a .claude.json" in out
+            and configs[0].read_text() == own
+            and configs[1].read_text() == claudex
+        ),
+        f"without a token file, the install warns once and leaves each .claude.json as it is: {code}, "
+        f"{line.findall(out)}, {tail(out)!r}",
+    )
+
+    token = home / ".config" / "kaimon" / "auth-token"
+    token.parent.mkdir(parents=True)
+    fsutil.write_private(token, b"fake-token-of-the-cases\n")
     code, dry = run(base)
     case(
         lambda: (
             code == 1
             and line.findall(dry)
             == [("~/.claude.json", "REPLACE"), ("~/.config/claudex/.claude.json", "REPLACE")]
+            and "fake-token-of-the-cases" not in dry
         ),
-        f"the dry run lists both files as REPLACE and exits 1: {code}, {line.findall(dry)}",
+        f"the dry run lists both files as REPLACE, exits 1 and never prints the token: {code}, {line.findall(dry)}",
     )
     code, out = run(base, "--apply")
     got = [json_value(c.read_text(), str(c)) for c in configs]
-    want = kaimon_entry(home)
+    want = kaimon_entry("fake-token-of-the-cases")
     case(
         lambda: (
             code == 0
+            and want["headers"] == {"Authorization": "Bearer fake-token-of-the-cases"}
             and got[0]
             == {"numStartups": 3, "mcpServers": {"other": {"command": "x"}, "kaimon": want}, "userID": "u"}
             and got[1] == {"mcpServers": {"kaimon": want}}
@@ -3280,12 +3307,10 @@ def kaimon_cases(scratch: Any) -> None:
             .startswith('{\n  "numStartups": 3,\n  "mcpServers": {\n    "other": {"command": "x"}')
             and all(mode(c) == 0o600 for c in configs)
             and not [p for c in configs for p in c.parent.glob(".claude.json.bak-*")]
-            and not any(
-                "fake-token-of-the-cases" in c.read_text() or "Bearer old" in c.read_text() for c in configs
-            )
+            and "fake-token-of-the-cases" not in out
         ),
-        f"--apply sets mcpServers.kaimon in both files, keeps every other key and byte, mode 600, no backup and "
-        f"no token: {code}, {got}, {tail(out)!r}",
+        f"--apply sets mcpServers.kaimon with the token of the file in both files, replaces the old entry, keeps "
+        f"every other key and byte, mode 600, no backup, and never prints the token: {code}, {got}, {tail(out)!r}",
     )
     code, again = run(base)
     case(
@@ -3299,6 +3324,25 @@ def kaimon_cases(scratch: Any) -> None:
         ),
         f"a second dry run finds both files identical: {code}, {line.findall(again)}",
     )
+    token.write_text("another-token\n")
+    code, out = run(base, "--apply")
+    got = [json_value(c.read_text(), str(c)) for c in configs]
+    case(
+        lambda: (
+            code == 0
+            and got[0]["mcpServers"]["kaimon"]
+            == got[1]["mcpServers"]["kaimon"]
+            == kaimon_entry("another-token")
+            and all(mode(c) == 0o600 for c in configs)
+            and not [p for c in configs for p in c.parent.glob(".claude.json.bak-*")]
+        ),
+        f"a new token in the file is the bearer of both entries, and no backup holds the old one: {code}, {got}",
+    )
+
+    def with_token(base: pathlib.Path) -> None:
+        path = base / "home" / ".config" / "kaimon" / "auth-token"
+        path.parent.mkdir(parents=True)
+        fsutil.write_private(path, b"fake-token-of-the-cases\n")
 
     for label, text in [
         ("whose mcpServers is no object", '{"mcpServers": []}\n'),
@@ -3306,6 +3350,7 @@ def kaimon_cases(scratch: Any) -> None:
         ("that holds a key twice", '{"a": 1, "a": 2}\n'),
     ]:
         base, _, _ = fresh()
+        with_token(base)
         config = base / "home" / ".claude.json"
         config.write_text(text)
         code, out = run(base, "--apply")
@@ -3321,6 +3366,7 @@ def kaimon_cases(scratch: Any) -> None:
             f"the install exits 2 and names the file: {code}, {tail(out)!r}",
         )
     base, _, _ = fresh()
+    with_token(base)
     config = base / "home" / ".claude.json"
     (base / "elsewhere.json").write_text("{}\n")
     config.symlink_to(base / "elsewhere.json")

@@ -830,14 +830,24 @@ def render_agent(
     ).encode() + relocate(rest.encode(), root)
 
 
-def render_mcp(home, config):
+def render_mcp(home: pathlib.Path, config: pathlib.Path) -> tuple[bytes, None] | tuple[None, tuple[str, ...]]:
     """(the bytes of the MCP configuration at `config` with `mcpServers.kaimon` set to Kaimon at
     KAIMON_URL, with the token of KAIMON_TOKEN below `home` as its bearer, None); or (None, a
-    warning) when the token file does not exist, is not a regular file, cannot be read, is not
-    UTF-8, or holds no token: the configuration is then neither read nor written. The token is read
-    first, and the configuration is merged as merge_mcp says."""
-    path = home / KAIMON_TOKEN
+    warning) when `kaimon_token` gives none: the configuration is then neither read nor written.
+    The token is read first, and the configuration is merged as merge_mcp says."""
     none = "; the install writes no Kaimon entry and leaves ~/.gemini/config/mcp_config.json as it is"
+    got = kaimon_token(home, none)
+    if got[0] is None:
+        return got
+    kaimon = {"url": KAIMON_URL, "headers": {"Authorization": f"Bearer {got[0]}"}}
+    return merge_mcp(config, kaimon), None
+
+
+def kaimon_token(home: pathlib.Path, none: str) -> tuple[str, None] | tuple[None, tuple[str, ...]]:
+    """(the token of KAIMON_TOKEN below `home`, None); or (None, a warning whose first line ends
+    with `none`) when the file does not exist, is not a regular file, cannot be read, is not UTF-8,
+    or holds no token. The Claude Code layer reads the token through this function too."""
+    path = home / KAIMON_TOKEN
     try:
         # A FIFO would block the read, so the file's type is checked first.
         if not stat.S_ISREG(path.stat().st_mode):
@@ -854,8 +864,7 @@ def render_mcp(home, config):
         return None, (f"{path} is not UTF-8{none}.",)
     if not token:
         return None, (f"{path} is empty{none}.", "Write Kaimon's token into it.")
-    kaimon = {"url": KAIMON_URL, "headers": {"Authorization": f"Bearer {token}"}}
-    return merge_mcp(config, kaimon), None
+    return token, None
 
 
 def merge_mcp(path, kaimon):
