@@ -49,7 +49,7 @@ changelog are claims, not evidence.**
 `--writebaseline`. Run every command there with `PYTHONDONTWRITEBYTECODE=1`, and read
 `cd <worktree> && git status --short` before you return: it shows what it showed when you started.
 Write every probe with the Write tool under
-`~/Research/.scratch/critic/<Repository>-<part>/round-<N>/`. **Never write into the directory of
+`~/Research/.scratch/critic/<worktree name>/round-<N>/`. **Never write into the directory of
 an earlier round.** A probe that needs a changed tree runs on a copy of the worktree in your round's
 directory.
 

@@ -65,7 +65,7 @@ evidence.**
 
 **You change nothing in the worktree.** No edit, no commit, no formatter run, no `Pkg` call with the
 worktree as its project. Write every probe with the Write tool under
-`~/Research/.scratch/critic/<Repository>-<part>/round-<N>/`, and run it through `TestEnv` as
+`~/Research/.scratch/critic/<worktree name>/round-<N>/`, and run it through `TestEnv` as
 `evidence.md` shows. **Never write into the directory of an earlier round.**
 
 **Probe in a warm session on a copy of the worktree**, `<round directory>/tree/`, as *A warm
