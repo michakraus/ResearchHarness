@@ -186,12 +186,15 @@ that works, for example a separate Bash call.
 installed worktree hook's `add <name>` or `remove <path>`, exactly
 
 ```text
-/usr/bin/env -i HOME=<home> PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin <home>/.local/share/research-harness/python/bin/python -E -s <home>/.claude/hooks/worktree.py add <name>
-/usr/bin/env -i HOME=<home> PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin <home>/.local/share/research-harness/python/bin/python -E -s <home>/.claude/hooks/worktree.py remove <path>
+/usr/bin/env -i -C <repo> HOME=<home> PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin <home>/.local/share/research-harness/python/bin/python -E -s <home>/.claude/hooks/worktree.py add <name>
+/usr/bin/env -i -C <repo> HOME=<home> PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin <home>/.local/share/research-harness/python/bin/python -E -s <home>/.claude/hooks/worktree.py remove <path>
 ```
 
 with `<home>` the guard's home directory written out, single spaces, and one argument of letters,
-digits, `.`, `_`, `-` and `/`. A `~`, a `$`, a quote, a `cd`, another assignment, a redirection, a
+digits, `.`, `_`, `-` and `/`. `-C <repo>` is optional: an absolute path of the same characters,
+in which `env` runs the hook. The main agent's `run_command` has no `Cwd`, so this option is how
+it names the repository; a sub-agent can also set its `Cwd`. A `-C` in any other place, a second
+`-C` or a relative directory keeps the line inside. A `~`, a `$`, a quote, a `cd`, another assignment, a redirection, a
 pipe, a second command or a second argument keeps the line inside, and so does any other
 interpreter or hook path, another `HOME` or `PATH`, a missing `-i`, `-E` or `-s`, and `sweep`. The
 lifted call runs with the environment of the agent's process. `env -i` clears every inherited
@@ -205,8 +208,8 @@ function in one call finds neither in the next. Antigravity has no worktree hook
 of its terminal denies the writes to `.git` and `.githooks` that a worktree needs. Its sandbox
 mounts only the workspace and the paths that a grant names, so it cannot write the hook or the
 interpreter. With the new shell of each call, the lifted program is the installed one. The hook
-takes its working directory from the call's
-`Cwd`, and checks the name, the path and the repository itself.
+takes its working directory from `-C`, else from the call's `Cwd`, and checks the name, the path
+and the repository itself: a directory outside the repositories below `~/Research` is refused.
 
 **Antigravity's table refuses a git line that the lift keeps inside**: a line with a top-level
 part that `git` leads, after any assignment or directory. Its sandbox mounts only the workspace, so

@@ -560,8 +560,9 @@ It states the facts of Antigravity:
 - Antigravity runs no RTK rewrite, so a command runs as typed;
 - there is no worktree hook, and a `git worktree add` fails in the sandbox: make the worktree with
   the installed hook's `worktree.py add <branch>` on the harness's interpreter with `-E -s`, both
-  by absolute path, under `/usr/bin/env -i HOME=<home> PATH=<the sweep's PATH>`, with the call's
-  `Cwd` in the repository, which the guard lifts out of the sandbox, and leave it to the nightly
+  by absolute path, under `/usr/bin/env -i -C <repo> HOME=<home> PATH=<the sweep's PATH>`, which
+  the guard lifts out of the sandbox (`-C` names the repository, because the main agent's
+  `run_command` has no `Cwd`), and leave it to the nightly
   worktree sweep;
 - the `Agent` tool is `invoke_subagent`, a subagent replies through `send_message`, and no agent
   sets an effort;
