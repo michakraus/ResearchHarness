@@ -16,7 +16,7 @@ one bullet each, in seven sections, one for each kind of part:
 |:--|--:|
 | a part that predicts what another tool reads or does | 55 |
 | a numerical method | 71 |
-| a type or an interface | 41 |
+| a type or an interface | 42 |
 | a tool that reads files or a tree | 70 |
 | a step that runs a user's script | 20 |
 | a lint cleanup | 5 |
