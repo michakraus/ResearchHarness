@@ -616,6 +616,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   tests built the cells through the generated pages, which hold no infinite value, so every test
   passed. Convert once to the display type, test `isinf` on the result, and call the formatter
   directly with an infinite and a zero value (G, the finish after verify 2, the same plan)
+- **a precision test that compares a function with itself at a higher precision:** a step that
+  rounds through a fixed precision, such as `Float64.(x)` inside a `BigFloat` routine, gives the
+  same values at 256 and at 512 bits, so the comparison cannot fail on it. The mutant survived that
+  test, and an `≈` against `Float64` closed forms, with the default `rtol` of about `1.5e-8`, did
+  not see it either. Compare with an exact reference at the working precision, such as a closed
+  form, within a bound near its `eps` (T round 1b, the same plan)
 
 ## A type or an interface
 
@@ -787,6 +793,13 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   recomputes. Decide the edge in the spec (a documented limit or a looser argument type), and test
   both a same-type and an other-type replacement (E round 1, both critics, *a stability-diagnostics
   plan*)
+- **an element type predicted for an element type `T` that is not concrete:** `typeof(one(T) / 1)`
+  throws a `MethodError` for `T = Any`, and storage of type `Matrix{T}` for an abstract integer `T`
+  throws an `InexactError` on `Integer[0, 1]`, where the solve gives `0.5`. The base's `vcat` splat
+  promoted both inputs to `Matrix{Float64}`. Each fix that guessed the type for one abstract `T`
+  failed on the next one. Type the result only where `isconcretetype(T)`, keep the base path for
+  every other `T`, and test `Any`, `Real` and `Integer` input, empty and not empty (T round 1a,
+  verify 2 and the arbitrator's redesign, *a Runge–Kutta diagnostics plan*)
 
 ## A tool that reads files or a tree
 
@@ -1479,3 +1492,8 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   had none. Add a completeness test that walks every number row of each page and requires an
   entry, a range entry or a whole-row class test for each cell (L2 round 1, *a remapping benchmark
   plan*)
+- **a docstring in a test helper after `import SymPyPythonCall`:** the docstring of one helper
+  function cost 48 s of load in each test file that includes the helper (a docstring on another
+  function 0.1 s, no docstring 0.0 s), so a file looked as if it needed a split to meet a 60 s
+  limit. Measure the load of each `include` before a split, and write the documentation of such a
+  helper as a `#` comment (P, the build's stale premise, *a Runge–Kutta diagnostics plan*)
