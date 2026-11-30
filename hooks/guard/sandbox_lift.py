@@ -25,12 +25,15 @@ One more line is lifted, which Claude Code's rule keeps inside: the installed wo
 `add <name>` or `remove <path>` (`worktree_call`), so that Antigravity can make and remove a
 worktree, whose git writes `.git` and `.githooks`, which its sandbox denies. The line is exactly
 
-    /usr/bin/env -i HOME=<home> PATH=<WORKTREE_PATH> <python> -E -s <hook> add|remove <word>
+    /usr/bin/env -i [-C <directory>] HOME=<home> PATH=<WORKTREE_PATH> <python> -E -s <hook> add|remove <word>
 
 single spaces, with `<home>` the home of this process, `<python>` the interpreter of the harness's
 Python environment and `<hook>` the installed hook, each by its absolute path below that home, and
 `<word>` of WORKTREE_WORD: no `cd`, other assignment, redirection, pipe, quote, `~` or second
-argument. The lifted call runs with the environment of the agent's process: `env -i` clears every
+argument. `-C <directory>`, an absolute path of WORKTREE_WORD, is the working directory of the
+hook: the main agent's `run_command` has no `Cwd`, so `env` changes to the repository, and the hook
+refuses a directory that is not in a repository below `~/Research`, as it refuses a `Cwd` there.
+The lifted call runs with the environment of the agent's process: `env -i` clears every
 inherited variable, so no PATH, HOME, XDG_CONFIG_HOME or GIT_* reaches the hook's git; `-E`
 ignores the PYTHON* variables and `-s` the user site directory. Antigravity's sandbox cannot write
 the interpreter, the hook or a directory of WORKTREE_PATH. Antigravity, the app and `agy` alike,
@@ -70,8 +73,9 @@ WORKTREE_PATH = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 
 def worktree_call(command: str) -> bool:
-    """Whether `command` is exactly `/usr/bin/env -i HOME=<home> PATH=<WORKTREE_PATH> <python> -E
-    -s <hook> add <name>` or `... remove <path>`, with `<home>` the home of this process, with one
+    """Whether `command` is exactly `/usr/bin/env -i [-C <directory>] HOME=<home>
+    PATH=<WORKTREE_PATH> <python> -E -s <hook> add <name>` or `... remove <path>`, with
+    `<directory>` an absolute path of WORKTREE_WORD, `<home>` the home of this process, with one
     leading `/`, and `<python>` and `<hook>` the interpreter of the harness's Python environment and
     the installed worktree hook, each by its absolute path below that home."""
     home = Path.home()
@@ -80,9 +84,10 @@ def worktree_call(command: str) -> bool:
     home = Path("/" + str(home).lstrip("/"))
     python = home / ".local" / "share" / "research-harness" / "python" / "bin" / "python"
     hook = home / ".claude" / "hooks" / "worktree.py"
-    env = f"/usr/bin/env -i HOME={home} PATH={WORKTREE_PATH}"
+    variables = f"HOME={home} PATH={WORKTREE_PATH}"
     line = (
-        rf"{re.escape(env)} {re.escape(str(python))} -E -s {re.escape(str(hook))} "
+        rf"/usr/bin/env -i (?:-C /{WORKTREE_WORD} )?{re.escape(variables)} "
+        rf"{re.escape(str(python))} -E -s {re.escape(str(hook))} "
         rf"(?:add|remove) {WORKTREE_WORD}"
     )
     return re.fullmatch(line, command) is not None

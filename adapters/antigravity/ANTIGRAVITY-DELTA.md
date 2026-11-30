@@ -44,11 +44,11 @@ apply, and `grep` returns every match.
 
 There is no `WorktreeCreate` hook, no `EnterWorktree` and no `isolation: "worktree"`, and
 `git worktree add` fails in the sandbox. The guard lifts exactly this line out of it. `<home>` is
-your home written out: no `~`, `$HOME`, `cd` or other word. Set the call's `Cwd` to the
-repository's main checkout:
+your home and `<repo>` the repository's main checkout, both written out: no `~`, `$HOME`, `cd` or
+other word.
 
 ```bash
-/usr/bin/env -i HOME=<home> PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin <home>/.local/share/research-harness/python/bin/python -E -s <home>/.claude/hooks/worktree.py add <branch>
+/usr/bin/env -i -C <repo> HOME=<home> PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin <home>/.local/share/research-harness/python/bin/python -E -s <home>/.claude/hooks/worktree.py add <branch>
 ```
 
 It makes `~/Research/.worktrees/<Repository>-<slug>` on `<branch>` (letters, digits, `.`, `_`, `-`,
