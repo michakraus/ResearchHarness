@@ -43,10 +43,13 @@ struct Step
     log::String
 end
 
-"Run `cmd` with its output into `log`; return the exit code, the output and the time."
+"""
+Run `cmd` with its output into `log`; return the exit code, the output and the time. The exit code
+of a run that a signal ends is 128 + the signal, as a shell reports it.
+"""
 function logged(cmd, log)
     t = @elapsed p = open(io -> run(pipeline(ignorestatus(cmd); stdout = io, stderr = io)), log, "w")
-    return p.exitcode, read(log, String), t
+    return p.termsignal == 0 ? p.exitcode : 128 + p.termsignal, read(log, String), t
 end
 
 "The verdict of a `run-tests.jl` output with its exit code: the PASS or FAIL line, and the summary after it."
@@ -110,7 +113,7 @@ end
 The verdict of `dispatch-delta.jl`, from its exit code and its `Verdict:` line: PASS on exit 0 with
 `Verdict: PASS`, FAIL on exit 1 with `Verdict: FAIL`, and UNKNOWN in every other case: exit 2 or 3,
 no `Verdict:` line, or a word that does not match the code, as after a signal, for which `logged`
-returns the exit code 0. The detail is the script's `FAIL:`, `UNKNOWN:` and `INFO:` lines.
+returns 128 + the signal. The detail is the script's `FAIL:`, `UNKNOWN:` and `INFO:` lines.
 """
 function dispatch_step(code, out, secs, log)
     lines = split(out, '\n')

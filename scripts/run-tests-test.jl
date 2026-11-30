@@ -88,12 +88,15 @@ function fixture(changes = Dict{String, Union{String, Nothing}}())
     return dir
 end
 
-"Run a script on arguments; return (exit code, stdout and stderr)."
+"The exit status of a process: its exit code, or 128 + the signal that ended it, whose exit code is 0."
+status(p) = p.termsignal == 0 ? p.exitcode : 128 + p.termsignal
+
+"Run a script on arguments; return (exit status, stdout and stderr)."
 function script(file, args...)
     out = IOBuffer()
-    code = run(pipeline(
+    code = status(run(pipeline(
         ignorestatus(`$(Base.julia_cmd()) --startup-file=no $file $args`);
-        stdout = out, stderr = out)).exitcode
+        stdout = out, stderr = out)))
     return code, String(take!(out))
 end
 
@@ -348,7 +351,7 @@ end
     out = IOBuffer()
     cmd = addenv(`$(Base.julia_cmd()) --startup-file=no $RUNTESTS $counted core slow`,
         "RUN_TESTS_BUDGET" => "0")
-    code = run(pipeline(ignorestatus(cmd); stdout = out, stderr = out)).exitcode
+    code = status(run(pipeline(ignorestatus(cmd); stdout = out, stderr = out)))
     s = String(take!(out))
     # the report is advice: the exit status is the tests'
     @test code == 0
@@ -372,7 +375,7 @@ end
         out = IOBuffer()
         cmd = addenv(`$(Base.julia_cmd()) --startup-file=no $RUNTESTS $DIR $units`,
             "RUN_TESTS_BUDGET" => "0")
-        code = run(pipeline(ignorestatus(cmd); stdout = out, stderr = out)).exitcode
+        code = status(run(pipeline(ignorestatus(cmd); stdout = out, stderr = out)))
         s = String(take!(out))
         @test code == 0
         @test occursin("PASS", s)
@@ -454,6 +457,40 @@ end
     @test first(script(RUNTESTS, err, "--jobs", "2", "core")) == 1
 end
 
+# A process that a signal ends has exit code 0 and a nonzero termsignal
+const KILLED = "using Test, Fixture\nccall(:raise, Cint, (Cint,), Base.SIGKILL)\n@test true\n"
+
+@testset "a test run that a signal ends is a failure, in one process and in workers" begin
+    killed = fixture(Dict{String, Union{String, Nothing}}("test/base/common.jl" => KILLED))
+    for jobs in (["--jobs", "1"], ["--jobs", "2"])
+        code, out = script(RUNTESTS, killed, jobs..., "core")
+        @test code == 1
+        @test occursin("\nFAIL in", out)
+        @test !occursin("\nPASS in", out)
+    end
+end
+
+@testset "mutate.jl calls a mutant CAUGHT whose test run a signal ends" begin
+    dir = mktempdir(mkpath(expanduser("~/Research/.scratch/run-tests-test")))
+    list = joinpath(dir, "mutants.toml")
+    write(list, """
+    [[mutant]]
+    name = "g kills the process"
+    file = "src/base/options.jl"
+    from = "g() = 2"
+    to = "g() = (ccall(:raise, Cint, (Cint,), 9); 2)"
+    """)
+    code, out = script(MUTATE, fixture(), "--list", list, "base/options.jl")
+    @test occursin("CAUGHT: g kills the process", out)
+    @test occursin("1 CAUGHT, 0 SURVIVED, 0 UNKNOWN, 0 INVALID, of 1 mutants", out)
+    @test code == 0
+    # the single edit, too
+    code, out = script(MUTATE, fixture(), "src/base/options.jl", "g() = 2",
+        "g() = (ccall(:raise, Cint, (Cint,), 9); 2)", "base/options.jl")
+    @test occursin("\nCAUGHT: ", out)
+    @test !occursin("SURVIVED", out)
+end
+
 @testset "--jobs gives the workers the files in the order of runtests.jl" begin
     ents = R.units(DIR)
     sel = first(R.affected(DIR, ents, ["src/solvers/newton.jl", "src/base/options.jl"]))
@@ -512,7 +549,7 @@ end
     foreach(wait, ps)
     logs = map(zip(ps, outs, pids)) do (p, o, pid)
         s = String(take!(o))
-        @test p.exitcode == 0
+        @test success(p)
         @test occursin("\nPASS in", s)
         log, times = run_files(s)
         # the log and the times file carry the run's process ID before the mode suffix
@@ -536,7 +573,7 @@ end
     out = IOBuffer()
     cmd = addenv(`$(Base.julia_cmd()) --startup-file=no $RUNTESTS $DIR --jobs 1 core`,
         "RUN_TESTS_BUDGET" => "0")
-    code = run(pipeline(ignorestatus(cmd); stdout = out, stderr = out)).exitcode
+    code = status(run(pipeline(ignorestatus(cmd); stdout = out, stderr = out)))
     s = String(take!(out))
     @test code == 0
     @test occursin("5 of 5 test files in core, Julia $VERSION\n", s)
@@ -553,7 +590,7 @@ end
     out = IOBuffer()
     cmd = addenv(`$(Base.julia_cmd()) --startup-file=no $RUNTESTS $DIR --jobs 2 core slow`,
         "RUN_TESTS_BUDGET" => "0")
-    code = run(pipeline(ignorestatus(cmd); stdout = out, stderr = out)).exitcode
+    code = status(run(pipeline(ignorestatus(cmd); stdout = out, stderr = out)))
     s = String(take!(out))
     @test code == 0
     # a verdict starts its line; the first line starts with the random name of the package
@@ -563,7 +600,7 @@ end
     out = IOBuffer()
     cmd = addenv(`$(Base.julia_cmd()) --startup-file=no $RUNTESTS $DIR --jobs 2 Options Newton`,
         "RUN_TESTS_BUDGET" => "0")
-    code = run(pipeline(ignorestatus(cmd); stdout = out, stderr = out)).exitcode
+    code = status(run(pipeline(ignorestatus(cmd); stdout = out, stderr = out)))
     s = String(take!(out))
     @test code == 0
     @test !occursin(r"^(No )?D6"m, s)
