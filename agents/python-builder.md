@@ -119,7 +119,7 @@ Work in these steps, in this order. Each step ends on a check.
    under *Left for the dispatcher*: in the Harness it takes longer than one call. Then `ruff format
    --check`, `ruff check` and `basedpyright`, and the spec's checks where the bundle names a spec:
    `python3 ~/Research/Harness/scripts/spec-validate.py <spec> --head <worktree> --out
-   "$TMPDIR/gate-<Repository>-<part>-builder"`.
+   "$TMPDIR/gate-<worktree name>-builder"`.
 8. **Read the *Done when* again against `git diff <base>...HEAD`.** Every clause has a PASS row,
    and nothing in the diff is outside the part. `git diff --summary <base>` shows no mode change
    that the part does not name.

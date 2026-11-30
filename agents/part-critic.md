@@ -39,8 +39,9 @@ of the inputs the section describes.
 
 Read `cd <directory> && git diff <base>...<head>` and the changed files on disk. Commit messages,
 comments and the CHANGELOG are claims, not evidence. **You change nothing there.** Write every
-probe with the Write tool under `~/Research/.scratch/critic/<Repository>-<part>/`, and run it
-against a copy or by path. No command of yours runs longer than 5 minutes.
+probe with the Write tool under `~/Research/.scratch/critic/<directory name>-<part>/round-<N>/`,
+with the name of the work's directory, and run it against a copy or by path. No command of yours
+runs longer than 5 minutes.
 
 **Each Bash call ends within 170 seconds, in the foreground.** In a sub-agent that runs in the
 background, Claude Code moves a call that runs past 180 s to the background, whatever its

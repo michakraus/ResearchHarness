@@ -238,7 +238,7 @@ spec's checks and CI, so that a mechanical failure blocks the round whatever the
 
 - **The checks.** Whoever runs the suite, `julia-test-runner` or you, also runs, after the suite
   and never beside it,
-  `python3 ~/Research/Harness/scripts/spec-validate.py <spec> --head <worktree> --out "$TMPDIR/gate-<Repository>-<part>-round-<N>"`,
+  `python3 ~/Research/Harness/scripts/spec-validate.py <spec> --head <worktree> --out "$TMPDIR/gate-<worktree name>-round-<N>"`,
   and returns the totals and every failure, verbatim. It runs every `check:` of the delta on the
   head, and fails a check that writes into the worktree. The output goes below `$TMPDIR`, because
   the sandbox refuses a `.claude` directory below `~/Research/.scratch`, and a check that runs a
