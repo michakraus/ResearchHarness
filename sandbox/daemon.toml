@@ -54,7 +54,10 @@ linux_read = ["/usr", "/etc", "/opt", "/run/systemd/resolve"]
 linux_links = ["/bin", "/sbin", "/lib", "/lib64", "/lib32"]
 
 # The Kaimon server and every session it runs for an agent: the research tree, the Julia depot and
-# juliaup, its own configuration, cache and logs, git's configuration, and the system. Pkg unpacks
+# juliaup, its own configuration, cache and logs, git's configuration, the harness's Julia
+# environment, and the system. A session's `julia` runs the scripts of the harness, such as
+# `run-tests.jl` in a premise of `spec-validate.py --devices metal`, and each script loads its
+# packages from that environment, which the job reads and does not write. Pkg unpacks
 # in /private/tmp, and /etc/localtime resolves below /private/var/db/timezone. The job reads the
 # shim directory, which its plist puts first on the PATH, and writes nothing of it: the exec of the
 # setuid /bin/ps fails under the profile, and the `ps` there answers Kaimon's liveness check of a
@@ -69,6 +72,7 @@ read = [
     "~/.cache/kaimon",
     "~/Library/Logs/kaimon",
     "~/.config/git",
+    "~/.local/share/research-harness/julia",
     "$DARWIN_USER_TEMP_DIR",
     "$DARWIN_USER_CACHE_DIR",
     "/System",

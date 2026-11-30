@@ -587,6 +587,10 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
 - **a step count converted to `Int` from a floating-point input:** `Int(T/Δt)` throws an
   `InexactError` for `T = 1e20`, not the part's `ArgumentError`. Bound the count before the
   conversion (I round 1b, the same plan)
+- **a scalar parameter checked before its conversion to the element type:** `big(10)^400` passes a
+  finiteness check and is stored as `Inf`; a positive `1e-46` is stored as `0f0` in `Float32` and
+  selects the case of exactly 0 in silence. Convert first, check the converted value, and refuse a
+  positive input that rounds to 0 where 0 selects another method (M1 round 1b, the same plan)
 - **a relative measure whose scale is a total of the input:** with every velocity zero, the scales
   `Σ m|w||v|` and the kinetic energy are zero and the measure is `Inf`. State the domain where the
   scales are positive in the statement (I round 1a, the same plan)
@@ -768,6 +772,11 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   `DimensionMismatch`, and the pair that the tests try still passes. Dispatch on one argument and
   leave the other `AbstractArray`, so the guard runs first, then test every mixed pair of shapes
   (D verify 3, *Extend the Lagrangian network package with the methods of the literature*)
+- **a guard that checks the values of an array argument and not its shape:** an `n × 1`, a `1 × m`
+  or a vector argument, or a scalar, broadcasts against the `n × m` matrix it is compared with,
+  passes the value guard, and throws a `BoundsError` further in; an `n × m × 1` array runs. Check
+  `size(x) == (n, m)` at the entry, before the value guard, and test each shape that broadcasts
+  (M1 round 1b, *a rework of particle-remapping examples*)
 - an order of entries that the tests check only inside one item: a contract check that lists its
   violations property by property, with a `:shadowed` entry before the entry of the same
   property's call, passed every test with each `:shadowed` entry moved to the front of the list.
