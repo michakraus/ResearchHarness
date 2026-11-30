@@ -800,6 +800,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   failed on the next one. Type the result only where `isconcretetype(T)`, keep the base path for
   every other `T`, and test `Any`, `Real` and `Integer` input, empty and not empty (T round 1a,
   verify 2 and the arbitrator's redesign, *a Runge–Kutta diagnostics plan*)
+- **an inference query whose signature is wider than the argument type of a call:** from Julia
+  1.14, the argument type of `Float64` in a call `f(Float64, s)` is `Core.TypeEgal{Float64}`, a
+  strict subtype of `Type{Float64}`. `Base.return_types(f, (Type{T}, Int))` gave `Any` where a
+  dependency's body lost the type, while `@inferred f(T, s)` passed, and only the 1.14 and nightly
+  jobs of CI failed. Query with `(Core.Typeof(T), Int)`, and run a type assertion on the
+  pre-release Julia too (T after verify 3, *a Runge–Kutta diagnostics plan*)
 
 ## A tool that reads files or a tree
 
