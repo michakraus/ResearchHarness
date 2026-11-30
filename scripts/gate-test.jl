@@ -101,16 +101,14 @@ end
 @testset "the dispatch step reads a run ended by a signal as UNKNOWN" begin
     log = joinpath(DIR, "dispatch-signal.log")
     code, out, t = Gate.logged(`sh -c 'echo "manifest: the head has no Manifest.toml"; kill -TERM $$'`, log)
-    @test code == 0
+    @test code == 128 + Base.SIGTERM
     @test Gate.dispatch_step(code, out, t, log).verdict == "UNKNOWN"
-    # a signal after the Verdict line: `logged` gives 0, which matches PASS alone
-    for v in ("FAIL — 1 FAIL", "UNKNOWN — 0 FAIL")
+    # a signal after the Verdict line: `logged` gives 128 + the signal, which matches no verdict
+    for v in ("PASS — 0 FAIL", "FAIL — 1 FAIL", "UNKNOWN — 0 FAIL")
         code, out, t = Gate.logged(Cmd(["sh", "-c", "echo 'Verdict: $v, 0 UNKNOWN, 0 INFO'; kill -TERM \$\$"]), log)
-        @test code == 0
+        @test code == 128 + Base.SIGTERM
         @test Gate.dispatch_step(code, out, t, log).verdict == "UNKNOWN"
     end
-    code, out, t = Gate.logged(`sh -c 'echo "Verdict: PASS — 0 FAIL, 0 UNKNOWN, 0 INFO"; kill -TERM $$'`, log)
-    @test code == 0 && Gate.dispatch_step(code, out, t, log).verdict == "PASS"
 end
 
 @testset "the format step names each file that the formatter would change" begin
