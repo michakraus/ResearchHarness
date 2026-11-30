@@ -622,6 +622,11 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   test, and an `≈` against `Float64` closed forms, with the default `rtol` of about `1.5e-8`, did
   not see it either. Compare with an exact reference at the working precision, such as a closed
   form, within a bound near its `eps` (T round 1b, the same plan)
+- **a test of a clamp or a guard that starts where the clamped and the unclamped paths agree:** a
+  Newton wrapper clamped a negative iteration cap to 0, and its test started at the root, where 0
+  steps and 1 step return the same iterate. A mutant that clamps to one step survived the whole
+  testset. Start such a test where one step changes the result, off the root, and keep the case at
+  the root beside it (NI1 verify 2, *a port of the solver consumers to the solver package*)
 
 ## A type or an interface
 
