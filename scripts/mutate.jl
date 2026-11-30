@@ -333,7 +333,8 @@ function run_units(copy, units; quiet = false, limit = cold_limit())
     wait(p)
     delete!(RUNNING, p)
     rm(copy; recursive = true)
-    return timed_out ? nothing : p.exitcode, String(take!(out))
+    # a run that a signal ends has exit code 0; 128 + the signal, as a shell reports it
+    return timed_out ? nothing : p.termsignal == 0 ? p.exitcode : 128 + p.termsignal, String(take!(out))
 end
 
 "Run a checked mutant cold, in a copy and a new process of its own: its verdict and the detail."
@@ -602,7 +603,7 @@ function unit_coverage(pkg, warm_units, n, dir)
                 "every" => 20, "results" => joinpath(dir, "coverage-$k.txt"), "mutant" => Dict{String, Any}[])), job, "w")
         p = run(pipeline(ignorestatus(`$(Base.julia_cmd()) --startup-file=no $(RunTests.CHECKBOUNDS) --code-coverage=user --code-coverage=$info --project=$copy $WORKER $job 1`);
             stdout = log, stderr = log, append = true))
-        p.exitcode == 0 && isfile(info) ? read_lcov(info, copy) : nothing
+        success(p) && isfile(info) ? read_lcov(info, copy) : nothing
     end
     rm(copy; recursive = true, force = true)
     any(isnothing, maps) && return nothing

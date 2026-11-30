@@ -266,11 +266,12 @@ function run_workers(cmds, log, work)
     foreach(close, ios)
     open(log, "w") do io
         for (k, l) in enumerate(logs)
-            println(io, "\n── worker $k, exit $(ps[k].exitcode) ──")
+            println(io, "\n── worker $k, exit $(ps[k].exitcode), signal $(ps[k].termsignal) ──")
             write(io, read(l))
         end
     end
-    return all(p -> p.exitcode == 0, ps)
+    # `success`: a worker that a signal ends has exit code 0
+    return all(success, ps)
 end
 
 "The `core` files of a times file whose time, cold, is above the budget."
@@ -432,7 +433,7 @@ function main(args)
     # one process: a selection without workers, or Pkg.test(), whose runner has its own
     ok = if sel === :full || jobs == 1
         p = open(io -> run(pipeline(ignorestatus(cmd); stdout = io, stderr = io)), log, "w")
-        p.exitcode == 0
+        success(p)
     else
         passed = run_workers(cmds, log, work)
         # one times file, worker by worker
