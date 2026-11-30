@@ -53,6 +53,7 @@ For colour-only pass highlights (`fixcolor`, `addcolor`, and a later pass in `re
 ```latex
 % Verification pass <date>: corrections and additions are colour-marked.
 % Set \markchangesfalse to typeset the document clean.
+\newif\ifmarkchanges  \markchangestrue
 \definecolor{fixcolor}{HTML}{CB3C33}          % corrected existing material
 \definecolor{addcolor}{HTML}{4063D8}          % newly added material
 \definecolor{revcolor}{HTML}{389826}          % a later pass

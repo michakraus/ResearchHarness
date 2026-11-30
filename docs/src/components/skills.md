@@ -223,15 +223,18 @@ manuscript, use the `latex-verifier` agent. For timings or allocations, use `jul
 
 ## `latex-revision`
 
-`latex-revision` runs a revision pass over a LaTeX manuscript with colour-marked changes. The
-markings are a review queue: a marked passage is one that the author has not accepted yet.
+`latex-revision` runs a revision pass over a LaTeX manuscript with colour-marked changes and
+struck-out old text. The markings are a review queue: a marked passage is one that the author has
+not accepted yet.
 
 It loads on requests such as "revise this paper", "address the referee report", "mark the changes"
-or "strip the change markings". It gives the preamble block with the macros `\fixed` and `\added`
-and their math-mode forms. A later pass adds a third colour, with `\rev`. A passage in the colour of
-this pass waits for review, and one in an older colour is not accepted yet. An unmarked passage is
-accepted. The skill never strips a marker that it did not resolve, because to strip a marker is to
-accept it. `\markchangesfalse` typesets the document without colour.
+or "strip the change markings". It gives a numbered strike-through preamble block (`\chg`,
+`\chgnote`, `\chgdisplay`, `\chgmath`, `\chgmathtag` and `chgblock`, with `ulem`'s `\sout`) so
+replaced text stays visible. It also gives a colour-only preamble block with `\fixed`, `\added`,
+`\rev` and their block and math-mode forms. A passage with this pass's markings waits for review,
+and one in an older colour is not accepted yet. An unmarked passage is accepted. The skill never
+strips a marker that it did not resolve, because to strip a marker is to accept it.
+`\markchangesfalse` typesets the document clean.
 
 Every claim gets a script in `scripts/`, cited with `\script{}`, as in `math-verify`. The skill
 does not undo the author's reorganisation, and it does not change a frozen snapshot such as
