@@ -1207,6 +1207,15 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   instantiates it goes red. Read the required checks and each environment's deps before the
   gate order is fixed; two packages that need each other's release form a cycle that only a
   bypass merge or a temporary `[sources]` pin breaks (W2, *Make the base package's stubs public*)
+- **a floor raise past the registered `julia` range of a test-only floor:** a port raised
+  `[compat] julia` from 1.12 to 1.13, and `test/Project.toml` kept `JET = "0.10.1, 0.11, 0.12"`.
+  The registry admits JET 0.10 and 0.11 on Julia 1.12 only, so on 1.13 the Downgrade job's
+  `forcedeps` check resolved 0.12.0 and failed on the floor 0.10.1. The suite, the critics and
+  every other job passed, because they resolve the newest version. Read each floor of the root,
+  `test/` and `docs/` environments against the registry's `julia` range of that floor version
+  (`tar -xOf <tarball> <L>/<Pkg>/Compat.toml`), and raise each excluded floor to the first series
+  the registry admits (NI1, the gate after the finish, *a port of the solver consumers to the
+  solver package*)
 - a test cut to bring CI jobs under their time limit, judged by one testset's share: the local
   share differs from the share on the slowest runner, so a local bound on the whole file misses,
   and with the dominant testset cut the rest of the suite still fills the job. Read the whole
