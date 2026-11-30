@@ -241,9 +241,11 @@ The launch agent of Kaimon starts the server with
 `/usr/bin/sandbox-exec -f ~/.config/research-harness/sandbox/kaimon.sb`, a Seatbelt profile that
 `harness setup` renders from `sandbox/daemon.toml`. The profile denies every file read and
 write, then allows reads of `~/Research`, the Julia depot, juliaup, Kaimon's configuration,
-cache and logs, git's configuration, the per-user temporary and cache directories, the
-system directories, the root directory `/` itself, which dyld reads when a process starts,
-and `~/.config/research-harness/sandbox/shims`, the first directory of the job's `PATH`; and
+cache and logs, git's configuration, the harness's Julia environment
+`~/.local/share/research-harness/julia`, from which the harness's Julia scripts load their
+packages, the per-user temporary and cache directories, the system directories, the root
+directory `/` itself, which dyld reads when a process starts, and
+`~/.config/research-harness/sandbox/shims`, the first directory of the job's `PATH`; and
 writes of `~/Research`, the depot, Kaimon's directories, the per-user directories and
 `/private/tmp`. It denies writes to `~/.julia/bin`, `~/.julia/config`,
 `~/.julia/juliaup`, the harness's `githooks/`, and `.git/hooks`, `.git/config` and `.githooks`
