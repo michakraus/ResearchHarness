@@ -91,7 +91,7 @@ end
 "The exit status of a process: its exit code, or 128 + the signal that ended it, whose exit code is 0."
 status(p) = p.termsignal == 0 ? p.exitcode : 128 + p.termsignal
 
-"Run a script on arguments; return (exit code, stdout and stderr)."
+"Run a script on arguments; return (exit status, stdout and stderr)."
 function script(file, args...)
     out = IOBuffer()
     code = status(run(pipeline(

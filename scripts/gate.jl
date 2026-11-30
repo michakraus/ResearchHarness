@@ -113,7 +113,7 @@ end
 The verdict of `dispatch-delta.jl`, from its exit code and its `Verdict:` line: PASS on exit 0 with
 `Verdict: PASS`, FAIL on exit 1 with `Verdict: FAIL`, and UNKNOWN in every other case: exit 2 or 3,
 no `Verdict:` line, or a word that does not match the code, as after a signal, for which `logged`
-returns the exit code 0. The detail is the script's `FAIL:`, `UNKNOWN:` and `INFO:` lines.
+returns 128 + the signal. The detail is the script's `FAIL:`, `UNKNOWN:` and `INFO:` lines.
 """
 function dispatch_step(code, out, secs, log)
     lines = split(out, '\n')
