@@ -166,7 +166,8 @@ elsewhere one `skip` line stands for the cases with the real tools.
 `.githooks/pre-push` is a Python program that imports only the standard library and starts on the
 `python3` of the `PATH`. A `python3` older than 3.14, such as the 3.12 of Ubuntu 24.04, runs the
 hook again on the interpreter of the Python environment, which `bin/harness` names; where the
-environment has none, the hook refuses the push. It gates a push to `main` with the leak checks and the suite. A push of any
+environment has none, the hook refuses the push. It gates a push to `main` with the leak checks
+and the suite. A push of any
 other ref gets `harness leaks --commits` only, over the tree at the pushed commit and the commits
 that the push sends (those that neither the remote SHA nor a branch of `origin` holds, so a
 merge of a newer `main` sends none of its commits), so a pull request cannot bring a private
@@ -195,8 +196,8 @@ a check that fails; the hook skips none of them. **gitleaks 8.21 or later is a r
 tool** (`brew install gitleaks`); 8.19 added the `git`, `dir` and `stdin` commands, and 8.21 is
 the first release with several allowlists per rule, `[[rules.allowlists]]`.
 
-Then it runs `bin/harness test` once, with `python3`; `bin/harness` runs the suite on the
-interpreter of the harness's Python environment. Then it runs the compile check
+Then it runs `bin/harness test` once, with the hook's interpreter; `bin/harness` runs the suite
+on the interpreter of the harness's Python environment. Then it runs the compile check
 `<environment>/bin/python -m compileall -q lib hooks scripts adapters` on that interpreter, at the
 path that `bin/harness` gives, then the three checks of [the strict profile](#the-strict-profile),
 `ruff format --check`, `ruff check` and `basedpyright`, with the tools of that environment's
@@ -206,7 +207,7 @@ baselined errors must write `.basedpyright/baseline.json` again. All three check
 that fails refuses the push; an environment without `ruff` or `basedpyright` refuses the push
 with one line per tool that names `harness install --apply`. A push of a branch runs none of the
 three; CI runs them.
-Then, when `chezmoi` is on the `PATH`, it runs the kit's tests on `python3`:
+Then, when `chezmoi` is on the `PATH`, it runs the kit's tests on the hook's interpreter:
 `examples/dotfiles/tests/update-check.py`, `check-check.py`,
 `driver-check.py`, `render-check.py` and `script-check.py`. All five run, and when one fails the
 hook refuses the push with one line that names it. Without `chezmoi` it prints
@@ -214,9 +215,9 @@ hook refuses the push with one line that names it. Without `chezmoi` it prints
 Then it runs the Julia test files that the changed paths of the pushed range select: a change
 to `scripts/mutate.jl` selects `scripts/run-tests-test.jl`, a change to `Project.toml` all twelve,
 and a change to `README.md` none. It prints each file's name and its usual time before it runs
-it; `scripts/run-tests-test.jl` is silent for about 11 minutes. Without a `python3` of 3.14 or
-later, the hook refuses the push. The hook parses as Python 3.9, so the `python3` of macOS runs
-it up to that check and refuses the push with the hook's own line. A missing `shellcheck`,
+it; `scripts/run-tests-test.jl` is silent for about 11 minutes. The hook parses as Python 3.9,
+so the `python3` of macOS runs it up to its start on the environment's interpreter, and refuses
+the push with the hook's own line where the environment has none. A missing `shellcheck`,
 `chezmoi` or `julia` prints one `skip` line, because CI runs them. A program that the hook cannot
 start, such as an environment's interpreter that does not exist, prints one line and fails its
 check, and the checks after it still run. A SIGTERM or a SIGHUP ends the hook and removes its

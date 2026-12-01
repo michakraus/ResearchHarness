@@ -7,7 +7,7 @@ It tests the pushed commit, never the working tree: a `git clone --shared` of th
 temporary directory under $TMPDIR, at the pushed SHA, removed on exit. A push of any ref other
 than main gets `harness leaks --commits` only, over the tree at its SHA and the commits that the
 push sends (those that neither the remote SHA nor a branch of origin holds), so a PR branch cannot
-bring a private string to main; its gitleaks checks and its suite run in CI. A hit, no python3 of
+bring a private string to main; its gitleaks checks and its suite run in CI. A hit, no Python of
 3.14 or later, or a check that fails refuses the push with one line.
 
 A push to main gets the full gate. First the leak checks: gitleaks over the commits that the push
@@ -210,20 +210,18 @@ def environment_python(harness: str) -> str:
 
 
 def restart() -> None:
-    """A python3 older than 3.14 runs the hook again on the interpreter of the Python environment,
-    which the bin/harness of the hook's own checkout names, where that is an executable file, and
-    exits with its status: the python3 of Ubuntu 24.04 is 3.12, and the environment's interpreter
-    is 3.14. The hook has read nothing from stdin yet, so the new process reads the pushed refs.
+    """A python3 older than 3.14 replaces the hook's process with the hook on the interpreter of the
+    Python environment, which the bin/harness of the hook's own checkout names, where that is an
+    executable file: the python3 of Ubuntu 24.04 is 3.12, and the environment's interpreter is
+    3.14. The process keeps its PID, so a SIGTERM or a SIGHUP reaches the hook that removes the
+    clone. The hook has read nothing from stdin yet, so the new program reads the pushed refs.
     Where the environment has no interpreter, `find_python` refuses."""
     if sys.version_info >= (3, 14):
         return
     hook = Path(__file__).resolve()
     python = environment_python(str(hook.parent.parent / "bin" / "harness"))
     if python and python != PYTHON and os.access(python, os.X_OK):
-        status = subprocess.run(  # no timeout: the hook itself, which a push waits for as for the suite
-            [python, str(hook), *sys.argv[1:]], check=False
-        ).returncode
-        raise SystemExit(status)
+        os.execv(python, [python, str(hook), *sys.argv[1:]])  # noqa: S606 -- the hook itself
 
 
 def find_python() -> None:
