@@ -421,6 +421,14 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   exactly, and read the first CI run on every runner before the critic (AT round 1, *Design the
   solver package*: 42 of 1206 cells on the x86 runners, 40 of them moved by a 1–4-ulp
   perturbation against 3 of 100 controls)
+- **a test cap on a measuring tool's own floor, set from the largest value that one machine
+  recorded:** the floor of a finite-difference oracle at an ill-posed fit scattered ×16 across the
+  CI matrix on the base (4.29e4 to 7.06e5 in units of `eps · scale`), and the cap sat at 1.4 × the
+  macOS value. A port that moved the fit by counting steps in place of trials gave 1.07e6 on one
+  x86 runner and 6.2e5 on another, after both critics and the local suite passed. Before the
+  critic, read the cap's quantity from the `@info` records of every job of the base's last CI run,
+  and set or keep a cap only with a stated margin over that spread (MSI1 round 1, *Port the solver
+  consumers to the solver package*)
 - **a control of a seeded problem generator asserted over the whole generated set, when the set
   also holds fixed entries:** an assertion that a drawn quantity varies, such as a degree, a cell
   count or a quadrature count per direction, passes when the draw loses a value that the fixed
@@ -820,6 +828,15 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   dependency's body lost the type, while `@inferred f(T, s)` passed, and only the 1.14 and nightly
   jobs of CI failed. Query with `(Core.Typeof(T), Int)`, and run a type assertion on the
   pre-release Julia too (T after verify 3, *a Runge–Kutta diagnostics plan*)
+- **a dependency's constructor that builds a type parameter from a runtime value:** the solver
+  package's `LevenbergMarquardt(T; μ₀)` ends in `Val(scaling)`, and its block-elimination problem
+  carries a `Bool` type parameter, so a consumer's setup function that passes a caller's `μ₀`
+  infers `LevenbergMarquardt{T, Val{_A}}`, and the solve's return infers `Any`, though every value
+  is right and the base inferred concretely. Both critics passed it; the branch verifier found it
+  after the PASS, at the cost of an arbitrator ruling. Run `Base.return_types` of each new entry
+  point with the runtime arguments passed through a closure, before the critic, and route a loss
+  that the dependency causes to its known issues with the measured cost (MSI1 after verify 3, *Port
+  the solver consumers to the solver package*)
 
 ## A tool that reads files or a tree
 
