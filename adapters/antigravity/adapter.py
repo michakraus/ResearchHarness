@@ -845,8 +845,9 @@ def render_mcp(home: pathlib.Path, config: pathlib.Path) -> tuple[bytes, None] |
 
 def kaimon_token(home: pathlib.Path, none: str) -> tuple[str, None] | tuple[None, tuple[str, ...]]:
     """(the token of KAIMON_TOKEN below `home`, None); or (None, a warning whose first line ends
-    with `none` and a period) when the file does not exist, is not a regular file, cannot be read, is not UTF-8,
-    or holds no token. The Claude Code layer reads the token through this function too."""
+    with `none` and a period) when the file does not exist, is not a regular file, cannot be read,
+    is not UTF-8, or holds no token. The Claude Code layer reads the token through this function
+    too."""
     path = home / KAIMON_TOKEN
     try:
         # A FIFO would block the read, so the file's type is checked first.

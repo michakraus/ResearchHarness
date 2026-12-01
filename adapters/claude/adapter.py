@@ -3235,9 +3235,10 @@ def layer_cases(check, tmp):
 
 def kaimon_cases(scratch: Any) -> None:
     """The Kaimon entry of each .claude.json: no file, no entry and a warning; no token file, each
-    file left and one warning; the entry with the token of the file set and every other byte kept,
-    mode 600, no backup, the token never printed; an old entry and an old token replaced; and a
-    file that the install cannot merge left as it is, as a refusal of the plan."""
+    file left and one warning; a file that the sandbox hides not reported as missing; the entry
+    with the token of the file set and every other byte kept, mode 600, no backup, the token never
+    printed; an old entry and an old token replaced; and a file that the install cannot merge left
+    as it is, as a refusal of the plan."""
     fresh, run, case, refused, tail, mode = (
         scratch.fresh,
         scratch.run,
@@ -3260,7 +3261,8 @@ def kaimon_cases(scratch: Any) -> None:
             and "~/.config/claudex/.claude.json does not exist, so claudex has no Kaimon entry." in out
             and not any(c.exists(follow_symlinks=False) for c in configs)
         ),
-        f"without a .claude.json, the install warns for each and makes none: {code}, {line.findall(out)}, {tail(out)!r}",
+        f"without a .claude.json, the install warns for each and makes none: {code}, {line.findall(out)}, "
+        f"{tail(out)!r}",
     )
 
     own = (
@@ -3302,7 +3304,8 @@ def kaimon_cases(scratch: Any) -> None:
                 ".claude.json and leaves each as it is."
             )
         ),
-        f"a .claude.json that the sandbox hides is not reported as missing; the only warning is the token's: {hidden}",
+        f"a .claude.json that the sandbox hides is not reported as missing; the only warning is the token's: "
+        f"{hidden}",
     )
 
     token = home / ".config" / "kaimon" / "auth-token"
@@ -3316,7 +3319,8 @@ def kaimon_cases(scratch: Any) -> None:
             == [("~/.claude.json", "REPLACE"), ("~/.config/claudex/.claude.json", "REPLACE")]
             and "fake-token-of-the-cases" not in dry
         ),
-        f"the dry run lists both files as REPLACE, exits 1 and never prints the token: {code}, {line.findall(dry)}",
+        f"the dry run lists both files as REPLACE, exits 1 and never prints the token: {code}, "
+        f"{line.findall(dry)}",
     )
     code, out = run(base, "--apply")
     got = [json_value(c.read_text(), str(c)) for c in configs]
@@ -3335,8 +3339,9 @@ def kaimon_cases(scratch: Any) -> None:
             and not [p for c in configs for p in c.parent.glob(".claude.json.bak-*")]
             and "fake-token-of-the-cases" not in out
         ),
-        f"--apply sets mcpServers.kaimon with the token of the file in both files, replaces the old entry, keeps "
-        f"every other key and byte, mode 600, no backup, and never prints the token: {code}, {got}, {tail(out)!r}",
+        f"--apply sets mcpServers.kaimon with the token of the file in both files, replaces the old entry, "
+        f"keeps every other key and byte, mode 600, no backup, and never prints the token: {code}, {got}, "
+        f"{tail(out)!r}",
     )
     code, again = run(base)
     case(
@@ -3362,7 +3367,8 @@ def kaimon_cases(scratch: Any) -> None:
             and all(mode(c) == 0o600 for c in configs)
             and not [p for c in configs for p in c.parent.glob(".claude.json.bak-*")]
         ),
-        f"a new token in the file is the bearer of both entries, and no backup holds the old one: {code}, {got}",
+        f"a new token in the file is the bearer of both entries, and no backup holds the old one: "
+        f"{code}, {got}",
     )
 
     def with_token(base: pathlib.Path) -> None:
@@ -3388,8 +3394,8 @@ def kaimon_cases(scratch: Any) -> None:
                 and re.search(r"^~/\.claude\.json\s+REFUSED — the Kaimon entry cannot be merged$", out, re.M)
                 and (base / "home" / ".claude" / "settings.json").is_file()
             ),
-            f"a ~/.claude.json {label} is a REFUSED line, is left as it was, the other files are installed, and "
-            f"the install exits 2 and names the file: {code}, {tail(out)!r}",
+            f"a ~/.claude.json {label} is a REFUSED line, is left as it was, the other files are installed, "
+            f"and the install exits 2 and names the file: {code}, {tail(out)!r}",
         )
     base, _, _ = fresh()
     with_token(base)
@@ -3405,6 +3411,6 @@ def kaimon_cases(scratch: Any) -> None:
             and re.search(r"^~/\.claude\.json\s+REFUSED — the Kaimon entry cannot be merged$", out, re.M)
             and (base / "home" / ".claude" / "settings.json").is_file()
         ),
-        f"a ~/.claude.json that is a symbolic link is a REFUSED line, nothing is written through it, the other "
-        f"files are installed, and the install exits 2: {code}, {tail(out)!r}",
+        f"a ~/.claude.json that is a symbolic link is a REFUSED line, nothing is written through it, the "
+        f"other files are installed, and the install exits 2: {code}, {tail(out)!r}",
     )
