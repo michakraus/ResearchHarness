@@ -4075,6 +4075,7 @@ def rtk_trust_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
     the directories above it with mode 700."""
     s = scratch(tmp, "rtk-trust", LINUX_FAKES, srt=False)
     s.fake("apt-cache", 'echo "  Candidate: 9.9-1"')
+    s.fake("brew", "exit 0")
     store = s.home / RTK_TRUST
     store.unlink()
     store.parent.rmdir()
@@ -4096,7 +4097,10 @@ def rtk_trust_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
         ("Linux", profile_module.Setup(frontends=(), components=("julia",)), "no frontend"),
     ):
         lines = shows(s.machine(system), setup, s.options(), pins)
-        case(f"{label}: no step for RTK's trust store: {rtk_lines(lines)}", ok=not rtk_lines(lines))
+        case(
+            f"{label}: a plan with no step for RTK's trust store: {lines}",
+            ok="harness install --apply" in lines and not rtk_lines(lines),
+        )
     linux, options = s.machine("Linux"), s.options()
     loaded = profile_module.load(options.profile, home=str(linux.home))
     plan_steps = plan(linux, claude, loaded, options, pins).steps

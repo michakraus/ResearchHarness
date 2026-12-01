@@ -694,10 +694,9 @@ one. `harness setup` installs the three in its `apt-get` line. The settings temp
 writes to RTK's trust store `~/.local/share/rtk/trusted_filters.json`. Where that file is
 missing, `srt` puts a mount point there, which `bwrap` cannot create, and `agentbox` stops with
 `Can't create file at …/trusted_filters.json`; `harness setup` creates a store that trusts no
-filter. The settings template of the
-harness sets `sandbox.enabled` and `failIfUnavailable: true`. So without a working sandbox,
-Claude Code does not start, instead of running the commands without a sandbox. `harness setup`
-installs the tools, and `harness doctor` runs the check below on Linux.
+filter. The settings template of the harness sets `sandbox.enabled` and `failIfUnavailable: true`.
+So without a working sandbox, Claude Code does not start, instead of running the commands without
+a sandbox. `harness setup` installs the tools, and `harness doctor` runs the check below on Linux.
 
 **Why.** The check shows that the machine lets your account make a sandbox, before the first
 session depends on it. On Linux, bubblewrap makes the sandbox from user namespaces of the kernel,
