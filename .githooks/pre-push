@@ -7,7 +7,7 @@ It tests the pushed commit, never the working tree: a `git clone --shared` of th
 temporary directory under $TMPDIR, at the pushed SHA, removed on exit. A push of any ref other
 than main gets `harness leaks --commits` only, over the tree at its SHA and the commits that the
 push sends (those that neither the remote SHA nor a branch of origin holds), so a PR branch cannot
-bring a private string to main; its gitleaks checks and its suite run in CI. A hit, no python3 of
+bring a private string to main; its gitleaks checks and its suite run in CI. A hit, no Python of
 3.14 or later, or a check that fails refuses the push with one line.
 
 A push to main gets the full gate. First the leak checks: gitleaks over the commits that the push
@@ -25,9 +25,10 @@ examples/dotfiles/tests/{update-check,check-check,driver-check,render-check,scri
 python3, and the Julia test files that the changed paths of the pushed range select. A missing
 tool among shellcheck, chezmoi and julia prints one skip line, because CI runs them.
 
-The hook runs on the python3 of the PATH. It parses as Python 3.9, the python3 of macOS, and runs
-there up to its version check, so that an interpreter older than 3.14 refuses the push with the
-hook's own line.
+The hook starts on the python3 of the PATH. It parses as Python 3.9, the python3 of macOS. A
+python3 older than 3.14 runs the hook again on the interpreter of the harness's Python
+environment, which is 3.14; where the environment has none, the hook refuses the push with its
+own line.
 """
 
 from __future__ import annotations
@@ -51,7 +52,8 @@ if TYPE_CHECKING:
 # are the harness's own, and a push waits for them without a limit, as the person who pushes can
 # stop them. A check that takes longer refuses the push.
 TIMEOUT = 3600
-# The python3 of the PATH, which runs this hook, bin/harness and the kit's tests.
+# The interpreter that runs this hook, bin/harness and the kit's tests: the python3 of the PATH, or
+# the environment's interpreter (`restart`).
 PYTHON = sys.executable
 # git's variables, which a hook inherits; they would point the git commands in the clone back here.
 GIT_VARIABLES = (
@@ -195,9 +197,37 @@ def write_out(data: bytes) -> None:
     sys.stdout.buffer.flush()
 
 
+def environment_python(harness: str) -> str:
+    """The interpreter of the Python environment, at the path that the bin/harness at `harness`
+    names by its own `interpreter` and `environment_path`; "" where it names none."""
+    named = subprocess.run(
+        [PYTHON, "-c", ENVIRONMENT_PYTHON, harness],
+        stdout=subprocess.PIPE,
+        check=False,
+        timeout=TIMEOUT,
+    ).stdout.decode(errors="surrogateescape")
+    return named.rstrip("\n")
+
+
+def restart() -> None:
+    """A python3 older than 3.14 replaces the hook's process with the hook on the interpreter of the
+    Python environment, which the bin/harness of the hook's own checkout names, where that is an
+    executable file: the python3 of Ubuntu 24.04 is 3.12, and the environment's interpreter is
+    3.14. The process keeps its PID, so a SIGTERM or a SIGHUP reaches the hook that removes the
+    clone. The hook has read nothing from stdin yet, so the new program reads the pushed refs.
+    Where the environment has no interpreter, `find_python` refuses."""
+    if sys.version_info >= (3, 14):
+        return
+    hook = Path(__file__).resolve()
+    python = environment_python(str(hook.parent.parent / "bin" / "harness"))
+    if python and python != PYTHON and os.access(python, os.X_OK):
+        os.execv(python, [python, str(hook), *sys.argv[1:]])  # noqa: S606 -- the hook itself
+
+
 def find_python() -> None:
     """bin/harness starts on python3, which must be 3.14 or later, and runs each command on the
-    interpreter of the Python environment. This hook runs on that python3."""
+    interpreter of the Python environment. This hook runs on that python3, or on the environment's
+    interpreter (`restart`)."""
     if sys.version_info < (3, 14):
         refuse("no python3 of 3.14 or later")
 
@@ -428,19 +458,13 @@ def run_strict() -> bool:
     `interpreter` and `environment_path` give, and the three checks of the strict profile with the
     tools of the environment's bin/, never of the PATH. All three run; a tool that the environment
     lacks refuses the push and runs none. False: a check failed."""
-    named = subprocess.run(
-        [PYTHON, "-c", ENVIRONMENT_PYTHON, "bin/harness"],
-        stdout=subprocess.PIPE,
-        check=False,
-        timeout=TIMEOUT,
-    ).stdout.decode(errors="surrogateescape")
-    environment_python = named.rstrip("\n")
-    if not environment_python:
+    python = environment_python("bin/harness")
+    if not python:
         say("pre-push: bin/harness names no interpreter of the Python environment")
         return False
-    say(f"{environment_python} -m compileall -q lib hooks scripts adapters")
-    ok = status_of([environment_python, "-m", "compileall", "-q", "lib", "hooks", "scripts", "adapters"]) == 0
-    tools = environment_python.rpartition("/")[0] if "/" in environment_python else environment_python
+    say(f"{python} -m compileall -q lib hooks scripts adapters")
+    ok = status_of([python, "-m", "compileall", "-q", "lib", "hooks", "scripts", "adapters"]) == 0
+    tools = python.rpartition("/")[0] if "/" in python else python
     lacking = False
     for tool in ("ruff", "basedpyright"):
         if not Path(tools, tool).is_file():
@@ -456,7 +480,7 @@ def run_strict() -> bool:
         ["ruff", "check", "--no-cache", "."],
         # As CI runs it: imports resolve on the environment's interpreter, and a baselined error
         # that the range fixes fails until the baseline is written again.
-        ["basedpyright", "--pythonpath", environment_python, "--baselinemode=lock"],
+        ["basedpyright", "--pythonpath", python, "--baselinemode=lock"],
     ):
         say(" ".join([f"{tools}/{args[0]}", *args[1:]]))
         if status_of([f"{tools}/{args[0]}", *args[1:]]) != 0:
@@ -592,6 +616,7 @@ def main() -> int:
     if root_name is None:
         return 1
     root = Path(root_name)
+    restart()
     for name in GIT_VARIABLES:
         os.environ.pop(name, None)
     sha, old, branches = read_pushes()
