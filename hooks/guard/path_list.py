@@ -26,9 +26,10 @@ words of a script of `sh -c`, `bash -c` or `eval`, and each part of a word that
 command that no reading reads, as one with a quote that does not close, gives the text between
 blanks, quotes and control characters (FALLBACK). A word that any of them gives is checked, so a
 reading cannot hide one. In a reading, a word `--exclude=<pattern>` or `--exclude-dir=<pattern>`
-before a `--`, in a part whose program is one of EXCLUDING (excluded), is checked as a whole only,
-and not by its parts: the pattern names what the program leaves out, and the whole word is the file
-that an option before it, such as `grep -f`, would open.
+before a `--`, in a part whose program is one of EXCLUDING (excluded), is checked whole and cut at
+its first `,` and its first `#`, and not by its parts at `=` or `:`: the pattern names what the
+program leaves out, and the whole word, also after brace expansion, is the file that an option
+before it, such as `grep -f`, would open.
 
 THE BASH RULES apply to each segment of the command (segments), in each of its two lines: as
 written, and with each backslash-newline read as a line break. A rule matches the words of a
@@ -113,6 +114,7 @@ LEAD = frozenset({"{", "!", "then", "do", "else", "builtin", "command", "time"})
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # The programs whose options of EXCLUDE take a pattern of the names that the program leaves out,
 # not a path that it reads: such an option's word is checked whole, not by its parts (command_words).
+# The whole word, cut at its first `,` and `#`, is still the file that an option before it opens.
 EXCLUDING = frozenset({"rsync", "tar", "gtar", "bsdtar", "grep", "egrep", "fgrep", "du"})
 EXCLUDE = frozenset({"--exclude", "--exclude-dir"})
 # A shell edit of a file in place: OpenCode's `deny` rules name these, and the refusal is short.
@@ -414,7 +416,8 @@ def command_words(command: str, reading: Reading | None = None) -> dict[tuple[st
     """(word, wide) of each word of `command` in any reading, and of each part of a word that `=`,
     `:`, `,` or `#` separates, in their first order. Every word is wide in a command that reads below
     (recursive), and the word after `cd` or `pushd` is. In a reading, an `--exclude=<pattern>` of a
-    program that leaves out what it names (excluded) gives the whole word only. `reading` adds the words of
+    program that leaves out what it names (excluded) gives the whole word and its cuts at the first
+    `,` and `#`, not its parts. `reading` adds the words of
     TEXT_PATH, wide where the text names it after a `cd`, and of the parts that run `cd` (cd_words)."""
     reading = reading or Reading()
     below = recursive(command)
@@ -432,7 +435,10 @@ def command_words(command: str, reading: Reading | None = None) -> dict[tuple[st
         for index, (is_word, text) in enumerate(sequence):
             if is_word:
                 wide = below or before in INTO
-                for part in (text,) if index in patterns else (text, *re.split(r"[=:,#]", text)):
+                # An excluded word is checked whole and cut at its first `,` and `#`, where brace
+                # expansion and zsh's `extendedglob` end the path that an option before it opens.
+                cuts = (text, text.split(",", 1)[0], text.split("#", 1)[0])
+                for part in cuts if index in patterns else (text, *re.split(r"[=:,#]", text)):
                     if part:
                         found[part, wide] = None
             before = text if is_word else ""

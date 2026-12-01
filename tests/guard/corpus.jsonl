@@ -1851,6 +1851,9 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -v -e --exclude .env"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tar -cf --exclude .env"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -f --exclude=/../.env t"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -f --exclude={/../.env,x} t"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -f --exclude=/../.env# t"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a --exclude={.git,.env,.claude} src/ out/"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tar -cf out.tar -T --exclude=server.key"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "/usr/bin/rsync -a --exclude=.env src/ out/"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tar --exclude=.env -cf out.tar src"}, "decision": "ask", "bypass": false}

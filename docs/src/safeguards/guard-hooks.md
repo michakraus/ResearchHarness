@@ -681,8 +681,8 @@ Antigravity, oh-my-pi and OpenCode, whose own permission rules bind only their f
 path of a call and every word of a shell command meets the `deny` list; a write or an edit meets
 the `edit` list, which refuses, and then the `ask` list, which asks. A word `--exclude=<pattern>`
 or `--exclude-dir=<pattern>`, before a `--`, in a part that `rsync`, `tar`, `grep` or `du` runs,
-is checked whole, as the file that an option before it such as `grep -f` would open, and not by
-its parts: the pattern names what the program leaves out, so `rsync --exclude=.env` passes. The
+is checked whole and cut at its first `,` and `#`, as the file that an option before it such as
+`grep -f` would open, also after brace expansion, and not by its parts at `=` or `:`: the pattern names what the program leaves out, so `rsync --exclude=.env` passes. The
 bare form `--exclude .env`, `--include=.env` and `--exclude-from=.env` do not: a bare `--exclude`
 can be the argument of the option before it, as in `grep -e --exclude <file>`, which reads the
 file. In the
