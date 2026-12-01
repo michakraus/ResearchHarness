@@ -690,7 +690,11 @@ test -d ~/.gemini && echo GEMINI-OK
 sandbox is Seatbelt, through `sandbox-exec`, which macOS supplies. On Linux, it is a bubblewrap
 (`bwrap`) sandbox, and Claude Code also needs socat. `srt`, the sandbox of `agentbox`, also needs
 ripgrep as the program `rg` on the `PATH`: the shell function `rg` that Claude Code defines is not
-one. `harness setup` installs the three in its `apt-get` line. The settings template of the
+one. `harness setup` installs the three in its `apt-get` line. The settings template denies
+writes to RTK's trust store `~/.local/share/rtk/trusted_filters.json`. Where that file is
+missing, `srt` puts a mount point there, which `bwrap` cannot create, and `agentbox` stops with
+`Can't create file at …/trusted_filters.json`; `harness setup` creates a store that trusts no
+filter. The settings template of the
 harness sets `sandbox.enabled` and `failIfUnavailable: true`. So without a working sandbox,
 Claude Code does not start, instead of running the commands without a sandbox. `harness setup`
 installs the tools, and `harness doctor` runs the check below on Linux.

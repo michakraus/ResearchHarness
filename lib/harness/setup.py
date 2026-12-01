@@ -153,6 +153,12 @@ SRT_FILES = ("package.json", "package-lock.json")
 SRT_PACKAGE = "@anthropic-ai/sandbox-runtime"
 NPM_CI = ("ci", "--ignore-scripts", "--no-audit", "--no-fund")
 SRT_NODE = "22.12.0"
+# RTK's filter trust store on Linux, below the home directory, which the settings template denies to
+# writes inside the write-allowed `~/.local/share/rtk`. srt on Linux mounts /dev/null on a missing
+# deny path there, and bwrap cannot create that mount point, so the frontend does not start.
+RTK_TRUST = pathlib.PurePath(".local", "share", "rtk", "trusted_filters.json")
+# A trust store that trusts no filter, which RTK parses; it warns on an empty file.
+RTK_TRUST_EMPTY = '{"version":1,"trusted":{}}\n'
 # The prefix of npm's error lines, the key words of the lines that npm writes before the summary of
 # an error, and the start of the last line, which names npm's log file.
 NPM_ERROR = "npm error"
@@ -542,6 +548,7 @@ def plan(
         result.path_line = 'export PATH="' + "".join(f"$HOME/{d}:" for d in missing) + '$PATH"'
         result.by_hand.append(PATH_BY_HAND + result.path_line)
     srt_step(machine, choice, result)
+    rtk_trust_step(machine, choice, result)
     harness_steps(machine, choice, loaded, env, result)
     return result
 
@@ -715,6 +722,35 @@ def srt_step(machine: Machine, choice: profile_module.Setup, result: Plan) -> No
             f"~/{TREE_ROOT / 'srt' / version}, linked as srt in ~/.local/bin, "
             f"with Node.js {SRT_NODE} or later",
             lambda: install_srt(machine, version),
+        )
+    )
+
+
+def rtk_trust_step(machine: Machine, choice: profile_module.Setup, result: Plan) -> None:
+    """On Linux, with any frontend chosen, the step that creates RTK_TRUST with RTK_TRUST_EMPTY and
+    mode 600, and each missing directory above it below the home directory with mode 700, unless it
+    exists. That store trusts no filter, as a missing one does."""
+    if machine.system == "Darwin" or not any(f in frontends.FRONTENDS for f in choice.frontends):
+        return
+    store = machine.home / RTK_TRUST
+    if store.exists(follow_symlinks=False):
+        return
+
+    def make() -> str | None:
+        try:
+            for d in reversed(store.parents):
+                if d.is_relative_to(machine.home) and not d.exists():
+                    d.mkdir(mode=0o700)
+            store.touch(mode=0o600, exist_ok=False)
+            store.write_text(RTK_TRUST_EMPTY, encoding="utf-8")
+        except OSError as e:
+            return f"cannot create {e.filename}: {e.strerror}"
+        return None
+
+    result.steps.append(
+        Step(
+            f"create {store}, a trust store with no filter, mode 600, each new directory mode 700",
+            make,
         )
     )
 
@@ -2309,8 +2345,9 @@ class Scratch:
 
 def scratch(tmp: pathlib.Path, name: str, fakes: Mapping[str, str], *, srt: bool = True) -> Scratch:
     """A new Scratch below `tmp`, with the fake programs `fakes`, the real sh, bash and git, the
-    example profile and model tables, and with `srt` the tree of the shipped srt lockfile linked
-    (`installed_srt`), so that a plan with a frontend holds no srt step and a run calls no npm."""
+    example profile and model tables, RTK_TRUST, and with `srt` the tree of the shipped srt lockfile
+    linked (`installed_srt`), so that a plan with a frontend holds no srt step and a run calls no
+    npm."""
     root = tmp / name
     s = Scratch(
         root=root,
@@ -2326,6 +2363,8 @@ def scratch(tmp: pathlib.Path, name: str, fakes: Mapping[str, str], *, srt: bool
     shutil.copyfile(profile_module.DUMMY, s.profile)
     shutil.copyfile(MODELS, s.models)
     (s.home / ".claude.json").write_text("{}\n", encoding="utf-8")
+    (s.home / RTK_TRUST).parent.mkdir(parents=True)
+    (s.home / RTK_TRUST).touch()
     for program, body in fakes.items():
         s.fake(program, body)
     for program in ("sh", "bash", "git"):
@@ -4027,6 +4066,56 @@ def srt_plan_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
     )
     lines = shows(s.machine(), claude, s.options(), pins)
     case(f"the plan after that run has no srt step: {srt_lines(lines)}", ok=not srt_lines(lines))
+
+
+def rtk_trust_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
+    """The step that creates RTK's trust store: planned on Linux with a frontend and no store,
+    after the srt step and before harness install; not on macOS, with no frontend, or with a store
+    in place, also a link; and the step creates the store with RTK_TRUST_EMPTY and mode 600, and
+    the directories above it with mode 700."""
+    s = scratch(tmp, "rtk-trust", LINUX_FAKES, srt=False)
+    s.fake("apt-cache", 'echo "  Candidate: 9.9-1"')
+    store = s.home / RTK_TRUST
+    store.unlink()
+    store.parent.rmdir()
+    store.parent.parent.rmdir()
+    claude = profile_module.Setup(frontends=("claude",), components=())
+
+    def rtk_lines(lines: Sequence[str]) -> list[str]:
+        return [line for line in lines if line.startswith(f"create {store}")]
+
+    lines = shows(s.machine("Linux"), claude, s.options(), pins)
+    at = next((i for i, line in enumerate(lines) if line.startswith(f"create {store}")), -1)
+    srt = next((i for i, line in enumerate(lines) if line.startswith("npm ci --ignore-scripts")), -1)
+    case(
+        f"Linux: one step creates RTK's trust store, after the srt step and before harness install: {lines}",
+        ok=len(rtk_lines(lines)) == 1 and -1 < srt < at < lines.index("harness install --apply"),
+    )
+    for system, setup, label in (
+        ("Darwin", claude, "macOS"),
+        ("Linux", profile_module.Setup(frontends=(), components=("julia",)), "no frontend"),
+    ):
+        lines = shows(s.machine(system), setup, s.options(), pins)
+        case(f"{label}: no step for RTK's trust store: {rtk_lines(lines)}", ok=not rtk_lines(lines))
+    linux, options = s.machine("Linux"), s.options()
+    loaded = profile_module.load(options.profile, home=str(linux.home))
+    plan_steps = plan(linux, claude, loaded, options, pins).steps
+    step = next((st for st in plan_steps if st.show.startswith(f"create {store}")), None)
+    failed = step.action() if step else "no step"
+    case(
+        f"the step creates the store with no filter, mode 600, and its directories mode 700: {failed}",
+        ok=failed is None
+        and store.is_file()
+        and store.read_text(encoding="utf-8") == RTK_TRUST_EMPTY
+        and oct(store.stat().st_mode & 0o777) == "0o600"
+        and all(oct(d.stat().st_mode & 0o777) == "0o700" for d in (store.parent, store.parent.parent)),
+    )
+    lines = shows(s.machine("Linux"), claude, s.options(), pins)
+    case(f"with the store in place, no step: {rtk_lines(lines)}", ok=not rtk_lines(lines))
+    store.unlink()
+    store.symlink_to(s.home / "elsewhere")
+    lines = shows(s.machine("Linux"), claude, s.options(), pins)
+    case(f"a link at the store's path, no step: {rtk_lines(lines)}", ok=not rtk_lines(lines))
 
 
 def srt_scratch(tmp: pathlib.Path, name: str, node: str = "v22.12.0", npm: str = SRT_NPM) -> Scratch:
@@ -5982,6 +6071,7 @@ def selftest() -> tuple[int, int]:
         tree_refusal_cases(case, root)
         srt_file_cases(case, root)
         srt_plan_cases(case, root, pins)
+        rtk_trust_cases(case, root, pins)
         srt_install_cases(case, root)
         srt_refusal_cases(case, root)
         ubuntu_2404_cases(case, root)

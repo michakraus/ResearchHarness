@@ -125,7 +125,9 @@ The plan holds these steps, in this order:
 5. with any frontend, `srt` from `sandbox/srt/package-lock.json`: `npm ci --ignore-scripts` into
    `~/.local/share/research-harness/srt/<version>/`, and `~/.local/bin/srt` linked into it, unless
    that tree of the same lockfile is linked already
-   (*The pinned srt* of [The srt settings](components/sandbox.md));
+   (*The pinned srt* of [The srt settings](components/sandbox.md)); on Ubuntu with any frontend,
+   RTK's trust store `~/.local/share/rtk/trusted_filters.json` when it is missing, a store that
+   trusts no filter, mode 600, each new directory with mode 700;
 6. `harness install --apply`;
 7. `git config core.hooksPath .githooks` in the clone;
 8. `harness trust --apply`;
