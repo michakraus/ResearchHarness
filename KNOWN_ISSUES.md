@@ -1273,3 +1273,18 @@
   only in `.scratch/x`. The same holds on `origin/main`.
 - kind: defect
 - found: 2026-11-27, the verifier of the branch `guard/zsh-close-brace`
+
+### K226 · On Linux, a missing file that the srt settings of a frontend deny to writes inside a write-allowed directory can stop that frontend under `agentbox`, and `harness setup` creates only RTK's trust store.
+
+- location: `sandbox/policy.toml:92`
+- evidence: srt's `mountPointFor` (`dist/sandbox/linux-sandbox-utils.js` of
+  `@anthropic-ai/sandbox-runtime` 0.0.81) mounts `/dev/null` on an absent deny path below an
+  uncovered write path, and `bwrap` must create that mount point. For RTK's trust store this
+  stopped `agentbox` with `bwrap: Can't create file at …/.local/share/rtk/trusted_filters.json:
+  Read-only file system`. Other literal file denies below write-allowed paths of the rendered
+  frontend files are `~/.julia/juliaup/juliaup.json`, `~/.claude/settings.json`,
+  `~/.claude/settings.local.json`, `~/.claude/.git/config` and `~/.omp/agent/config.yml`. On the
+  Linux host of the finding, `~/.omp/agent/config.yml` is absent, so `agentbox omp` may stop the
+  same way. Not run: `agentbox omp` on that host.
+- kind: not verified
+- found: 2026-12-01, the verifier of the branch `setup/linux-ripgrep`
