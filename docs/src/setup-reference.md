@@ -695,7 +695,11 @@ writes to RTK's trust store `~/.local/share/rtk/trusted_filters.json`. Where tha
 missing, `srt` puts a mount point there, which `bwrap` cannot create, and `agentbox` stops with
 `Can't create file at …/trusted_filters.json`; `harness setup` creates a store that trusts no
 filter, and `harness doctor` reports a missing store as a `FAIL` when the profile chooses a
-frontend. The settings template of the harness sets `sandbox.enabled` and `failIfUnavailable: true`.
+frontend. The srt settings of `omp` deny writes to oh-my-pi's settings file
+`~/.omp/agent/config.yml`. Where that file is missing, `srt` mounts `/dev/null` there, and
+oh-my-pi stops with `EACCES` on it; with `omp` chosen, `harness setup` creates the file as `{}`,
+which holds no setting, and `harness doctor` reports a missing one as a `FAIL`. The settings
+template of the harness sets `sandbox.enabled` and `failIfUnavailable: true`.
 So without a working sandbox, Claude Code does not start, instead of running the commands without
 a sandbox. `harness setup` installs the tools, and `harness doctor` runs the check below on Linux.
 
@@ -863,9 +867,10 @@ object is a `REFUSED` line: the install leaves that file as it is, installs the 
 exits with status 2. In a session, the sandbox hides the token file, so the dry run warns about it
 and plans no entry; run the install in your own terminal. Claude Code writes `.claude.json` often,
 so a change that a running session writes while `--apply` runs can be lost, as for the settings.
-On Linux, a session under `agentbox` does not reach Kaimon with this entry either: srt runs the
-session in a network namespace of its own, where nothing listens on `127.0.0.1:2828`. `claudex`
-connects from Claude Code's own process, outside its sandbox, and reaches Kaimon on both systems.
+On Linux, srt runs a session under `agentbox` in a network namespace of its own, and `agentbox`
+starts a relay on `127.0.0.1:2828` there that reaches Kaimon through srt's proxy, so the same entry
+connects ([The sandbox](safeguards/sandbox.md)). `claudex` connects from Claude Code's own process,
+outside its sandbox, and reaches Kaimon on both systems.
 
 **Check.** Each command lists `kaimon` as connected, once the server of [The jobs](#the-jobs) runs
 and [The Kaimon token](#the-kaimon-token) is in place:

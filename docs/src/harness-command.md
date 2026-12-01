@@ -127,7 +127,9 @@ The plan holds these steps, in this order:
    that tree of the same lockfile is linked already
    (*The pinned srt* of [The srt settings](components/sandbox.md)); on Ubuntu with any frontend,
    RTK's trust store `~/.local/share/rtk/trusted_filters.json` when it is missing, a store that
-   trusts no filter, mode 600, each new directory with mode 700;
+   trusts no filter, mode 600, each new directory with mode 700; on Ubuntu with `omp`,
+   oh-my-pi's settings file `~/.omp/agent/config.yml` when it is missing, as `{}`, with the same
+   modes;
 6. `harness install --apply`;
 7. `git config core.hooksPath .githooks` in the clone;
 8. `harness trust --apply`;
@@ -1734,8 +1736,9 @@ It checks, in this order:
 
 - the machine: the system and the architecture. On Linux also the two kernel settings for user
   namespaces, the sandbox check `bwrap --ro-bind / / --dev /dev --unshare-user --unshare-pid true`,
-  `socat` and `rg`, and, when the profile chooses a frontend, RTK's trust store
-  `~/.local/share/rtk/trusted_filters.json`.
+  `socat` and `rg`, when the profile chooses a frontend, RTK's trust store
+  `~/.local/share/rtk/trusted_filters.json`, and when it chooses `omp`, oh-my-pi's settings file
+  `~/.omp/agent/config.yml`.
 - the tools of [Dependencies](dependencies.md): each required tool is on the `PATH`, and each
   tool with a minimum on that page is at or above it; below it, or missing, is a `FAIL`. A
   `python3` below the minimum of Python is a `WARN` instead where the interpreter of the Python
