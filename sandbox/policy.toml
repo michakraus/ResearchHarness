@@ -19,6 +19,8 @@ allow = [
     "~/.zprofile",
     "~/.julia",
     "~/.juliaup",
+    # OpenCode's installer puts the program here on Linux.
+    "~/.opencode/bin",
     "~/Library/Caches",
     "~/Library/Application Support/rtk",
 ]

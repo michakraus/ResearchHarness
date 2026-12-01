@@ -1289,18 +1289,21 @@
 - kind: defect
 - found: 2026-11-29
 
-### K226 · On Linux, a missing file that the srt settings of a frontend deny to writes inside a write-allowed directory can stop that frontend under `agentbox`, and `harness setup` creates only RTK's trust store.
+### K226 · On Linux, a missing file that the srt settings of a frontend deny to writes inside a write-allowed directory can stop that frontend under `agentbox`, and `harness setup` creates only RTK's trust store and oh-my-pi's settings file.
 
-- location: `sandbox/policy.toml:92`
+- location: `sandbox/policy.toml:97`
 - evidence: srt's `mountPointFor` (`dist/sandbox/linux-sandbox-utils.js` of
   `@anthropic-ai/sandbox-runtime` 0.0.81) mounts `/dev/null` on an absent deny path below an
   uncovered write path, and `bwrap` must create that mount point. For RTK's trust store this
   stopped `agentbox` with `bwrap: Can't create file at …/.local/share/rtk/trusted_filters.json:
   Read-only file system`. Other literal file denies below write-allowed paths of the rendered
   frontend files are `~/.julia/juliaup/juliaup.json`, `~/.claude/settings.json`,
-  `~/.claude/settings.local.json`, `~/.claude/.git/config` and `~/.omp/agent/config.yml`. On the
-  Linux host of the finding, `~/.omp/agent/config.yml` is absent, so `agentbox omp` may stop the
-  same way. Not run: `agentbox omp` on that host.
+  `~/.claude/settings.local.json` and `~/.claude/.git/config`, which `harness setup` does not
+  create. Where the parent directory is writable, srt mounts `/dev/null` there instead: on a DGX
+  Spark without `~/.omp/agent/config.yml`, srt showed `crw-rw-rw- 1 nobody nogroup 1, 3` at that
+  path, and `agentbox omp` stopped with `EACCES, permission denied, open
+  '/home/…/.omp/agent/config.yml'`; with a `{}` file it started. `harness setup` creates that
+  file. Not run: a frontend under `agentbox` with one of the other four files missing.
 - kind: not verified
 - found: 2026-12-01, the verifier of the branch `setup/linux-ripgrep`
 
@@ -1326,3 +1329,18 @@
   `socat` through srt's proxy was run by hand on a DGX Spark, outside the launcher.
 - kind: missing test
 - found: 2026-12-01, the branch `agentbox/linux-kaimon-relay`
+
+### K230 · On Linux, srt mounts a read-allowed directory read-only over each write-allowed path below it, so `agentbox opencode` stops and the caches of Claude Code and RTK are read-only.
+
+- location: `sandbox/policy.toml:10`
+- evidence: `pushReadDenyDirMounts` (`dist/sandbox/linux-sandbox-utils.js:1600-1675` of
+  `@anthropic-ai/sandbox-runtime` 0.0.81, the same in 0.0.83) mounts a tmpfs over the home
+  directory, binds each `allowWrite` path back writable, then each `allowRead` path read-only. It
+  skips a read path only at or below a write path, so `~/.local`, `~/.cache` and `~/.config` of
+  `[read] allow` cover the write paths below them. On a DGX Spark, srt with the settings file of
+  `claude` gave `touch: cannot touch '…/.cache/claude/.probe': Read-only file system`, and the same
+  for `~/.local/share/rtk` and `~/.local/share/opencode`. `agentbox opencode` stopped with `EROFS:
+  read-only file system, open '…/.local/share/opencode/log/opencode.log'`. On macOS, Seatbelt has
+  no mount order, and the paths are writable.
+- kind: upstream
+- found: 2026-12-01, the branch `agentbox/linux-omp-opencode`

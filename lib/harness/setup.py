@@ -157,6 +157,10 @@ SRT_NODE = "22.12.0"
 RTK_TRUST = doctor_module.RTK_TRUST
 # A trust store that trusts no filter, which RTK parses; it warns on an empty file.
 RTK_TRUST_EMPTY = '{"version":1,"trusted":{}}\n'
+# oh-my-pi's settings file on Linux, below the home directory, which `harness doctor` checks.
+OMP_CONFIG = doctor_module.OMP_CONFIG
+# A settings file with no setting: an empty YAML mapping.
+OMP_CONFIG_EMPTY = "{}\n"
 # The prefix of npm's error lines, the key words of the lines that npm writes before the summary of
 # an error, and the start of the last line, which names npm's log file.
 NPM_ERROR = "npm error"
@@ -547,6 +551,7 @@ def plan(
         result.by_hand.append(PATH_BY_HAND + result.path_line)
     srt_step(machine, choice, result)
     rtk_trust_step(machine, choice, result)
+    omp_config_step(machine, choice, result)
     harness_steps(machine, choice, loaded, env, result)
     return result
 
@@ -730,30 +735,41 @@ def rtk_trust_step(machine: Machine, choice: profile_module.Setup, result: Plan)
     exists. That store trusts no filter, as a missing one does."""
     if machine.system == "Darwin" or not any(f in frontends.FRONTENDS for f in choice.frontends):
         return
-    store = machine.home / RTK_TRUST
-    if store.exists(follow_symlinks=False):
+    # Through a temporary name: a failed write leaves no empty store, on which RTK warns.
+    missing_file_step(machine, RTK_TRUST, RTK_TRUST_EMPTY, "a trust store with no filter", result)
+
+
+def omp_config_step(machine: Machine, choice: profile_module.Setup, result: Plan) -> None:
+    """On Linux, with omp chosen, the step that creates OMP_CONFIG with OMP_CONFIG_EMPTY and mode
+    600, and each missing directory above it below the home directory with mode 700, unless it
+    exists. oh-my-pi reads no setting from it, as from a missing one."""
+    if machine.system == "Darwin" or "omp" not in choice.frontends:
+        return
+    missing_file_step(machine, OMP_CONFIG, OMP_CONFIG_EMPTY, "oh-my-pi's settings with no setting", result)
+
+
+def missing_file_step(machine: Machine, path: pathlib.PurePath, text: str, what: str, result: Plan) -> None:
+    """The step that creates `path` below the home directory with `text`, mode 600, through a
+    temporary name, and each missing directory above it below the home directory with mode 700,
+    unless something exists at `path`, also a link."""
+    target = machine.home / path
+    if target.exists(follow_symlinks=False):
         return
 
     def make() -> str | None:
         try:
-            for d in reversed(store.parents):
+            for d in reversed(target.parents):
                 if d.is_relative_to(machine.home) and not d.exists():
                     d.mkdir(mode=0o700)
         except OSError as e:
             return f"cannot create {e.filename}: {e.strerror}"
-        # Through a temporary name: a failed write leaves no empty store, on which RTK warns.
         try:
-            write_private(store, RTK_TRUST_EMPTY.encode("utf-8"))
+            write_private(target, text.encode("utf-8"))
         except HarnessError as e:
             return str(e)
         return None
 
-    result.steps.append(
-        Step(
-            f"create {store}, a trust store with no filter, mode 600, each new directory mode 700",
-            make,
-        )
-    )
+    result.steps.append(Step(f"create {target}, {what}, mode 600, each new directory mode 700", make))
 
 
 def srt_version(source: pathlib.Path = SRT) -> str:
@@ -2346,9 +2362,9 @@ class Scratch:
 
 def scratch(tmp: pathlib.Path, name: str, fakes: Mapping[str, str], *, srt: bool = True) -> Scratch:
     """A new Scratch below `tmp`, with the fake programs `fakes`, the real sh, bash and git, the
-    example profile and model tables, RTK_TRUST, and with `srt` the tree of the shipped srt lockfile
-    linked (`installed_srt`), so that a plan with a frontend holds no srt step and a run calls no
-    npm."""
+    example profile and model tables, RTK_TRUST, OMP_CONFIG, and with `srt` the tree of the shipped
+    srt lockfile linked (`installed_srt`), so that a plan with a frontend holds no srt step and a
+    run calls no npm."""
     root = tmp / name
     s = Scratch(
         root=root,
@@ -2366,6 +2382,8 @@ def scratch(tmp: pathlib.Path, name: str, fakes: Mapping[str, str], *, srt: bool
     (s.home / ".claude.json").write_text("{}\n", encoding="utf-8")
     (s.home / RTK_TRUST).parent.mkdir(parents=True)
     (s.home / RTK_TRUST).touch()
+    (s.home / OMP_CONFIG).parent.mkdir(parents=True)
+    (s.home / OMP_CONFIG).touch()
     for program, body in fakes.items():
         s.fake(program, body)
     for program in ("sh", "bash", "git"):
@@ -4134,6 +4152,68 @@ def rtk_trust_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
         and not store.exists(follow_symlinks=False)
         and not [p for p in store.parent.iterdir() if p.name.startswith(".trusted_filters")],
     )
+
+
+def missing_file_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
+    """The steps of `missing_file_step`: `rtk_trust_cases` and `omp_config_cases`."""
+    rtk_trust_cases(case, tmp, pins)
+    omp_config_cases(case, tmp, pins)
+
+
+def omp_config_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
+    """The step that creates oh-my-pi's settings file: planned on Linux with omp and no file, after
+    RTK's trust store step and before harness install; not on macOS, without omp, or with a file or
+    a link in place; and the step creates the file with OMP_CONFIG_EMPTY and mode 600, and the
+    directories above it with mode 700. `rtk_trust_cases` checks the failed write that both steps
+    share."""
+    s = scratch(tmp, "omp-config", LINUX_FAKES, srt=False)
+    s.fake("apt-cache", 'echo "  Candidate: 9.9-1"')
+    s.fake("brew", "exit 0")
+    config = s.home / OMP_CONFIG
+    config.unlink()
+    config.parent.rmdir()
+    config.parent.parent.rmdir()
+    (s.home / RTK_TRUST).unlink()
+    omp = profile_module.Setup(frontends=("omp",), components=())
+
+    def omp_lines(lines: Sequence[str]) -> list[str]:
+        return [line for line in lines if line.startswith(f"create {config}")]
+
+    lines = shows(s.machine("Linux"), omp, s.options(), pins)
+    at = next((i for i, line in enumerate(lines) if line.startswith(f"create {config}")), -1)
+    rtk = next((i for i, line in enumerate(lines) if line.startswith(f"create {s.home / RTK_TRUST}")), -1)
+    case(
+        f"Linux: one step creates oh-my-pi's settings file, after RTK's and before harness install: {lines}",
+        ok=len(omp_lines(lines)) == 1 and -1 < rtk < at < lines.index("harness install --apply"),
+    )
+    for system, setup, label in (
+        ("Darwin", omp, "macOS"),
+        ("Linux", profile_module.Setup(frontends=("claude",), components=()), "no omp"),
+    ):
+        lines = shows(s.machine(system), setup, s.options(), pins)
+        case(
+            f"{label}: a plan with no step for oh-my-pi's settings file: {lines}",
+            ok="harness install --apply" in lines and not omp_lines(lines),
+        )
+    linux, options = s.machine("Linux"), s.options()
+    loaded = profile_module.load(options.profile, home=str(linux.home))
+    plan_steps = plan(linux, omp, loaded, options, pins).steps
+    step = next((st for st in plan_steps if st.show.startswith(f"create {config}")), None)
+    failed = step.action() if step else "no step"
+    case(
+        f"the step creates the settings file with no setting, mode 600, its directories mode 700: {failed}",
+        ok=failed is None
+        and config.is_file()
+        and config.read_text(encoding="utf-8") == OMP_CONFIG_EMPTY
+        and oct(config.stat().st_mode & 0o777) == "0o600"
+        and all(oct(d.stat().st_mode & 0o777) == "0o700" for d in (config.parent, config.parent.parent)),
+    )
+    lines = shows(s.machine("Linux"), omp, s.options(), pins)
+    case(f"with the settings file in place, no step: {omp_lines(lines)}", ok=not omp_lines(lines))
+    config.unlink()
+    config.symlink_to(s.home / "elsewhere")
+    lines = shows(s.machine("Linux"), omp, s.options(), pins)
+    case(f"a link at the settings file's path, no step: {omp_lines(lines)}", ok=not omp_lines(lines))
 
 
 def srt_scratch(tmp: pathlib.Path, name: str, node: str = "v22.12.0", npm: str = SRT_NPM) -> Scratch:
@@ -6089,7 +6169,7 @@ def selftest() -> tuple[int, int]:
         tree_refusal_cases(case, root)
         srt_file_cases(case, root)
         srt_plan_cases(case, root, pins)
-        rtk_trust_cases(case, root, pins)
+        missing_file_cases(case, root, pins)
         srt_install_cases(case, root)
         srt_refusal_cases(case, root)
         ubuntu_2404_cases(case, root)
