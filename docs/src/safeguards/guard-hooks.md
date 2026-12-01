@@ -210,6 +210,9 @@ mounts only the workspace and the paths that a grant names, so it cannot write t
 interpreter. With the new shell of each call, the lifted program is the installed one. The hook
 takes its working directory from `-C`, else from the call's `Cwd`, and checks the name, the path
 and the repository itself: a directory outside the repositories below `~/Research` is refused.
+The Antigravity adapter grants exactly the lifted line with one `command(regex:…)` allow rule, so
+the app runs it with no prompt, as Claude Code runs its `WorktreeCreate` hook; a line that the
+lift keeps inside matches no such rule.
 
 **Antigravity's table refuses a git line that the lift keeps inside**: a line with a top-level
 part that `git` leads, after any assignment or directory. Its sandbox mounts only the workspace, so
@@ -425,13 +428,17 @@ passes when every operand is strictly below a worktree, `~/Research/.worktrees/<
 strictly below `~/Research/.scratch/`. It refuses a recursive `rm` of `/`, of the parent
 directory of the home directories, `/Users` or `/home`, or of any path below it. So a
 worktree itself goes through `git worktree remove`. A
-plain `rm`, and an operand that it cannot resolve, get no decision. A `git rm` gets an `ask`
-decision outside a worktree, with `-f` or `--force`, or with `-C`, `--git-dir` or `--work-tree`.
-A `git merge` in a worktree passes: the merge is local, and `git reset --hard ORIG_HEAD` undoes
-it. Outside a worktree, or with `-C`, `--git-dir` or `--work-tree`, it gets `ask`, except a
-`--ff-only` or `--no-edit` merge with none of `--no-ff`, `--squash`, `--no-commit` and `-m`. So
-the settings allow `git merge *`, and keep an `ask` only for `--abort`. A command that holds `rm`
-or `merge` and that it cannot read gets `ask`.
+plain `rm`, and an operand that it cannot resolve, get no decision. The check reads `git` in git's
+directory: the working directory, moved by each `-C <dir>` as a `cd` moves it, so
+`git -C <worktree> merge …` is read as `cd <worktree> && git merge …`. Antigravity lifts git out of
+its sandbox only in the `-C` form. A `-C` whose directory the check cannot know, such as one with
+a variable or a glob, is outside every worktree. A `git rm` gets an `ask` decision outside a
+worktree, with `-f` or `--force`, or with `--git-dir` or `--work-tree`. A `git merge` in a worktree
+passes: the merge is local, and `git reset --hard ORIG_HEAD` undoes it. Outside a worktree, or
+with `--git-dir` or `--work-tree`, it gets `ask`, except a `--ff-only` or `--no-edit` merge with
+none of `--no-ff`, `--squash`, `--no-commit` and `-m`. So the settings allow `git merge *`, and
+keep an `ask` only for `--abort`. A command that holds `rm` or `merge` and that it cannot read gets
+`ask`.
 
 ### The archive check
 

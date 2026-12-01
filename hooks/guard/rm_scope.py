@@ -15,11 +15,16 @@ more than EXTRA further resolutions (TOO_MANY).
     parent of the home directory (`/Users` on macOS, `/home` on Linux), or of `/` or that parent
     itself. A plain `rm` outside the zones, and an operand the check cannot resolve (a variable
     other than `$HOME`, a command substitution), pass: the sandbox and the rules decide.
-  * **`git rm`**: pass when the working directory lies in a worktree and no `-f`/`--force` is
-    given; otherwise ask.
-  * **`git merge`**: pass when the working directory lies in a worktree. Elsewhere, or aimed at
-    another repository, ask, except for a `--ff-only` or `--no-edit` merge with none of `--no-ff`,
-    `--squash`, `--no-commit` and `-m`. `--abort` is left to its `ask` rule.
+  * **`git rm`**: pass when git's directory lies in a worktree and no `-f`/`--force` is given;
+    otherwise ask.
+  * **`git merge`**: pass when git's directory lies in a worktree. Elsewhere, or aimed at another
+    repository by `--git-dir` or `--work-tree`, ask, except for a `--ff-only` or `--no-edit` merge
+    with none of `--no-ff`, `--squash`, `--no-commit` and `-m`. `--abort` is left to its `ask` rule.
+
+Git's directory is the working directory, moved by each `-C <dir>` of the command as a `cd` moves
+it (`git_directory`), so `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`.
+Antigravity lifts git out of its sandbox only in the `-C` form. A `-C` whose directory the check
+cannot know, such as one with a variable or a glob, leaves git outside every worktree.
 
 A command that mentions `rm` or `merge` and cannot be read asks. An operand or a `git rm` or
 `git merge` that only the call's working directory resolves is denied when the call names none.
@@ -50,8 +55,8 @@ EXTRA = 4096
 
 # `git` global options that consume the token after them.
 TAKES_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"})
-# Global options that point `git` at another repository than the working directory's.
-ELSEWHERE = frozenset({"-C", "--git-dir", "--work-tree"})
+# Global options that point `git` at another repository than that of git's directory.
+ELSEWHERE = frozenset({"--git-dir", "--work-tree"})
 
 MESSAGE = """Refused: {segment}
 
@@ -189,13 +194,16 @@ def rm_arguments(words: list[str]) -> tuple[bool, list[str]]:
     return recursive, operands
 
 
-def git_subcommand(words: list[str]) -> tuple[str | None, list[str], bool]:
-    """(subcommand, its arguments, points elsewhere) for a `git` invocation."""
-    index, elsewhere = 1, False
+def git_subcommand(words: list[str]) -> tuple[str | None, list[str], bool, list[str]]:
+    """(subcommand, its arguments, points elsewhere, the directories of its `-C` options in order)
+    for a `git` invocation."""
+    index, elsewhere, directories = 1, False, list[str]()
     while index < len(words):
         word = words[index]
         if word.split("=")[0] in ELSEWHERE:
             elsewhere = True
+        if word == "-C" and index + 1 < len(words):
+            directories.append(words[index + 1])
         if word in TAKES_VALUE:
             index += 2
         elif word.startswith("-"):
@@ -203,8 +211,25 @@ def git_subcommand(words: list[str]) -> tuple[str | None, list[str], bool]:
         else:
             break
     if index >= len(words):
-        return None, [], elsewhere
-    return words[index], words[index + 1 :], elsewhere
+        return None, [], elsewhere, directories
+    return words[index], words[index + 1 :], elsewhere, directories
+
+
+def git_directory(cwd: Cwd, directories: list[str]) -> Cwd:
+    """The directory where `git` runs from `cwd` after its `-C` options `directories`, each read
+    from the one before, as git reads them: None when one cannot be known, an empty one, a variable
+    other than `$HOME` or a glob."""
+    for word in directories:
+        path = expand(word)
+        if not word or path is None or GLOB & set(path):
+            return None
+        if PurePosixPath(path).is_absolute():
+            cwd = place(path, "real")
+        elif cwd is None or isinstance(cwd, Missing):
+            return cwd
+        else:
+            cwd = cwd.go(path, "real")
+    return cwd
 
 
 def options(arguments: list[str]) -> list[str]:
@@ -373,10 +398,10 @@ def decide(tokens: Tokens, cwd: Cwd) -> Verdict:
                 found = Verdict("ask", TOO_MANY.format(segment=" ".join(words)))
             unknown = unknown or found
         elif head == "git":
-            subcommand, arguments, elsewhere = git_subcommand(words)
+            subcommand, arguments, elsewhere, directories = git_subcommand(words)
             if subcommand not in ("rm", "merge"):
                 continue
-            local = not elsewhere and all(in_worktree(here) for here in cwds)
+            local = not elsewhere and all(in_worktree(git_directory(here, directories)) for here in cwds)
             if subcommand == "rm" and (not local or git_rm_forced(arguments)):
                 return Verdict(
                     "ask", "`git rm` outside a worktree, with --force, or aimed at another repository."

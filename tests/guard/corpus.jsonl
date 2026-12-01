@@ -707,6 +707,20 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --ff-only -- --no-ff"}, "cwd": "@@PKG@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cd @@WT@@ && git merge --no-ff origin/main"}, "cwd": "@@PKG@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff topic"}, "cwd": "@@R@@/.worktrees"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge origin/main"}, "cwd": "@@WT@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge origin/main"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge --no-ff origin/main -m 'Merge main'"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ rm src/old.jl"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C src merge topic"}, "cwd": "@@WT@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C src merge topic"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ -C @@PKG@@ merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PKG@@ -C ../../.worktrees/x merge topic"}, "cwd": "@@WT@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C .. merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C $X merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C '' merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/.worktrees/* merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ --git-dir=@@PKG@@/.git merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ --work-tree @@PKG@@ rm x"}, "cwd": "@@WT@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "rm -rf 'unbalanced"}, "cwd": "@@WT@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": "not json at all", "decision": "deny", "differs": "The guard denies a payload that is not JSON; rm-scope.py and directory-scope.py asked on it, and kaimon-session.py and the other Bash scripts let it through."}
 {"tool": "Bash", "stdin": "", "decision": "deny", "differs": "The guard denies an empty payload; rm-scope.py and directory-scope.py asked on it, and the other scripts let it through."}
@@ -1828,3 +1842,6 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "@@AGYHOME@@/.local/share/research-harness/python/bin/python @@AGYHOME@@/.claude/hooks/worktree.py remove $HOME"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "@@AGYHOME@@/.local/share/research-harness/python/bin/python  @@AGYHOME@@/.claude/hooks/worktree.py add topic"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "@@AGYHOME@@/.local/share/research-harness/python/bin/python @@AGYHOME@@/.claude/hooks/worktree.py add topic; true"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic merge origin/main"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic merge --no-ff origin/main"}, "decision": "force_ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/Packages/Repo merge origin/main"}, "decision": "force_ask", "bypass": true}

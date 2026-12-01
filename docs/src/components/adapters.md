@@ -468,10 +468,13 @@ tool of the template, `mcp__kaimon__<tool>`, becomes `mcp(kaimon/<tool>)` after 
 of its list, in `deny` before the rules of `denyWrite` below: the app needs one grant per Kaimon
 tool, and the wildcard `mcp(kaimon/*)` has no effect there. A Kaimon tool that the template does
 not name gets no rule, and the app asks for it.
-Last in `allow`, the first word of each command of the template's `sandbox.excludedCommands`,
+Then in `allow`, the first word of each command of the template's `sandbox.excludedCommands`,
 which Claude Code runs outside its sandbox, becomes a `command(<word>)` rule, unless the list
 holds it: `command(gh)`, `command(git)`, `command(glab)` and `command(ps)`, in the CLI's settings
-and in the app's grants. No `unsandboxed(…)` rule is written. The guard applies the template's
+and in the app's grants. Last in `allow`, one `command(regex:…)` rule matches exactly the worktree
+hook line that the guard lifts, `/usr/bin/env -i [-C <repo>] HOME=<home> PATH=… <python> -E -s
+<hook> add|remove <word>`, so that the app makes and removes a worktree with no prompt, as Claude
+Code runs its `WorktreeCreate` hook. No `unsandboxed(…)` rule is written. The guard applies the template's
 Bash denies and asks before these rules, so `git push --force` and `git add -A` are still refused,
 and `gh pr merge` still asks. The guard's path list refuses a write to `config/config.json` by a
 tool that writes or edits a file, so an agent cannot widen its own grants with one. A command that

@@ -182,6 +182,10 @@ REGEX_SPECIAL = re.compile(r"[\\.^$|?*+()\[\]{}]")
 # The text of a `*` in an `allow` regex rule: no character that ends a segment, opens a
 # substitution or redirects, so that an allow rule never matches across a segment.
 SEGMENT_TEXT = r"[^;&|\n`$()<>]*"
+# The PATH and the argument of the worktree hook line that the guard lifts out of the sandbox, as
+# `worktree_call` of hooks/guard/sandbox_lift.py reads them.
+WORKTREE_PATH = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+WORKTREE_WORD = r"[A-Za-z0-9._/-]+"
 DELTA = SOURCE / "ANTIGRAVITY-DELTA.md"
 # Antigravity cuts an instruction file or a rule at 24,000 bytes, its includes expanded, and the
 # always-on and global rules share 20,000 tokens, counted here at 4 bytes a token.
@@ -474,6 +478,27 @@ def command_rule(body, allow=False):
     )
 
 
+def worktree_rule(home: str) -> str:
+    """The `allow` rule of the worktree hook line for the home directory `home`: exactly the line
+    `/usr/bin/env -i [-C <directory>] HOME=<home> PATH=<WORKTREE_PATH> <python> -E -s <hook>
+    add|remove <word>` that the guard lifts out of the sandbox, with `<python>` the interpreter of
+    the harness's Python environment and `<hook>` the installed worktree hook. Without it, the app
+    asks the user for each worktree that an agent makes or removes."""
+
+    def literal(text: str) -> str:
+        """`text` as a regex that matches it alone, escaped as command_rule escapes: the app's RE2
+        refuses Python's escape of a space."""
+        return REGEX_SPECIAL.sub(lambda c: "\\" + c.group(0), text)
+
+    python = f"{home}/.local/share/research-harness/python/bin/python"
+    hook = f"{home}/.claude/hooks/worktree.py"
+    return (
+        f"command(regex:^/usr/bin/env -i (?:-C /{WORKTREE_WORD} )?"
+        + literal(f"HOME={home} PATH={WORKTREE_PATH} {python} -E -s {hook}")
+        + f" (?:add|remove) {WORKTREE_WORD}$)"
+    )
+
+
 def path_rule(action, body):
     """(the Antigravity rule `action(path)` of the Claude Code path `body`, None), or (None, the
     reason it has none)."""
@@ -497,12 +522,15 @@ def render_permissions(
     `read_file` deny and LAYER and MCP_CONFIG as `write_file` denies after them, then each Kaimon
     tool of a list (KAIMON_TOOL) as `mcp(kaimon/<tool>)` after them, in the template's order, then
     in `allow` the first word of each command of the template's `sandbox.excludedCommands` as
-    `command(<word>)`, each rule once; and each entry that has no rule, with its reason. The app
-    needs one grant per Kaimon tool, and no wildcard covers them. Claude Code runs the commands of
-    `excludedCommands` outside its sandbox, and these rules let Antigravity run them with no
-    prompt; the guard applies the template's Bash denies and asks to each of them before
-    Antigravity's rules."""
-    rules, dropped = {key: [] for key in LISTS}, []
+    `command(<word>)`, each rule once, and last the worktree hook line (`worktree_rule`); and each
+    entry that has no rule, with its reason. The app needs one grant per Kaimon tool, and no
+    wildcard covers them. Claude Code runs the commands of `excludedCommands` outside its sandbox,
+    and these rules let Antigravity run them with no prompt; the guard applies the template's Bash
+    denies and asks to each of them before Antigravity's rules. Claude Code runs the worktree hook
+    as its `WorktreeCreate` hook, with no prompt; the guard lifts the hook line, and its rule lets
+    Antigravity run it with no prompt too."""
+    rules: dict[str, list[str]] = {key: [] for key in LISTS}
+    dropped: list[tuple[str, str, str | None]] = []
     kaimon = {key: [] for key in LISTS}
     for key in LISTS:
         for entry in cfg["permissions"].get(key, []):
@@ -535,6 +563,7 @@ def render_permissions(
         rule = f"command({command.split()[0]})"
         if rule not in rules["allow"]:
             rules["allow"].append(rule)
+    rules["allow"].append(worktree_rule(render("{home}", profile)))
     return rules, dropped
 
 
@@ -1377,12 +1406,14 @@ def layer_cases(scratch):
     rendered = json_value(profile_module.render_file(SETTINGS, profile), str(SETTINGS))
     excluded = rendered["sandbox"]["excludedCommands"]
     unsandboxed = [f"command({w})" for w in dict.fromkeys(e.split()[0] for e in excluded)]
+    worktree = worktree_rule(h)
 
     def before_unsandboxed(key):
-        """The list `key` of the CLI's permissions up to the rules of excludedCommands at its end, and
-        `deny` up to the `read_file` denies of the template's denyWrite at its end."""
+        """The list `key` of the CLI's permissions up to the rules of excludedCommands and the
+        worktree hook rule at its end, and `deny` up to the `read_file` denies of the template's
+        denyWrite at its end."""
         rules = cli.get(key, [])
-        while key == "allow" and rules and rules[-1] in unsandboxed:
+        while key == "allow" and rules and (rules[-1] in unsandboxed or rules[-1] == worktree):
             rules = rules[:-1]
         while key == "deny" and rules and rules[-1].startswith("read_file("):
             rules = rules[:-1]
@@ -1406,19 +1437,21 @@ def layer_cases(scratch):
         lambda: (
             len(unsandboxed) >= 4
             and cli["allow"][len(before_unsandboxed("allow")) :]
-            == [r for r in unsandboxed if r not in before_unsandboxed("allow")]
-            and all(cli["allow"].count(r) == 1 for r in unsandboxed)
+            == [*(r for r in unsandboxed if r not in before_unsandboxed("allow")), worktree]
+            and all(cli["allow"].count(r) == 1 for r in [*unsandboxed, worktree])
         ),
         f"the CLI's settings.json ends its allow list with each rule of excludedCommands, {unsandboxed}, that "
-        f"the list does not hold, and holds each once: {cli.get('allow', [])[-4:]}",
+        f"the list does not hold, then the worktree hook rule, and holds each once: {cli.get('allow', [])[-4:]}",
     )
     app = config / "config.json"
     grants = json_value(app.read_text(), "config.json") if app.is_file() else dict[str, Any]()
     case(
         lambda: all(
-            grants["userSettings"]["globalPermissionGrants"]["allow"].count(r) == 1 for r in unsandboxed
+            grants["userSettings"]["globalPermissionGrants"]["allow"].count(r) == 1
+            for r in [*unsandboxed, worktree]
         ),
-        f"the app's config.json holds each rule of excludedCommands once in its allow grants: "
+        f"the app's config.json holds each rule of excludedCommands and the worktree hook rule once in its "
+        f"allow grants: "
         f"{grants.get('userSettings', {}).get('globalPermissionGrants', {}).get('allow', [])[-4:]}",
     )
     case(
@@ -1894,10 +1927,11 @@ def rule_cases(case):
     }
     # The first word of each command that Claude Code runs outside its sandbox, once each, in the
     # template's order, as a `command(<word>)` rule.
-    unsandboxed = []
+    unsandboxed: list[str] = []
     for e in cfg["sandbox"]["excludedCommands"]:
         if f"command({e.split()[0]})" not in unsandboxed:
             unsandboxed.append(f"command({e.split()[0]})")
+    worktree = worktree_rule(h)
     wrong = []
     for key in LISTS:
         out = iter(rules[key])
@@ -1925,7 +1959,7 @@ def rule_cases(case):
                 wrong.append((key, entry, got))
         rest = list(out)
         held = rules[key][: len(rules[key]) - len(rest)]
-        after = [r for r in unsandboxed if r not in held] if key == "allow" else []
+        after = [*(r for r in unsandboxed if r not in held), worktree] if key == "allow" else []
         if rest != [*{"deny": extras}.get(key, []), *kaimon[key], *after]:
             wrong.append((key, "after the template's entries", rest))
     case(
@@ -1933,8 +1967,41 @@ def rule_cases(case):
         f"each Bash, Read and Edit entry and each allow host is one rule in its list, in order, that matches the "
         f"entry's lines or names its path; after them, mcp_config.json is a read_file deny, the files of the "
         f"layer and mcp_config.json are write_file denies, then each Kaimon tool of the list is its "
-        f"mcp(kaimon/<tool>) rule, in the template's order, and last in `allow` each command(<word>) of the "
-        f"template's excludedCommands that the list does not hold: {wrong[:5]}",
+        f"mcp(kaimon/<tool>) rule, in the template's order, and in `allow` each command(<word>) of the "
+        f"template's excludedCommands that the list does not hold, and last the worktree hook rule: {wrong[:5]}",
+    )
+    python = f"{h}/.local/share/research-harness/python/bin/python"
+    line = f"HOME={h} PATH={WORKTREE_PATH} {python} -E -s {h}/.claude/hooks/worktree.py"
+    matched = [
+        rule_matches(worktree, command)
+        for command in (
+            f"/usr/bin/env -i {line} add topic/part-a",
+            f"/usr/bin/env -i -C {h}/Research/Packages/Repo {line} add topic",
+            f"/usr/bin/env -i {line} remove {h}/Research/.worktrees/Repo-topic",
+            f"/usr/bin/env -i {line} add topic; true",
+            f"/usr/bin/env -i {line} add topic other",
+            f"/usr/bin/env -i {line} add $X",
+            f"/usr/bin/env -i {line} prune topic",
+            f"/usr/bin/env -i -C Research/Repo {line} add topic",
+            f"/usr/bin/env -i -C /a -C /b {line} add topic",
+            f"env -i {line} add topic",
+            f"/usr/bin/env {line} add topic",
+            f"/usr/bin/env -i HOME={h} PATH=/tmp:/usr/bin {python} -E -s {h}/.claude/hooks/worktree.py add x",
+            f"/usr/bin/env -i {line.replace(' -E -s', '')} add topic",
+            f"/usr/bin/env -i {line} add topic\nrm -rf x",
+        )
+    ]
+    # Go's RE2, which the app runs, refuses an escaped letter, digit or space: each backslash of the
+    # rule escapes a character of REGEX_SPECIAL.
+    escapes = re.findall(r"\\(.)", worktree)
+    case(
+        lambda: (
+            matched == [True, True, True, *[False] * 11]
+            and worktree.startswith("command(regex:^/usr/bin/env -i ")
+            and all(REGEX_SPECIAL.fullmatch(c) for c in escapes)
+        ),
+        f"the worktree hook rule matches the three lines that the guard lifts and none of eleven near "
+        f"misses, and escapes only regex characters: {matched}, {sorted(set(escapes))}",
     )
     case(
         lambda: (
@@ -1960,7 +2027,8 @@ def rule_cases(case):
     added = {
         "deny": 0,
         "ask": 0,
-        "allow": len([r for r in unsandboxed if f"Bash({r[len('command(') : -1]} *)" not in bash["allow"]]),
+        "allow": len([r for r in unsandboxed if f"Bash({r[len('command(') : -1]} *)" not in bash["allow"]])
+        + 1,
     }
     case(
         lambda: (
@@ -1970,7 +2038,8 @@ def rule_cases(case):
                 for key in LISTS
             )
         ),
-        f"every Bash entry becomes a command rule, and `allow` holds the rules of excludedCommands besides: "
+        f"every Bash entry becomes a command rule, and `allow` holds the rules of excludedCommands and the "
+        f"worktree hook rule besides: "
         f"{ {key: (len(bash[key]), added[key], sum(r.startswith('command(') for r in rules[key])) for key in LISTS} }",
     )
     recursive = [e for key, e, _ in dropped if key == "deny" and e.startswith("Read(**/")]
@@ -2033,7 +2102,7 @@ def rule_cases(case):
             == {
                 "deny": ["write_file(/a/b)", *extras],
                 "ask": ["mcp(kaimon/debug_eval)"],
-                "allow": ["read_url(y.org)", "mcp(kaimon/ex)"],
+                "allow": ["read_url(y.org)", "mcp(kaimon/ex)", worktree],
             }
             and [e for _, e, _ in rendered[1]]
             == [
@@ -2050,7 +2119,7 @@ def rule_cases(case):
         f"the others, in its list: {rendered}",
     )
     allows = {"allow": ["Bash(ps *)", "mcp__kaimon__ex"]}
-    sandboxes = [
+    sandboxes: list[tuple[dict[str, Any], list[str]]] = [
         ({}, []),
         ({"sandbox": {}}, []),
         ({"sandbox": {"excludedCommands": []}}, []),
@@ -2063,9 +2132,10 @@ def rule_cases(case):
         render_permissions({"permissions": allows, **extra}, profile)[0]["allow"] for extra, _ in sandboxes
     ]
     case(
-        lambda: got == [["command(ps)", "mcp(kaimon/ex)", *after] for _, after in sandboxes],
-        f"with no sandbox, no excludedCommands or an empty one, `allow` gets no rule; else each first word once, "
-        f"in the order of excludedCommands, after the Kaimon rules, and none that the list holds: {got}",
+        lambda: got == [["command(ps)", "mcp(kaimon/ex)", *after, worktree] for _, after in sandboxes],
+        f"with no sandbox, no excludedCommands or an empty one, `allow` gets no rule of them; else each first "
+        f"word once, in the order of excludedCommands, after the Kaimon rules, and none that the list holds; "
+        f"the worktree hook rule is last: {got}",
     )
     examples = {
         ("deny", "Bash(sed -i* *)"): r"command(regex:^sed -i.*(?: .*)?$)",
