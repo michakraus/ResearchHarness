@@ -1,0 +1,1 @@
+- **`edges.md` names three edges of a numerical method: a truncation that depends on the units of the rows, an equilibration scale that is indefinite or overflows, and a row view of a sparse matrix.** A spec writer and a critic of a solver part read them before round 1, where each one cost a fix round or a stop after a PASS.
