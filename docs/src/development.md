@@ -163,8 +163,10 @@ elsewhere one `skip` line stands for the cases with the real tools.
 
 ## The pre-push hook
 
-`.githooks/pre-push` is a Python program that imports only the standard library and runs on the
-`python3` of the `PATH`. It gates a push to `main` with the leak checks and the suite. A push of any
+`.githooks/pre-push` is a Python program that imports only the standard library and starts on the
+`python3` of the `PATH`. A `python3` older than 3.14, such as the 3.12 of Ubuntu 24.04, runs the
+hook again on the interpreter of the Python environment, which `bin/harness` names; where the
+environment has none, the hook refuses the push. It gates a push to `main` with the leak checks and the suite. A push of any
 other ref gets `harness leaks --commits` only, over the tree at the pushed commit and the commits
 that the push sends (those that neither the remote SHA nor a branch of `origin` holds, so a
 merge of a newer `main` sends none of its commits), so a pull request cannot bring a private
