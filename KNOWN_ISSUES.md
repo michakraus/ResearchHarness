@@ -1274,6 +1274,21 @@
 - kind: defect
 - found: 2026-11-27, the verifier of the branch `guard/zsh-close-brace`
 
+### K225 · The PATH of each systemd unit holds the macOS directory `/opt/homebrew/bin`.
+
+- location: `systemd/kaimon.service:35`
+- evidence: `grep -n homebrew systemd/*.service` names `kaimon.service:35`,
+  `julia-update.service:27`, `claude-autocommit.service:18` and `worktree-sweep.service:20`, each
+  with `Environment=PATH=…:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`. The units copy the
+  PATH of the LaunchAgents of `launchagents/`, where `/opt/homebrew/bin` is the Homebrew
+  directory of macOS on Apple silicon. On Linux the directory does not exist, so the entry finds
+  nothing. A program of a Linux install that is neither in those directories nor in
+  `~/.juliaup/bin`, such as one below `/usr/local/bin` or `/home/linuxbrew/.linuxbrew/bin`, is not
+  found by a job. No job is known to fail from it. Seen in the rendered
+  `~/.config/systemd/user/kaimon.service` of an Ubuntu 24.04 host.
+- kind: defect
+- found: 2026-11-29
+
 ### K226 · On Linux, a missing file that the srt settings of a frontend deny to writes inside a write-allowed directory can stop that frontend under `agentbox`, and `harness setup` creates only RTK's trust store.
 
 - location: `sandbox/policy.toml:92`
@@ -1288,3 +1303,21 @@
   same way. Not run: `agentbox omp` on that host.
 - kind: not verified
 - found: 2026-12-01, the verifier of the branch `setup/linux-ripgrep`
+
+### K227 · On Linux, no frontend under `agentbox` reaches Kaimon, because srt runs it in a network namespace of its own.
+
+- location: `sandbox/agentbox`
+- evidence: srt 0.0.81 starts the frontend under `bwrap --unshare-net`
+  (`dist/sandbox/linux-sandbox-utils.js:1174`), where only its two proxy relays, on ports 3128
+  and 1080, reach the host, and it puts `localhost`, `127.0.0.1` and `::1` into `NO_PROXY`
+  (`dist/sandbox/sandbox-utils.js:705`). A client connects to `http://127.0.0.1:2828/` directly,
+  inside the namespace, where nothing listens. On a DGX Spark under Ubuntu, a `claude` session
+  under `agentbox` gave `AGENTBOX=1`, the namespace `net:[4026533016]`, and for Kaimon
+  `ECONNREFUSED` at `http://127.0.0.1:2828`. A terminal of the same host gave the namespace
+  `net:[4026531833]`, a `401` from `curl` at `http://127.0.0.1:2828/`, a listener of `julia` on
+  `127.0.0.1:2828`, and `active` for the unit `kaimon`. The token is not the cause: the
+  connection fails before Kaimon reads a header. On macOS, srt's Seatbelt profile allows outbound
+  connections to `localhost`, so the frontends reach Kaimon there. `scripts/probe-agentbox.py`,
+  whose probe F checks the reach of Kaimon, runs on macOS only.
+- kind: defect
+- found: #424, 2026-12-01

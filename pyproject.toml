@@ -25,8 +25,8 @@ dev = [
 # hook of the prose repositories, the two hooks of this repository and claude-autocommit. The
 # syntax of bin/harness and githooks/pre-commit-wiki is the closed set of Python 3.0 forms that
 # `environment.outside_syntax` checks, so the formatter and the UP family leave them alone. The
-# pre-push hook parses as Python 3.9, so that the python3 of macOS refuses a push with the hook's
-# own line, not a SyntaxError.
+# pre-push hook parses as Python 3.9, so that the python3 of macOS runs it up to its restart on the
+# Python environment's interpreter, not to a SyntaxError.
 [tool.ruff]
 line-length = 110
 target-version = "py314"

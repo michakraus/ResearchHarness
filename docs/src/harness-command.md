@@ -217,7 +217,9 @@ change; 2 when a plan refuses, or the profile or the model tables do not load.
 **Reads:** the profile, the model tables, `providers.toml` and `network.toml` beside the profile,
 the tree instructions (`tree_agents` of the profile), and the sources of the harness checkout.
 **Writes:** for each chosen frontend, below `~/.claude/`, the OpenCode configuration directory,
-the oh-my-pi directory, and `~/.gemini/` when Antigravity has made it; the Julia environment with
+the oh-my-pi directory, and `~/.gemini/` when Antigravity has made it; with `claude` chosen, the
+Kaimon entry of `~/.claude.json` and `~/.config/claudex/.claude.json` when Claude Code has made
+them; the Julia environment with
 the `julia` component (see [The Julia environment](#the-julia-environment)); and the Python
 environment (`~/.local/share/research-harness/python/`, with the `dev` group when `[setup]` of
 the profile sets `develop = true`). With `claude` chosen, it writes the stamp
@@ -1034,7 +1036,7 @@ report to `$RESEARCH_ROOT/.scratch/skill-triggers/<date>-<model>.md`.
 | `network.toml` beside the profile | the overlay of the network lists of the settings; `examples/network.toml` |
 | `repositories.toml` beside the profile | the repository table; `examples/repositories.toml` |
 | `~/.claude/.harness-install.json` | the stamp of the last `install --apply` |
-| `~/.claude.json` | Claude Code's state, which `trust` writes |
+| `~/.claude.json` | Claude Code's state, in which `trust` sets the trust and `install` the Kaimon entry |
 
 ## Exit status
 

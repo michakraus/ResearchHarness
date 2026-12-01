@@ -44,8 +44,15 @@ do not match below `~/.config/claudex/`; the twins of the `~/.claude/settings*.j
 those files, and no rule is added twice. The sandbox's read denies of `~/.claude.json`,
 `~/.claude/backups` and `~/.claude/.credentials.json` have their twins too. So each of these
 denies holds for the second name of its file below `~/.config/claudex/`.
-The dry run prints the diff of those sections after the line of each file. After the layer, the
-adapter writes the stamp `~/.claude/.harness-install.json`.
+The dry run prints the diff of those sections after the line of each file.
+Then the adapter sets `mcpServers.kaimon` in `~/.claude.json` and in
+`~/.config/claudex/.claude.json`, through `ownedjson.py`, with mode 600 and no backup. The entry
+is an HTTP server at `http://127.0.0.1:2828/` with the token of `~/.config/kaimon/auth-token` as
+its bearer, which the adapter reads through the Antigravity adapter's `kaimon_token`. A missing
+file is a warning, as Claude Code writes it at its first start, and so is a token file that gives
+no token. A file that the adapter cannot merge is a `REFUSED` line: the install leaves it,
+installs the other files, and exits with status 2.
+After the layer, the adapter writes the stamp `~/.claude/.harness-install.json`.
 
 The adapter exits with status 2, before it writes a file, in these cases:
 

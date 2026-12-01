@@ -1320,16 +1320,21 @@ def install_cases_of(case, tmp):
             )
 
 
-def prepush_cases(case, tmp):
+def prepush_cases(case: Callable[[Callable[[], object], str], None], tmp: pathlib.Path) -> None:
     """The Python of `.githooks/pre-push`, for a push of a branch: a `python3` that reports 3.13
-    refuses the push with one line; a `python3` of 3.14 passes, and the hook
-    goes on to the next step, which refuses a checkout with no `origin`. The PATH holds the tools
-    that the hook runs up to there, and the `python3`, a stub that reports the version both to
-    `python3 -c` and to a script, as the hook runs on it through its shebang."""
+    refuses the push with one line where the Python environment has no interpreter; with one, the
+    hook starts again on it and goes on to the next step, which refuses a checkout with no
+    `origin`, as a `python3` of 3.14 does. The PATH holds the tools that the hook runs up to
+    there, and the `python3`, a stub that reports the version both to `python3 -c` and to a
+    script, as the hook runs on it through its shebang. $RESEARCH_HARNESS_PYTHON names the
+    environment: one whose bin/python is this interpreter, or a directory that does not exist."""
     repo, tools = tmp / "pre-push-repo", tmp / "pre-push-tools"
+    environment, missing = tmp / "pre-push-environment", tmp / "pre-push-no-environment"
     tools.mkdir()
+    (environment / "bin").mkdir(parents=True)
+    (environment / "bin" / "python").symlink_to(sys.executable)
     for tool in ("git", "bash", "mktemp", "rm"):
-        (tools / tool).symlink_to(shutil.which(tool))
+        (tools / tool).symlink_to(shutil.which(tool) or tool)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(
         GIT_CONFIG_GLOBAL="/dev/null",
@@ -1346,16 +1351,18 @@ def prepush_cases(case, tmp):
     ):
         subprocess.run([program, *args], check=True, capture_output=True, env=env, timeout=60)
     sha = subprocess.run(
-        [program, "-C", str(cast("pathlib.Path", repo)), "rev-parse", "HEAD"],
+        [program, "-C", str(repo), "rev-parse", "HEAD"],
         check=True,
         capture_output=True,
         text=True,
         env=env,
         timeout=60,
     ).stdout.strip()
-    for version, want in (
-        ("(3, 13, 9, 'final', 0)", "pre-push: refused, no python3 of 3.14 or later"),
-        (None, "pre-push: refused, the checkout has no origin remote"),
+    no_origin = "pre-push: refused, the checkout has no origin remote"
+    for version, python_environment, want in (
+        ("(3, 13, 9, 'final', 0)", missing, "pre-push: refused, no python3 of 3.14 or later"),
+        ("(3, 13, 9, 'final', 0)", environment, no_origin),
+        (None, missing, no_origin),
     ):
         patch = "" if version is None else f"sys.version_info = {version}; "
         python = tools / "python3"
@@ -1372,15 +1379,20 @@ def prepush_cases(case, tmp):
             cwd=repo,
             capture_output=True,
             text=True,
-            env={**env, "PATH": str(tools), "TMPDIR": str(tmp)},
+            env={
+                **env,
+                "PATH": str(tools),
+                "TMPDIR": str(tmp),
+                "RESEARCH_HARNESS_PYTHON": str(python_environment),
+            },
             timeout=TIMEOUT,
             check=False,
         )
         lines = p.stdout.strip().splitlines()
         case(
             lambda: p.returncode == 1 and lines == [want],
-            f"pre-push with a python3 that reports {version or 'its own version'}: {want!r} -> {p.returncode}, "
-            f"{lines}",
+            f"pre-push with a python3 that reports {version or 'its own version'} and the environment "
+            f"{python_environment.name}: {want!r} -> {p.returncode}, {lines}",
         )
 
 
@@ -1481,7 +1493,7 @@ def selftest():
         old_cases(cast("Callable[[Callable[[], object], str], None]", case), tmp)
         download_cases(case, tmp)
         install_cases_of(case, tmp)
-        prepush_cases(case, tmp)
+        prepush_cases(cast("Callable[[Callable[[], object], str], None]", case), tmp)
         for ok, label in prepush_signal_cases(tmp):
             check(ok, label)
     return total, wrong
