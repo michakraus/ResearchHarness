@@ -71,7 +71,8 @@ agentbox opencode
 
 `agentbox` runs
 `~/.local/bin/srt --settings ~/.config/research-harness/sandbox/<policy name>.json -- <program>`,
-where the policy name is the frontend's name, and `antigravity` for `agy`. `harness install` writes one settings file for each CLI frontend, from the
+where the policy name is the frontend's name, and `antigravity` for `agy`; on Linux a relay to
+Kaimon goes before `<program>` (see below). `harness install` writes one settings file for each CLI frontend, from the
 `sandbox` section of the template and the policy file `sandbox/policy.toml`, so every frontend
 shares the template's file lists and network lists. Each frontend gets an argument that fits the
 outer sandbox:
@@ -122,13 +123,18 @@ rendering, the launcher and the probe in full.
 the policy file, and those of a `[frontend.<name>]` table of the overlay `network.toml`, to the
 template's `allowedDomains`; no other frontend's file gets them. Claude Code's token host
 `platform.claude.com` is in `claude`'s list, and `agy`'s three Google hosts, for its login token,
-its model and its account, in `antigravity`'s. An entry `*.X` reaches every host below `X`,
-the hosts of other tenants of a shared domain included, so a cloud provider's `*.X` also reaches
-every other customer's endpoint below it. `srt` sets `NO_PROXY` for `localhost`, `127.0.0.1` and
-`::1`, and its macOS profile allows outbound connections to `localhost` where
-`allowLocalBinding` is true, as the template sets it. So a client that honours `NO_PROXY` reaches
-a server on the loopback address with no entry; only a client that sends a loopback request
-through the proxy needs one.
+its model and its account, in `antigravity`'s. Every list holds Kaimon's `127.0.0.1:2828`. An
+entry `*.X` reaches every host below `X`, the hosts of other tenants of a shared domain included,
+so a cloud provider's `*.X` also reaches every other customer's endpoint below it. `srt` sets
+`NO_PROXY` for `localhost`, `127.0.0.1` and `::1`, and its macOS profile allows outbound
+connections to `localhost` where `allowLocalBinding` is true, as the template sets it. So on
+macOS a client that honours `NO_PROXY` reaches a server on the loopback address with no entry;
+only a client that sends a loopback request through the proxy needs one. On Linux, `srt` runs the
+frontend in a network namespace of its own, where only its proxy reaches the host, and a loopback
+address names the namespace. So every list holds Kaimon's `127.0.0.1:2828`, and on Linux
+`agentbox` starts a `socat` relay on `127.0.0.1:2828` inside the namespace, which reaches Kaimon
+through the proxy with the token of `HTTP_PROXY`. A command in the box can reach Kaimon through
+the proxy too, as it can on macOS directly; Kaimon's bearer still guards it.
 
 **A frontend can read its own credentials.** The sandbox wraps the frontend and its shell
 together, so it cannot tell them apart. Each frontend's settings allow reads of its own credential

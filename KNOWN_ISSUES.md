@@ -1304,20 +1304,25 @@
 - kind: not verified
 - found: 2026-12-01, the verifier of the branch `setup/linux-ripgrep`
 
-### K227 · On Linux, no frontend under `agentbox` reaches Kaimon, because srt runs it in a network namespace of its own.
+### K228 · On Linux, the worktree hook under `agentbox` cannot reach the worktree broker, because srt's seccomp filter refuses a new Unix socket.
 
 - location: `sandbox/agentbox`
-- evidence: srt 0.0.81 starts the frontend under `bwrap --unshare-net`
-  (`dist/sandbox/linux-sandbox-utils.js:1174`), where only its two proxy relays, on ports 3128
-  and 1080, reach the host, and it puts `localhost`, `127.0.0.1` and `::1` into `NO_PROXY`
-  (`dist/sandbox/sandbox-utils.js:705`). A client connects to `http://127.0.0.1:2828/` directly,
-  inside the namespace, where nothing listens. On a DGX Spark under Ubuntu, a `claude` session
-  under `agentbox` gave `AGENTBOX=1`, the namespace `net:[4026533016]`, and for Kaimon
-  `ECONNREFUSED` at `http://127.0.0.1:2828`. A terminal of the same host gave the namespace
-  `net:[4026531833]`, a `401` from `curl` at `http://127.0.0.1:2828/`, a listener of `julia` on
-  `127.0.0.1:2828`, and `active` for the unit `kaimon`. The token is not the cause: the
-  connection fails before Kaimon reads a header. On macOS, srt's Seatbelt profile allows outbound
-  connections to `localhost`, so the frontends reach Kaimon there. `scripts/probe-agentbox.py`,
-  whose probe F checks the reach of Kaimon, runs on macOS only.
+- evidence: on a DGX Spark under Ubuntu, srt 0.0.81 with the settings file of `claude`, which
+  lists the broker's directory in `network.allowUnixSockets`, ran
+  `python3 -c 'import socket; socket.socket(socket.AF_UNIX)'` and gave
+  `PermissionError: [Errno 1] Operation not permitted`, with and without `127.0.0.1:2828` in the
+  network list. The hook connects to the broker's socket from inside the box, so it fails closed,
+  and `EnterWorktree` makes no worktree there. Not run: `EnterWorktree` in a `claude` session under
+  `agentbox` on Linux.
 - kind: defect
-- found: #424, 2026-12-01
+- found: 2026-12-01, the probe of the Kaimon relay on the branch `agentbox/linux-kaimon-relay`
+
+### K229 · No probe checks on Linux that a frontend under `agentbox` reaches Kaimon.
+
+- location: `scripts/probe-agentbox.py:276`
+- evidence: `admitted` refuses every platform but `darwin`, so probe F4, which calls Kaimon's
+  `ping` from each frontend under `agentbox`, runs on macOS only. The relay of `sandbox/agentbox`
+  on Linux has its cases in `harness test` with a stub `socat` and a stub `uname`; a real
+  `socat` through srt's proxy was run by hand on a DGX Spark, outside the launcher.
+- kind: missing test
+- found: 2026-12-01, the branch `agentbox/linux-kaimon-relay`
