@@ -25,7 +25,8 @@ words of a script of `sh -c`, `bash -c` or `eval`, and each part of a word that
 `=`, `:`, `,` or `#` separates (zsh's `extendedglob` reads `a#` as a pattern that matches `a`); a
 command that no reading reads, as one with a quote that does not close, gives the text between
 blanks, quotes and control characters (FALLBACK). A word that any of them gives is checked, so a
-reading cannot hide one.
+reading cannot hide one. The value of an `--exclude` or `--exclude-dir` before a `--`, in a part
+whose program is one of EXCLUDING, is no word (excluded): it names what the program leaves out.
 
 THE BASH RULES apply to each segment of the command (segments), in each of its two lines: as
 written, and with each backslash-newline read as a line break. A rule matches the words of a
@@ -108,6 +109,10 @@ ALLOW_PATH = path_text("Users|Volumes|private|var|tmp|etc")
 # The words before a command name that leave it the command name, as `cd` in `then cd x`.
 LEAD = frozenset({"{", "!", "then", "do", "else", "builtin", "command", "time"})
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# The programs whose options of EXCLUDE take a pattern of the names that the program leaves out,
+# not a path that it reads: the value of such an option is no word of the command (command_words).
+EXCLUDING = frozenset({"rsync", "tar", "gtar", "bsdtar", "grep", "egrep", "fgrep", "du"})
+EXCLUDE = frozenset({"--exclude", "--exclude-dir"})
 # A shell edit of a file in place: OpenCode's `deny` rules name these, and the refusal is short.
 IN_PLACE = re.compile(r"^(?:rtk\s+)?(?:(?:sed|gsed)\s+(?:-i|--in-place)|awk\s+-i|perl\s+-p?i)")
 IN_PLACE_PART = re.compile(r"&&|\|\||[;|\n]")
@@ -376,11 +381,38 @@ def cd_words(sequence: list[tuple[bool, str]]) -> dict[tuple[str, bool], None]:
     return found
 
 
+def excluded(sequence: list[tuple[bool, str]]) -> set[int]:
+    """The indices of the words of `sequence` that are the value of an option of EXCLUDE, as
+    `--exclude=<pattern>` or as the word after `--exclude`, in a part whose program, the first word
+    after any assignment or word of LEAD, is one of EXCLUDING, and before a `--` of that part."""
+    found: set[int] = set()
+    program: str | None = None
+    ended = False
+    for index, (is_word, text) in enumerate(sequence):
+        if not is_word:
+            program, ended = None, False
+            continue
+        if program is None:
+            if text not in LEAD and not ASSIGNMENT.match(text):
+                program = text.rsplit("/", 1)[-1]
+            continue
+        if program not in EXCLUDING or ended:
+            continue
+        if text == "--":
+            ended = True
+        elif text.split("=", 1)[0] in EXCLUDE and "=" in text:
+            found.add(index)
+        elif text in EXCLUDE and index + 1 < len(sequence) and sequence[index + 1][0]:
+            found.add(index + 1)
+    return found
+
+
 def command_words(command: str, reading: Reading | None = None) -> dict[tuple[str, bool], None]:
     """(word, wide) of each word of `command` in any reading, and of each part of a word that `=`,
     `:`, `,` or `#` separates, in their first order. Every word is wide in a command that reads below
-    (recursive), and the word after `cd` or `pushd` is. `reading` adds the words of TEXT_PATH, wide
-    where the text names it after a `cd`, and of the parts that run `cd` (cd_words)."""
+    (recursive), and the word after `cd` or `pushd` is. The value of an `--exclude` of a program that
+    leaves out what it names (excluded) is no word. `reading` adds the words of TEXT_PATH, wide where
+    the text names it after a `cd`, and of the parts that run `cd` (cd_words)."""
     reading = reading or Reading()
     below = recursive(command)
     read = readings(command, nested=True)
@@ -392,8 +424,9 @@ def command_words(command: str, reading: Reading | None = None) -> dict[tuple[st
     found: dict[tuple[str, bool], None] = {}
     for sequence in sequences:
         before = ""
-        for is_word, text in sequence:
-            if is_word:
+        patterns = excluded(sequence)
+        for index, (is_word, text) in enumerate(sequence):
+            if is_word and index not in patterns:
                 wide = below or before in INTO
                 for part in (text, *re.split(r"[=:,#]", text)):
                     if part:
@@ -599,15 +632,16 @@ def refusal(reason: str) -> Verdict:
     )
 
 
-def check(call: Call, location: str) -> Verdict:
+def check(call: Call, location: str, reading: Reading | None = None) -> Verdict:
     """Deny a call that reaches a path of the `deny` list, or a write to a path of the `edit` list,
     or a command that a `bash_deny` rule matches; ask for a write to a path of the `ask` list, and
-    for a command that a `bash_ask` rule matches."""
+    for a command that a `bash_ask` rule matches. `reading` says how the `deny` list reads the words
+    of a command (denied)."""
     deny = path_rules(location, "deny")
     if isinstance(deny, str):
         return Verdict("deny", deny)
     try:
-        refused = denied(call, deny)
+        refused = denied(call, deny, reading)
         if refused is None and call.action in ("write", "edit"):
             return written(call, location)
     except NeedsCwdError as error:

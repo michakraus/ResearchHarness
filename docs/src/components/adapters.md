@@ -485,7 +485,9 @@ Antigravity table reads each tool call and answers with a decision. It runs the 
 and the working-tree check of the sandbox rule on `run_command`, the Kaimon, web and token checks
 on a Kaimon call, and the `deny` list of `guard-paths.json` on each path argument and each
 word of a command. A glob in a word, a recursive command, a `cd`, the `Cwd` of a call and the
-`SearchPath` of a search also refuse a directory that holds a path of the list. On `run_command`
+`SearchPath` of a search also refuse a directory that holds a path of the list; a glob reaches
+only the names that its glob segment matches, so a pattern such as awk's `/^## \[Unreleased\]/`
+reaches no denied path below `/`. On `run_command`
 it applies the template's Bash denies and asks, from the lists `bash_deny` and `bash_ask`, to each
 segment of the command, the bodies of `$(…)`, backticks and `( … )` included. A rule matches the
 words of a segment from any word, so an assignment, a wrapper such as `env` or a keyword such as

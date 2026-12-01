@@ -679,7 +679,12 @@ group `antigravity` a record of the corpus in a home whose `.ssh` the guard can 
 `path_list.py` refuses a call that reaches a path of the frontend's `guard-paths.json`: for
 Antigravity, oh-my-pi and OpenCode, whose own permission rules bind only their file tools. Every
 path of a call and every word of a shell command meets the `deny` list; a write or an edit meets
-the `edit` list, which refuses, and then the `ask` list, which asks. OpenCode's table adds the
+the `edit` list, which refuses, and then the `ask` list, which asks. The value of `--exclude` or
+`--exclude-dir`, before a `--`, in a part that `rsync`, `tar`, `grep` or `du` runs, is no word: it
+names what the program leaves out, so `rsync --exclude=.env` passes, and `--include=.env` and
+`--exclude-from=.env` do not. In the tables of Antigravity and oh-my-pi, a word with a glob
+reaches only the names that its glob segment matches, so a pattern such as awk's
+`/^## \[Unreleased\]/` reaches no denied path below `/`. OpenCode's table adds the
 list in `$OPENCODE_CONFIG_DIR/guard-paths.json`, whose `allow` refuses each home path and each
 absolute path below a directory of user data outside it, and refuses an in-place shell edit such
 as `sed -i` with a short message. oh-my-pi's table adds its own directory, `~/.omp`, as a `deny`
