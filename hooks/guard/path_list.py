@@ -28,8 +28,8 @@ blanks, quotes and control characters (FALLBACK). A word that any of them gives 
 reading cannot hide one. In a reading, a word `--exclude=<pattern>` or `--exclude-dir=<pattern>`
 before a `--`, in a part whose program is one of EXCLUDING (excluded), is checked whole and cut at
 its first `,` and its first `#`, and not by its parts at `=` or `:`: the pattern names what the
-program leaves out, and the whole word, also after brace expansion, is the file that an option
-before it, such as `grep -f`, would open.
+program leaves out, and the whole word, or the first word of its brace expansion, is the file that
+an option before it, such as `grep -f`, would open.
 
 THE BASH RULES apply to each segment of the command (segments), in each of its two lines: as
 written, and with each backslash-newline read as a line break. A rule matches the words of a
