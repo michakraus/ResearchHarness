@@ -5,7 +5,7 @@
 The checks, in this order:
 
 - the machine: the system and the architecture; on Linux the two kernel settings for user
-  namespaces, a sandbox of `bwrap` and `socat`;
+  namespaces, a sandbox of `bwrap`, `socat` and `rg`;
 - the tools of docs/src/dependencies.md: each found on the PATH, and at or above its minimum where
   the page states one (MINIMUMS), except a `python3` below the minimum of Python, a WARN where the
   interpreter of the Python environment meets it; the Julia packages of Project.toml in the
@@ -318,7 +318,8 @@ class Doctor:
         return out
 
     def sandbox(self):
-        """The sandbox check of setup-reference.md on Linux, and socat beside it."""
+        """The sandbox check of setup-reference.md on Linux, and socat and rg beside it: srt needs
+        both, and a shell function named rg, as Claude Code defines one, is no program for it."""
         bwrap = shutil.which("bwrap")
         if bwrap is None:
             out = [self.fail("sandbox", "bwrap not found", "sandbox")]
@@ -330,9 +331,10 @@ class Doctor:
                 out = [Result("PASS", "sandbox", f"bwrap makes a sandbox ({bwrap})")]
             else:
                 out = [self.refused("sandbox", said("bwrap", r), "sandbox")]
-        socat = shutil.which("socat")
+        socat, rg = shutil.which("socat"), shutil.which("rg")
         return out + [
-            Result("PASS", "socat", socat) if socat else self.fail("socat", "socat not found", "sandbox")
+            Result("PASS", "socat", socat) if socat else self.fail("socat", "socat not found", "sandbox"),
+            Result("PASS", "rg", rg) if rg else self.fail("rg", "rg not found", "sandbox"),
         ]
 
     # The tools.
@@ -912,6 +914,7 @@ LINUX = COMMON | {
     "jq": [("--version", "jq-1.8.1\n", "", 0)],
     "bwrap": [("--ro-bind / / --dev /dev --unshare-user --unshare-pid true", "", "", 0)],
     "socat": [("*", "", "", 0)],
+    "rg": [("*", "", "", 0)],
     "loginctl": [("show-user * -p Linger", "Linger=yes\n", "", 0)],
     "systemctl": [
         ("--user is-active kaimon.service", "active\n", "", 0),
@@ -1417,6 +1420,11 @@ def status_cases(check, root, system_name):
         )
         case("no bwrap", {"sandbox": "FAIL"}, lambda f: (f.bin / "bwrap").unlink(), ("machine",))
         case("no socat", {"socat": "FAIL"}, lambda f: (f.bin / "socat").unlink(), ("machine",))
+
+        def no_rg(f: Fixture) -> None:
+            (f.bin / "rg").unlink()
+
+        case("no rg", {"rg": "FAIL"}, no_rg, ("machine",))
     else:
         case("macOS", {"system": "PASS"}, sections=("machine",))
         got, _ = case(

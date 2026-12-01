@@ -1730,7 +1730,7 @@ It checks, in this order:
 
 - the machine: the system and the architecture. On Linux also the two kernel settings for user
   namespaces, the sandbox check `bwrap --ro-bind / / --dev /dev --unshare-user --unshare-pid true`,
-  and `socat`.
+  `socat` and `rg`.
 - the tools of [Dependencies](dependencies.md): each required tool is on the `PATH`, and each
   tool with a minimum on that page is at or above it; below it, or missing, is a `FAIL`. A
   `python3` below the minimum of Python is a `WARN` instead where the interpreter of the Python

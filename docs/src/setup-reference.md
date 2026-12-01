@@ -74,7 +74,7 @@ id -nG
 command -v claude opencode omp julia juliaup rtk
 for d in ~/.claude ~/.config/opencode ~/.omp ~/.julia ~/.juliaup ~/Research; do test -e "$d" && echo "exists $d" || echo "absent $d"; done
 grep -n -E 'opencode|juliaup|\.local/bin' ~/.bashrc ~/.profile ~/.bash_profile ~/.zshrc
-apt-cache policy python3 git gh nodejs npm shellcheck rsync curl jq bubblewrap socat lsof gitleaks | grep -E '^[a-z0-9]|Installed|Candidate'
+apt-cache policy python3 git gh nodejs npm shellcheck rsync curl jq bubblewrap socat ripgrep lsof gitleaks | grep -E '^[a-z0-9]|Installed|Candidate'
 busctl --user status org.freedesktop.secrets >/dev/null 2>&1 && echo SECRETS-OK
 ```
 
@@ -349,14 +349,14 @@ fatou --version
 
 ### Ubuntu
 
-These commands install every package that the harness calls, the two tools of the sandbox, and
+These commands install every package that the harness calls, the three tools of the sandbox, and
 the optional tool jq. `apt-get` installs each tool whose Ubuntu 26.04 package meets the minimum of
-[Dependencies](dependencies.md), and also bubblewrap, socat, lsof and jq. These two lines need an
-administrator:
+[Dependencies](dependencies.md), and also bubblewrap, socat, ripgrep, lsof and jq. These two lines
+need an administrator:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y python3 git gh nodejs npm shellcheck coreutils rsync curl jq bubblewrap socat lsof
+sudo apt-get install -y python3 git gh nodejs npm shellcheck coreutils rsync curl jq bubblewrap socat ripgrep lsof
 ```
 
 The tools of `~/.local/bin` need no administrator. First put that directory on the `PATH`:
@@ -377,8 +377,8 @@ pinned release, where `setup/tools.toml` has one. Ubuntu 24.04 packages Node.js 
 minimum, so Node.js comes from its release there, and Python 3.12, so the first run of `harness`
 lets uv fetch Python 3.14 for the Python environment. Ubuntu 26.04 packages no uv: the first run of
 `harness` outside a session fetches the uv release that `bin/harness` pins into `~/.local/bin`,
-checks its sha256, and makes the Python environment of the harness with it. bubblewrap and socat
-are the tools of [The sandbox of Claude Code](#the-sandbox-of-claude-code). The Julia update job
+checks its sha256, and makes the Python environment of the harness with it. bubblewrap, socat and
+ripgrep are the tools of [The sandbox of Claude Code](#the-sandbox-of-claude-code). The Julia update job
 of [The jobs](#the-jobs) calls `lsof`. jq is optional: the status line of Claude Code reads its
 data with jq, and without it, the status line shows no values.
 
@@ -387,7 +387,7 @@ command after it prints the version of one tool: Python 3.9 or later (3.12 on Ub
 uv fetches Python 3.14 for the Python environment), Node.js 22.12 or later.
 
 ```bash
-dpkg-query -W python3 git gh nodejs npm shellcheck coreutils rsync curl jq bubblewrap socat lsof
+dpkg-query -W python3 git gh nodejs npm shellcheck coreutils rsync curl jq bubblewrap socat ripgrep lsof
 python3 --version
 node --version
 jq --version
@@ -688,8 +688,9 @@ test -d ~/.gemini && echo GEMINI-OK
 
 **What it does.** Claude Code runs the shell commands of a session in a sandbox. On macOS, the
 sandbox is Seatbelt, through `sandbox-exec`, which macOS supplies. On Linux, it is a bubblewrap
-(`bwrap`) sandbox, and Claude Code also needs socat; `harness setup` installs both in its
-`apt-get` line. The settings template of the harness sets `sandbox.enabled` and
+(`bwrap`) sandbox, and Claude Code also needs socat. `srt`, the sandbox of `agentbox`, also needs
+ripgrep as the program `rg` on the `PATH`: the shell function `rg` that Claude Code defines is not
+one. `harness setup` installs the three in its `apt-get` line. The settings template of the harness sets `sandbox.enabled` and
 `failIfUnavailable: true`. So without a working sandbox, Claude Code does not start, instead of
 running the commands without a sandbox. `harness setup` installs the tools, and `harness doctor`
 runs the check below on Linux.
@@ -707,11 +708,12 @@ make a second sandbox inside it. On macOS, the command prints `SANDBOX-OK`:
 sandbox-exec -p '(version 1)(allow default)' /usr/bin/true && echo SANDBOX-OK
 ```
 
-On Linux, the first command prints the paths of the two tools. The second makes a sandbox and
+On Linux, the first command prints the paths of the three tools; a line that names no path, such
+as the body of a shell function, shows a tool that is missing. The second makes a sandbox and
 prints `BWRAP-OK`:
 
 ```bash
-command -v bwrap socat
+command -v bwrap socat rg
 bwrap --ro-bind / / --dev /dev --unshare-user --unshare-pid true && echo BWRAP-OK
 ```
 

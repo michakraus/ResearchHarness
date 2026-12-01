@@ -247,6 +247,7 @@ TOOLS = (
     Tool("curl", "curl", apt=("curl",), systems=LINUX),
     Tool("bubblewrap", "bwrap", apt=("bubblewrap",), systems=LINUX),
     Tool("socat", "socat", apt=("socat",), systems=LINUX),
+    Tool("ripgrep", "rg", apt=("ripgrep",), systems=LINUX),
     Tool("lsof", "lsof", apt=("lsof",), systems=LINUX),
     Tool("juliaup", "juliaup", need="julia", installer=JULIAUP),
     Tool(
@@ -2679,7 +2680,7 @@ def linux_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
         f"one apt line holds each package whose candidate meets the minimum, and not gitleaks (8.16 < "
         f"8.21) or actionlint (no candidate): {apt_lines}",
         ok=len(apt_lines) == 1
-        and all(p in words for p in ("nodejs", "npm", "gh", "jq", "bubblewrap", "socat", "lsof"))
+        and all(p in words for p in ("nodejs", "npm", "gh", "jq", "bubblewrap", "socat", "ripgrep", "lsof"))
         and "gitleaks" not in words
         and "actionlint" not in words,
     )
@@ -3004,7 +3005,7 @@ def step_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
         ok=failure is None and verbs == ["print", "bootout", "print", "bootstrap", "bootstrap"],
     )
     for program, body in (
-        *((p, "exit 0") for p in ("gh", "shellcheck", "rsync", "bwrap", "socat", "lsof")),
+        *((p, "exit 0") for p in ("gh", "shellcheck", "rsync", "bwrap", "socat", "rg", "lsof")),
         ("node", 'echo "v22.12.0"'),
         ("actionlint", 'echo "1.7.12"'),
         ("gitleaks", 'echo "8.21.0"'),

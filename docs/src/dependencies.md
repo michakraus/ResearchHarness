@@ -108,9 +108,10 @@ The tables leave out the system tools: the POSIX shell utilities, such as `awk`,
 calls `lsof`, `readlink`, `systemctl` and `notify-send` in place of the macOS tools, and finds
 each on the `PATH`, outside the home. Without `lsof` or `readlink` its server check fails; without
 `notify-send` it writes the log line only. On Linux, the
-Claude Code [sandbox](concepts.md#sandbox) needs bubblewrap, `bwrap`, and socat. The settings
-template sets `failIfUnavailable`, so without them Claude Code does not start. On Ubuntu,
-`harness setup` installs curl, bubblewrap, socat and lsof on every machine, in its `apt-get` line.
+Claude Code [sandbox](concepts.md#sandbox) needs bubblewrap, `bwrap`, and socat, and `srt`, which
+`agentbox` starts, also needs ripgrep, `rg`, as a program on the `PATH`. The settings template
+sets `failIfUnavailable`, so without them Claude Code does not start. On Ubuntu, `harness setup`
+installs curl, bubblewrap, socat, ripgrep and lsof on every machine, in its `apt-get` line.
 
 On macOS, `age` and `age-plugin-se` are optional, and you install them yourself, with
 `brew install age age-plugin-se` ([Your own broad tokens](setup-macos.md#your-own-broad-tokens),
