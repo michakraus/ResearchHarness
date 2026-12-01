@@ -1289,7 +1289,7 @@
 - kind: defect
 - found: 2026-11-29
 
-### K226 · On Linux, no frontend under `agentbox` reaches Kaimon, because srt runs it in a network namespace of its own.
+### K227 · On Linux, no frontend under `agentbox` reaches Kaimon, because srt runs it in a network namespace of its own.
 
 - location: `sandbox/agentbox`
 - evidence: srt 0.0.81 starts the frontend under `bwrap --unshare-net`

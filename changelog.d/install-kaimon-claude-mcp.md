@@ -5,5 +5,5 @@
   bearer, as the Antigravity entry does, so it also connects under `agentbox` on macOS; after a
   new token, run the install again. A missing `.claude.json` or token file is a warning, and a
   `.claude.json` that cannot be merged is a `REFUSED` line. K225 records the macOS directory
-  `/opt/homebrew/bin` in the PATH of the systemd units, and K226 that on Linux no frontend under
+  `/opt/homebrew/bin` in the PATH of the systemd units, and K227 that on Linux no frontend under
   `agentbox` reaches Kaimon, as srt gives it a network namespace of its own.
