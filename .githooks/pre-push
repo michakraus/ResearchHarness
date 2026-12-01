@@ -482,7 +482,7 @@ def run_strict() -> bool:
         ["ruff", "check", "--no-cache", "."],
         # As CI runs it: imports resolve on the environment's interpreter, and a baselined error
         # that the range fixes fails until the baseline is written again.
-        ["basedpyright", "--pythonpath", environment_python, "--baselinemode=lock"],
+        ["basedpyright", "--pythonpath", python, "--baselinemode=lock"],
     ):
         say(" ".join([f"{tools}/{args[0]}", *args[1:]]))
         if status_of([f"{tools}/{args[0]}", *args[1:]]) != 0:
