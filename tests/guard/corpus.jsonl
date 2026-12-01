@@ -1846,7 +1846,10 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic merge --no-ff origin/main"}, "decision": "force_ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/Packages/Repo merge origin/main"}, "decision": "force_ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "mkdir -p out && rsync -a --inplace --exclude=.git --exclude=.githooks --exclude=.claude --exclude=.env --exclude='.env.*' src/ out/"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a --exclude .env '--exclude=.env.*' src/ out/"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a '--exclude=.env.*' --exclude-dir=.env src/ out/"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a --exclude .env src/ out/"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -v -e --exclude .env"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tar -cf --exclude .env"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "/usr/bin/rsync -a --exclude=.env src/ out/"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tar --exclude=.env -cf out.tar src"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -rn --exclude=.env --exclude-dir=.env token src"}, "decision": "ask", "bypass": false}
@@ -1857,7 +1860,9 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat --exclude=.env"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat --exclude .env"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "true; rsync --exclude=x src/ out/; cat --exclude .env"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a src/ out/\ncat --exclude .env\n\""}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "awk '/^## \\[Unreleased\\]/{u=1;next} /^## \\[/{u=0} u && /^### /{print NR \": \" $0}' CHANGELOG.md"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls /[0-9]+/"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@AGYHOME@@/.ss[h]/x"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@AGYHOME@@/.s*/x"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@AGYHOME@@/.[[:lower:]]sh/x"}, "decision": "deny", "bypass": null}

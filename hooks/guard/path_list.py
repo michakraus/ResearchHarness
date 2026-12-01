@@ -25,8 +25,9 @@ words of a script of `sh -c`, `bash -c` or `eval`, and each part of a word that
 `=`, `:`, `,` or `#` separates (zsh's `extendedglob` reads `a#` as a pattern that matches `a`); a
 command that no reading reads, as one with a quote that does not close, gives the text between
 blanks, quotes and control characters (FALLBACK). A word that any of them gives is checked, so a
-reading cannot hide one. The value of an `--exclude` or `--exclude-dir` before a `--`, in a part
-whose program is one of EXCLUDING, is no word (excluded): it names what the program leaves out.
+reading cannot hide one. In a reading, a word `--exclude=<pattern>` or `--exclude-dir=<pattern>`
+before a `--`, in a part whose program is one of EXCLUDING, is no word (excluded): it names what the
+program leaves out.
 
 THE BASH RULES apply to each segment of the command (segments), in each of its two lines: as
 written, and with each backslash-newline read as a line break. A rule matches the words of a
@@ -284,7 +285,8 @@ def absolute(raw: str, cwd: str | None) -> str:
 def segment_glob(segment: str) -> re.Pattern[str] | None:
     """The shell glob `segment`, one name of a path, as a pattern that ignores case: `*` any text, a
     leading dot too, `?` one character, `[…]` a bracket expression, `\\x` the character x. None for a
-    segment that it cannot read, a brace expansion included, which then reaches every name."""
+    segment that it cannot read, a brace expansion and a bracket expression that holds a `[`, as
+    `[[:lower:]]`, included, which then reaches every name."""
     out: list[str] = []
     index = 0
     while index < len(segment):
@@ -293,7 +295,7 @@ def segment_glob(segment: str) -> re.Pattern[str] | None:
         if char == "\\" and index + 1 < len(segment):
             out.append(re.escape(segment[index + 1]))
             index += 1
-        elif char == "{":
+        elif char == "{" or (end >= 0 and "[" in segment[index + 1 : end]):
             return None
         elif char in "*?":
             out.append(".*" if char == "*" else ".")
@@ -382,9 +384,11 @@ def cd_words(sequence: list[tuple[bool, str]]) -> dict[tuple[str, bool], None]:
 
 
 def excluded(sequence: list[tuple[bool, str]]) -> set[int]:
-    """The indices of the words of `sequence` that are the value of an option of EXCLUDE, as
-    `--exclude=<pattern>` or as the word after `--exclude`, in a part whose program, the first word
-    after any assignment or word of LEAD, is one of EXCLUDING, and before a `--` of that part."""
+    """The indices of the words of `sequence` of the form `--exclude=<pattern>` or
+    `--exclude-dir=<pattern>`, in a part whose program, the first word after any assignment or word
+    of LEAD, is one of EXCLUDING, and before a `--` of that part. The word after a bare `--exclude`
+    stays a word: that `--exclude` can be the argument of the option before it, as in
+    `grep -e --exclude <file>`, and the word after it a file that the program reads."""
     found: set[int] = set()
     program: str | None = None
     ended = False
@@ -402,17 +406,15 @@ def excluded(sequence: list[tuple[bool, str]]) -> set[int]:
             ended = True
         elif text.split("=", 1)[0] in EXCLUDE and "=" in text:
             found.add(index)
-        elif text in EXCLUDE and index + 1 < len(sequence) and sequence[index + 1][0]:
-            found.add(index + 1)
     return found
 
 
 def command_words(command: str, reading: Reading | None = None) -> dict[tuple[str, bool], None]:
     """(word, wide) of each word of `command` in any reading, and of each part of a word that `=`,
     `:`, `,` or `#` separates, in their first order. Every word is wide in a command that reads below
-    (recursive), and the word after `cd` or `pushd` is. The value of an `--exclude` of a program that
-    leaves out what it names (excluded) is no word. `reading` adds the words of TEXT_PATH, wide where
-    the text names it after a `cd`, and of the parts that run `cd` (cd_words)."""
+    (recursive), and the word after `cd` or `pushd` is. In a reading, the value of an `--exclude` of a
+    program that leaves out what it names (excluded) is no word. `reading` adds the words of
+    TEXT_PATH, wide where the text names it after a `cd`, and of the parts that run `cd` (cd_words)."""
     reading = reading or Reading()
     below = recursive(command)
     read = readings(command, nested=True)
@@ -424,7 +426,8 @@ def command_words(command: str, reading: Reading | None = None) -> dict[tuple[st
     found: dict[tuple[str, bool], None] = {}
     for sequence in sequences:
         before = ""
-        patterns = excluded(sequence)
+        # FALLBACK has no parts, so its first word would be the program of the whole command.
+        patterns = excluded(sequence) if read is not None else set[int]()
         for index, (is_word, text) in enumerate(sequence):
             if is_word and index not in patterns:
                 wide = below or before in INTO
