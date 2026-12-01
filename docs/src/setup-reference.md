@@ -968,7 +968,9 @@ dialog "Allow using this MCP tool?" and the name of the tool. The install also w
 `sandbox.excludedCommands` of the settings template, the commands that Claude Code runs outside
 its sandbox. With these grants, the app runs such a command with no prompt. The guard hook applies
 the template's Bash denies and asks first, so `git push --force` is still refused and
-`gh pr merge` still asks. The install leaves
+`gh pr merge` still asks. Last, the install writes one `command(regex:…)` grant for the worktree
+hook line that the guard lifts out of the sandbox, so the app makes and removes a worktree with no
+prompt. The install leaves
 `allowNonWorkspaceAccess` at its default, `false`, so a workspace below `~/Research` asks once for
 read access to each parent `CLAUDE.md` that `GEMINI.md` has the model read. Approve each of these
 requests once.

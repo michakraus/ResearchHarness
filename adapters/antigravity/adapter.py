@@ -122,8 +122,9 @@ template's order:
                          of clones covered
 
 MCP_CONFIG is a `read_file` deny after the template's, and LAYER and MCP_CONFIG are `write_file`
-denies after that. The app needs one grant per Kaimon tool, and no wildcard covers them, so each
-Kaimon tool of the template is its own rule. Every other entry is dropped, with its reason. A
+denies after that. Last in `allow`, one `command(regex:…)` rule matches exactly the worktree hook
+line that the guard lifts out of the sandbox (worktree_rule). The app needs one grant per Kaimon
+tool, and no wildcard covers them, so each Kaimon tool of the template is its own rule. Every other entry is dropped, with its reason. A
 dropped `Read(**/X)` deny is still in the `deny` list of the guard, and a dropped Edit entry in its
 `edit` or `ask` list. A command with `$(…)` or a backtick matches only a full-line rule in
 Antigravity, so a `deny` does not reach it; the guard applies the Bash denies and asks to each

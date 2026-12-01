@@ -430,8 +430,8 @@ directory of the home directories, `/Users` or `/home`, or of any path below it.
 worktree itself goes through `git worktree remove`. A
 plain `rm`, and an operand that it cannot resolve, get no decision. The check reads `git` in git's
 directory: the working directory, moved by each `-C <dir>` as a `cd` moves it, so
-`git -C <worktree> merge …` is read as `cd <worktree> && git merge …`. Antigravity lifts git out of
-its sandbox only in the `-C` form. A `-C` whose directory the check cannot know, such as one with
+`git -C <worktree> merge …` is read as `cd <worktree> && git merge …`. In a directory other than
+the call's, Antigravity lifts git out of its sandbox only in the `-C` form. A `-C` whose directory the check cannot know, such as one with
 a variable or a glob, is outside every worktree. A `git rm` gets an `ask` decision outside a
 worktree, with `-f` or `--force`, or with `--git-dir` or `--work-tree`. A `git merge` in a worktree
 passes: the merge is local, and `git reset --hard ORIG_HEAD` undoes it. Outside a worktree, or

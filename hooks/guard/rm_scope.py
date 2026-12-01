@@ -23,7 +23,8 @@ more than EXTRA further resolutions (TOO_MANY).
 
 Git's directory is the working directory, moved by each `-C <dir>` of the command as a `cd` moves
 it (`git_directory`), so `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`.
-Antigravity lifts git out of its sandbox only in the `-C` form. A `-C` whose directory the check
+In a directory other than the call's, Antigravity lifts git out of its sandbox only in the `-C`
+form. A `-C` whose directory the check
 cannot know, such as one with a variable or a glob, leaves git outside every worktree.
 
 A command that mentions `rm` or `merge` and cannot be read asks. An operand or a `git rm` or
