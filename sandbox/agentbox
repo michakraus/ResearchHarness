@@ -21,6 +21,24 @@
 # that `harness setup` installs in ~/.local/bin runs, never one found on the PATH. The program gets
 # AGENTBOX=1 in its environment.
 #
+# The relay to Kaimon: on Linux, srt runs the program in a network namespace of its own, where
+# nothing listens on 127.0.0.1:2828, and only srt's proxy reaches the host. Where `uname -s` gives
+# Linux, srt's command is
+#
+#   /bin/sh -c <relay> agentbox-relay <policy name> <program> <extra> <args...>
+#
+# The relay drops <policy name>, starts in the background
+#
+#   socat TCP-LISTEN:2828,bind=127.0.0.1,fork,reuseaddr \
+#       PROXY:localhost:127.0.0.1:2828,proxyport=<port>,proxyauth=srt:<token>
+#
+# with <port> and <token> cut from the HTTP_PROXY that srt sets, http://<user>:<token>@localhost:<port>,
+# its stderr appended to relay.log of the run directory, and execs the program. srt's proxy checks
+# the token alone, and lets the CONNECT through where the frontend's network list holds
+# 127.0.0.1:2828 (sandbox/policy.toml). The relay assigns its variables in a subshell, so the
+# program's environment stays as above. Every process in the box can read the token in the relay's
+# arguments, as it can in HTTP_PROXY. Elsewhere srt runs the program itself.
+#
 # Each run makes one new directory, mktemp -d "${TMPDIR:-/tmp}/agentbox.XXXXXX", with the
 # subdirectories npm, uv, texmf-var, glab and gh, and exports npm_config_cache, UV_CACHE_DIR and
 # TEXMFVAR as the first three, each where the caller's variable is unset or empty: srt denies the
@@ -259,6 +277,27 @@ forge() {
     export GITLAB_HOST GITLAB_TOKEN
 }
 
+# relay <policy name> <program> <args...>: where `uname -s` gives Linux, exec srt with the settings
+# file of <policy name> and the relay of the header before <program>; elsewhere return.
+relay() {
+    if [ "$(uname -s)" != Linux ]; then
+        return 0
+    fi
+    # shellcheck disable=SC2016 # the relay's expansions run in the sh inside srt, not here
+    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/$1.json" -- \
+        /bin/sh -c 'shift
+(
+    port=${HTTP_PROXY##*:}
+    token=${HTTP_PROXY#*://}
+    token=${token%@*}
+    token=${token#*:}
+    exec socat TCP-LISTEN:2828,bind=127.0.0.1,fork,reuseaddr \
+        "PROXY:localhost:127.0.0.1:2828,proxyport=$port,proxyauth=srt:$token" \
+        </dev/null >/dev/null 2>>"${GLAB_CONFIG_DIR%/glab}/relay.log"
+) &
+exec "$@"' agentbox-relay "$@"
+}
+
 if [ "$#" -eq 0 ]; then
     refuse "no frontend named; the frontends are claude, opencode, omp and agy"
 fi
@@ -275,8 +314,9 @@ claude)
     forge
     AGENTBOX=1
     export AGENTBOX
-    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/claude.json" -- \
-        "$(resolve claude)" --settings "$HOME/.config/research-harness/sandbox/claude-inner-off.json" "$@"
+    set -- "$(resolve claude)" --settings "$HOME/.config/research-harness/sandbox/claude-inner-off.json" "$@"
+    relay claude "$@"
+    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/claude.json" -- "$@"
     ;;
 opencode)
     shift
@@ -286,8 +326,9 @@ opencode)
     forge
     AGENTBOX=1
     export AGENTBOX
-    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/opencode.json" -- \
-        "$(resolve opencode)" --standalone "$@"
+    set -- "$(resolve opencode)" --standalone "$@"
+    relay opencode "$@"
+    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/opencode.json" -- "$@"
     ;;
 omp)
     shift
@@ -297,8 +338,9 @@ omp)
     forge
     AGENTBOX=1
     export AGENTBOX
-    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/omp.json" -- \
-        "$(resolve omp)" --approval-mode yolo "$@"
+    set -- "$(resolve omp)" --approval-mode yolo "$@"
+    relay omp "$@"
+    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/omp.json" -- "$@"
     ;;
 agy)
     shift
@@ -308,8 +350,9 @@ agy)
     forge
     AGENTBOX=1
     export AGENTBOX
-    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/antigravity.json" -- \
-        "$(resolve agy)" "$@"
+    set -- "$(resolve agy)" "$@"
+    relay antigravity "$@"
+    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/antigravity.json" -- "$@"
     ;;
 *)
     refuse "unknown frontend; the frontends are claude, opencode, omp and agy"

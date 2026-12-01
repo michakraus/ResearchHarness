@@ -515,6 +515,9 @@ SHIPPED_SPELL = "mul-xpc (Apple)_OpenStep"
 # to antigravity alone.
 SHIPPED_TRUST = "com.apple.trustd.agent"
 AGY_HOSTS = ("oauth2.googleapis.com", "daily-cloudcode-pa.googleapis.com", "www.googleapis.com")
+# Kaimon's address, which the shipped policy gives to every frontend, last: the relay of
+# sandbox/agentbox reaches it through srt's proxy on Linux.
+KAIMON_HOST = "127.0.0.1:2828"
 # The credential files that each frontend reads itself, as the shipped policy and template render
 # them with the home directory /h. Kaimon's token is shared: OpenCode and oh-my-pi read it to reach
 # Kaimon, and the write deny ~/.config above it keeps it read-only.
@@ -682,13 +685,13 @@ def policy_cases(check: Check, root: pathlib.Path) -> None:
     check(
         hosts
         == {
-            "claude": ("platform.claude.com",),
-            "opencode": (),
-            "omp": (),
-            "antigravity": AGY_HOSTS,
+            "claude": ("platform.claude.com", KAIMON_HOST),
+            "opencode": (KAIMON_HOST,),
+            "omp": (KAIMON_HOST,),
+            "antigravity": (*AGY_HOSTS, KAIMON_HOST),
         },
-        f"sandbox/policy.toml: claude's network is its token host, antigravity's agy's three hosts, every "
-        f"other frontend's empty: "
+        f"sandbox/policy.toml: claude's network is its token host, antigravity's agy's three hosts, each "
+        f"followed by Kaimon's {KAIMON_HOST}, every other frontend's Kaimon's alone: "
         f"{hosts}",
     )
     services_of = {name: f.mach_lookup for name, f in policy.frontends.items()}
@@ -1351,11 +1354,11 @@ def plan_network_cases(check: Check, root: pathlib.Path) -> None:
     )
     shipped = domains(None)
     check(
-        all(shipped[name] == template for name in ("opencode", "omp"))
-        and shipped["claude"] == [*template, "platform.claude.com"]
-        and shipped["antigravity"] == [*template, *AGY_HOSTS],
+        all(shipped[name] == [*template, KAIMON_HOST] for name in ("opencode", "omp"))
+        and shipped["claude"] == [*template, "platform.claude.com", KAIMON_HOST]
+        and shipped["antigravity"] == [*template, *AGY_HOSTS, KAIMON_HOST],
         f"with no overlay, claude's file adds platform.claude.com and antigravity's agy's three hosts to "
-        f"the template's allowedDomains, every other file has the template's: "
+        f"the template's allowedDomains, and every file adds Kaimon's {KAIMON_HOST} last: "
         f"{ {name: d[len(template) :] for name, d in shipped.items()} }",
     )
     tables = (
@@ -1368,24 +1371,31 @@ def plan_network_cases(check: Check, root: pathlib.Path) -> None:
     check(
         tabled
         == {
-            "claude": [*template, "platform.claude.com"],
-            "opencode": [*template, "*.example.org", "chat.example.net", "127.0.0.1:8080", "localhost:8080"],
-            "omp": [*template, "*.example.org"],
-            "antigravity": [*template, *AGY_HOSTS],
+            "claude": [*template, "platform.claude.com", KAIMON_HOST],
+            "opencode": [
+                *template,
+                KAIMON_HOST,
+                "*.example.org",
+                "chat.example.net",
+                "127.0.0.1:8080",
+                "localhost:8080",
+            ],
+            "omp": [*template, KAIMON_HOST, "*.example.org"],
+            "antigravity": [*template, *AGY_HOSTS, KAIMON_HOST],
         },
         f"an overlay's frontend table reaches that frontend's file alone, after the policy's list, each "
         f"entry once: { {name: d[len(template) :] for name, d in tabled.items()} }",
     )
     again = domains(f'[frontend.omp]\nnetwork = ["{template[0]}", "z.example.org"]\n')["omp"]
     check(
-        again == [*template, "z.example.org"],
+        again == [*template, KAIMON_HOST, "z.example.org"],
         f"a frontend entry that the template holds stays once, at the template's place: "
         f"{again[len(template) :]}",
     )
 
     after = domains('[frontend.antigravity]\nnetwork = ["a.example.org"]\n')["antigravity"]
     check(
-        after == [*template, *AGY_HOSTS, "a.example.org"],
+        after == [*template, *AGY_HOSTS, KAIMON_HOST, "a.example.org"],
         f"an overlay's entries follow the policy's in that frontend's file: {after[len(template) :]}",
     )
 
@@ -1402,8 +1412,8 @@ def plan_network_cases(check: Check, root: pathlib.Path) -> None:
         '[frontend.opencode]\nnetwork = ["chat.example.net:8443", "keep.example.com", "a.example.org"]\n'
     )
     check(
-        denied["opencode"] == [*template, "keep.example.com", "a.example.org"]
-        and denied["antigravity"] == [*template, *AGY_HOSTS[1:]],
+        denied["opencode"] == [*template, KAIMON_HOST, "keep.example.com", "a.example.org"]
+        and denied["antigravity"] == [*template, *AGY_HOSTS[1:], KAIMON_HOST],
         f"an overlay deny without a port removes a frontend entry of the overlay and of the policy by its "
         f"host, and one with a port removes none: {denied['opencode'][len(template) :]}, "
         f"{denied['antigravity'][len(template) :]}",
@@ -1459,13 +1469,13 @@ def plan_network_cases(check: Check, root: pathlib.Path) -> None:
             "a fetch host that a deny removes below a frontend entry",
             'deny = ["*.w.example.org"]\nfetch = ["a.w.example.org"]\n'
             '[frontend.omp]\nnetwork = ["*.example.org"]\n',
-            [*template, "*.example.org"],
+            [*template, KAIMON_HOST, "*.example.org"],
         ),
         (
             "a deny that removes a fetch host and the frontend entry on it",
             'deny = ["*.example.org"]\nfetch = ["w.example.org"]\n'
             '[frontend.omp]\nnetwork = ["w.example.org:8443"]\n',
-            template,
+            [*template, KAIMON_HOST],
         ),
     ]:
         try:
@@ -1850,7 +1860,9 @@ class Box:
     """A scratch home for sandbox/agentbox: the stub srt (STUB_SRT) in ~/.local/bin, the stub
     interpreter STUB_PYTHON at BOX_PYTHON and a stub hook file at BOX_HOOK, the srt settings file
     of each frontend and Claude Code's override in the sandbox directory, a stub of each
-    frontend's program in path/, the empty directory tmpdir/ for $TMPDIR, and a forge token store
+    frontend's program in path/, a stub uname there that prints Darwin, so that srt runs the
+    program itself on every system (`relay_cases` takes Linux), the empty directory tmpdir/ for
+    $TMPDIR, and a forge token store
     with the GitLab file of BOX_GITLAB and BOX_TOKEN and a `github.com` default."""
 
     home: pathlib.Path
@@ -1873,6 +1885,8 @@ class Box:
             (home / DIRECTORY / f"{name}.json").write_text("{}\n")
         for program in ("claude", "opencode", "omp", "agy"):
             stub(home / "path" / program)
+        (home / "path" / "uname").write_text("#!/bin/sh\necho Darwin\n")
+        (home / "path" / "uname").chmod(0o755)
         for host, name, user in [
             (BOX_GITLAB, "group-a", "oauth2"),
             ("github.com", "default", "x-access-token"),
@@ -2027,13 +2041,102 @@ def broker_settings_case(check: Check, box: Box, name: str, policy: str) -> None
     )
 
 
+RELAY_SOCAT = """\
+#!/bin/sh
+echo socat-stderr >&2
+for a in "$@"; do printf '%s\\0' "$a"; done > "$HOME/socat-args.part"
+mv "$HOME/socat-args.part" "$HOME/socat-args"
+"""
+RELAY_PROGRAM = """\
+#!/bin/sh
+while ! [ -e "$HOME/socat-args" ]; do sleep 0.05; done
+for a in "$@"; do printf '%s\\0' "$a"; done > "$HOME/program-args"
+/usr/bin/env > "$HOME/program-env"
+"""
+
+
+def relay_cases(check: Check, root: pathlib.Path) -> None:
+    """sandbox/agentbox where `uname -s` gives Linux: srt gets its settings file, --, /bin/sh -c,
+    the relay, agentbox-relay, the policy name, the program, its extra arguments and the caller's.
+    The relay, run as sh runs it with a stub socat (RELAY_SOCAT) and a stub program
+    (RELAY_PROGRAM) that waits for socat's arguments: socat listens on 127.0.0.1:2828 and connects
+    through the port and the token of HTTP_PROXY, its stderr goes to relay.log of the run
+    directory, and the program gets each argument as one and the relay's environment."""
+    box = Box.fresh(root, "linux")
+    (box.home / "path" / "uname").write_text("#!/bin/sh\necho Linux\n")
+    tail = ["a b", "--", "", "x"]
+    p = box.run("omp", *tail)
+    got = box.argv() or []
+    head = ["--settings", f"{box.home}/.config/research-harness/sandbox/omp.json", "--", "/bin/sh", "-c"]
+    rest = ["agentbox-relay", "omp", f"{box.home}/path/omp", "--approval-mode", "yolo", *tail]
+    check(
+        p.returncode == 0 and got[:5] == head and got[6:] == rest,
+        f"agentbox omp on Linux: srt runs /bin/sh -c with the relay, agentbox-relay, the policy name, the "
+        f"program and each argument as one: {p.returncode}, {got[:5]}, {got[6:]}, {p.stderr.strip()!r}",
+    )
+    if len(got) <= len(head):
+        return
+    home = root / "inside"
+    run = home / "run"
+    (run / "glab").mkdir(parents=True)
+    for name, text in [("socat", RELAY_SOCAT), ("program", RELAY_PROGRAM)]:
+        (home / "bin" / name).parent.mkdir(exist_ok=True)
+        (home / "bin" / name).write_text(text)
+        (home / "bin" / name).chmod(0o755)
+    env = {
+        "HOME": str(home),
+        "PATH": f"{home}/bin:/usr/bin:/bin",
+        "HTTP_PROXY": "http://srt.c2g%3D:0123abcd@localhost:3128",
+        "GLAB_CONFIG_DIR": f"{run}/glab",
+        **CALLER,
+    }
+    q = subprocess.run(
+        ["/bin/sh", "-c", got[5], "agentbox-relay", "omp", f"{home}/bin/program", *tail],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+        check=False,
+    )
+    socat = (home / "socat-args").read_text().split("\0")[:-1] if (home / "socat-args").exists() else None
+    check(
+        q.returncode == 0
+        and socat
+        == [
+            "TCP-LISTEN:2828,bind=127.0.0.1,fork,reuseaddr",
+            "PROXY:localhost:127.0.0.1:2828,proxyport=3128,proxyauth=srt:0123abcd",
+        ],
+        f"the relay starts socat on 127.0.0.1:2828 through the port and the token of HTTP_PROXY: "
+        f"{q.returncode}, {socat}, {q.stderr.strip()!r}",
+    )
+    args = (home / "program-args").read_text().split("\0")[:-1] if (home / "program-args").exists() else None
+    check(args == tail, f"the relay execs the program with each argument as one: {args}")
+    log = (run / "relay.log").read_text() if (run / "relay.log").exists() else None
+    check(log == "socat-stderr\n", f"socat's stderr goes to relay.log of the run directory: {log!r}")
+    lines = (home / "program-env").read_text().splitlines() if (home / "program-env").exists() else []
+    seen = {k: v for k, v in (line.split("=", 1) for line in lines) if k not in SHELL_SET}
+    check(
+        seen == env,
+        f"the program gets the relay's environment: {sorted(set(seen.items()) ^ set(env.items()))}",
+    )
+
+
+def bound_cases(check: Check, root: pathlib.Path) -> None:
+    """The cases whose runs start the stub broker, which binds an AF_UNIX socket: `forge_cases`
+    and `relay_cases`, each below its own directory of `root`."""
+    forge_cases(check, root / "forge")
+    relay_cases(check, root / "relay")
+
+
 def agentbox_cases(check: Check, root: pathlib.Path) -> None:
     """sandbox/agentbox, run as a program on a fresh `Box` below `root` per case: its mode; for each
     frontend, the arguments that srt sees, with the caller's `a b`, `--`, the empty string, `--model`
     and `x` each as one argument, the settings file that the worktree broker gets
     (`broker_settings_case`), and the environment, the caller's with AGENTBOX=1, the three
     cache variables of CACHES, the variables of the forges (`Box.forge`) and AGENTBOX_BROKER
-    (`Box.broker`) added; `resolution_cases`; `cache_cases`; `forge_cases`; `broker_cases`; srt's
+    (`Box.broker`) added; `resolution_cases`; `cache_cases`; `forge_cases`; `broker_cases`;
+    `relay_cases`; srt's
     exit status; each
     refusal, which exits 2, starts no srt, makes nothing in TMPDIR and prints one line on stderr
     that names its cause; and the usage. A run whose broker starts binds an AF_UNIX socket: where
@@ -2053,8 +2156,8 @@ def agentbox_cases(check: Check, root: pathlib.Path) -> None:
         )
         print(
             f"skip  sandbox: AF_UNIX bind refused in this environment ({why}); the agentbox cases of "
-            "srt's arguments and environment for each frontend, forge_cases and the started cases "
-            "of broker_cases do not run"
+            "srt's arguments and environment for each frontend, forge_cases, the started cases "
+            "of broker_cases and relay_cases do not run"
         )
     script = REPO / "sandbox" / "agentbox"
     mode = stat.S_IMODE(script.stat().st_mode) if script.is_file() else None
@@ -2117,7 +2220,7 @@ def agentbox_cases(check: Check, root: pathlib.Path) -> None:
     resolution_cases(check, root / "resolution")
     cache_cases(check, root / "caches")
     if bound:
-        forge_cases(check, root / "forge")
+        bound_cases(check, root)
     broker_cases(check, root / "broker", bound=bound)
 
     box = Box.fresh(root, "status")
@@ -2193,7 +2296,13 @@ def resolution_cases(check: Check, root: pathlib.Path) -> None:
         shims = box.home / "x" / "cmux-cli-shims"
         stub(shims / "A" / name)
         stub(shims / name)
-        path = f"{shims}/A:{shims}:/usr/bin:/bin:{box.home}/path"
+        # A stub uname that prints Darwin ahead of /usr/bin, as path/ holds one, so that srt runs
+        # the program itself on every system.
+        system = box.home / "system"
+        system.mkdir()
+        (system / "uname").write_text("#!/bin/sh\necho Darwin\n")
+        (system / "uname").chmod(0o755)
+        path = f"{shims}/A:{shims}:{system}:/usr/bin:/bin:{box.home}/path"
         p = box.run(name, PATH=path)
         got = box.argv()
         seen = box.environment() if got is not None else {}

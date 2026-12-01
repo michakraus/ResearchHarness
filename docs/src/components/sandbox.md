@@ -75,15 +75,17 @@ no deny entry of its own, so `own` cannot lift it; and `~/.config` is a write de
 stays read-only. No other frontend has a `read_files` entry. oh-my-pi adds the write denies
 `~/.omp/agent/config.yml` and `~/.omp/agent/extensions`.
 
-`claude`'s `network` is `platform.claude.com`, where Claude Code refreshes its sign-in token, and
-`antigravity`'s is `agy`'s three hosts: `oauth2.googleapis.com`, where it refreshes its login
-token, `daily-cloudcode-pa.googleapis.com`, where it checks its eligibility and calls its model,
-and `www.googleapis.com`, where it reads the account. The other two frontends have an empty
-`network`. An entry is `host` or `host:port`: `host` is
-`localhost`, a name of two or more labels, or `*.` before such a name, and `port` is 1 to 65535
-with no leading zero. Each form is one that `srt` takes in `allowedDomains`, so no entry makes
-`srt` refuse the file. The user's own hosts for a frontend go in a `[frontend.<name>]` table of the
-overlay `network.toml` beside the profile ([The profile](../profile.md)), not in this file.
+`claude`'s `network` starts with `platform.claude.com`, where Claude Code refreshes its sign-in
+token, and `antigravity`'s with `agy`'s three hosts: `oauth2.googleapis.com`, where it refreshes
+its login token, `daily-cloudcode-pa.googleapis.com`, where it checks its eligibility and calls its
+model, and `www.googleapis.com`, where it reads the account. Every frontend's `network` ends with
+Kaimon's `127.0.0.1:2828`, which the relay of [the launcher](#the-launcher-agentbox) reaches
+through the proxy on Linux; it is the whole `network` of the other two frontends. An entry is
+`host` or `host:port`: `host` is `localhost`, a name of two or more labels, or `*.` before such a
+name, and `port` is 1 to 65535 with no leading zero. Each form is one that `srt` takes in
+`allowedDomains`, so no entry makes `srt` refuse the file. The user's own hosts for a frontend go
+in a `[frontend.<name>]` table of the overlay `network.toml` beside the profile
+([The profile](../profile.md)), not in this file.
 
 `omp`'s `mach_lookup` starts with `mul-xpc (Apple)_OpenStep`, the macOS spell service. oh-my-pi's
 typo detection, the setting `spelling.typoDetection`, which is on by default, asks it for each word
@@ -278,7 +280,32 @@ made, or no socket appears, it exports no `AGENTBOX_BROKER`, not even the caller
 line on stderr that names the cause, and starts the frontend all the same; the worktree hook then
 fails closed. Every frontend's settings file names the directory in `network.allowUnixSockets` and
 allows no write to it, so a process in the sandbox can connect to the broker and cannot bind or
-plant a socket there.
+plant a socket there. On Linux, `srt`'s seccomp filter refuses a new Unix socket inside the
+sandbox, so the hook cannot reach the broker there (K228 of `KNOWN_ISSUES.md`).
+
+**The relay to Kaimon on Linux.** On Linux, `srt` runs the frontend in a network namespace of its
+own, where only its proxy reaches the host and nothing listens on `127.0.0.1:2828`. Where
+`uname -s` gives `Linux`, the command of `srt` is
+
+```sh
+/bin/sh -c <relay> agentbox-relay <policy name> <program> <extra> <args...>
+```
+
+The relay drops `<policy name>`, starts in the background
+
+```sh
+socat TCP-LISTEN:2828,bind=127.0.0.1,fork,reuseaddr \
+    PROXY:localhost:127.0.0.1:2828,proxyport=<port>,proxyauth=srt:<token>
+```
+
+with its standard error appended to `<run directory>/relay.log`, and runs the program with
+`exec`. `<port>` and `<token>` come from the `HTTP_PROXY` that `srt` sets,
+`http://<user>:<token>@localhost:<port>`; the proxy checks the token alone. The proxy lets the
+connection through because every frontend's `network` list in the policy file holds
+`127.0.0.1:2828`. So each frontend keeps the address `http://127.0.0.1:2828/` and its bearer on
+both systems. The relay sets its variables in a subshell, so the program's environment is the
+one above. Every process in the sandbox can read the token in the relay's arguments, as it can in
+`HTTP_PROXY`. On macOS, `srt` runs the program itself.
 
 `agentbox` exits with status 2, starts nothing and prints one line on stderr when:
 
