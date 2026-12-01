@@ -5,7 +5,8 @@
 The checks, in this order:
 
 - the machine: the system and the architecture; on Linux the two kernel settings for user
-  namespaces, a sandbox of `bwrap` and `socat`;
+  namespaces, a sandbox of `bwrap`, `socat` and `rg`, and, when the profile chooses a frontend,
+  RTK's trust store;
 - the tools of docs/src/dependencies.md: each found on the PATH, and at or above its minimum where
   the page states one (MINIMUMS), except a `python3` below the minimum of Python, a WARN where the
   interpreter of the Python environment meets it; the Julia packages of Project.toml in the
@@ -68,6 +69,10 @@ HARNESS = [sys.executable, str(REPO / "bin" / "harness")]
 SANDBOX = "SANDBOX_RUNTIME"
 KERNEL = pathlib.Path("/proc/sys/kernel")
 OS_RELEASE = pathlib.Path("/etc/os-release")
+# RTK's filter trust store on Linux, below the home directory, which the settings template denies to
+# writes inside the write-allowed `~/.local/share/rtk`. srt on Linux mounts /dev/null on a missing
+# deny path there, and bwrap cannot create that mount point, so the frontend does not start.
+RTK_TRUST = pathlib.PurePath(".local", "share", "rtk", "trusted_filters.json")
 # The seconds that one command may take: a tool's version flag or a status command, the dry run
 # of the install, `harness test`, and the load of Revise.
 TIMEOUT, INSTALL_TIMEOUT, TEST_TIMEOUT, REVISE_TIMEOUT = 60, 300, 3600, 600
@@ -318,7 +323,9 @@ class Doctor:
         return out
 
     def sandbox(self):
-        """The sandbox check of setup-reference.md on Linux, and socat beside it."""
+        """The sandbox check of setup-reference.md on Linux, socat and rg beside it: srt needs
+        both, and a shell function named rg, as Claude Code defines one, is no program for it; and,
+        with a frontend chosen, RTK's trust store (`rtk_trust`)."""
         bwrap = shutil.which("bwrap")
         if bwrap is None:
             out = [self.fail("sandbox", "bwrap not found", "sandbox")]
@@ -330,9 +337,29 @@ class Doctor:
                 out = [Result("PASS", "sandbox", f"bwrap makes a sandbox ({bwrap})")]
             else:
                 out = [self.refused("sandbox", said("bwrap", r), "sandbox")]
-        socat = shutil.which("socat")
+        socat, rg = shutil.which("socat"), shutil.which("rg")
         return out + [
-            Result("PASS", "socat", socat) if socat else self.fail("socat", "socat not found", "sandbox")
+            Result("PASS", "socat", socat) if socat else self.fail("socat", "socat not found", "sandbox"),
+            Result("PASS", "rg", rg) if rg else self.fail("rg", "rg not found", "sandbox"),
+            *self.rtk_trust(),
+        ]
+
+    def rtk_trust(self) -> list[Result]:
+        """RTK's trust store RTK_TRUST, with a frontend chosen: srt cannot mount over a missing
+        store, and `agentbox` does not start. A store that is no file is a FAIL, or a SKIP in a
+        session's sandbox, where srt may have mounted /dev/null at the path of a missing one."""
+        if self.profile is None or not self.profile.setup.frontends:
+            return []
+        store = self.home / RTK_TRUST
+        if store.is_file():
+            return [Result("PASS", "rtk trust", str(store))]
+        return [
+            self.refused(
+                "rtk trust",
+                f"{store} is no file, so srt cannot mount over it and agentbox does not start; "
+                "harness setup creates a missing one",
+                "sandbox",
+            )
         ]
 
     # The tools.
@@ -912,6 +939,7 @@ LINUX = COMMON | {
     "jq": [("--version", "jq-1.8.1\n", "", 0)],
     "bwrap": [("--ro-bind / / --dev /dev --unshare-user --unshare-pid true", "", "", 0)],
     "socat": [("*", "", "", 0)],
+    "rg": [("*", "", "", 0)],
     "loginctl": [("show-user * -p Linger", "Linger=yes\n", "", 0)],
     "systemctl": [
         ("--user is-active kaimon.service", "active\n", "", 0),
@@ -1065,6 +1093,9 @@ class Fixture:
         self.token = self.home / ".config" / "kaimon" / "auth-token"
         self.token.parent.mkdir(parents=True)
         fsutil.write_private(self.token, TOKEN.encode())
+        self.rtk_trust = self.home / RTK_TRUST
+        self.rtk_trust.parent.mkdir(parents=True)
+        fsutil.write_private(self.rtk_trust, b'{"version":1,"trusted":{}}\n')
         shutil.copytree(claude, self.home / ".claude", symlinks=True)
         self.julia.mkdir()
         (self.julia / "Manifest.toml").write_text(manifest(PACKAGES))
@@ -1417,6 +1448,24 @@ def status_cases(check, root, system_name):
         )
         case("no bwrap", {"sandbox": "FAIL"}, lambda f: (f.bin / "bwrap").unlink(), ("machine",))
         case("no socat", {"socat": "FAIL"}, lambda f: (f.bin / "socat").unlink(), ("machine",))
+
+        def no_rg(f: Fixture) -> None:
+            (f.bin / "rg").unlink()
+
+        case("no rg", {"rg": "FAIL"}, no_rg, ("machine",))
+
+        def no_trust_store(f: Fixture) -> None:
+            f.rtk_trust.unlink()
+
+        case("RTK's trust store in place", {"rtk trust": "PASS"}, sections=("machine",))
+        case("no RTK trust store", {"rtk trust": "FAIL"}, no_trust_store, ("machine",))
+        case(
+            "no RTK trust store in a session's sandbox",
+            {"rtk trust": "SKIP"},
+            no_trust_store,
+            ("machine",),
+            sandbox=True,
+        )
     else:
         case("macOS", {"system": "PASS"}, sections=("machine",))
         got, _ = case(

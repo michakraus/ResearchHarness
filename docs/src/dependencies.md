@@ -109,8 +109,9 @@ calls `lsof`, `readlink`, `systemctl` and `notify-send` in place of the macOS to
 each on the `PATH`, outside the home. Without `lsof` or `readlink` its server check fails; without
 `notify-send` it writes the log line only. On Linux, the
 Claude Code [sandbox](concepts.md#sandbox) needs bubblewrap, `bwrap`, and socat. The settings
-template sets `failIfUnavailable`, so without them Claude Code does not start. On Ubuntu,
-`harness setup` installs curl, bubblewrap, socat and lsof on every machine, in its `apt-get` line.
+template sets `failIfUnavailable`, so without them Claude Code does not start. `srt`, which
+`agentbox` starts, also needs ripgrep, `rg`, as a program on the `PATH`. On Ubuntu, `harness setup`
+installs curl, bubblewrap, socat, ripgrep and lsof on every machine, in its `apt-get` line.
 
 On macOS, `age` and `age-plugin-se` are optional, and you install them yourself, with
 `brew install age age-plugin-se` ([Your own broad tokens](setup-macos.md#your-own-broad-tokens),
