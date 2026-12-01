@@ -378,9 +378,9 @@ minimum, so Node.js comes from its release there, and Python 3.12, so the first 
 lets uv fetch Python 3.14 for the Python environment. Ubuntu 26.04 packages no uv: the first run of
 `harness` outside a session fetches the uv release that `bin/harness` pins into `~/.local/bin`,
 checks its sha256, and makes the Python environment of the harness with it. bubblewrap, socat and
-ripgrep are the tools of [The sandbox of Claude Code](#the-sandbox-of-claude-code). The Julia update job
-of [The jobs](#the-jobs) calls `lsof`. jq is optional: the status line of Claude Code reads its
-data with jq, and without it, the status line shows no values.
+ripgrep are the tools of [The sandbox of Claude Code](#the-sandbox-of-claude-code). The Julia
+update job of [The jobs](#the-jobs) calls `lsof`. jq is optional: the status line of Claude Code
+reads its data with jq, and without it, the status line shows no values.
 
 **Check.** The first command prints the version of each package that `apt-get` installed. Each
 command after it prints the version of one tool: Python 3.9 or later (3.12 on Ubuntu 24.04, where
@@ -690,10 +690,10 @@ test -d ~/.gemini && echo GEMINI-OK
 sandbox is Seatbelt, through `sandbox-exec`, which macOS supplies. On Linux, it is a bubblewrap
 (`bwrap`) sandbox, and Claude Code also needs socat. `srt`, the sandbox of `agentbox`, also needs
 ripgrep as the program `rg` on the `PATH`: the shell function `rg` that Claude Code defines is not
-one. `harness setup` installs the three in its `apt-get` line. The settings template of the harness sets `sandbox.enabled` and
-`failIfUnavailable: true`. So without a working sandbox, Claude Code does not start, instead of
-running the commands without a sandbox. `harness setup` installs the tools, and `harness doctor`
-runs the check below on Linux.
+one. `harness setup` installs the three in its `apt-get` line. The settings template of the
+harness sets `sandbox.enabled` and `failIfUnavailable: true`. So without a working sandbox,
+Claude Code does not start, instead of running the commands without a sandbox. `harness setup`
+installs the tools, and `harness doctor` runs the check below on Linux.
 
 **Why.** The check shows that the machine lets your account make a sandbox, before the first
 session depends on it. On Linux, bubblewrap makes the sandbox from user namespaces of the kernel,
@@ -708,9 +708,9 @@ make a second sandbox inside it. On macOS, the command prints `SANDBOX-OK`:
 sandbox-exec -p '(version 1)(allow default)' /usr/bin/true && echo SANDBOX-OK
 ```
 
-On Linux, the first command prints the paths of the three tools; a line that names no path, such
-as the body of a shell function, shows a tool that is missing. The second makes a sandbox and
-prints `BWRAP-OK`:
+On Linux, the first command prints the paths of the three tools. A missing tool prints no line,
+and a shell function prints only its name, with no path; both show a tool that is missing. The
+second makes a sandbox and prints `BWRAP-OK`:
 
 ```bash
 command -v bwrap socat rg
