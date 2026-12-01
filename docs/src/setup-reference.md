@@ -857,6 +857,9 @@ object is a `REFUSED` line: the install leaves that file as it is, installs the 
 exits with status 2. In a session, the sandbox hides the token file, so the dry run warns about it
 and plans no entry; run the install in your own terminal. Claude Code writes `.claude.json` often,
 so a change that a running session writes while `--apply` runs can be lost, as for the settings.
+On Linux, a session under `agentbox` does not reach Kaimon with this entry either: srt runs the
+session in a network namespace of its own, where nothing listens on `127.0.0.1:2828`. `claudex`
+connects from Claude Code's own process, outside its sandbox, and reaches Kaimon on both systems.
 
 **Check.** Each command lists `kaimon` as connected, once the server of [The jobs](#the-jobs) runs
 and [The Kaimon token](#the-kaimon-token) is in place:

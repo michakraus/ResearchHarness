@@ -1288,3 +1288,21 @@
   `~/.config/systemd/user/kaimon.service` of an Ubuntu 24.04 host.
 - kind: defect
 - found: 2026-11-29
+
+### K226 · On Linux, no frontend under `agentbox` reaches Kaimon, because srt runs it in a network namespace of its own.
+
+- location: `sandbox/agentbox`
+- evidence: srt 0.0.81 starts the frontend under `bwrap --unshare-net`
+  (`dist/sandbox/linux-sandbox-utils.js:1174`), where only its two proxy relays, on ports 3128
+  and 1080, reach the host, and it puts `localhost`, `127.0.0.1` and `::1` into `NO_PROXY`
+  (`dist/sandbox/sandbox-utils.js:705`). A client connects to `http://127.0.0.1:2828/` directly,
+  inside the namespace, where nothing listens. On a DGX Spark under Ubuntu, a `claude` session
+  under `agentbox` gave `AGENTBOX=1`, the namespace `net:[4026533016]`, and for Kaimon
+  `ECONNREFUSED` at `http://127.0.0.1:2828`. A terminal of the same host gave the namespace
+  `net:[4026531833]`, a `401` from `curl` at `http://127.0.0.1:2828/`, a listener of `julia` on
+  `127.0.0.1:2828`, and `active` for the unit `kaimon`. The token is not the cause: the
+  connection fails before Kaimon reads a header. On macOS, srt's Seatbelt profile allows outbound
+  connections to `localhost`, so the frontends reach Kaimon there. `scripts/probe-agentbox.py`,
+  whose probe F checks the reach of Kaimon, runs on macOS only.
+- kind: defect
+- found: #424, 2026-12-01

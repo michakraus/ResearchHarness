@@ -1148,15 +1148,21 @@ def kaimon_files(
     present: list[tuple[pathlib.Path, str]] = []
     for config, program in ((home / ".claude.json", "claude"), (home / CLAUDEX / ".claude.json", "claudex")):
         label = f"~/{config.relative_to(home).as_posix()}"
-        if config.exists(follow_symlinks=False):
-            present.append((config, label))
-        else:
+        # Only a missing file is missing. A sandbox that hides the file makes lstat fail with
+        # EPERM: the file counts as present, and `merge_mcp` names the cause if it is read.
+        try:
+            config.lstat()
+        except FileNotFoundError:
             warnings.append(
                 (
                     f"{label} does not exist, so {program} has no Kaimon entry.",
                     f"Start {program} once, then run `harness install` again.",
                 )
             )
+            continue
+        except OSError:
+            pass
+        present.append((config, label))
     if not present:
         return files, warnings, refused
     none = "; the install writes no Kaimon entry into a .claude.json and leaves each as it is"
@@ -3277,6 +3283,27 @@ def kaimon_cases(scratch: Any) -> None:
         f"without a token file, the install warns once and leaves each .claude.json as it is: {code}, "
         f"{line.findall(out)}, {tail(out)!r}",
     )
+    # A session's sandbox hides a .claude.json from the install, and lstat fails with EPERM: the file
+    # is present, not missing, so the dry run gives no "does not exist" warning for it.
+    real_lstat = os.lstat
+
+    def hiding(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if pathlib.Path(path) == configs[1]:
+            raise PermissionError(errno.EPERM, "Operation not permitted", str(path))
+        return real_lstat(path, *args, **kwargs)
+
+    with mock.patch.object(os, "lstat", hiding):
+        _, hidden, _ = kaimon_files(home)
+    case(
+        lambda: (
+            len(hidden) == 1
+            and hidden[0][0].endswith(
+                "auth-token does not exist; the install writes no Kaimon entry into a "
+                ".claude.json and leaves each as it is."
+            )
+        ),
+        f"a .claude.json that the sandbox hides is not reported as missing; the only warning is the token's: {hidden}",
+    )
 
     token = home / ".config" / "kaimon" / "auth-token"
     token.parent.mkdir(parents=True)
@@ -3372,7 +3399,12 @@ def kaimon_cases(scratch: Any) -> None:
     code, out = run(base, "--apply")
     case(
         lambda: (
-            refused(code, out) and config.is_symlink() and (base / "elsewhere.json").read_text() == "{}\n"
+            refused(code, out)
+            and config.is_symlink()
+            and (base / "elsewhere.json").read_text() == "{}\n"
+            and re.search(r"^~/\.claude\.json\s+REFUSED — the Kaimon entry cannot be merged$", out, re.M)
+            and (base / "home" / ".claude" / "settings.json").is_file()
         ),
-        f"a ~/.claude.json that is a symbolic link exits 2 and nothing is written through it: {code}, {tail(out)!r}",
+        f"a ~/.claude.json that is a symbolic link is a REFUSED line, nothing is written through it, the other "
+        f"files are installed, and the install exits 2: {code}, {tail(out)!r}",
     )
