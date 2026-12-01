@@ -695,7 +695,11 @@ writes to RTK's trust store `~/.local/share/rtk/trusted_filters.json`. Where tha
 missing, `srt` puts a mount point there, which `bwrap` cannot create, and `agentbox` stops with
 `Can't create file at …/trusted_filters.json`; `harness setup` creates a store that trusts no
 filter, and `harness doctor` reports a missing store as a `FAIL` when the profile chooses a
-frontend. The settings template of the harness sets `sandbox.enabled` and `failIfUnavailable: true`.
+frontend. The srt settings of `omp` deny writes to oh-my-pi's settings file
+`~/.omp/agent/config.yml`. Where that file is missing, `srt` mounts `/dev/null` there, and
+oh-my-pi stops with `EACCES` on it; with `omp` chosen, `harness setup` creates the file as `{}`,
+which holds no setting, and `harness doctor` reports a missing one as a `FAIL`. The settings
+template of the harness sets `sandbox.enabled` and `failIfUnavailable: true`.
 So without a working sandbox, Claude Code does not start, instead of running the commands without
 a sandbox. `harness setup` installs the tools, and `harness doctor` runs the check below on Linux.
 

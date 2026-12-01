@@ -5,8 +5,8 @@
 The checks, in this order:
 
 - the machine: the system and the architecture; on Linux the two kernel settings for user
-  namespaces, a sandbox of `bwrap`, `socat` and `rg`, and, when the profile chooses a frontend,
-  RTK's trust store;
+  namespaces, a sandbox of `bwrap`, `socat` and `rg`, when the profile chooses a frontend,
+  RTK's trust store, and when it chooses omp, oh-my-pi's settings file;
 - the tools of docs/src/dependencies.md: each found on the PATH, and at or above its minimum where
   the page states one (MINIMUMS), except a `python3` below the minimum of Python, a WARN where the
   interpreter of the Python environment meets it; the Julia packages of Project.toml in the
@@ -73,6 +73,10 @@ OS_RELEASE = pathlib.Path("/etc/os-release")
 # writes inside the write-allowed `~/.local/share/rtk`. srt on Linux mounts /dev/null on a missing
 # deny path there, and bwrap cannot create that mount point, so the frontend does not start.
 RTK_TRUST = pathlib.PurePath(".local", "share", "rtk", "trusted_filters.json")
+# oh-my-pi's settings file, below the home directory, which the srt settings of omp deny to writes
+# inside its write-allowed `~/.omp`. srt on Linux mounts /dev/null on it where it is missing, and
+# oh-my-pi cannot open that device there, so it stops under agentbox.
+OMP_CONFIG = pathlib.PurePath(".omp", "agent", "config.yml")
 # The seconds that one command may take: a tool's version flag or a status command, the dry run
 # of the install, `harness test`, and the load of Revise.
 TIMEOUT, INSTALL_TIMEOUT, TEST_TIMEOUT, REVISE_TIMEOUT = 60, 300, 3600, 600
@@ -325,7 +329,8 @@ class Doctor:
     def sandbox(self):
         """The sandbox check of setup-reference.md on Linux, socat and rg beside it: srt needs
         both, and a shell function named rg, as Claude Code defines one, is no program for it; and,
-        with a frontend chosen, RTK's trust store (`rtk_trust`)."""
+        with a frontend chosen, RTK's trust store (`rtk_trust`), and with omp chosen, oh-my-pi's
+        settings file (`omp_config`)."""
         bwrap = shutil.which("bwrap")
         if bwrap is None:
             out = [self.fail("sandbox", "bwrap not found", "sandbox")]
@@ -342,6 +347,7 @@ class Doctor:
             Result("PASS", "socat", socat) if socat else self.fail("socat", "socat not found", "sandbox"),
             Result("PASS", "rg", rg) if rg else self.fail("rg", "rg not found", "sandbox"),
             *self.rtk_trust(),
+            *self.omp_config(),
         ]
 
     def rtk_trust(self) -> list[Result]:
@@ -358,6 +364,25 @@ class Doctor:
                 "rtk trust",
                 f"{store} is no file, so srt cannot mount over it and agentbox does not start; "
                 "harness setup creates a missing one",
+                "sandbox",
+            )
+        ]
+
+    def omp_config(self) -> list[Result]:
+        """oh-my-pi's settings file OMP_CONFIG, with omp chosen: where it is missing, srt mounts
+        /dev/null there, and oh-my-pi stops under `agentbox`. A path that holds no file is a FAIL, or
+        a SKIP in a session's sandbox, where srt may have mounted /dev/null at the path of a missing
+        one."""
+        if self.profile is None or "omp" not in self.profile.setup.frontends:
+            return []
+        config = self.home / OMP_CONFIG
+        if config.is_file():
+            return [Result("PASS", "omp config", str(config))]
+        return [
+            self.refused(
+                "omp config",
+                f"{config} is no file, so srt mounts /dev/null there and oh-my-pi stops under "
+                "agentbox; harness setup creates a missing one",
                 "sandbox",
             )
         ]
@@ -1096,6 +1121,9 @@ class Fixture:
         self.rtk_trust = self.home / RTK_TRUST
         self.rtk_trust.parent.mkdir(parents=True)
         fsutil.write_private(self.rtk_trust, b'{"version":1,"trusted":{}}\n')
+        self.omp_config = self.home / OMP_CONFIG
+        self.omp_config.parent.mkdir(parents=True)
+        self.omp_config.write_text("{}\n")
         shutil.copytree(claude, self.home / ".claude", symlinks=True)
         self.julia.mkdir()
         (self.julia / "Manifest.toml").write_text(manifest(PACKAGES))
@@ -1466,6 +1494,28 @@ def status_cases(check, root, system_name):
             ("machine",),
             sandbox=True,
         )
+
+        def no_omp_config(f: Fixture) -> None:
+            f.omp_config.unlink()
+
+        def no_omp(f: Fixture) -> None:
+            f.omp_config.unlink()
+            text = f.profile.read_text()
+            f.profile.write_text(
+                text.replace('"opencode", "omp", "antigravity"', '"opencode", "antigravity"')
+            )
+
+        case("oh-my-pi's settings file in place", {"omp config": "PASS"}, sections=("machine",))
+        case("no oh-my-pi settings file", {"omp config": "FAIL"}, no_omp_config, ("machine",))
+        case(
+            "no oh-my-pi settings file in a session's sandbox",
+            {"omp config": "SKIP"},
+            no_omp_config,
+            ("machine",),
+            sandbox=True,
+        )
+        got, _ = case("no oh-my-pi settings file without omp", {}, no_omp, ("machine",))
+        check("omp config" not in got, f"without omp, no check of oh-my-pi's settings file: {sorted(got)}")
     else:
         case("macOS", {"system": "PASS"}, sections=("machine",))
         got, _ = case(
