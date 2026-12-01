@@ -1199,6 +1199,13 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   manual instead, and check any claim about a block with
   `Documenter.DocSystem.getdocs(binding, Union{}; modules = [the package])` (M10 verify 2, the plan that
   simplifies the optimiser package and the learning package)
+- a `[compat]` bump of a dependency whose docstrings the manual renders through `@docs` or
+  `@autodocs`: the new version's docstrings bring their own `@ref` links, and a target that the
+  manual does not render fails the build where `:cross_references` is a hard error, while the
+  suite stays green. Run the docs build on such a head, and link to the owner's manual through
+  `InterLinks` and an explicit `ExternalFallbacks` entry with `automatic = false`, not through
+  more `@docs` entries, which pull in the owner's API link by link (R2 verify 2, the plan that adds
+  order and stability diagnostics to the tableau package)
 - a set of lines that the spec defines by greps: the same fact also stands as a code literal
   (`claude`, `opencode` and `omp`), in another word order ("OpenCode and oh-my-pi" alone), and
   across a line break, and no grep sees those; read each page for the fact itself (G4 round 1,
