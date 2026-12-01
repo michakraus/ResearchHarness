@@ -6,4 +6,5 @@
   denies writes to `~/.local/share/rtk/trusted_filters.json`. Without that file, `srt` puts a
   mount point there that `bwrap` cannot create, and `agentbox` stops with `Can't create file at
   …/trusted_filters.json: Read-only file system`. The new store trusts no filter, as a missing one
-  does, and RTK reads it without a warning, which it prints for an empty file.
+  does, and RTK reads it without a warning, which it prints for an empty file. `harness doctor`
+  reports a missing store, so a host that was set up before can see it.

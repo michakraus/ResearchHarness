@@ -1734,7 +1734,8 @@ It checks, in this order:
 
 - the machine: the system and the architecture. On Linux also the two kernel settings for user
   namespaces, the sandbox check `bwrap --ro-bind / / --dev /dev --unshare-user --unshare-pid true`,
-  `socat` and `rg`.
+  `socat` and `rg`, and, when the profile chooses a frontend, RTK's trust store
+  `~/.local/share/rtk/trusted_filters.json`.
 - the tools of [Dependencies](dependencies.md): each required tool is on the `PATH`, and each
   tool with a minimum on that page is at or above it; below it, or missing, is a `FAIL`. A
   `python3` below the minimum of Python is a `WARN` instead where the interpreter of the Python

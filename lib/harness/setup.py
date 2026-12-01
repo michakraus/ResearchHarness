@@ -153,10 +153,8 @@ SRT_FILES = ("package.json", "package-lock.json")
 SRT_PACKAGE = "@anthropic-ai/sandbox-runtime"
 NPM_CI = ("ci", "--ignore-scripts", "--no-audit", "--no-fund")
 SRT_NODE = "22.12.0"
-# RTK's filter trust store on Linux, below the home directory, which the settings template denies to
-# writes inside the write-allowed `~/.local/share/rtk`. srt on Linux mounts /dev/null on a missing
-# deny path there, and bwrap cannot create that mount point, so the frontend does not start.
-RTK_TRUST = pathlib.PurePath(".local", "share", "rtk", "trusted_filters.json")
+# RTK's filter trust store on Linux, below the home directory, which `harness doctor` checks.
+RTK_TRUST = doctor_module.RTK_TRUST
 # A trust store that trusts no filter, which RTK parses; it warns on an empty file.
 RTK_TRUST_EMPTY = '{"version":1,"trusted":{}}\n'
 # The prefix of npm's error lines, the key words of the lines that npm writes before the summary of
@@ -741,10 +739,13 @@ def rtk_trust_step(machine: Machine, choice: profile_module.Setup, result: Plan)
             for d in reversed(store.parents):
                 if d.is_relative_to(machine.home) and not d.exists():
                     d.mkdir(mode=0o700)
-            store.touch(mode=0o600, exist_ok=False)
-            store.write_text(RTK_TRUST_EMPTY, encoding="utf-8")
         except OSError as e:
             return f"cannot create {e.filename}: {e.strerror}"
+        # Through a temporary name: a failed write leaves no empty store, on which RTK warns.
+        try:
+            write_private(store, RTK_TRUST_EMPTY.encode("utf-8"))
+        except HarnessError as e:
+            return str(e)
         return None
 
     result.steps.append(
@@ -4120,6 +4121,19 @@ def rtk_trust_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
     store.symlink_to(s.home / "elsewhere")
     lines = shows(s.machine("Linux"), claude, s.options(), pins)
     case(f"a link at the store's path, no step: {rtk_lines(lines)}", ok=not rtk_lines(lines))
+    # A write that fails before its rename leaves no store, not an empty one, on which RTK warns.
+    store.unlink()
+    plan_steps = plan(linux, claude, loaded, options, pins).steps
+    step = next((st for st in plan_steps if st.show.startswith(f"create {store}")), None)
+    with mock.patch.object(os, "fsync", side_effect=OSError(28, "No space left on device")):
+        failed = step.action() if step else "no step"
+    case(
+        f"a write that fails leaves no store and no temporary file, and the step names the cause: {failed}",
+        ok=failed is not None
+        and "No space left on device" in failed
+        and not store.exists(follow_symlinks=False)
+        and not [p for p in store.parent.iterdir() if p.name.startswith(".trusted_filters")],
+    )
 
 
 def srt_scratch(tmp: pathlib.Path, name: str, node: str = "v22.12.0", npm: str = SRT_NPM) -> Scratch:
