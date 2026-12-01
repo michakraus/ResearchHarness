@@ -321,6 +321,23 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   dividing each gradient entry by the two norms on its own leaves every entry finite. Divide per
   entry, and measure the scalar's own threshold before a comment claims it holds (M1b round 1b,
   *Simplify the optimiser package and the learning package for 0.9*)
+- **a truncation relative to the largest singular value of a matrix whose rows carry different
+  units:** `pinv(S; rtol = 1e-10)` on a Schur matrix whose rows of the zeroth and the second moment
+  differ by the scale of `v²` dropped every direction once the velocities were scaled by 100, so
+  the remap stopped at `τ = 0` where the base reached `τ = 0.661`. Equilibrate before the
+  truncation, and test the step with one row and its right side scaled by a factor that is not a
+  power of 2, at both ends of `1e±8` (M2 round 1a, *a particle remapping plan*)
+- **an equilibration scale read from a matrix that may be indefinite, or from a companion that
+  overflows first:** `sqrt.(diag(S))` throws a `DomainError` where one curvature is negative
+  (weights of both signs), and the diagonal of the semidefinite `G |H|⁻¹ Gᵀ` overflows to `Inf`
+  while `S` is finite, so `S ./ (d * d')` is 0 and the step is a silent zero. Take the scale as
+  the norms of the factor `|H|^{-1/2} Gᵀ`, which `norm` keeps finite, and run a signed input and
+  one whose single terms are near `floatmax / 2` (M2 verify 2 and verify 3, the same plan)
+- **a row of a `SparseMatrixCSC` read through a generic view, `norm(view(W, i, :))`:** each row
+  searches every column, so the scale line costs `O(rows · N)` and took 0.117 s of a 0.126 s step
+  at `N_g = 64` and `N = 1e5`, where the base's dense solve took 0.0054 s. Read the columns of the
+  transpose, and time the line at two sizes before a PASS: the branch verifier found it after the
+  critics (M2 finish, the same plan)
 - a counter or a budget that a relative stop cannot end, such as a bracket whose lower end is 0
 - **a test of a guard's inclusive bound that runs a real solve at that bound:** a check that
   `maxit = typemax(Int32)` passes the guard ran a Gauss–Newton solve with that budget, which never
