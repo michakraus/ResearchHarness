@@ -5,7 +5,8 @@
 The checks, in this order:
 
 - the machine: the system and the architecture; on Linux the two kernel settings for user
-  namespaces, a sandbox of `bwrap`, `socat` and `rg`;
+  namespaces, a sandbox of `bwrap`, `socat` and `rg`, and, when the profile chooses a frontend,
+  RTK's trust store;
 - the tools of docs/src/dependencies.md: each found on the PATH, and at or above its minimum where
   the page states one (MINIMUMS), except a `python3` below the minimum of Python, a WARN where the
   interpreter of the Python environment meets it; the Julia packages of Project.toml in the
@@ -356,7 +357,7 @@ class Doctor:
             self.refused(
                 "rtk trust",
                 f"{store} is no file, so srt cannot mount over it and agentbox does not start; "
-                "harness setup creates it",
+                "harness setup creates a missing one",
                 "sandbox",
             )
         ]
