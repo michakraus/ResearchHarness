@@ -8,11 +8,11 @@
   matches it against the paths below its start directories, links followed and hidden names
   included, at most 50000 entries; a glob word's variable is resolved from a literal assignment
   earlier in the command, as in `D=hooks; ls $D/*.py`, or from the guard's environment; and a glob
-  whose directory holds a `$` that is left, does not exist, or passes the cap of its listing gets
-  the full test. `find . -name '*'` now passes in a directory with no denied name. The full test
-  also refuses `ls src/*.jl` where `src` does not exist, `cat $UNSET/*.py`,
-  `find ~/Research -name '*.py'` and a word such as `src/*.py` in a quoted heredoc where `src` does
-  not exist (K245). A glob word whose glob part is longer than 16 KiB, or past 64 KiB of glob parts
+  whose directory holds a `$` that is left, or passes the cap of its listing, gets the full test.
+  A directory that does not exist gives no path, so `ls src/*.jl` still passes there, and a glob of
+  wildcards alone below it gets the full test, as after an earlier part that can write.
+  `find . -name '*'` now passes in a directory with no denied name. The full test also refuses
+  `cat $UNSET/*.py` and `find ~/Research -name '*.py'` (K245). A glob word whose glob part is longer than 16 KiB, or past 64 KiB of glob parts
   in the call, is now refused: `cat */a/a/…` took 1.6 s at 32 KiB and 55 s at 1 MiB, and is now
   refused in 0.02 s and 0.36 s, `cat [/[/…` took 1.6 s and 51 s and is refused in 0.01 s and
   0.26 s, and the textual test reads each pair of character tests once, so a glob part of 16 KiB
@@ -23,4 +23,5 @@
   are refused, Antigravity's Bash rules read it too, and a `trap` whose script cannot write no
   longer counts as a part that can write. `diff -r`, `diff --recursive` and `git diff --no-index`
   now read below their paths. A variable in the glob name (K244), the other checks of the guard
-  (K246) and the patterns of other programs, such as `tree -P` (K247), remain open.
+  (K246), the patterns of other programs, such as `tree -P` (K247), and a glob with a literal
+  character after an earlier part that can write (K248) remain open.

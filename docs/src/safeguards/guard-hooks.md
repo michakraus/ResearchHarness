@@ -763,13 +763,14 @@ glob parts of the call pass 64 KiB together: the textual test of many short name
 `cat */a/a/…`, costs time for each character. Where the check cannot place or list the directory
 of a glob, every glob is refused when it and a rule can match one name at all, each variable that
 is left read as any text: a glob word with a `$` that is left before its glob name, as in
-`cat $D/serv*`, a directory that does not exist, as in `cat missing/serv*`, or one that holds more
-than 5000 entries; and a program's start directory with a `$` that is left, one that does not
-exist, or a walk that passes 50000 entries. Where the listing does not settle the expansion for
-another reason, only a glob made of wildcards alone, as `*`, `?*` or `[a-z]*`, gets that full
-test; any other glob keeps the anchored test, since the full one would refuse `ls *.py` beside a
-rule `**/id_rsa*`. The listing does not settle it for a word with a `$` in its glob part or a
-backquote, after a `cd` that the check cannot place, after a part whose command word is a
+`cat $D/serv*`, or a directory that holds more than 5000 entries; and a program's start directory
+with a `$` that is left, or a walk that passes 50000 entries. Where the listing does not settle
+the expansion for another reason, only a glob made of wildcards alone, as `*`, `?*` or `[a-z]*`,
+gets that full test; any other glob keeps the anchored test, since the full one would refuse
+`ls *.py` beside a rule `**/id_rsa*`. The listing does not settle it for a word with a `$` in its
+glob part or a backquote, in a directory or below a start directory that does not exist, which
+gives no path unless an earlier part makes it, so `cat missing/serv*` and `ls src/*.jl` pass where
+the directory does not exist, after a `cd` that the check cannot place, after a part whose command word is a
 substitution or a variable, or that runs `source` or `.`, for a quoted glob that no listed
 program matches, which another program can match itself, and after an earlier part of the command
 that can write: any program but `cd`, `pushd`, `popd`, `echo`, `printf`, `test`, `[`, `true`, `false`,
@@ -781,14 +782,16 @@ write and that follows the glob in the body, or in the condition of a `while` or
 before the glob's next pass, so it counts as earlier; the list of a `for` is expanded once, before
 the body. So `cd "$X" && cat *`,
 `cat *` in a missing directory, `source x.sh && cat *`, `cp -r ../keys/. . && cat *`,
+`mkdir -p d && cp -r ../keys/. d && cat d/*`,
 `echo "$(cp -r ../keys/. .)"; cat *` and `for i in 1 2; do cat *; cp -r ../keys/. .; done` are
 refused, and so are `npm run build && ls dist/*`, `git add x && ls *`, `echo "$(date)"; ls *` and
-`echo '*'`, while `for f in *; do cp "$f" ../out/; done` passes. The full test also refuses globs
-that read no denied file, beside a rule such as `**/id_rsa*` or `**/*.key`: `ls src/*.jl` where
-`src` does not exist, `cat $UNSET/*.py`, `find "$X" -name '*.py'`, a program glob in a tree of
-more than 50000 entries, such as `find ~/Research -name '*.py'`, and a word such as `src/*.py` in
-the body of a quoted heredoc, such as a commit message, where `src` does not exist (K245). In the
-tables of Antigravity and oh-my-pi, the directory of a
+`echo '*'`, while `for f in *; do cp "$f" ../out/; done` passes. After an earlier part that can
+write, a glob with a literal character keeps the anchored test, so
+`mkdir -p d && cp -r ../keys/. d && cat d/serv*` passes (K248). The full test also refuses globs
+that read no denied file, beside a rule such as `**/id_rsa*` or `**/*.key`: `cat $UNSET/*.py`,
+`find "$X" -name '*.py'` and a program glob in a tree of more than 50000 entries, such as
+`find ~/Research -name '*.py'` (K245). In the tables of Antigravity and oh-my-pi, the directory
+of a
 word with a glob reaches only the names that its glob segment matches, so a pattern such as awk's
 `/^## \[Unreleased\]/` reaches no denied path below `/`.
 OpenCode's table adds the

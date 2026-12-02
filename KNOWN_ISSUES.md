@@ -1363,17 +1363,30 @@
 
 - location: `hooks/guard/path_list.py`, `refused_path` and `program_refused`
 - evidence: with the deny list of Antigravity or OpenCode, which holds `**/id_rsa*` and
-  `**/*.key`, the path list refuses `ls src/*.jl` and `ls tests/test_*.py src/*/mod.py */README.md`
-  where `src` does not exist, `cat $UNSET/*.py`, `find "$X" -name '*.py'`,
+  `**/*.key`, the path list refuses `cat $UNSET/*.py`, `find "$X" -name '*.py'` and
   `find ~/Research -name '*.py'` (more than 50000 entries; 0.43 s to 1.19 s at a load average of
-  20 to 110), and
-  `cat > /dev/null <<'EOF'` with a body line `see src/*.py` where `src` does not exist, since the
-  words of a quoted heredoc body are checked too. `origin/main` passes all of them. The full test
-  refuses a glob when it and a rule can match one name at all, as `id_rsa.py` and `src.key`.
+  20 to 110), and the same globs in the body of a quoted heredoc, such as a commit message, whose
+  words are checked too. `origin/main` passes all of them. The full test refuses a glob when it
+  and a rule can match one name at all, as `id_rsa.py`.
 - kind: defect
 - found: 2026-12-02, the design of the K236 fix on the branch `guard/path-list-k236-k241-k243`:
-  a glob whose start directory or glob directory the check cannot resolve, a missing directory or
-  a listing past its cap gets the full test
+  a glob whose start directory or glob directory the check cannot resolve, or a listing past its
+  cap, gets the full test
+
+### K248 · After an earlier part that can write, a glob with a literal character keeps the anchored test, so `mkdir -p d && cp -r <dir>/. d && cat d/serv*` passes beside a `server.key` in `<dir>`.
+
+- location: `hooks/guard/path_list.py`, `refused_path`
+- evidence: with the deny list of Antigravity, oh-my-pi or OpenCode, which holds `**/*.key`, in a
+  working directory with no `d`, the path list passes `mkdir -p d && cp -r <dir>/. d && cat d/serv*`
+  and `mkdir -p d && cp -r <dir>/. d && find d -name 'serv*'`, where `<dir>` holds `server.key`,
+  and refuses the same commands with `cat d/*` and `find d -name '*'`. An earlier part that can
+  write makes the word loose (`loosened`), and a directory that does not exist gives `LOOSE`
+  (`on_disk`), so only a glob of wildcards alone gets the full test; the anchored test does not
+  refuse `serv*` against `**/*.key`. The full test for every loose glob would refuse
+  `npm run build && ls dist/*.js` beside `**/id_rsa*`.
+- kind: defect
+- found: 2026-12-02, the choice of `LOOSE` for a missing directory on the branch
+  `guard/path-list-k236-k241-k243`
 
 ### K246 · The checks of the guard other than the path list read the script of a `trap` as one word.
 

@@ -1288,7 +1288,7 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ~/.gemini/config/skills/x/SKILL.md"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ~/.gemini/config/skills/*/SKILL.md"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls ~/.gemini/config"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls src/*.jl"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls src/*.jl"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -r foo src"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd ~/Research && git status"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -r Bearer ~/.GEMINI/config"}, "decision": "deny", "bypass": null}
@@ -1898,7 +1898,7 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo \"$(case x in a) cat .env;; esac)\""}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .*"}, "workspace": "@@FIXTURE@@/missing", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *.env"}, "decision": "ask", "bypass": false}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls tests/test_*.py src/*/mod.py */README.md"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls tests/test_*.py src/*/mod.py */README.md"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo {a,b}"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls *.py"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .envrc"}, "decision": "ask", "bypass": false}
@@ -2014,8 +2014,11 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat $UNSET/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ${UNSET}/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find $UNSET -name 'serv*'"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find ../missing -name 'serv*'"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat missing/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find ../missing -name 'serv*'"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat missing/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find ../missing -name '*'"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "mkdir -p d && cp -r ../glob-full/. d && cat d/*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "mkdir -p d && cp -r ../glob-full/. d && find d -name '*'"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat $UNSET/*.py"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "true && D=sub; ls $D/*.py"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "for D in sub; do ls $D/*.py; done"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
@@ -2196,8 +2199,11 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat $UNSET/serv*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat ${UNSET}/serv*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "find $UNSET -name 'serv*'"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
-{"frontend": "omp", "tool": "bash", "input": {"command": "find ../missing -name 'serv*'"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
-{"frontend": "omp", "tool": "bash", "input": {"command": "cat missing/serv*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "find ../missing -name 'serv*'"}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat missing/serv*"}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "find ../missing -name '*'"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "mkdir -p d && cp -r ../glob-full/. d && cat d/*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "mkdir -p d && cp -r ../glob-full/. d && find d -name '*'"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat $UNSET/*.py"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "true && D=sub; ls $D/*.py"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "for D in sub; do ls $D/*.py; done"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
@@ -2380,8 +2386,11 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat $UNSET/serv*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat ${UNSET}/serv*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "find $UNSET -name 'serv*'"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
-{"frontend": "opencode", "tool": "shell", "input": {"command": "find ../missing -name 'serv*'"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
-{"frontend": "opencode", "tool": "shell", "input": {"command": "cat missing/serv*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "find ../missing -name 'serv*'"}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat missing/serv*"}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "find ../missing -name '*'"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "mkdir -p d && cp -r ../glob-full/. d && cat d/*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "mkdir -p d && cp -r ../glob-full/. d && find d -name '*'"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat $UNSET/*.py"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "true && D=sub; ls $D/*.py"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "for D in sub; do ls $D/*.py; done"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}

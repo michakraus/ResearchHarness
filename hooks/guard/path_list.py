@@ -25,10 +25,10 @@ refused beside a `server.key`: the expansion adds refusals to the textual test a
 A glob word's variable whose value the check knows is resolved first (resolved): a literal
 assignment earlier in the command that runs whenever the word does, else the guard's environment.
 Where the listing cannot place or list the directory of the glob, a `$` that is left before the
-glob name, a directory that does not exist, or a listing past LISTED entries (UNLISTED), every
-glob gets the full textual test, which refuses it when it and a rule can match one path at all,
-each variable that is left read as any text (free_texts). Where it does not settle the expansion
-for another reason, or the word is loose (Word), only a glob of wildcards alone (wildcards_only)
+glob name or a listing past LISTED entries (UNLISTED), every glob gets the full textual test,
+which refuses it when it and a rule can match one path at all, each variable that is left read as
+any text (free_texts). Where it does not settle the expansion for another reason, as a directory
+that does not exist, or the word is loose (Word), only a glob of wildcards alone (wildcards_only)
 gets the full test, and any other glob keeps the anchored one, since the full test would refuse
 `*.py` beside `**/id_rsa*`. A pattern that a program matches itself, the `-name` or `-path` of
 `find`, the `-g` of `rg`, the `--include` of `grep` and the pattern of `fd` (program_globs), is
@@ -1196,12 +1196,12 @@ def on_disk(raw: str, disk: Disk, *, wide: bool) -> tuple[list[str], int]:
     `disk.directories`; for a word that the call reads below (`wide`), in any directory below that
     one, as a program that reads below matches it, and a wildcard matches a leading dot. It gives
     none, and the expansion is UNLISTED, for a word with a `$` before its first glob name, and in a
-    directory before the glob name that is no directory, which the command can still make, or that
-    `walked` cannot list within LISTED entries; it gives none, and the expansion is LOOSE, for a
-    word with a `$` in its glob part, a backquote, a DEEP or a `~` left, and a relative word with no
-    directories. Of a wide word, the expansion is
-    the shell's, in that directory alone: a program's walk below that passes LISTED leaves it
-    settled."""
+    directory before the glob name that `walked` cannot list within LISTED entries; it gives none,
+    and the expansion is LOOSE, for a word with a `$` in its glob part, a backquote, a DEEP or a `~`
+    left, a relative word with no directories, and in a directory before the glob name that is no
+    directory: the glob expands to nothing there unless a part before it makes the directory, which
+    the rule of a part that can write covers. Of a wide word, the expansion is the shell's, in that
+    directory alone: a program's walk below that passes LISTED leaves it settled."""
     path = expanded(raw)
     names = path.split("/")
     first = next((index for index, name in enumerate(names) if WILDCARD.search(name)), None)
@@ -1221,18 +1221,18 @@ def on_disk(raw: str, disk: Disk, *, wide: bool) -> tuple[list[str], int]:
     pattern = [ALL_DEPTHS, *names[first:]] if wide else names[first:]
     budget = [LISTED]
     found: list[str] = []
-    settled = True
+    state = SETTLED
     for start in starts:
         if not is_directory(start):
-            settled = False
+            state = max(state, LOOSE)
             continue
         listed = walked(start, pattern, budget, dots=disk.dots or wide)
-        if wide:
-            settled = settled and walked(start, names[first:], [LISTED], dots=disk.dots) is not None
-        else:
-            settled = settled and listed is not None
+        whole = (
+            walked(start, names[first:], [LISTED], dots=disk.dots) is not None if wide else listed is not None
+        )
+        state = state if whole else UNLISTED
         found.extend(listed or ())
-    return found, SETTLED if settled else UNLISTED
+    return found, state
 
 
 def spent_on(shape: str, glob: int, spent: list[int] | None) -> str | None:
@@ -1413,8 +1413,8 @@ def program_paths(start: str, shown: str, glob: ProgramGlob, budget: list[int]) 
     """The paths at and below the start directory `start`, which the command names `shown`, that
     the pattern of `glob` matches (program_matcher), as its program walks them: links followed and
     hidden names included, each directory once, to DEPTH names below `start`; a start that is no
-    directory is the one path. None when the start does not exist, a directory cannot be listed,
-    the walk passes DEPTH, or the listings pass `budget`."""
+    directory is the one path. None when a directory cannot be listed, the walk passes DEPTH, or the
+    listings pass `budget`."""
     matches = program_matcher(glob)
 
     def target(path: str, display: str, relative: str) -> str:
@@ -1425,7 +1425,7 @@ def program_paths(start: str, shown: str, glob: ProgramGlob, budget: list[int]) 
 
     found = [start] if matches(target(start, shown, "")) else []
     if not is_directory(start):
-        return found if paths.names_file(start) else None
+        return found
     seen: set[tuple[int, int]] = set()
     todo = [(start.rstrip("/"), shown.rstrip("/") or shown, "", 0)]
     while todo:
@@ -1468,12 +1468,14 @@ def program_free_texts(glob: ProgramGlob, bases: list[str]) -> list[str]:
 
 
 def program_starts(glob: ProgramGlob, disk: Disk) -> tuple[list[tuple[str, str]], list[str]]:
-    """(each start directory of `glob` that the check places, as an absolute path and as the command
-    names it, a relative one in each of `disk.directories`; "/" DEEP, any directory, for each that
-    it cannot place: one with a variable that is left, a substitution or a `~user` that is no user,
-    and, for a pattern of wildcards alone, a relative one after a move that the check cannot place,
-    where a glob word gets the full test too)."""
-    starts: list[tuple[str, str]] = []
+    """(each start directory of `glob` that the check places and that exists, as an absolute path
+    and as the command names it, a relative one in each of `disk.directories`; the directories
+    below which the pattern gets the full test: "/" DEEP, any directory, for each start that the
+    check cannot place, one with a variable that is left, a substitution or a `~user` that is no
+    user; and, for a pattern of wildcards alone, a relative start after a move that the check
+    cannot place, as "/" DEEP, and a start that does not exist, where a glob word gets the full
+    test too)."""
+    placed: list[tuple[str, str]] = []
     unplaced: list[str] = []
     alone = glob.syntax == "every" or (glob.syntax == "glob" and wildcards_only("/" + glob.pattern))
     for start in glob.starts:
@@ -1481,11 +1483,13 @@ def program_starts(glob: ProgramGlob, disk: Disk) -> tuple[list[tuple[str, str]]
         if any(char in text for char in "$`") or text.startswith("~"):
             unplaced.append("/" + DEEP)
         elif text.startswith("/"):
-            starts.append((normal(text), text))
+            placed.append((normal(text), text))
         elif disk.directories is None:
             unplaced.extend(["/" + DEEP] if alone else [])
         else:
-            starts.extend((normal(directory + "/" + text), text) for directory in disk.directories)
+            placed.extend((normal(directory + "/" + text), text) for directory in disk.directories)
+    starts = [(path, shown) for path, shown in placed if paths.names_file(path)]
+    unplaced.extend(path for path, _shown in placed if alone and not paths.names_file(path))
     return starts, unplaced
 
 
@@ -1496,8 +1500,9 @@ def program_refused(
     None. Each start directory that the check places (program_starts) is walked as its program
     walks it (program_paths), within WALKED entries in all, and each path that the pattern matches
     is checked. Where the walk does not settle what the program matches, a start that it cannot
-    place, a start that does not exist, or the cap or DEPTH reached, the pattern gets the full
-    textual test below that start, or below any directory (program_free_texts)."""
+    place, or the cap or DEPTH reached, the pattern gets the full textual test below that start, or
+    below any directory (program_free_texts); below a start that does not exist, only a pattern of
+    wildcards alone gets it (program_starts)."""
     kind, rules = named
     costly = spent_on(glob.pattern, 0, spent)
     if costly is not None:

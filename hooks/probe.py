@@ -5029,12 +5029,10 @@ class AgyFixture:
         """A fixture home `name` with a copy of the guard package and the path list `paths`: the
         rendered one for "", none for None. `excluded` replaces the line AGY_EXCLUDED of the copy's
         `sandbox_semantics.py`. The home holds `Research/.scratch/build/`, in which the path list
-        lists `rm -rf build/*`, and `.gemini/config/skills/x/SKILL.md`, in which it lists
-        `cat ~/.gemini/config/skills/*/SKILL.md`."""
+        lists `rm -rf build/*`."""
         home = FIXTURE.name + "/" + name
         config = pathlib.Path(home, ".gemini", "config")
-        (config / "skills" / "x").mkdir(parents=True)
-        (config / "skills" / "x" / "SKILL.md").write_text("", encoding="utf-8")
+        config.mkdir(parents=True)
         pathlib.Path(home, "Research", ".scratch", "build").mkdir(parents=True)
         own_profile(home)
         shutil.copytree(GUARD, config / "hooks" / "guard", ignore=shutil.ignore_patterns("__pycache__"))
