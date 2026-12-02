@@ -1352,11 +1352,14 @@
   `cat $D/serv*`, and `cat *` in a working directory that does not exist when the guard runs pass
   the path list; the shell reads a `server.key` there. The expansion against the file system
   (`on_disk`) needs the directory of the glob, so a variable, a `cd` that the check cannot place
-  (`directories`), a directory that the command makes first, a listing of more than `LISTED`
-  entries, a `**` deeper than `DEPTH` and a too-large brace expansion whose globs hold a DEEP leave
-  the textual test (`overlaps`), which refuses a glob only when one of its literal characters can
-  stand at a literal character of the rule. A textual test that refused every glob that can match a
-  denied name would refuse `ls *`, `cat *.py` and `rm -rf build/*` too.
+  (`directories`), a directory that the command makes or fills first, a listing of more than
+  `LISTED` entries, a `**` deeper than `DEPTH` and a too-large brace expansion whose globs hold a
+  DEEP leave the textual test (`overlaps`), which refuses a glob only when one of its literal
+  characters can stand at a literal character of the rule. The listing also misses a move that no
+  reading names, as `$(printf c)d <dir> && cat *`, `${x:-cd} <dir> && cat *` and
+  `source x.sh && cat *`, and a glob that a program matches itself in another directory, as
+  `find <dir> -name 'serv*'`. A textual test that refused every glob that can match a denied name
+  would refuse `ls *`, `cat *.py` and `rm -rf build/*` too.
 - kind: defect
 - found: 2026-12-02, the fix of K234 on the branch `antigravity/path-list-expansions`
 

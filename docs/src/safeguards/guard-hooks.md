@@ -716,14 +716,15 @@ with `D`; `**` matches any directories below, and any one name, as bash without 
 it; and a word of a command that reads below, such as `find . -name 'serv*'`, matches at any
 depth, a leading dot and a link to a directory too. The check only lists
 directories, at most 5000 entries for one word, and reads no file. So beside a `server.key`,
-`cat *` and `cat serv*` are refused, and in a directory with no denied name, `cat .e*`,
-`ls -a .*rc` and `tar czf x.tgz --exclude='*.pem' .` pass: an `--exclude=<pattern>` whose
-expansion the check could list is not checked as a file name. Where the check cannot list the
-expansion, as for a word with a variable, after a `cd` to a directory that it cannot place, or in
-a directory that does not exist, the glob is refused when it can match a path of a rule in which a
-literal character of its glob part stands at a literal character of the rule, a `.` only at the
-start of a name; a wildcard matches no leading dot, as in the shell. So there `cat .e*` and
-`cat .en?` reach `**/.env`, and `cat *` and `cat serv*` reach no rule (K236). In the tables of
+`cat *` and `cat serv*` are refused. The expansion adds refusals and removes none: in every
+directory, a glob is also refused when it can match a path of a rule in which a literal character
+of its glob part stands at a literal character of the rule, a `.` only at the start of a name; a
+wildcard matches no leading dot, as in the shell. So `cat .e*` and `cat .en?` reach `**/.env`
+and `tar czf x.tgz --exclude='*.pem' .` reaches `**/*.pem`, also in a directory with no denied
+name, and so does a glob that a program matches itself, as in `find <dir> -name '.e*'`. Where the
+check cannot list the expansion, as for a word with a variable, after a `cd` to a directory that
+it cannot place, or in a directory that does not exist, `cat *` and `cat serv*` reach no rule
+(K236). In the tables of
 Antigravity and oh-my-pi, the directory of a
 word with a glob reaches only the names that its glob segment matches, so a pattern such as awk's
 `/^## \[Unreleased\]/` reaches no denied path below `/`.

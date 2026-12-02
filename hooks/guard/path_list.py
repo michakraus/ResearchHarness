@@ -15,16 +15,17 @@ one segment; `X/**` covers X too; the match ignores case. A path is checked as a
 leading `~`, `~user`, `$HOME` or `${HOME}` expanded, a relative path joined to the working directory
 of the call and normalised as text, so no file is read. A relative path of a call that names no
 working directory is refused, since the check cannot place it. A path with a glob character, GLOB,
-is checked as it is, and again cut to its directory before the glob character. A word of a command
-with a glob is also expanded as the shell expands it against the file system (on_disk), in each
-working directory where the command can run it (directories), and each path that it gives is
-checked; the check lists directories and reads no file. Where it cannot list them all, and for a
-glob of a path of the call, the glob is checked against each rule as a glob (overlaps): it is
-refused when it can match a path of the rule in which a literal character of its glob part stands
-at a literal character of the rule, so `.e*` reaches `**/.env` and `*`, `*.py` and `build/*` reach
-no basename rule. The cut path is wide, and so is every path of `Call.wide`, every word of a
-command that reads below (recursive), and the word after `cd` or `pushd`: a wide path is refused
-when it holds the literal prefix of an absolute rule (literal_prefix).
+is checked as it is, against each rule as a glob (overlaps), and again cut to its directory before
+the glob character. The glob is refused when it can match a path of the rule in which a literal
+character of its glob part stands at a literal character of the rule, so `.e*` reaches `**/.env`
+and `*`, `*.py` and `build/*` reach no basename rule. A word of a command with a glob is also
+expanded as the shell expands it against the file system (on_disk), in each working directory
+where the command can run it (directories), and each path that it gives is checked, so `*` is
+refused beside a `server.key`: the expansion adds refusals to the textual test and removes none.
+The check lists directories and reads no file. The cut path is wide, and so is every path of
+`Call.wide`, every word of a command that reads below (recursive), and the word after `cd` or
+`pushd`: a wide path is refused when it holds the literal prefix of an absolute rule
+(literal_prefix).
 
 THE WORDS of a command are those of each reading of `shell.readings` with `nested`, so also the
 words of a script of `sh -c`, `bash -c` or `eval`; each item of a word's brace expansion, nested
@@ -188,7 +189,8 @@ LITERAL, WILD, SLASH, DOTTED = 0, 1, 2, 3
 # the characters that neither test names.
 OUTSIDE = chr(0xE000)
 # The most entries that the expansion of one glob word lists (on_disk), and the most directories
-# below one another that a `**` descends: past either, the word is checked as text (overlaps).
+# below one another that a `**` descends: past either, the expansion gives no path (overlaps still
+# reads the word).
 LISTED = 5000
 DEPTH = 32
 # A name of a glob that stands for any directories below, hidden ones and links included: what a
@@ -803,65 +805,53 @@ def walked(start: str, pattern: list[str], budget: list[int], *, dots: bool) -> 
     return found
 
 
-def on_disk(raw: str, disk: Disk, *, wide: bool) -> tuple[list[str], bool]:
-    """(the paths that the shell's expansion of the glob word `raw` gives against the file system,
-    whether the check could list them all), as `walked` finds them, from the directory before its
-    first glob name: for a relative word, in each of `disk.directories`; for a word that the call
-    reads below (`wide`), in any directory below that one, as a program that reads below matches
-    it, and a wildcard matches a leading dot. The check cannot list them for a word with a `$`, a
-    backquote, a DEEP or a `~` left, a relative word with no directories, and in a directory before
-    the glob name that is no directory, which the command can still make, or that `walked` cannot
-    list within LISTED entries."""
+def on_disk(raw: str, disk: Disk, *, wide: bool) -> list[str]:
+    """The paths that the shell's expansion of the glob word `raw` gives against the file system, as
+    `walked` finds them, from the directory before its first glob name: for a relative word, in
+    each of `disk.directories`; for a word that the call reads below (`wide`), in any directory
+    below that one, as a program that reads below matches it, and a wildcard matches a leading dot.
+    It gives none for a word with a `$`, a backquote, a DEEP or a `~` left, a relative word with no
+    directories, and in a directory before the glob name that is no directory, which the command
+    can still make, or that `walked` cannot list within LISTED entries."""
     path = expanded(raw)
     names = path.split("/")
     first = next((index for index, name in enumerate(names) if WILDCARD.search(name)), None)
     if first is None or path.startswith("~") or any(char in path for char in ("$", "`", DEEP)):
-        return [], False
+        return []
     lead = "/".join(names[:first])
     if path.startswith("/"):
         starts = [lead or "/"]
     elif disk.directories is None:
-        return [], False
+        return []
     else:
         starts = [directory + "/" + lead if lead else directory for directory in disk.directories]
     pattern = [ALL_DEPTHS, *names[first:]] if wide else names[first:]
     budget = [LISTED]
     found: list[str] = []
-    listed = True
     for start in starts:
-        matches = walked(start, pattern, budget, dots=disk.dots or wide) if is_directory(start) else None
-        listed = listed and matches is not None
-        found.extend(matches or ())
-    return found, listed
-
-
-def excluding_word(raw: str) -> bool:
-    """Whether `raw` is an `--exclude=<pattern>` or `--exclude-dir=<pattern>`: a pattern that a
-    program leaves out, or a file of that name, which the expansion of the word finds."""
-    return "=" in raw and raw.split("=", 1)[0] in EXCLUDE
+        if is_directory(start):
+            found.extend(walked(start, pattern, budget, dots=disk.dots or wide) or ())
+    return found
 
 
 def refused_path(
     raw: str, cwd: str | None, named: tuple[str, tuple[Rule, ...]], *, wide: bool, disk: Disk | None = None
 ) -> str | None:
     """The reason that the rules of `named`, (the name of the list, its rules), refuse the path
-    `raw`, or None. A path with a glob character is checked as it is, and again cut to its directory
-    before the first glob character, which is wide. When `disk` expands it, a glob path is also
-    expanded against the file system (on_disk), and each path that it gives is checked; unless the
-    check could list them all, the glob is also checked against each rule as a glob (overlaps). An
-    `--exclude=<pattern>` whose expansion the check could list is not checked as it is
-    (excluding_word). A wide path, one that the call reads below, is refused when it holds the
-    literal prefix of an absolute rule; with `disk.by_segment`, the cut path holds only the
-    prefixes whose name below it the glob segment matches (segment_glob)."""
+    `raw`, or None. A path with a glob character is checked as it is, against each rule as a glob
+    (overlaps), and again cut to its directory before the first glob character, which is wide.
+    When `disk` expands it, a glob path is also expanded against the file system (on_disk), and
+    each path that it gives is checked: the expansion adds refusals to the textual test and removes
+    none. A wide path, one that the call reads below, is refused when it holds the literal prefix of
+    an absolute rule; with `disk.by_segment`, the cut path holds only the prefixes whose name below
+    it the glob segment matches (segment_glob)."""
     kind, rules = named
     disk = disk or Disk()
     raw = expanded(raw)
     target = absolute(raw, cwd)
     glob = GLOB.search(raw)
-    found, listed = on_disk(raw, disk, wide=wide) if disk.expands and glob is not None else ([], False)
-    paths: list[tuple[str, bool, re.Pattern[str] | None]] = []
-    if not (listed and excluding_word(raw)):
-        paths.append((target, wide, None))
+    found = on_disk(raw, disk, wide=wide) if disk.expands and glob is not None else []
+    paths: list[tuple[str, bool, re.Pattern[str] | None]] = [(target, wide, None)]
     if glob is not None:
         cut = raw.rfind("/", 0, glob.start())
         after = raw.find("/", glob.start())
@@ -881,7 +871,7 @@ def refused_path(
                 return (
                     f"the call reads below {path}, which holds {prefix}, which the {kind} rule {name} covers"
                 )
-    if glob is not None and not listed:
+    if glob is not None:
         for name, pattern, _prefix in rules:
             if named_glob(name, pattern.pattern) and overlaps(target, name):
                 return f"{target} can match a name that the {kind} rule {name} covers"
