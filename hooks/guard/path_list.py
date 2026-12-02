@@ -15,21 +15,29 @@ one segment; `X/**` covers X too; the match ignores case. A path is checked as a
 leading `~`, `~user`, `$HOME` or `${HOME}` expanded, a relative path joined to the working directory
 of the call and normalised as text, so no file is read. A relative path of a call that names no
 working directory is refused, since the check cannot place it. A path with a glob character, GLOB,
-is checked as it is and again cut to its directory before that character. That cut path is wide,
-and so is every path of `Call.wide`, every word of a command that reads below (recursive), and the
-word after `cd` or `pushd`: a wide path is refused when it holds the literal prefix of an absolute
-rule (literal_prefix).
+is checked as it is, against each rule as a glob (overlaps): it is refused when it can match a
+path of the rule in which a literal character of its glob part stands at a literal character of
+the rule, so `.e*` reaches `**/.env` and `*`, `*.py` and `build/*` reach no basename rule. It is
+checked again cut to its directory before the glob character. That cut path is wide, and so is
+every path of `Call.wide`, every word of a command that reads below (recursive), and the word after
+`cd` or `pushd`: a wide path is refused when it holds the literal prefix of an absolute rule
+(literal_prefix).
 
 THE WORDS of a command are those of each reading of `shell.readings` with `nested`, so also the
-words of a script of `sh -c`, `bash -c` or `eval`, and each part of a word that
-`=`, `:`, `,` or `#` separates (zsh's `extendedglob` reads `a#` as a pattern that matches `a`); a
-command that no reading reads, as one with a quote that does not close, gives the text between
-blanks, quotes and control characters (FALLBACK). A word that any of them gives is checked, so a
-reading cannot hide one. In a reading, a word `--exclude=<pattern>` or `--exclude-dir=<pattern>`
-before a `--`, in a part whose program is one of EXCLUDING (excluded), is checked whole and cut at
-its first `,` and its first `#`, and not by its parts at `=` or `:`: the pattern names what the
-program leaves out, and the whole word, or the first word of its brace expansion, is the file that
-an option before it, such as `grep -f`, would open.
+words of a script of `sh -c`, `bash -c` or `eval`; each item of a word's brace expansion, nested
+braces and sequences included, and of its zsh groups `(a|b)` (expansions); and each part of those
+that `=`, `:`, `,` or `#` separates (zsh's `extendedglob` reads `a#` as a pattern that matches
+`a`), each also cut at a `~` that is not its first character (zsh's `a~b`). A word whose
+expansion is too large is also checked whole as a wide path. A command that no reading reads, as
+one with a quote that does not close, gives the text between blanks, quotes and control characters
+(FALLBACK). The pieces that zsh reads as a pattern with groups, which `lex` splits at `(` and `|`,
+give their words too (grouped), and so does the text of each command substitution, `$(…)` or a
+backquote, outside a single quote or a quoted heredoc, and of each script, read the same way to
+NESTING levels (inner_texts). A word that any of them gives is checked, so a reading cannot hide
+one. In a reading, a word `--exclude=<pattern>` or `--exclude-dir=<pattern>` before a `--`, in a
+part whose program is one of EXCLUDING (excluded), gives itself and each item of its expansions,
+each also cut at its first `#`, and not its parts at `=` or `:`: the pattern names what the program
+leaves out, and each item is the file that an option before it, such as `grep -f`, would open.
 
 THE BASH RULES apply to each segment of the command (segments), in each of its two lines: as
 written, and with each backslash-newline read as a line break. A rule matches the words of a
@@ -52,9 +60,11 @@ It is a text check: a path that a command builds at run time passes it.
 
 import bisect
 import functools
+import itertools
 import posixpath
 import pwd
 import re
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,7 +74,7 @@ from . import HarnessError
 from .contract import PASS, Call, Verdict, needs_cwd
 from .jsonio import loads
 from .paths import contents
-from .shell import lex, readings
+from .shell import ANSI_C_BODY, Tokens, lex, readings, script_of
 
 type Rule = tuple[str, re.Pattern[str], str]
 type Matcher = Callable[[list[str], str], bool]
@@ -114,12 +124,42 @@ LEAD = frozenset({"{", "!", "then", "do", "else", "builtin", "command", "time"})
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # The programs whose options of EXCLUDE take a pattern of the names that the program leaves out,
 # not a path that it reads: such an option's word is checked whole, not by its parts (command_words).
-# The whole word, cut at its first `,` and `#`, is still the file that an option before it opens.
+# Each item of its expansion, cut at its first `#`, is still the file that an option before it opens.
 EXCLUDING = frozenset({"rsync", "tar", "gtar", "bsdtar", "grep", "egrep", "fgrep", "du"})
 EXCLUDE = frozenset({"--exclude", "--exclude-dir"})
 # A shell edit of a file in place: OpenCode's `deny` rules name these, and the refusal is short.
 IN_PLACE = re.compile(r"^(?:rtk\s+)?(?:(?:sed|gsed)\s+(?:-i|--in-place)|awk\s+-i|perl\s+-p?i)")
 IN_PLACE_PART = re.compile(r"&&|\|\||[;|\n]")
+# The most items of the expansion of one word (expansions), the longest word that is expanded, and
+# the most braces and groups of one: a word beyond any is checked whole, as a wide path, so that no
+# expansion hides a path.
+ITEMS = 256
+LONGEST = 1024
+NESTED = 32
+# A brace sequence of two integers or two characters, with an optional step: `{1..9}`, `{a..e..2}`.
+NUMBERS = re.compile(r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?")
+LETTERS = re.compile(r"(.)\.\.(.)(?:\.\.(-?\d+))?", re.DOTALL)
+# A zsh group without a group inside it, `(a|b)`, with the mark of a bash `extglob` before it.
+GROUP = re.compile(r"([?*+@!]?)\(([^()]*)\)")
+# The characters that end a run of a command in which a zsh group can stand (grouped).
+RUN_BREAK = re.compile(r"[\s;&<>`\\]+")
+# The depth of command substitutions and scripts inside one another that the path list reads; the
+# words of a deeper text are its FALLBACK words, each checked as a wide path.
+NESTING = 8
+# The characters at which the reading of substitutions (scanned) stops to look.
+SCAN_STOP = re.compile(r"[\\'\"`$()#<\n]")
+# A heredoc operator and its delimiter word, as `scanned` reads it.
+HEREDOC_WORD = re.compile(r"<<(-?)[ \t]*([^\s;&|<>()]+)")
+# The reserved words that open and close a `case`, whose patterns end at a `)`.
+CASE_WORD = re.compile(r"(?<![\w.-])(case|esac)(?![\w.-])")
+# The escapes that the shell removes from the body of a backquote before it runs it.
+BACKQUOTE_ESCAPE = re.compile(r"\\([\\`$\"])")
+# The kinds of a move of a glob's automaton (Automaton): a literal character other than `/`, a
+# wildcard (`*`, `?` or `[…]`), which matches no leading dot of a name, and a `/`.
+LITERAL, WILD, SLASH = 0, 1, 2
+# A character of a private use area, which no path glob names: the one that `candidates` adds for
+# the characters that neither test names.
+OUTSIDE = chr(0xE000)
 
 
 @functools.lru_cache(maxsize=8)
@@ -315,17 +355,258 @@ def segment_glob(segment: str) -> re.Pattern[str] | None:
         return None
 
 
+@dataclass(frozen=True, slots=True)
+class Test:
+    """The characters that one move of an automaton reads: those of `chars` and `ranges`, or, when
+    `negated`, every other one; a `/` only when `slash`."""
+
+    chars: frozenset[str] = frozenset()
+    ranges: tuple[tuple[str, str], ...] = ()
+    negated: bool = False
+    slash: bool = False
+
+    def admits(self, char: str) -> bool:
+        """Whether the move reads `char`."""
+        if char == "/":
+            return self.slash
+        inside = char in self.chars or any(low <= char <= high for low, high in self.ranges)
+        return inside != self.negated
+
+
+# Any character of a name, and any character.
+NAME = Test(negated=True)
+ANY = Test(negated=True, slash=True)
+type Move = tuple[Test, int, int]
+
+
+@dataclass(frozen=True, slots=True)
+class Automaton:
+    """A nondeterministic automaton over the characters of a path: the moves of each state on one
+    character, (test, next state, kind of LITERAL, WILD and SLASH), and the states that it reaches
+    on none; it accepts in `accept`. `heads` are the states at the start of a name."""
+
+    moves: tuple[tuple[Move, ...], ...]
+    skips: tuple[tuple[int, ...], ...]
+    accept: int
+    heads: frozenset[int] = frozenset()
+
+
+def literal(char: str) -> Move:
+    """The test of the literal `char`, with no next state yet (0), and its kind."""
+    return Test(frozenset({char}), slash=char == "/"), 0, SLASH if char == "/" else LITERAL
+
+
+def bracket(body: str) -> Test:
+    """The test of the bracket expression `[body]` of a shell glob: a leading `!` or `^` negates
+    it, `a-z` is a range; one that holds a `[`, as `[[:lower:]]`, reads any character of a name."""
+    negated = body[:1] in ("!", "^")
+    body = body[1:] if negated else body
+    if "[" in body:
+        return NAME
+    chars: set[str] = set()
+    ranges: list[tuple[str, str]] = []
+    index = 0
+    while index < len(body):
+        if index + 2 < len(body) and body[index + 1] == "-":
+            ranges.append((body[index], body[index + 2]))
+            index += 3
+        else:
+            chars.add(body[index])
+            index += 1
+    return Test(frozenset(chars), tuple(ranges), negated)
+
+
+class Builder:
+    """The states of an automaton while it is built."""
+
+    def __init__(self) -> None:
+        self.moves: list[list[Move]] = []
+        self.skips: list[list[int]] = []
+
+    def state(self) -> int:
+        """A new state, with no moves."""
+        self.moves.append([])
+        self.skips.append([])
+        return len(self.moves) - 1
+
+    def move(self, state: int, found: Move, target: int) -> None:
+        """A move of `state` to `target` on the test and kind of `found`."""
+        self.moves[state].append((found[0], target, found[2]))
+
+    def built(self, accept: int, heads: frozenset[int] = frozenset()) -> Automaton:
+        """The automaton of these states, which accepts in `accept`."""
+        return Automaton(
+            tuple(tuple(moves) for moves in self.moves), tuple(tuple(s) for s in self.skips), accept, heads
+        )
+
+
+def glob_automaton(glob: str) -> Automaton:
+    """The automaton of the shell glob `glob`, read in lower case, from the start of a name: `*` any
+    text and `?` one character of a name, `[…]` a bracket expression, each a WILD move; `\\x` the
+    literal x, and a `[` that no `]` of its name closes a literal."""
+    glob = glob.lower()
+    build = Builder()
+    heads = {0}
+    index = 0
+    while index < len(glob):
+        state = build.state()
+        char = glob[index]
+        end = glob.find("]", index + 2) if char == "[" else -1
+        if char == "*":
+            build.move(state, (NAME, 0, WILD), state)
+            build.skips[state].append(state + 1)
+        elif char == "?":
+            build.move(state, (NAME, 0, WILD), state + 1)
+        elif end >= 0 and "/" not in glob[index:end]:
+            build.move(state, (bracket(glob[index + 1 : end]), 0, WILD), state + 1)
+            index = end
+        else:
+            if char == "\\" and index + 1 < len(glob):
+                index += 1
+                char = glob[index]
+            build.move(state, literal(char), state + 1)
+            if char == "/":
+                heads.add(state + 1)
+        index += 1
+    return build.built(build.state(), frozenset(heads))
+
+
+@functools.cache
+def rule_automaton(glob: str) -> Automaton:
+    """The automaton of the path glob `glob` of a rule, read in lower case as `rule` reads it: `**/`
+    no names or any names, `**` any text, `*` any text of a name, `?` one character of a name, a
+    trailing `/**` also no text; each other character a literal."""
+    glob = glob.lower()
+    tail = glob.endswith("/**")
+    glob = glob[:-3] if tail else glob
+    build = Builder()
+    current = build.state()
+    index = 0
+    while index < len(glob):
+        if glob.startswith("**/", index):
+            inner, after = build.state(), build.state()
+            build.skips[current].append(after)
+            build.move(current, (ANY, 0, WILD), inner)
+            build.move(current, literal("/"), after)
+            build.move(inner, (ANY, 0, WILD), inner)
+            build.move(inner, literal("/"), after)
+            current, index = after, index + 3
+            continue
+        after = build.state()
+        char = glob[index]
+        if glob.startswith("**", index) or char == "*":
+            build.move(current, (ANY if glob.startswith("**", index) else NAME, 0, WILD), current)
+            build.skips[current].append(after)
+            index += 1 if char == "*" and not glob.startswith("**", index) else 2
+        else:
+            build.move(current, (NAME, 0, WILD) if char == "?" else literal(char), after)
+            index += 1
+        current = after
+    if tail:
+        inner, after = build.state(), build.state()
+        build.skips[current].append(after)
+        build.move(current, literal("/"), inner)
+        build.move(inner, (ANY, 0, WILD), inner)
+        build.skips[inner].append(after)
+        current = after
+    return build.built(current)
+
+
+def closure(automaton: Automaton, states: set[int]) -> set[int]:
+    """`states` and each state that the automaton reaches from them on no character."""
+    todo = list(states)
+    found = set(states)
+    while todo:
+        for target in automaton.skips[todo.pop()]:
+            if target not in found:
+                found.add(target)
+                todo.append(target)
+    return found
+
+
+def after_text(automaton: Automaton, text: str) -> set[int]:
+    """The states of `automaton` after it reads `text` from its first state."""
+    current = closure(automaton, {0})
+    for char in text:
+        current = closure(
+            automaton,
+            {target for s in current for test, target, _kind in automaton.moves[s] if test.admits(char)},
+        )
+        if not current:
+            break
+    return current
+
+
+def candidates(first: Test, second: Test) -> set[str]:
+    """Characters among which one lies in both tests whenever one does: each character that either
+    names, each end of a range, the characters next to each of them, and one that neither names."""
+    found = {"/", ".", "-", "0", OUTSIDE}
+    for test in (first, second):
+        for char in (*test.chars, *(end for pair in test.ranges for end in pair)):
+            code = ord(char)
+            found.update(chr(c) for c in (code - 1, code, code + 1) if 0 <= c <= sys.maxunicode)
+    return found
+
+
+@functools.cache
+def named_glob(name: str, pattern: str) -> bool:
+    """Whether the rule named `name` is the path glob `name`, whose pattern is `pattern`: a rule that
+    a frontend writes as a regular expression, such as oh-my-pi's OWN_READABLE, is not."""
+    return rule(name).pattern == pattern
+
+
+def overlaps(path: str, glob: str) -> bool:
+    """Whether the absolute path `path`, which holds a `*`, `?` or `[`, and the path glob `glob` of
+    a rule can match one path in which a literal character of `path`, after the directory of its
+    first glob character, stands at a literal character of `glob`; a `.` counts only at the start of
+    a name. A wildcard of `path` matches no leading dot of a name, as in the shell. So `.e*` and
+    `.en?` reach `**/.env`, and `*`, `*.py` and `build/*` reach no basename rule: a glob of
+    wildcards only names no text of a denied name. The cost is the product of the two automata."""
+    path = path.lower()
+    first = re.search(r"[*?\[]", path)
+    if first is None:
+        return False
+    cut = path.rfind("/", 0, first.start()) + 1
+    rule = rule_automaton(glob)
+    tail = glob_automaton(path[cut:])
+    todo = [(0, state, True, False) for state in after_text(rule, path[:cut])]
+    seen = set(todo)
+    while todo:
+        at, state, fresh, anchored = todo.pop()
+        if anchored and at == tail.accept and state == rule.accept:
+            return True
+        following = [(target, state, fresh, anchored) for target in tail.skips[at]]
+        following += [(at, target, fresh, anchored) for target in rule.skips[state]]
+        for test, target, kind in tail.moves[at]:
+            for other, then, other_kind in rule.moves[state]:
+                for char in candidates(test, other):
+                    leading = fresh and char == "."
+                    if not (test.admits(char) and other.admits(char)) or (
+                        leading and (kind != LITERAL or at not in tail.heads)
+                    ):
+                        continue
+                    anchor = anchored or (kind == other_kind == LITERAL and (char != "." or fresh))
+                    following.append((target, then, char == "/", anchor))
+        for item in following:
+            if item not in seen:
+                seen.add(item)
+                todo.append(item)
+    return False
+
+
 def refused_path(
     raw: str, cwd: str | None, named: tuple[str, tuple[Rule, ...]], *, wide: bool, by_segment: bool = False
 ) -> str | None:
     """The reason that the rules of `named`, (the name of the list, its rules), refuse the path
-    `raw`, or None. A path with a glob character is checked as it is, and again cut to its directory
-    before the first glob character, which is wide. A wide path, one that the call reads below, is
-    refused when it holds the literal prefix of an absolute rule; with `by_segment`, the cut path
-    holds only the prefixes whose name below it the glob segment matches (segment_glob)."""
+    `raw`, or None. A path with a glob character is checked as it is, against each rule as a glob
+    (overlaps), and again cut to its directory before the first glob character, which is wide. A
+    wide path, one that the call reads below, is refused when it holds the literal prefix of an
+    absolute rule; with `by_segment`, the cut path holds only the prefixes whose name below it the
+    glob segment matches (segment_glob)."""
     kind, rules = named
     raw = expanded(raw)
-    paths: list[tuple[str, bool, re.Pattern[str] | None]] = [(absolute(raw, cwd), wide, None)]
+    target = absolute(raw, cwd)
+    paths: list[tuple[str, bool, re.Pattern[str] | None]] = [(target, wide, None)]
     glob = GLOB.search(raw)
     if glob is not None:
         cut = raw.rfind("/", 0, glob.start())
@@ -345,6 +626,10 @@ def refused_path(
                 return (
                     f"the call reads below {path}, which holds {prefix}, which the {kind} rule {name} covers"
                 )
+    if glob is not None:
+        for name, pattern, _prefix in rules:
+            if named_glob(name, pattern.pattern) and overlaps(target, name):
+                return f"{target} can match a name that the {kind} rule {name} covers"
     return None
 
 
@@ -412,13 +697,310 @@ def excluded(sequence: list[tuple[bool, str]]) -> set[int]:
     return found
 
 
-def command_words(command: str, reading: Reading | None = None) -> dict[tuple[str, bool], None]:
-    """(word, wide) of each word of `command` in any reading, and of each part of a word that `=`,
-    `:`, `,` or `#` separates, in their first order. Every word is wide in a command that reads below
-    (recursive), and the word after `cd` or `pushd` is. In a reading, an `--exclude=<pattern>` of a
-    program that leaves out what it names (excluded) gives the whole word and its cuts at the first
-    `,` and `#`, not its parts. `reading` adds the words of
-    TEXT_PATH, wide where the text names it after a `cd`, and of the parts that run `cd` (cd_words)."""
+class TooLargeError(Exception):
+    """An expansion of more than ITEMS items, or of a word longer than LONGEST."""
+
+
+def sequence(body: str) -> list[str] | None:
+    """The items of the brace sequence `body`, two integers or two characters with an optional step,
+    as bash gives them, an integer padded with zeros to the width of the wider end when either end
+    has a leading zero; None when `body` is no sequence. Raises TooLargeError beyond ITEMS items."""
+    numbers = NUMBERS.fullmatch(body)
+    found = numbers or LETTERS.fullmatch(body)
+    if found is None:
+        return None
+    ends = found.group(1), found.group(2)
+    first, last = (int(ends[0]), int(ends[1])) if numbers else (ord(ends[0]), ord(ends[1]))
+    step = abs(int(found.group(3) or "1")) or 1
+    count = abs(last - first) // step + 1
+    if count > ITEMS:
+        raise TooLargeError(body)
+    values = [first + (step if last >= first else -step) * k for k in range(count)]
+    if not numbers:
+        return [chr(value) for value in values]
+    width = max(map(len, ends)) if any(re.match(r"-?0\d", end) for end in ends) else 0
+    return [str(value).zfill(width) for value in values]
+
+
+def brace(word: str, start: int) -> tuple[int, list[str]] | None:
+    """(the index after the `}` that closes the `{` at `start` of `word`, the items of that brace),
+    or None when no `}` closes it, or when its body holds no `,` outside an inner brace and is no
+    sequence: the shell leaves such a brace as it is."""
+    depth = 0
+    commas: list[int] = []
+    for index in range(start, len(word)):
+        char = word[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                if commas:
+                    bounds = [start, *commas, index]
+                    return index + 1, [word[a + 1 : b] for a, b in itertools.pairwise(bounds)]
+                items = sequence(word[start + 1 : index])
+                return None if items is None else (index + 1, items)
+        elif char == "," and depth == 1:
+            commas.append(index)
+    return None
+
+
+def braces(word: str) -> list[str]:
+    """The items of the brace expansion of `word`, as bash and zsh give them: the first brace that
+    expands, then the braces of each item in turn; `[word]` when no brace expands. A `{` right after
+    a `$` opens a parameter expansion. Raises TooLargeError beyond ITEMS items."""
+    start = word.find("{")
+    while start >= 0:
+        found = None if start and word[start - 1] == "$" else brace(word, start)
+        if found is not None:
+            end, items = found
+            out: list[str] = []
+            for item in items:
+                out.extend(braces(word[:start] + item + word[end:]))
+                if len(out) > ITEMS:
+                    raise TooLargeError(word)
+            return out
+        start = word.find("{", start + 1)
+    return [word]
+
+
+def alternatives(word: str) -> list[str]:
+    """The texts that the zsh groups of `word` give, the innermost group first: each alternative of
+    a group `(a|b)`, and the empty text, since a group can be a glob qualifier or a bash `extglob`
+    that matches nothing, each with and without the `extglob` mark before it. Raises TooLargeError
+    beyond ITEMS items."""
+    found = GROUP.search(word)
+    if found is None:
+        return [word]
+    head, tail = word[: found.start()], word[found.end() :]
+    out: list[str] = []
+    for option in dict.fromkeys([*found.group(2).split("|"), ""]):
+        for mark in dict.fromkeys((found.group(1), "")):
+            out.extend(alternatives(head + mark + option + tail))
+            if len(out) > ITEMS:
+                raise TooLargeError(word)
+    return out
+
+
+def expansions(word: str) -> list[str]:
+    """The items of `word` after its brace expansion (braces) and its zsh groups (alternatives).
+    Raises TooLargeError beyond ITEMS items, for a word longer than LONGEST that holds a brace or a
+    group, and for one with more than NESTED braces or groups, so that the recursion stays shallow."""
+    if ("{" in word or "(" in word) and (
+        len(word) > LONGEST or word.count("{") > NESTED or word.count("(") > NESTED
+    ):
+        raise TooLargeError(word)
+    items = [found for item in braces(word) for found in alternatives(item)]
+    if len(items) > ITEMS:
+        raise TooLargeError(word)
+    return items
+
+
+def word_texts(text: str, *, excluding: bool) -> tuple[list[str], bool]:
+    """(the texts of the word `text` that the path list checks, whether its expansion is too large):
+    the word, and each item of its expansions; of each, its parts that `=`, `:`, `,` or `#`
+    separate, or, when `excluding`, its cut at the first `#`; and of each such text, its cut at a
+    `~` that is not its first character, where zsh's `extendedglob` ends a pattern (`a~b`)."""
+    try:
+        items, large = expansions(text), False
+    except TooLargeError:
+        items, large = [], True
+    found: dict[str, None] = {}
+    for item in dict.fromkeys((text, *items)):
+        for part in (item, item.split("#", 1)[0]) if excluding else (item, *re.split(r"[=:,#]", item)):
+            found[part] = None
+            tilde = part.find("~", 1)
+            if tilde > 0:
+                found[part[:tilde]] = None
+    found.pop("", None)
+    return list(found), large
+
+
+def add_word(found: dict[tuple[str, bool], None], text: str, *, wide: bool, excluding: bool) -> None:
+    """Add (text, wide) to `found` for each text of `word_texts`, and the word itself as wide when
+    its expansion is too large, so that no expansion hides a path."""
+    texts, large = word_texts(text, excluding=excluding)
+    found.update(dict.fromkeys((part, wide) for part in texts))
+    if large:
+        found[text, True] = None
+
+
+def grouped(command: str) -> list[str]:
+    """Each piece of `command` between the characters of RUN_BREAK, and between a `|` or a `)`
+    outside a group, that holds a balanced group `(…)`, its quotes removed: a word that zsh reads
+    as a pattern with groups, as `.en(v|)`, and bash with `extglob` as `.en@(v)`, which no reading
+    of `lex` keeps whole, since it reads `(` and `|` as operators."""
+    if "(" not in command:
+        return []
+    found: list[str] = []
+    for run in RUN_BREAK.split(command):
+        if "(" not in run:
+            continue
+        depth, start, grouping = 0, 0, False
+        for index, char in enumerate(run + "|"):
+            if char == "(":
+                depth, grouping = depth + 1, True
+            elif char == ")" and depth:
+                depth -= 1
+            elif char in "|)" and not depth:
+                if grouping:
+                    found.append(run[start:index].replace("'", "").replace('"', ""))
+                start, grouping = index + 1, False
+    return found
+
+
+def quote_end(text: str, index: int) -> int:
+    """The index after the single quote or the ANSI-C quote `$'…'` that opens at `index` of `text`;
+    a quote that does not close is a character, and the index after it."""
+    if text[index] == "$":
+        body = ANSI_C_BODY.match(text, index + 2)
+        end = body.end() if body else index + 2
+        return end + 1 if end < len(text) and text[end] == "'" else index + 1
+    end = text.find("'", index + 1)
+    return index + 1 if end < 0 else end + 1
+
+
+@dataclass(frozen=True, slots=True)
+class Level:
+    """A level of the reading of substitutions (scanned): the `close` that ends it, `)` for the body
+    of a `$(`, a backquote for that of a backquote, "" for the whole text; its `depth` of
+    substitutions inside one another; whether its quotes are characters, as in the body of a heredoc
+    whose delimiter holds no quote (`literal`)."""
+
+    close: str
+    depth: int = 0
+    literal: bool = False
+
+
+type Heredoc = tuple[str, bool, bool]
+
+
+def heredoc_bodies(text: str, index: int, pending: list[Heredoc], found: list[str], depth: int) -> int:
+    """Read the bodies of the heredocs `pending`, each (delimiter, tabs stripped, body expanded), one
+    after the other from the line that starts at `index` of `text`; add the substitutions of each
+    expanded body, at `depth`, to `found` (scanned); the index after the last delimiter line."""
+    for delimiter, tabs, expands in pending:
+        start, stop = index, len(text)
+        while index < len(text):
+            end = text.find("\n", index)
+            end = len(text) if end < 0 else end
+            line = text[index:end]
+            if (line.lstrip("\t") if tabs else line) == delimiter:
+                stop, index = index, end + 1
+                break
+            index = end + 1
+        body = text[start:stop]
+        if expands:
+            scanned(body, 0, Level("", depth, literal=True), found)
+    return index
+
+
+def opened_cases(body: str) -> int:
+    """The `case` words of `body` less its `esac` words: a `case` whose `esac` is still to come."""
+    words = CASE_WORD.findall(body)
+    return words.count("case") - words.count("esac")
+
+
+def substituted(text: str, index: int, depth: int, found: list[str]) -> int:
+    """Add the body of the command substitution that opens at `index` of `text`, a `$(` or a
+    backquote, to `found`, a backquote's with its escapes removed; the index after its close."""
+    char = text[index]
+    start = index + (1 if char == "`" else 2)
+    level = Level("`" if char == "`" else ")", depth + 1)
+    end = scanned(text, start, level, [])
+    # A pattern of a `case` ends at a `)` that closes no `$(`: read on to the `)` after its `esac`.
+    opened = opened_cases(text[start:end]) if char == "$" else 0
+    while opened > 0 and end < len(text):
+        after = scanned(text, end + 1, level, [])
+        opened, end = opened + opened_cases(text[end:after]), after
+    found.append(BACKQUOTE_ESCAPE.sub(r"\1", text[start:end]) if char == "`" else text[start:end])
+    return end + 1
+
+
+def unquoted(text: str, index: int, level: Level, depth: int, pending: list[Heredoc]) -> tuple[int, int]:
+    """(the parentheses open in this level, the index after the character at `index` of `text`)
+    outside a double quote: a single quote, an ANSI-C quote and a comment skipped; a parenthesis of
+    the body of a `$(` counted; a heredoc operator added to `pending`, (delimiter, tabs stripped,
+    body expanded), its body expanded when no quote or backslash stands in its delimiter word."""
+    char = text[index]
+    if char == "'" or text.startswith("$'", index):
+        return depth, quote_end(text, index)
+    if char == "#" and (index == 0 or text[index - 1] in " \t\n;&|()<>"):
+        end = text.find("\n", index)
+        return depth, len(text) if end < 0 else end
+    if char in "()" and level.close == ")":
+        return depth + (1 if char == "(" else -1), index + 1
+    heredoc = None if text.startswith("<<<", index) else HEREDOC_WORD.match(text, index)
+    if heredoc is not None:
+        word = heredoc.group(2)
+        delimiter = re.sub(r"['\"\\]", "", word)
+        pending.append((delimiter, heredoc.group(1) == "-", delimiter == word))
+        return depth, heredoc.end()
+    return depth, index + 1
+
+
+def scanned(text: str, index: int, level: Level, found: list[str]) -> int:
+    """Read `text` from `index` as the shell reads a command, to the close of `level`; add the body
+    of each command substitution of this level to `found` (substituted), and return the index of the
+    close, or the length of `text`. A single quote, an ANSI-C quote, an escaped character and a
+    comment hide what they hold; a double quote does not; a quote that does not close is a
+    character. The body of a heredoc whose delimiter holds no quote is read as a `literal` level;
+    that of a quoted one is skipped. Below NESTING levels, the rest of the text is the body of the
+    substitution."""
+    if level.depth > NESTING:
+        return len(text)
+    quoted, depth = False, 0
+    pending: list[Heredoc] = []
+    while (stop := SCAN_STOP.search(text, index)) is not None:
+        index = stop.start()
+        char = text[index]
+        if char == level.close == "`" or (char == level.close == ")" and not quoted and depth == 0):
+            return index
+        if char == "\\":
+            index += 2
+        elif char == "`" or text.startswith("$(", index):
+            index = substituted(text, index, level.depth, found)
+        elif level.literal or (quoted and char != '"'):
+            index += 1
+        elif char == '"':
+            quoted, index = not quoted, index + 1
+        elif char == "\n" and pending:
+            index = heredoc_bodies(text, index + 1, pending, found, level.depth)
+            pending = []
+        else:
+            depth, index = unquoted(text, index, level, depth, pending)
+    return len(text)
+
+
+def inner_texts(command: str, read: list[Tokens] | None) -> list[str]:
+    """The texts that `command` runs inside it: the body of each command substitution (scanned),
+    and the script of each `sh -c`, `bash -c` or `eval` of each reading of `read` (script_of)."""
+    found: list[str] = []
+    scanned(command, 0, Level(""), found)
+    for tokens in read or []:
+        index = 0
+        while index < len(tokens):
+            script = script_of(tokens, index) if tokens[index][0] == "word" else None
+            if script is None:
+                index += 1
+                continue
+            found.append(script[0])
+            index = script[2]
+    return list(dict.fromkeys(found))
+
+
+def command_words(
+    command: str, reading: Reading | None = None, level: int = 0
+) -> dict[tuple[str, bool], None]:
+    """(word, wide) of each word of `command` in any reading, of each item of its expansions, and of
+    each part of those (word_texts), in their first order; also of each piece that zsh reads as a
+    pattern with groups (grouped), and of each word of each text that it runs inside it
+    (inner_texts), read the same way to NESTING levels, below which the FALLBACK words of the text
+    are wide. Every word is wide in a command that reads below (recursive), and the word after `cd`
+    or `pushd` is. In a reading, an `--exclude=<pattern>` of a program that leaves out what it
+    names (excluded) gives the word and its items, each also cut at its first `#`, not their parts.
+    `reading` adds the words of TEXT_PATH, wide where the text names it after a `cd`, and of the
+    parts that run `cd` (cd_words)."""
     reading = reading or Reading()
     below = recursive(command)
     read = readings(command, nested=True)
@@ -434,16 +1016,18 @@ def command_words(command: str, reading: Reading | None = None) -> dict[tuple[st
         patterns = excluded(sequence) if read is not None else set[int]()
         for index, (is_word, text) in enumerate(sequence):
             if is_word:
-                wide = below or before in INTO
-                # An excluded word is checked whole and cut at its first `,` and `#`, where brace
-                # expansion and zsh's `extendedglob` end the path that an option before it opens.
-                cuts = (text, text.split(",", 1)[0], text.split("#", 1)[0])
-                for part in cuts if index in patterns else (text, *re.split(r"[=:,#]", text)):
-                    if part:
-                        found[part, wide] = None
+                add_word(found, text, wide=below or before in INTO, excluding=index in patterns)
             before = text if is_word else ""
         if reading.cd_parts:
             found.update(cd_words(sequence))
+    for text in grouped(command):
+        add_word(found, text, wide=below, excluding=False)
+    if level >= NESTING:
+        found.update(dict.fromkeys((word, True) for word in FALLBACK.split(command) if word))
+    else:
+        for inner in inner_texts(command, read):
+            for word, wide in command_words(inner, reading, level + 1):
+                found[word, wide or below] = None
     if reading.text_paths:
         # A path is wide when the text after a `cd` starts with it. Each such text is itself a match
         # of TEXT_PATH, which runs to the end of the path, so a path is wide when one of those

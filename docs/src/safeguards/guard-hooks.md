@@ -679,17 +679,31 @@ group `antigravity` a record of the corpus in a home whose `.ssh` the guard can 
 `path_list.py` refuses a call that reaches a path of the frontend's `guard-paths.json`: for
 Antigravity, oh-my-pi and OpenCode, whose own permission rules bind only their file tools. Every
 path of a call and every word of a shell command meets the `deny` list; a write or an edit meets
-the `edit` list, which refuses, and then the `ask` list, which asks. A word `--exclude=<pattern>`
-or `--exclude-dir=<pattern>`, before a `--`, in a part that `rsync`, `tar`, `grep` or `du` runs,
-is checked whole and cut at its first `,` and `#`, where the first word of a brace expansion and a
-pattern of zsh's `extendedglob` end, as the file that an option before it such as `grep -f` would
-open, and not by its parts at `=` or `:`: the pattern names what the program leaves out, so
-`rsync --exclude=.env` passes. The
+the `edit` list, which refuses, and then the `ask` list, which asks. A word is checked with each
+item of its brace expansion, nested braces and sequences such as `{1..3}` included, and of its zsh
+groups `(a|b)` and bash `extglob` groups, and with its parts at `=`, `:`, `,` and `#`, each also cut
+at a `~` that is not its first character, where zsh's `extendedglob` ends a pattern: `cat
+{x,.env}`, `cat .e{n,}v`, `cat .env~x` and `cat .en(v|)` are refused. A word whose expansion has
+more than 256 items, or that is longer than 1024 characters and holds a brace or a group, is also
+checked whole as a path that the call reads below. The text of each command substitution, `$(…)`
+or a backquote, also inside double quotes and in the body of a heredoc whose delimiter holds no
+quote, and the script of each `sh -c` and `eval`, is read as a command of its own, to eight levels;
+the words of a deeper text are checked as paths that the call reads below. So `echo "$(cat .env)"`
+is refused, and `echo '$(cat .env)'` passes. A word `--exclude=<pattern>` or
+`--exclude-dir=<pattern>`, before a `--`, in a part that `rsync`, `tar`, `grep` or `du` runs, is
+checked with each item of its expansion, each also cut at its first `#`, as the file that an option
+before it such as `grep -f` would open, and not by its parts at `=` or `:`: the pattern names what
+the program leaves out, so `rsync --exclude=.env` and `rsync --exclude={.git,.env}` pass. The
 bare form `--exclude .env`, `--include=.env` and `--exclude-from=.env` do not: a bare `--exclude`
 can be the argument of the option before it, as in `grep -e --exclude <file>`, which reads the
-file. In the
-tables of Antigravity and oh-my-pi, a word with a glob reaches only the names that its glob segment
-matches, so a pattern such as awk's `/^## \[Unreleased\]/` reaches no denied path below `/`.
+file. A word with a glob is refused when it can match a path of a rule in which a literal character
+of its glob part stands at a literal character of the rule, a `.` only at the start of a name; a
+wildcard matches no leading dot, as in the shell. So `cat .e*` and `cat .en?` reach `**/.env`, and
+`ls *`, `cat *.py` and `rm -rf build/*` reach no rule: a glob of wildcards only, or one whose
+literal characters stand only at a wildcard of the rule, as `cat serv*` against `**/*.key`, names
+no text of a denied name and passes. In the tables of Antigravity and oh-my-pi, the directory of a
+word with a glob reaches only the names that its glob segment matches, so a pattern such as awk's
+`/^## \[Unreleased\]/` reaches no denied path below `/`.
 OpenCode's table adds the
 list in `$OPENCODE_CONFIG_DIR/guard-paths.json`, whose `allow` refuses each home path and each
 absolute path below a directory of user data outside it, and refuses an in-place shell edit such

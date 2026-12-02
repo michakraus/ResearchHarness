@@ -1345,28 +1345,16 @@
 - kind: upstream
 - found: 2026-12-01, the branch `agentbox/linux-omp-opencode`
 
-### K231 · The path list misses a denied path in a brace expansion past its first item, inside a name, or in zsh's `a~b` and `(x|)` patterns.
+### K234 · A glob of wildcards only, or one whose literal characters stand only at a wildcard of a rule, passes the path list though it can match a denied name.
 
-- location: `hooks/guard/path_list.py`, `command_words`
-- evidence: with the deny list of `~/.gemini/config/guard-paths.json` and the working directory
-  `/w/proj`, `cat {x,.env}`, `cat .env{,}`, `cat .e{n,}v`, `cat a/{x,.env}`, `cat .env~x` and
-  `cat .en(v|)` pass on `main`; the shell reads `.env` in each. An excluded word
-  `--exclude={x,/../.env}` after `grep -f` passes for the same reason.
+- location: `hooks/guard/path_list.py`, `overlaps`
+- evidence: with OpenCode's deny list, which holds `**/*.key` and `**/secrets/**`, and the working
+  directory `/w/proj`, `cat *`, `cat *.*`, `cat serv*` and `ls *` pass the path list; in a
+  directory that holds `server.key` or `secrets/`, the shell reads it. `cat .e*`, `cat *.key` and
+  `ls s*` are refused. A glob is refused only when one of its literal characters can stand at a
+  literal character of the rule, so that `ls *`, `cat *.py` and `rm -rf build/*` pass; a textual
+  test that refused every glob that can match a denied name would refuse those too. Expanding the
+  glob against the working directory would close the gap for the files that exist when the guard
+  runs, not for a file that the command makes first.
 - kind: defect
-- found: 2026-12-02, the branch `antigravity/approval-prompts`
-
-### K232 · The path list checks no word inside a quoted `$(…)` or a backquote.
-
-- location: `hooks/guard/path_list.py`, `command_words`
-- evidence: on `main`, `echo "$(cat .secret)"` and ``rsync --exclude=`cat .secret` a b`` pass the
-  path list with a deny rule `**/.secret`; the unquoted `--exclude=$(cat .secret)` is refused.
-- kind: defect
-- found: 2026-12-02, the branch `antigravity/approval-prompts`
-
-### K233 · A glob word never reaches a basename rule such as `**/.env`, whose literal prefix is empty.
-
-- location: `hooks/guard/path_list.py`, `refused_path`
-- evidence: on `main`, `cat .e*` and `cat .secre?` pass the path list with the deny rules `**/.env`
-  and `**/.secret`; `cat .env` is refused.
-- kind: defect
-- found: 2026-12-02, the branch `antigravity/approval-prompts`
+- found: 2026-12-02, the fix of K233 on the branch `antigravity/approval-prompts`
