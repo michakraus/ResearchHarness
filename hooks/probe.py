@@ -4978,6 +4978,12 @@ def corpus_lines(extra: dict[str, str]) -> list[str]:
         "GLOBLINK": GLOB_LINK,
         # One glob word of 8 KiB, `$[` again and again, with the `cat ` before it.
         "DOLLARS8K": "$[" * 4094,
+        # Glob words of many short names, past the bounds of the textual test: one word of 32 KiB
+        # of `*/a/a/…` and one of `[/[/…`, and six words whose glob parts of 14 KiB each pass the
+        # bound of a call.
+        "STARS32K": "*/" + "a/" * 16384,
+        "BRACKETS32K": "[/" * 16384,
+        "GLOBS84K": " ".join(f"w{index}/*" + "/a" * 7000 for index in range(6)),
         **TOKENS,
         **extra,
     }
@@ -5023,10 +5029,12 @@ class AgyFixture:
         """A fixture home `name` with a copy of the guard package and the path list `paths`: the
         rendered one for "", none for None. `excluded` replaces the line AGY_EXCLUDED of the copy's
         `sandbox_semantics.py`. The home holds `Research/.scratch/build/`, in which the path list
-        lists `rm -rf build/*`."""
+        lists `rm -rf build/*`, and `.gemini/config/skills/x/SKILL.md`, in which it lists
+        `cat ~/.gemini/config/skills/*/SKILL.md`."""
         home = FIXTURE.name + "/" + name
         config = pathlib.Path(home, ".gemini", "config")
-        config.mkdir(parents=True)
+        (config / "skills" / "x").mkdir(parents=True)
+        (config / "skills" / "x" / "SKILL.md").write_text("", encoding="utf-8")
         pathlib.Path(home, "Research", ".scratch", "build").mkdir(parents=True)
         own_profile(home)
         shutil.copytree(GUARD, config / "hooks" / "guard", ignore=shutil.ignore_patterns("__pycache__"))
@@ -5642,6 +5650,32 @@ def fixture():
     for name, text in (("dots-zdotdir", "setopt Glob_Dots\n"), ("plain-zdotdir", "export X=1\n")):
         pathlib.Path(FIXTURE.name, name).mkdir()
         pathlib.Path(FIXTURE.name, name, ".zshenv").write_text(text, encoding="utf-8")
+    # The `$ZDOTDIR`s whose `.zshenv` sources another file: one that sets such an option, named by
+    # a literal path and by `$ZDOTDIR`; rustup's `$HOME/.cargo/env`, which is followed and is not
+    # there; one that sets none; one that the guard cannot place; and a chain deeper than it reads.
+    sourced = FIXTURE.name + "/sourced-zdotdir"
+    for name, files in (
+        ("sourced-zdotdir", {".zshenv": f"source {sourced}/inner\n", "inner": "setopt globdots\n"}),
+        (
+            "zdotdir-zdotdir",
+            {".zshenv": '[ -f "$ZDOTDIR/inner" ] && . "$ZDOTDIR/inner"\n', "inner": "set -4\n"},
+        ),
+        ("cargo-zdotdir", {".zshenv": '. "$HOME/.cargo/env"\n'}),
+        ("chain-zdotdir", {".zshenv": "source ${ZDOTDIR}/1\n", "1": "export X=1\n"}),
+        ("unplaced-zdotdir", {".zshenv": 'source "$PLUGINS/x.zsh"\n'}),
+        (
+            "deep-zdotdir",
+            {
+                ".zshenv": ". $ZDOTDIR/1\n",
+                "1": ". $ZDOTDIR/2\n",
+                "2": ". $ZDOTDIR/3\n",
+                "3": ". $ZDOTDIR/4\n",
+            },
+        ),
+    ):
+        pathlib.Path(FIXTURE.name, name).mkdir()
+        for leaf, text in files.items():
+            pathlib.Path(FIXTURE.name, name, leaf).write_text(text, encoding="utf-8")
     closed_env = pathlib.Path(FIXTURE.name, "closed-bash-env")
     closed_env.write_text("", encoding="utf-8")
     closed_env.chmod(0)

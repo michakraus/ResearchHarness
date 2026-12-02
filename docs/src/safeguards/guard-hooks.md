@@ -701,9 +701,14 @@ width of its items, `{a..z}` `[a-z]`, any other group any text of a name, a lead
 for each `/` that an item can hold; and each zsh group any text of a name. So
 `cat {.env,{1..300}}` is refused beside a `.env`, and `for i in {1..1000}` and `echo {a..z}{a..z}`
 pass. The text of each command substitution, `$(…)` or a backquote, also inside double quotes and
-in the body of a heredoc whose delimiter holds no quote, and the script of each `sh -c` and
-`eval`, is read as a command of its own, to eight levels; the words of a deeper text are checked
-as paths that the call reads below. An arithmetic expression, `$((…))`, `$[…]`, or `((…))` where a
+in the body of a heredoc whose delimiter holds no quote, and the script of each `sh -c`, `eval` and
+`trap`, is read as a command of its own, to eight levels; the words of a deeper text are checked
+as paths that the call reads below. The Bash rules of Antigravity's table also read the words of
+each part of a `trap` script, so `trap "git push --force origin x" EXIT` meets
+`Bash(git push --force *)`. A `trap` runs its script later, at the signal, so every part of the
+command counts as earlier than the script, and a `trap` whose script can write counts as an
+earlier part that can write for each part after it: `trap "cat ~/.netrc" EXIT` and
+`trap "cat *" EXIT; cp -r ../keys/. .` are refused, and `trap 'echo done' EXIT; ls *` passes. An arithmetic expression, `$((…))`, `$[…]`, or `((…))` where a
 command starts, opens no heredoc at its `<<`, so `(( x = 1<<"2" ))` hides no later line; zsh's
 pattern `x((a)|b)` starts no arithmetic. So `echo "$(cat .env)"` and `cat <<<"$(cat .env)"` are
 refused, and `echo '$(cat .env)'` passes. A word `--exclude=<pattern>` or
@@ -719,12 +724,29 @@ the directory of each `cd`, `pushd` or `chdir` of the command; a wildcard matche
 unless the command names `dotglob`, `GLOBIGNORE` or zsh's `GLOB_DOTS` in any case and with any
 underscores, also with quotes or backslashes inside, as `setopt 'glob'dots`, gives zsh's `set -4` or `setopt -4`, or holds a glob qualifier with `D`, or the
 frontend's shell gets one of them before the command: `GLOBIGNORE` in the guard's environment, or
-the option in `$BASH_ENV`, `/etc/zshenv`, `~/.zshenv` or `$ZDOTDIR/.zshenv`, where a file that is
-there and cannot be read counts as one that sets it; `**` matches any directories below, and any one name, as bash without `globstar` reads
-it; and a word of a command that reads below, such as `find . -name 'serv*'`, matches at any
-depth, a leading dot and a link to a directory too. The check only lists
-directories, at most 5000 entries for one word, and reads no file. So beside a `server.key`,
-`cat *` and `cat serv*` are refused. The expansion adds refusals and removes none: in every
+the option in `$BASH_ENV`, `/etc/zshenv`, `~/.zshenv` or `$ZDOTDIR/.zshenv`, or in a file that a
+`source` or `.` of one of them names, to a depth of four files. A file that is there and cannot
+be read counts as one that sets it, and so does a sourced file that the check cannot place: a
+relative path, a variable other than a leading `$HOME`, `${HOME}`, `~` or `$ZDOTDIR`, a
+substitution or a glob. So rustup's `. "$HOME/.cargo/env"` is read, not refused. `**` matches any
+directories below, and any one name, as bash without `globstar` reads it; and a word of a command
+that reads below, such as `find . -name 'serv*'`, `grep -r`, `diff -r` or
+`git diff --no-index`, matches at any depth, a leading dot and a link to a directory too. A
+variable of a glob word whose value the check knows is resolved first: a literal value that an
+assignment earlier in the command gives, as in `D=hooks; ls $D/*.py`, when that assignment runs
+whenever the word does, and else the value in the guard's environment, which the frontend's shell
+inherits. A variable whose name the command also names in another way, as the `d` of `for d in`
+or `read d`, or whose `$NAME` stands inside single quotes, and `$PWD` and `$OLDPWD` stay
+unresolved. The check only lists directories, at most 5000 entries for one word,
+and reads no file. So beside a `server.key`, `cat *` and `cat serv*` are refused. A pattern that
+a program matches itself is also matched as that program matches it, against the paths that it
+walks below its start directories, links followed and hidden names included, at most 50000
+entries in all: the `-name`, `-iname`, `-path` and `-wholename` of `find` below its start points,
+the `-g`, `--glob` and `--iglob` of `rg` and the `--include` of `grep` below their path operands,
+and the pattern of `fd` below its paths, read as a text when it holds no character of a regular
+expression and as every path when it does. Each path that the pattern matches meets the list, so
+`find <dir> -name 'serv*'`, `rg -g 'serv*' x <dir>` and `fd serv <dir>` are refused beside a
+`server.key`, and `find . -name '*'` passes in a directory with no denied name. The expansion adds refusals and removes none: in every
 directory, a glob is also refused when it can match a path of a rule in which a literal character
 of its glob part stands at a literal character of the rule, a `.` only at the start of a name; a
 wildcard matches a leading dot only under the options above, as in the shell. So `cat .e*` and
@@ -735,13 +757,22 @@ tests read a run of `*` as one. A glob name whose shortest match is longer than 
 the longest name on macOS and Linux, matches no name and needs neither test, unless it holds a `$`
 or a backquote, which can expand to a shorter text or to a `/`; a glob name that can
 match a name and is longer than 4096 characters refuses its word, since the textual test of so
-long a name would take too long. Where the listing does not settle the expansion, a glob made of
-wildcards alone, as `*`, `?*` or `[a-z]*`, is refused when it and a rule can match one name at
-all. The listing does not settle it for a word with a variable, in a directory that does not
-exist or that holds more than 5000 entries, after a `cd` that the check cannot place, after a
-part whose command word is a substitution or a variable, or that runs `source` or `.`, for a
-quoted glob, which a program can match itself, and after an earlier part of the command that can
-write: any program but `cd`, `pushd`, `popd`, `echo`, `printf`, `test`, `[`, `true`, `false`,
+long a name would take too long. A glob word whose glob part, from the name of its first glob
+character on, is longer than 16 KiB refuses its word too, and so does each glob word after the
+glob parts of the call pass 64 KiB together: the textual test of many short names, as in
+`cat */a/a/…`, costs time for each character. Where the check cannot place or list the directory
+of a glob, every glob is refused when it and a rule can match one name at all, each variable that
+is left read as any text: a glob word with a `$` that is left before its glob name, as in
+`cat $D/serv*`, a directory that does not exist, as in `cat missing/serv*`, or one that holds more
+than 5000 entries; and a program's start directory with a `$` that is left, one that does not
+exist, or a walk that passes 50000 entries. Where the listing does not settle the expansion for
+another reason, only a glob made of wildcards alone, as `*`, `?*` or `[a-z]*`, gets that full
+test; any other glob keeps the anchored test, since the full one would refuse `ls *.py` beside a
+rule `**/id_rsa*`. The listing does not settle it for a word with a `$` in its glob part or a
+backquote, after a `cd` that the check cannot place, after a part whose command word is a
+substitution or a variable, or that runs `source` or `.`, for a quoted glob that no listed
+program matches, which another program can match itself, and after an earlier part of the command
+that can write: any program but `cd`, `pushd`, `popd`, `echo`, `printf`, `test`, `[`, `true`, `false`,
 `ls`, `cat`, `pwd`, `set`, `setopt`, `shopt`, `export` and a few more, and `git status`, `log`,
 `diff` and `show`, or a redirection to a file other than `/dev/null`. A part with a command
 substitution, also in double quotes, can write, and so can a part that sets `GIT_EXTERNAL_DIFF`
@@ -752,10 +783,12 @@ the body. So `cd "$X" && cat *`,
 `cat *` in a missing directory, `source x.sh && cat *`, `cp -r ../keys/. . && cat *`,
 `echo "$(cp -r ../keys/. .)"; cat *` and `for i in 1 2; do cat *; cp -r ../keys/. .; done` are
 refused, and so are `npm run build && ls dist/*`, `git add x && ls *`, `echo "$(date)"; ls *` and
-`echo '*'`, while `for f in *; do cp "$f" ../out/; done` passes. Any other
-glob keeps the anchored test, since the full one would refuse `find . -name '*.py'` beside a rule
-`**/id_rsa*`: `cat $D/serv*` and `find <dir> -name 'serv*'` reach no rule (K236). In the tables of
-Antigravity and oh-my-pi, the directory of a
+`echo '*'`, while `for f in *; do cp "$f" ../out/; done` passes. The full test also refuses globs
+that read no denied file, beside a rule such as `**/id_rsa*` or `**/*.key`: `ls src/*.jl` where
+`src` does not exist, `cat $UNSET/*.py`, `find "$X" -name '*.py'`, a program glob in a tree of
+more than 50000 entries, such as `find ~/Research -name '*.py'`, and a word such as `src/*.py` in
+the body of a quoted heredoc, such as a commit message, where `src` does not exist (K245). In the
+tables of Antigravity and oh-my-pi, the directory of a
 word with a glob reaches only the names that its glob segment matches, so a pattern such as awk's
 `/^## \[Unreleased\]/` reaches no denied path below `/`.
 OpenCode's table adds the
