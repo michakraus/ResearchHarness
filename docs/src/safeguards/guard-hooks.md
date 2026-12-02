@@ -685,9 +685,11 @@ groups `(a|b)` and bash `extglob` groups, an `extglob` group that repeats or neg
 `*(…)` or `!(…)`, also as a `*`, and with its parts at `=`, `:`, `,` and `#` and with each `a#` or
 `a##` as a `*`, each also cut at a `~` that is not its first character, where zsh's `extendedglob`
 ends a pattern: `cat {x,.env}`, `cat .e{n,}v`, `cat .env~x`, `cat .en(v|)`, `cat .e!(x)v` and
-`cat .e#nv` are refused. A name that starts with a `^` outside quotes, which zsh's `extendedglob`
-reads as a pattern that matches each name but the rest, is also checked as a `*`, so
-`cat ^a.py` is refused beside a `server.key`; `grep '^foo'`, `HEAD^` and `a^b` stay literal. A
+`cat .e#nv` are refused. A name with a `^` outside quotes and outside a bracket expression,
+which zsh's `extendedglob` reads as a pattern that matches any text but the rest of the name, is
+also checked cut at that `^` and ended with a `*`, so `cat ^a.py` and `cat s^x` are refused
+beside a `server.key`, `HEAD^` and `a^b` are checked as `HEAD*` and `a*`, and `grep '^foo'` stays
+literal. A
 word with a parameter expansion `${x:-word}`, with the operator `:-`,
 `-`, `:=`, `=`, `:+`, `+`, `:?` or `?`, is also checked with the expansion replaced by its word,
 the text that the shell gives in some case, also inside a nested expansion, so `cat ${x:-.env}` is
@@ -715,7 +717,7 @@ file. A word with a glob is expanded as the shell expands it, against the file s
 path that it gives meets the list: a relative word in the working directory of the call and in
 the directory of each `cd`, `pushd` or `chdir` of the command; a wildcard matches no leading dot
 unless the command names `dotglob`, `GLOBIGNORE` or zsh's `GLOB_DOTS` in any case and with any
-underscores, gives zsh's `set -4` or `setopt -4`, or holds a glob qualifier with `D`, or the
+underscores, also with quotes or backslashes inside, as `setopt 'glob'dots`, gives zsh's `set -4` or `setopt -4`, or holds a glob qualifier with `D`, or the
 frontend's shell gets one of them before the command: `GLOBIGNORE` in the guard's environment, or
 the option in `$BASH_ENV`, `/etc/zshenv`, `~/.zshenv` or `$ZDOTDIR/.zshenv`, where a file that is
 there and cannot be read counts as one that sets it; `**` matches any directories below, and any one name, as bash without `globstar` reads
@@ -741,9 +743,16 @@ part whose command word is a substitution or a variable, or that runs `source` o
 quoted glob, which a program can match itself, and after an earlier part of the command that can
 write: any program but `cd`, `pushd`, `popd`, `echo`, `printf`, `test`, `[`, `true`, `false`,
 `ls`, `cat`, `pwd`, `set`, `setopt`, `shopt`, `export` and a few more, and `git status`, `log`,
-`diff` and `show`, or a redirection to a file other than `/dev/null`. So `cd "$X" && cat *`,
-`cat *` in a missing directory, `source x.sh && cat *` and `cp -r ../keys/. . && cat *` are
-refused, and so are `npm run build && ls dist/*`, `git add x && ls *` and `echo '*'`. Any other
+`diff` and `show`, or a redirection to a file other than `/dev/null`. A part with a command
+substitution, also in double quotes, can write, and so can a part that sets `GIT_EXTERNAL_DIFF`
+or a `GIT_CONFIG` variable, through which `git diff` runs a program. In a loop, a part that can
+write and that follows the glob in the body, or in the condition of a `while` or an `until`, runs
+before the glob's next pass, so it counts as earlier; the list of a `for` is expanded once, before
+the body. So `cd "$X" && cat *`,
+`cat *` in a missing directory, `source x.sh && cat *`, `cp -r ../keys/. . && cat *`,
+`echo "$(cp -r ../keys/. .)"; cat *` and `for i in 1 2; do cat *; cp -r ../keys/. .; done` are
+refused, and so are `npm run build && ls dist/*`, `git add x && ls *`, `echo "$(date)"; ls *` and
+`echo '*'`, while `for f in *; do cp "$f" ../out/; done` passes. Any other
 glob keeps the anchored test, since the full one would refuse `find . -name '*.py'` beside a rule
 `**/id_rsa*`: `cat $D/serv*` and `find <dir> -name 'serv*'` reach no rule (K236). In the tables of
 Antigravity and oh-my-pi, the directory of a

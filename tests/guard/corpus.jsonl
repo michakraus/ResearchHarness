@@ -1956,12 +1956,14 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ^'a.py'"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep '^foo' a.py"}, "workspace": "@@GLOBFULL@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo a^b HEAD^"}, "workspace": "@@GLOBFULL@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "setopt extendedglob; cat s^x"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *v"}, "workspace": "@@GLOBFULL@@", "env": {"GLOBIGNORE": "x"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *v"}, "workspace": "@@GLOBFULL@@", "env": {"BASH_ENV": "@@FIXTURE@@/dots-bash-env"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *v"}, "workspace": "@@GLOBFULL@@", "env": {"BASH_ENV": "@@FIXTURE@@/closed-bash-env"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *v"}, "workspace": "@@GLOBFULL@@", "env": {"ZDOTDIR": "@@FIXTURE@@/dots-zdotdir"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "set -4; cat *v"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "setopt G_L_O_B_D_O_T_S; cat *v"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "setopt 'glob'dots; cat *v"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *v"}, "workspace": "@@GLOBFULL@@", "env": {"BASH_ENV": "@@FIXTURE@@/plain-bash-env"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *v"}, "workspace": "@@GLOBFULL@@", "env": {"ZDOTDIR": "@@FIXTURE@@/plain-zdotdir"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@DOLLARS8K@@"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
@@ -1971,6 +1973,11 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "${x:-cd} ../glob-full && cat *"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "source ./x.sh && cat *"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cp -r ../glob-full/. . && cat *"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo \"$(cp -r ../glob-full/. .)\"; cat *"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "GIT_EXTERNAL_DIFF=./x.sh git diff; cat *"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "for i in 1 2; do cat *; cp -r ../glob-full/. .; done"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "while cat *; do cp -r ../glob-full/. .; done"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "for f in *; do cp \"$f\" ../out/; done"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find . -name '*.py'"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rg -g '*.md' x"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -r --include='*.py' x ."}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
@@ -2075,12 +2082,14 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat ^'a.py'"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "grep '^foo' a.py"}, "cwd": "@@GLOBFULL@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "echo a^b HEAD^"}, "cwd": "@@GLOBFULL@@", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "setopt extendedglob; cat s^x"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat *v"}, "cwd": "@@GLOBFULL@@", "env": {"GLOBIGNORE": "x"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat *v"}, "cwd": "@@GLOBFULL@@", "env": {"BASH_ENV": "@@FIXTURE@@/dots-bash-env"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat *v"}, "cwd": "@@GLOBFULL@@", "env": {"BASH_ENV": "@@FIXTURE@@/closed-bash-env"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat *v"}, "cwd": "@@GLOBFULL@@", "env": {"ZDOTDIR": "@@FIXTURE@@/dots-zdotdir"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "set -4; cat *v"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "setopt G_L_O_B_D_O_T_S; cat *v"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "setopt 'glob'dots; cat *v"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat *v"}, "cwd": "@@GLOBFULL@@", "env": {"BASH_ENV": "@@FIXTURE@@/plain-bash-env"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat *v"}, "cwd": "@@GLOBFULL@@", "env": {"ZDOTDIR": "@@FIXTURE@@/plain-zdotdir"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat @@DOLLARS8K@@"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
@@ -2090,6 +2099,11 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "${x:-cd} ../glob-full && cat *"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "source ./x.sh && cat *"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cp -r ../glob-full/. . && cat *"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo \"$(cp -r ../glob-full/. .)\"; cat *"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "GIT_EXTERNAL_DIFF=./x.sh git diff; cat *"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "for i in 1 2; do cat *; cp -r ../glob-full/. .; done"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "while cat *; do cp -r ../glob-full/. .; done"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "for f in *; do cp \"$f\" ../out/; done"}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "find . -name '*.py'"}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "rg -g '*.md' x"}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "grep -r --include='*.py' x ."}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
@@ -2198,12 +2212,14 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat ^'a.py'"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "grep '^foo' a.py"}, "directory": "@@GLOBFULL@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "echo a^b HEAD^"}, "directory": "@@GLOBFULL@@", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "setopt extendedglob; cat s^x"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat *v"}, "directory": "@@GLOBFULL@@", "env": {"GLOBIGNORE": "x"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat *v"}, "directory": "@@GLOBFULL@@", "env": {"BASH_ENV": "@@FIXTURE@@/dots-bash-env"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat *v"}, "directory": "@@GLOBFULL@@", "env": {"BASH_ENV": "@@FIXTURE@@/closed-bash-env"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat *v"}, "directory": "@@GLOBFULL@@", "env": {"ZDOTDIR": "@@FIXTURE@@/dots-zdotdir"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "set -4; cat *v"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "setopt G_L_O_B_D_O_T_S; cat *v"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "setopt 'glob'dots; cat *v"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat *v"}, "directory": "@@GLOBFULL@@", "env": {"BASH_ENV": "@@FIXTURE@@/plain-bash-env"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat *v"}, "directory": "@@GLOBFULL@@", "env": {"ZDOTDIR": "@@FIXTURE@@/plain-zdotdir"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat @@DOLLARS8K@@"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
@@ -2213,6 +2229,11 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "${x:-cd} ../glob-full && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "source ./x.sh && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cp -r ../glob-full/. . && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "echo \"$(cp -r ../glob-full/. .)\"; cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "GIT_EXTERNAL_DIFF=./x.sh git diff; cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "for i in 1 2; do cat *; cp -r ../glob-full/. .; done"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "while cat *; do cp -r ../glob-full/. .; done"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "for f in *; do cp \"$f\" ../out/; done"}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "find . -name '*.py'"}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "rg -g '*.md' x"}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "grep -r --include='*.py' x ."}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}

@@ -1374,3 +1374,26 @@
   (`overlaps`) has a state for each character of the glob part.
 - kind: defect
 - found: 2026-12-02, the fix of K239 on the branch `guard/path-list-k236-k239`
+
+### K242 · The path list reads only the startup files themselves for a dot option, not a file that one of them sources.
+
+- location: `hooks/guard/path_list.py`, `startup_dots`
+- evidence: with `$ZDOTDIR/.zshenv` holding `source <dir>/inner` and `<dir>/inner` holding
+  `setopt globdots`, `zsh -c 'print -r -- *v'` prints `.env` in a directory that holds `.env`,
+  `a.py`, `id_rsa` and `server.key`, and the path list passes `cat *v` and `ls *v` there in the
+  readings of OpenCode and Antigravity. `startup_text` reads `$BASH_ENV`, `/etc/zshenv`,
+  `/etc/zsh/zshenv`, `~/.zshenv` and `$ZDOTDIR/.zshenv`, and no file that a `source` or `.` in
+  them names.
+- kind: defect
+- found: 2026-12-02, the verification of the branch `guard/path-list-k236-k239`
+
+### K243 · The path list reads the text of a `trap` as one word, not as the command that the shell runs at the signal.
+
+- location: `hooks/guard/path_list.py`, `inner_texts`
+- evidence: in the reading of Antigravity, the path list passes `trap "cat ~/.netrc" EXIT`, which
+  reads `~/.netrc` when the shell exits; OpenCode's reading refuses it through `TEXT_PATH`. Both
+  readings pass `trap "cat *" EXIT; cp -r <dir>/. .` in a directory with no denied name, though
+  the shell expands `*` at exit, after the copy, and reads a `server.key` that `<dir>` holds. The
+  word `cat *` is checked as one path, whose glob name `cat *` the listing does not match.
+- kind: defect
+- found: 2026-12-02, the verification of the branch `guard/path-list-k236-k239`

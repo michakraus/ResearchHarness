@@ -41,8 +41,9 @@ braces and sequences included, and of its zsh groups `(a|b)`, with a `*` for a b
 group `*(…)`, `+(…)` or `!(…)` (expansions); and each part of those that `=`, `:`, `,` or `#`
 separates, and the glob with each `a#` or `a##` as a `*` (zsh's `extendedglob` reads `a#` as a
 pattern that matches no `a` or more), each also cut at a `~` that is not its first character
-(zsh's `a~b`); each also with each name that starts with a `^` outside quotes as a `*`, zsh's
-negation (negated, carets); the same of the word with each parameter expansion `${x:-word}` replaced by its
+(zsh's `a~b`); each also with each name that holds a `^` outside quotes cut there and ended
+with a `*`, zsh's negation (negated, carets); the same of the word with each parameter expansion
+`${x:-word}` replaced by its
 word (defaulted). A word whose expansion is too large is also checked whole as a wide path, and as
 the globs that together match each of its items (starred). A command that no reading reads, as
 one with a quote that does not close, gives the text between blanks, quotes and control characters
@@ -221,7 +222,8 @@ UNPLACED = re.compile(r"[$`*?\[{]|^~|^[-+]\d+$")
 # The most working directories in which the check expands a relative glob (directories).
 DIRECTORIES = 16
 # A text that lets a wildcard match a leading dot: bash's `dotglob` or `GLOBIGNORE`, zsh's
-# `GLOB_DOTS` in any case and with any underscores, or a zsh glob qualifier that holds `D`.
+# `GLOB_DOTS` in any case and with any underscores, or a zsh glob qualifier that holds `D`; the
+# check reads it in the command with its quotes and backslashes removed (QUOTING).
 DOT_OPTIONS = r"(?i:dot_?glob|g_*l_*o_*b_*d_*o_*t_*s|globignore)"
 DOTS = re.compile(DOT_OPTIONS + r"|\((?:#q)?[^()|\s]*D[^()|\s]*\)")
 # The options of DOTS alone, as a startup file names them (startup_dots).
@@ -285,6 +287,16 @@ READ_ONLY = frozenset(
 READ_ONLY_GIT = frozenset({"status", "log", "diff", "show"})
 SOURCING = frozenset({"source", "."})
 QUIET = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr"})
+# A command substitution in a word, which runs a command also inside a double quote (writes).
+SUBSTITUTION = re.compile(r"\$\(|`")
+# An assignment of a variable through which `git diff`, `log` or `show` runs a program: the
+# external diff, or a configuration such as `diff.external` or a `textconv` (writes).
+GIT_PROGRAM = re.compile(r"GIT_(?:EXTERNAL_DIFF|CONFIG\w*)=")
+# The words that open a part that a loop runs again after the parts that follow it (loosened): the
+# condition of a `while` or an `until` loop and the body after `do`; and the words after which a
+# `{` opens the body of a loop, as in zsh's `for x in a b; { … }` and `repeat 2 { … }`.
+REPEATS = frozenset({"while", "until", "do"})
+LOOPS = frozenset({"for", "foreach", "select", "repeat", "while", "until"})
 # An unquoted `^`, outside a single or a double quote and not escaped (carets).
 CARET = re.compile(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|\^", re.DOTALL)
 
@@ -1377,26 +1389,31 @@ def repeated(item: str) -> str:
 
 
 def negated(item: str) -> str:
-    """`item` with each name that starts with a `^`, which zsh's `extendedglob` reads as a pattern
-    that matches each name but the rest, as a `*`."""
+    """`item` with each name that holds a `^` outside a bracket expression and an escape, which
+    zsh's `extendedglob` reads as a pattern that matches any text but the rest of the name, cut at
+    that `^` and ended with a `*` (glob_tokens): `^a.py` as `*`, `s^x` as `s*`."""
     if "^" not in item:
         return item
-    return "/".join("*" if name.startswith("^") else name for name in item.split("/"))
+    names: list[str] = []
+    for name in item.split("/"):
+        tokens = glob_tokens(name) if "^" in name else []
+        names.append("".join(tokens[: tokens.index("^")]) + "*" if "^" in tokens else name)
+    return "/".join(names)
 
 
 def carets(command: str) -> bool:
     """Whether `command` holds a `^` outside a single or a double quote and not escaped, so that a
-    quoted word of it can start with a `^` that zsh reads as a pattern, as in `^'a.py'`."""
+    quoted word of it can hold a `^` that zsh reads as a pattern, as in `^'a.py'` and `s^'x'`."""
     return "^" in command and any(found.group() == "^" for found in CARET.finditer(command))
 
 
 def word_texts(text: str, *, excluding: bool, negation: bool = False) -> tuple[list[str], bool]:
     """(the texts of the word `text` that the path list checks, whether its expansion is too large):
-    the word, and each item of its expansions, each also with each name that starts with a `^` as a
-    `*` when `negation` (negated); of each, its parts that `=`, `:`, `,` or `#` separate and the glob
-    with each character that zsh's `extendedglob` repeats, `x#` or `x##`, as a `*` (repeated), or,
-    when `excluding`, its cut at the first `#`; and of each such text, its cut at a `~` that is not
-    its first character, where zsh's `extendedglob` ends a pattern (`a~b`)."""
+    the word, and each item of its expansions, each also with each name that holds a `^` cut there
+    and ended with a `*` when `negation` (negated); of each, its parts that `=`, `:`, `,` or `#`
+    separate and the glob with each character that zsh's `extendedglob` repeats, `x#` or `x##`, as
+    a `*` (repeated), or, when `excluding`, its cut at the first `#`; and of each such text, its cut
+    at a `~` that is not its first character, where zsh's `extendedglob` ends a pattern (`a~b`)."""
     try:
         items, large = expansions(text), False
     except TooLargeError:
@@ -1568,8 +1585,8 @@ def add_word(
     found: dict[Word, None], text: str, *, wide: bool, excluding: bool, context: Context | None = None
 ) -> None:
     """Add (text, wide, loose) to `found` for each text of `word_texts` of the word `text` and of
-    each text that its parameter expansions give (defaulted), a name that starts with a `^` read as
-    zsh's negation when the word holds no quote or its `context` holds an unquoted `^` (carets). Of
+    each text that its parameter expansions give (defaulted), a `^` of a name read as zsh's
+    negation when the word holds no quote or its `context` holds an unquoted `^` (carets). Of
     a word whose expansion is too large, add the word itself as wide, and each text of `word_texts`
     of each glob that `starred` gives for it. A word is loose when its `context` is, or when it
     holds a quote and a wildcard, a glob that a program can match itself."""
@@ -1807,9 +1824,13 @@ def inner_texts(command: str, read: list[Tokens] | None) -> list[str]:
 
 def writes(words: list[str]) -> bool:
     """Whether the simple command `words` can write a file or move the shell where the check cannot
-    follow: its command word (`command_word`) holds a `$` or a backquote, or sources a file
-    (SOURCING), or names a program outside READ_ONLY, or `git` with a subcommand outside READ_ONLY_GIT.
-    A part of assignments alone writes nothing."""
+    follow: a word of it runs a command substitution, also in a quote (SUBSTITUTION), or sets a
+    variable through which `git diff`, `log` or `show` runs a program (GIT_PROGRAM); its command
+    word (`command_word`) holds a `$` or a backquote, or sources a file (SOURCING), or names a
+    program outside READ_ONLY, or `git` with a subcommand outside READ_ONLY_GIT. Any other part of
+    assignments alone writes nothing."""
+    if any(SUBSTITUTION.search(word) or GIT_PROGRAM.match(word) for word in words):
+        return True
     at = command_word(words)
     if at is None:
         return False
@@ -1827,13 +1848,19 @@ def loosened(sequence: list[tuple[bool, str]]) -> list[bool]:
     """For each item of `sequence`, whether a part of the command before its own can write into a
     directory first or move the shell where the check cannot follow (writes), or writes through a
     redirection to a file other than one of QUIET. A pipeline's parts run at once, so each part
-    before counts. A part ends at each operator but a redirection."""
+    before counts. A part ends at each operator but a redirection. A loop runs a part again after
+    the parts that follow it: when a part from the first that a loop repeats (REPEATS, or a `{`
+    after a word of LOOPS) on writes, each item from there on counts too."""
     flags: list[bool] = []
-    tainted = redirected = False
+    tainted = redirected = looped = wrote = False
+    loop: int | None = None
     part: list[str] = []
     for index, (is_word, text) in enumerate(sequence):
         flags.append(tainted)
         if is_word:
+            if loop is None and ((not part and text in REPEATS) or (looped and text == "{")):
+                loop = index
+            looped = looped or text in LOOPS
             part.append(text)
             continue
         if REDIRECTION.fullmatch(text) is not None:
@@ -1841,8 +1868,12 @@ def loosened(sequence: list[tuple[bool, str]]) -> list[bool]:
             quiet = target in QUIET or (text.endswith("&") and (target.isdigit() or target == "-"))
             redirected = redirected or (">" in text and not quiet)
             continue
-        tainted = tainted or redirected or (bool(part) and writes(part))
+        writing = redirected or (bool(part) and writes(part))
+        tainted = tainted or writing
+        wrote = wrote or (loop is not None and writing)
         part, redirected = [], False
+    if loop is not None and (wrote or redirected or (bool(part) and writes(part))):
+        flags[loop:] = [True] * (len(flags) - loop)
     return flags
 
 
@@ -2131,7 +2162,8 @@ def lettered_dots(command: str) -> bool:
 def startup_dots() -> bool:
     """Whether the frontend's shell lets a wildcard match a leading dot before it reads a command:
     a `GLOBIGNORE` in this process's environment, which the shell inherits, or a startup file of a
-    non-interactive shell that names an option of STARTUP_DOTS or gives `-4` (lettered_dots): the
+    non-interactive shell that names an option of STARTUP_DOTS, its quotes and backslashes removed
+    (QUOTING), or gives `-4` (lettered_dots): the
     file of `$BASH_ENV`, ZSHENV, `~/.zshenv` and `$ZDOTDIR/.zshenv`, each read once through
     `paths.startup_text`. A file that is there and
     cannot be read counts, and so does a `$BASH_ENV` or a `$ZDOTDIR` that the check cannot place: a
@@ -2149,7 +2181,7 @@ def startup_dots() -> bool:
             files.append(value + leaf)
     for file in files:
         text = paths.startup_text(file)
-        if text is None or STARTUP_DOTS.search(text) is not None or lettered_dots(text):
+        if text is None or STARTUP_DOTS.search(QUOTING.sub("", text)) is not None or lettered_dots(text):
             return True
     return False
 
@@ -2170,7 +2202,9 @@ def denied(call: Call, deny: tuple[Rule, ...], reading: Reading | None = None) -
         by_segment=reading.segment_glob,
         expands=True,
         directories=directories(call.command, call.cwd),
-        dots=DOTS.search(call.command) is not None or lettered_dots(call.command) or startup_dots(),
+        dots=DOTS.search(QUOTING.sub("", call.command)) is not None
+        or lettered_dots(call.command)
+        or startup_dots(),
     )
     disks = {False: disk, True: replace(disk, loose=True)}
     for raw, wide, loose in command_words(call.command, reading):
