@@ -2080,7 +2080,9 @@ It also checks `docs/src/dependencies.md`: its two tables, and one level-3 headi
 for each tool of the tables, with no heading that names a tool outside them. So a new agent,
 skill, hook, script or tool needs its section in the same change.
 
-Last, it builds the site with VitePress, as the docs workflow does, into a temporary directory,
-and fails when the build fails. The Vue compiler of VitePress refuses a page that the Markdown
-checks pass, for example a line inside a code span that starts with `<word>`. The case needs
-`docs/node_modules/`: where `npm ci --prefix docs` has not run, it prints a `skip` line.
+Last, it runs the two steps of the docs workflow, `npm run docs:build` into `docs/build/` and
+`npm run docs:check` on the built site, and fails when one of them fails. They refuse pages that
+the Markdown checks pass: the Vue compiler of VitePress refuses a line inside a code span that
+starts with `<word>`, and `docs:check` refuses, for example, a newcomer page whose first use of a
+term has no link to the glossary. The case needs npm and `docs/node_modules/`: where
+`npm ci --prefix docs` has not run, it prints a `skip` line.
