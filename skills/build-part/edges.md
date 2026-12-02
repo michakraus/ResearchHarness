@@ -854,6 +854,11 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   point with the runtime arguments passed through a closure, before the critic, and route a loss
   that the dependency causes to its known issues with the measured cost (MSI1 after verify 3, *Port
   the solver consumers to the solver package*)
+- a keyword guard written `x == DEFAULT || throw(ArgumentError(…))` on an untyped keyword: for
+  `x = missing`, `==` returns `missing`, and `||` raises `TypeError: non-boolean (Missing) used in
+  boolean context` in place of the guard's `ArgumentError`. Compare with `isequal`, and test
+  `missing` and `nothing` beside the default and one other value (G round 1, both critics, *Port the
+  solver consumers to the solver package*; the integrators' base package)
 
 ## A tool that reads files or a tree
 
