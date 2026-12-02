@@ -42,6 +42,11 @@ Dispatch. `skills/build-part/SKILL.md` picks the builder and the critic of a par
 under the header row DISPATCH_HEADER: the first row whose condition holds names the pair.
 `harness test` reads that table for a part whose spec names its language, and for repositories
 with each set of manifests, and checks the pair that each gets.
+
+Site build. `harness test` builds the site with VitePress, as the docs workflow does, into a
+temporary directory, and checks that the build passes: its Vue compiler refuses pages that the
+checks above pass. Where `npm ci --prefix docs` has not run, the case is skipped with a line that
+says so.
 """
 
 import pathlib
@@ -90,6 +95,8 @@ DISPATCH_HEADER = "| the part | builder | critic |"
 MANIFESTS = ("pyproject.toml", "Project.toml")
 LANGUAGE = re.compile(r"\*\*Language:\*\* ([a-z]+)")
 TICKED = re.compile(r"`([^`]+)`")
+VITEPRESS = REPO / "docs" / "node_modules" / ".bin" / "vitepress"
+SITE_BUILD_TIMEOUT = 240  # seconds; below testrun's TIMEOUT of a part
 
 
 def dispatch(text: str, language: str | None, manifests: frozenset[str]) -> tuple[str, str] | None:
@@ -456,7 +463,7 @@ def selftest():
     """The matching rules on fixed inputs, then the pages of this checkout."""
     total = wrong = 0
 
-    def check(ok, label):
+    def check(ok: object, label: str) -> None:
         nonlocal total, wrong
         total, wrong = total + 1, wrong + (not ok)
         print(f"{'ok ' if ok else 'BAD'}  docs: {label}")
@@ -869,4 +876,31 @@ def selftest():
             f"skills/build-part/SKILL.md: a part with language {language} in a repository with "
             f"{sorted(manifests)} gets {expected}: {found}",
         )
+    site_build_case(check)
     return total, wrong
+
+
+def site_build_case(check: Callable[[bool, str], None]) -> None:
+    """The site builds with VitePress, as the docs workflow builds it, into a temporary directory.
+    Its Vue compiler refuses a page that the Markdown checks above pass, such as a line that starts
+    with `<word>` inside a code span. Skipped where `npm ci --prefix docs` has not run."""
+    if not VITEPRESS.is_file():
+        print(f"skip  docs: no {VITEPRESS.relative_to(REPO)}; run `npm ci --prefix docs` to build the site")
+        return
+    with tempfile.TemporaryDirectory(prefix="harness-docs-site-") as out:
+        p = subprocess.run(
+            [str(VITEPRESS), "build", "--outDir", out],
+            cwd=REPO / "docs",
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=SITE_BUILD_TIMEOUT,
+        )
+    # The message on one line, which the summary of `harness test` shows, without the frames of the
+    # stack trace, which would hide the cause.
+    message = " | ".join(
+        line.strip()
+        for line in (p.stdout + p.stderr).splitlines()
+        if line.strip() and not line.lstrip().startswith("at ")
+    )
+    check(p.returncode == 0, f"vitepress build passes -> {p.returncode} {message[-600:]}")

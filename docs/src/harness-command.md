@@ -2079,3 +2079,8 @@ old section.
 It also checks `docs/src/dependencies.md`: its two tables, and one level-3 heading below them
 for each tool of the tables, with no heading that names a tool outside them. So a new agent,
 skill, hook, script or tool needs its section in the same change.
+
+Last, it builds the site with VitePress, as the docs workflow does, into a temporary directory,
+and fails when the build fails. The Vue compiler of VitePress refuses a page that the Markdown
+checks pass, for example a line inside a code span that starts with `<word>`. The case needs
+`docs/node_modules/`: where `npm ci --prefix docs` has not run, it prints a `skip` line.
