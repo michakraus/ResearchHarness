@@ -25,9 +25,11 @@ every path of `Call.wide`, every word of a command that reads below (recursive),
 
 THE WORDS of a command are those of each reading of `shell.readings` with `nested`, so also the
 words of a script of `sh -c`, `bash -c` or `eval`; each item of a word's brace expansion, nested
-braces and sequences included, and of its zsh groups `(a|b)` (expansions); and each part of those
-that `=`, `:`, `,` or `#` separates (zsh's `extendedglob` reads `a#` as a pattern that matches
-`a`), each also cut at a `~` that is not its first character (zsh's `a~b`). A word whose
+braces and sequences included, and of its zsh groups `(a|b)`, with a `*` for a bash `extglob`
+group `*(…)`, `+(…)` or `!(…)` (expansions); and each part of those that `=`, `:`, `,` or `#`
+separates, and the glob with each `a#` or `a##` as a `*` (zsh's `extendedglob` reads `a#` as a
+pattern that matches no `a` or more), each also cut at a `~` that is not its first character
+(zsh's `a~b`). A word whose
 expansion is too large is also checked whole as a wide path. A command that no reading reads, as
 one with a quote that does not close, gives the text between blanks, quotes and control characters
 (FALLBACK). The pieces that zsh reads as a pattern with groups, which `lex` splits at `(` and `|`,
@@ -141,6 +143,8 @@ NUMBERS = re.compile(r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?")
 LETTERS = re.compile(r"(.)\.\.(.)(?:\.\.(-?\d+))?", re.DOTALL)
 # A zsh group without a group inside it, `(a|b)`, with the mark of a bash `extglob` before it.
 GROUP = re.compile(r"([?*+@!]?)\(([^()]*)\)")
+# A character or a bracket expression that zsh's `extendedglob` repeats, `x#` or `x##` (word_texts).
+REPEATED = re.compile(r"(?:\[[^\]/]*\]|\\.|[^#/])#+")
 # The characters that end a run of a command in which a zsh group can stand (grouped).
 RUN_BREAK = re.compile(r"[\s;&<>`\\]+")
 # The depth of command substitutions and scripts inside one another that the path list reads; the
@@ -767,13 +771,14 @@ def braces(word: str) -> list[str]:
 def alternatives(word: str) -> list[str]:
     """The texts that the zsh groups of `word` give, the innermost group first: each alternative of
     a group `(a|b)`, and the empty text, since a group can be a glob qualifier or a bash `extglob`
-    that matches nothing, each with and without the `extglob` mark before it. Raises TooLargeError
-    beyond ITEMS items."""
+    that matches nothing, each with and without the `extglob` mark before it; and a `*` for a group
+    that repeats or negates, `*(…)`, `+(…)` and `!(…)`, which matches more than its alternatives.
+    Raises TooLargeError beyond ITEMS items."""
     found = GROUP.search(word)
     if found is None:
         return [word]
     head, tail = word[: found.start()], word[found.end() :]
-    out: list[str] = []
+    out: list[str] = alternatives(head + "*" + tail) if found.group(1) in ("*", "+", "!") else []
     for option in dict.fromkeys([*found.group(2).split("|"), ""]):
         for mark in dict.fromkeys((found.group(1), "")):
             out.extend(alternatives(head + mark + option + tail))
@@ -799,15 +804,18 @@ def expansions(word: str) -> list[str]:
 def word_texts(text: str, *, excluding: bool) -> tuple[list[str], bool]:
     """(the texts of the word `text` that the path list checks, whether its expansion is too large):
     the word, and each item of its expansions; of each, its parts that `=`, `:`, `,` or `#`
-    separate, or, when `excluding`, its cut at the first `#`; and of each such text, its cut at a
-    `~` that is not its first character, where zsh's `extendedglob` ends a pattern (`a~b`)."""
+    separate and the glob with each character that zsh's `extendedglob` repeats, `x#` or `x##`, as a
+    `*` (REPEATED), or, when `excluding`, its cut at the first `#`; and of each such text, its cut at
+    a `~` that is not its first character, where zsh's `extendedglob` ends a pattern (`a~b`)."""
     try:
         items, large = expansions(text), False
     except TooLargeError:
         items, large = [], True
     found: dict[str, None] = {}
     for item in dict.fromkeys((text, *items)):
-        for part in (item, item.split("#", 1)[0]) if excluding else (item, *re.split(r"[=:,#]", item)):
+        repeated = REPEATED.sub("*", item)
+        parts = (item, item.split("#", 1)[0]) if excluding else (item, repeated, *re.split(r"[=:,#]", item))
+        for part in parts:
             found[part] = None
             tilde = part.find("~", 1)
             if tilde > 0:
@@ -930,7 +938,9 @@ def unquoted(text: str, index: int, level: Level, depth: int, pending: list[Here
         return depth, len(text) if end < 0 else end
     if char in "()" and level.close == ")":
         return depth + (1 if char == "(" else -1), index + 1
-    heredoc = None if text.startswith("<<<", index) else HEREDOC_WORD.match(text, index)
+    if text.startswith("<<<", index):
+        return depth, index + 3
+    heredoc = HEREDOC_WORD.match(text, index)
     if heredoc is not None:
         word = heredoc.group(2)
         delimiter = re.sub(r"['\"\\]", "", word)

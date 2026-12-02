@@ -681,15 +681,17 @@ Antigravity, oh-my-pi and OpenCode, whose own permission rules bind only their f
 path of a call and every word of a shell command meets the `deny` list; a write or an edit meets
 the `edit` list, which refuses, and then the `ask` list, which asks. A word is checked with each
 item of its brace expansion, nested braces and sequences such as `{1..3}` included, and of its zsh
-groups `(a|b)` and bash `extglob` groups, and with its parts at `=`, `:`, `,` and `#`, each also cut
-at a `~` that is not its first character, where zsh's `extendedglob` ends a pattern: `cat
-{x,.env}`, `cat .e{n,}v`, `cat .env~x` and `cat .en(v|)` are refused. A word whose expansion has
+groups `(a|b)` and bash `extglob` groups, an `extglob` group that repeats or negates, `+(…)`,
+`*(…)` or `!(…)`, also as a `*`, and with its parts at `=`, `:`, `,` and `#` and with each `a#` or
+`a##` as a `*`, each also cut at a `~` that is not its first character, where zsh's `extendedglob`
+ends a pattern: `cat {x,.env}`, `cat .e{n,}v`, `cat .env~x`, `cat .en(v|)`, `cat .e!(x)v` and
+`cat .e#nv` are refused. A word whose expansion has
 more than 256 items, or that is longer than 1024 characters and holds a brace or a group, is also
 checked whole as a path that the call reads below. The text of each command substitution, `$(…)`
 or a backquote, also inside double quotes and in the body of a heredoc whose delimiter holds no
 quote, and the script of each `sh -c` and `eval`, is read as a command of its own, to eight levels;
 the words of a deeper text are checked as paths that the call reads below. So `echo "$(cat .env)"`
-is refused, and `echo '$(cat .env)'` passes. A word `--exclude=<pattern>` or
+and `cat <<<"$(cat .env)"` are refused, and `echo '$(cat .env)'` passes. A word `--exclude=<pattern>` or
 `--exclude-dir=<pattern>`, before a `--`, in a part that `rsync`, `tar`, `grep` or `du` runs, is
 checked with each item of its expansion, each also cut at its first `#`, as the file that an option
 before it such as `grep -f` would open, and not by its parts at `=` or `:`: the pattern names what

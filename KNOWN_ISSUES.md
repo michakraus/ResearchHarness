@@ -1357,4 +1357,15 @@
   glob against the working directory would close the gap for the files that exist when the guard
   runs, not for a file that the command makes first.
 - kind: defect
-- found: 2026-12-02, the fix of K233 on the branch `antigravity/approval-prompts`
+- found: 2026-12-02, the fix of K233 on the branch `antigravity/path-list-expansions`
+
+### K235 · The path list reads no word of a parameter expansion's alternative text, so `cat ${x:-.env}` passes.
+
+- location: `hooks/guard/path_list.py`, `word_texts`
+- evidence: with the deny lists of Antigravity, oh-my-pi and OpenCode and the working directory
+  `/w/proj`, `cat ${x:-.env}`, `cat "${x:-.env}"` and `cat ${x:-.e{n,}v}` pass the path list; with
+  `x` unset, the shell reads `.env` in each. The word `${x:-.env}` is checked whole and by its
+  parts at `:`, `${x` and `-.env}`, and none of them is `.env`. The same holds for `${x-.env}` and
+  `${x:=.env}`, and for `${x:+.env}` with `x` set. The base of the branch passes each of them too.
+- kind: defect
+- found: 2026-12-02, the verification of the branch `antigravity/path-list-expansions`

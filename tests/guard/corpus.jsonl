@@ -1889,6 +1889,12 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat <<EOF\n\"$(cat .env)\"\nEOF"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat id_rs?"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .en@(v)"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e!(x)v"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .+(e|n|v)"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e#nv"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .(e|n|v)##"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat <<<\"$(cat .env)\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls !(*.py)"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo \"$(case x in a) cat .env;; esac)\""}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .*"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *.env"}, "decision": "ask", "bypass": false}
@@ -1922,6 +1928,12 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat <<EOF\n\"$(cat .env)\"\nEOF"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat id_rs?"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat .en@(v)"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .e!(x)v"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .+(e|n|v)"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .e#nv"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .(e|n|v)##"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat <<<\"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "ls !(*.py)"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "echo {a,b}"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "ls *.py"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat .envrc"}, "decision": "pass"}
@@ -1953,6 +1965,12 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat <<EOF\n\"$(cat .env)\"\nEOF"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat id_rs?"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat .en@(v)"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e!(x)v"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .+(e|n|v)"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e#nv"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .(e|n|v)##"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat <<<\"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "ls !(*.py)"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "echo \"$(cat .secret)\""}, "local": {"deny": ["**/.secret"]}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "rsync --exclude=`cat .secret` a b"}, "local": {"deny": ["**/.secret"]}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat .secre?"}, "local": {"deny": ["**/.secret"]}, "decision": "deny"}
