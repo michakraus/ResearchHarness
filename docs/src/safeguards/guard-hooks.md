@@ -210,6 +210,9 @@ mounts only the workspace and the paths that a grant names, so it cannot write t
 interpreter. With the new shell of each call, the lifted program is the installed one. The hook
 takes its working directory from `-C`, else from the call's `Cwd`, and checks the name, the path
 and the repository itself: a directory outside the repositories below `~/Research` is refused.
+The Antigravity adapter grants exactly the lifted line with one `command(regex:…)` allow rule, so
+the app runs it with no prompt, as Claude Code runs its `WorktreeCreate` hook; a line that the
+lift keeps inside matches no such rule.
 
 **Antigravity's table refuses a git line that the lift keeps inside**: a line with a top-level
 part that `git` leads, after any assignment or directory. Its sandbox mounts only the workspace, so
@@ -425,13 +428,17 @@ passes when every operand is strictly below a worktree, `~/Research/.worktrees/<
 strictly below `~/Research/.scratch/`. It refuses a recursive `rm` of `/`, of the parent
 directory of the home directories, `/Users` or `/home`, or of any path below it. So a
 worktree itself goes through `git worktree remove`. A
-plain `rm`, and an operand that it cannot resolve, get no decision. A `git rm` gets an `ask`
-decision outside a worktree, with `-f` or `--force`, or with `-C`, `--git-dir` or `--work-tree`.
-A `git merge` in a worktree passes: the merge is local, and `git reset --hard ORIG_HEAD` undoes
-it. Outside a worktree, or with `-C`, `--git-dir` or `--work-tree`, it gets `ask`, except a
-`--ff-only` or `--no-edit` merge with none of `--no-ff`, `--squash`, `--no-commit` and `-m`. So
-the settings allow `git merge *`, and keep an `ask` only for `--abort`. A command that holds `rm`
-or `merge` and that it cannot read gets `ask`.
+plain `rm`, and an operand that it cannot resolve, get no decision. The check reads `git` in git's
+directory: the working directory, moved by each `-C <dir>` as a `cd` moves it, so
+`git -C <worktree> merge …` is read as `cd <worktree> && git merge …`. In a directory other than
+the call's, Antigravity lifts git out of its sandbox only in the `-C` form. A `-C` whose directory the check cannot know, such as one with
+a variable or a glob, is outside every worktree. A `git rm` gets an `ask` decision outside a
+worktree, with `-f` or `--force`, or with `--git-dir` or `--work-tree`. A `git merge` in a worktree
+passes: the merge is local, and `git reset --hard ORIG_HEAD` undoes it. Outside a worktree, or
+with `--git-dir` or `--work-tree`, it gets `ask`, except a `--ff-only` or `--no-edit` merge with
+none of `--no-ff`, `--squash`, `--no-commit` and `-m`. So the settings allow `git merge *`, and
+keep an `ask` only for `--abort`. A command that holds `rm` or `merge` and that it cannot read gets
+`ask`.
 
 ### The archive check
 
@@ -672,7 +679,18 @@ group `antigravity` a record of the corpus in a home whose `.ssh` the guard can 
 `path_list.py` refuses a call that reaches a path of the frontend's `guard-paths.json`: for
 Antigravity, oh-my-pi and OpenCode, whose own permission rules bind only their file tools. Every
 path of a call and every word of a shell command meets the `deny` list; a write or an edit meets
-the `edit` list, which refuses, and then the `ask` list, which asks. OpenCode's table adds the
+the `edit` list, which refuses, and then the `ask` list, which asks. A word `--exclude=<pattern>`
+or `--exclude-dir=<pattern>`, before a `--`, in a part that `rsync`, `tar`, `grep` or `du` runs,
+is checked whole and cut at its first `,` and `#`, where the first word of a brace expansion and a
+pattern of zsh's `extendedglob` end, as the file that an option before it such as `grep -f` would
+open, and not by its parts at `=` or `:`: the pattern names what the program leaves out, so
+`rsync --exclude=.env` passes. The
+bare form `--exclude .env`, `--include=.env` and `--exclude-from=.env` do not: a bare `--exclude`
+can be the argument of the option before it, as in `grep -e --exclude <file>`, which reads the
+file. In the
+tables of Antigravity and oh-my-pi, a word with a glob reaches only the names that its glob segment
+matches, so a pattern such as awk's `/^## \[Unreleased\]/` reaches no denied path below `/`.
+OpenCode's table adds the
 list in `$OPENCODE_CONFIG_DIR/guard-paths.json`, whose `allow` refuses each home path and each
 absolute path below a directory of user data outside it, and refuses an in-place shell edit such
 as `sed -i` with a short message. oh-my-pi's table adds its own directory, `~/.omp`, as a `deny`

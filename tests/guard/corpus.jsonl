@@ -707,6 +707,20 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --ff-only -- --no-ff"}, "cwd": "@@PKG@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cd @@WT@@ && git merge --no-ff origin/main"}, "cwd": "@@PKG@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff topic"}, "cwd": "@@R@@/.worktrees"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge origin/main"}, "cwd": "@@WT@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge origin/main"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge --no-ff origin/main -m 'Merge main'"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ rm src/old.jl"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C src merge topic"}, "cwd": "@@WT@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C src merge topic"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ -C @@PKG@@ merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PKG@@ -C ../../.worktrees/x merge topic"}, "cwd": "@@WT@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C .. merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C $X merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C '' merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/.worktrees/* merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ --git-dir=@@PKG@@/.git merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ --work-tree @@PKG@@ rm x"}, "cwd": "@@WT@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "rm -rf 'unbalanced"}, "cwd": "@@WT@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": "not json at all", "decision": "deny", "differs": "The guard denies a payload that is not JSON; rm-scope.py and directory-scope.py asked on it, and kaimon-session.py and the other Bash scripts let it through."}
 {"tool": "Bash", "stdin": "", "decision": "deny", "differs": "The guard denies an empty payload; rm-scope.py and directory-scope.py asked on it, and the other scripts let it through."}
@@ -1828,3 +1842,32 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "@@AGYHOME@@/.local/share/research-harness/python/bin/python @@AGYHOME@@/.claude/hooks/worktree.py remove $HOME"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "@@AGYHOME@@/.local/share/research-harness/python/bin/python  @@AGYHOME@@/.claude/hooks/worktree.py add topic"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "@@AGYHOME@@/.local/share/research-harness/python/bin/python @@AGYHOME@@/.claude/hooks/worktree.py add topic; true"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic merge origin/main"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic merge --no-ff origin/main"}, "decision": "force_ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/Packages/Repo merge origin/main"}, "decision": "force_ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "mkdir -p out && rsync -a --inplace --exclude=.git --exclude=.githooks --exclude=.claude --exclude=.env --exclude='.env.*' src/ out/"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a '--exclude=.env.*' --exclude-dir=.env src/ out/"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a --exclude .env src/ out/"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -v -e --exclude .env"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tar -cf --exclude .env"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -f --exclude=/../.env t"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -f --exclude={/../.env,x} t"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -f --exclude=/../.env# t"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a --exclude={.git,.env,.claude} src/ out/"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tar -cf out.tar -T --exclude=server.key"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "/usr/bin/rsync -a --exclude=.env src/ out/"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tar --exclude=.env -cf out.tar src"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -rn --exclude=.env --exclude-dir=.env token src"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a --include=.env src/ out/"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a --exclude=.git .env out/"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a -- --exclude .env out/"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a --exclude-from=.env src/ out/"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat --exclude=.env"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat --exclude .env"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "true; rsync --exclude=x src/ out/; cat --exclude .env"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a src/ out/\ncat --exclude=.env\n\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "awk '/^## \\[Unreleased\\]/{u=1;next} /^## \\[/{u=0} u && /^### /{print NR \": \" $0}' CHANGELOG.md"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls /[0-9]+/"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@AGYHOME@@/.ss[h]/x"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@AGYHOME@@/.s*/x"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@AGYHOME@@/.[[:lower:]]sh/x"}, "decision": "deny", "bypass": null}

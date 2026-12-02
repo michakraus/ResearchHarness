@@ -88,6 +88,9 @@ type Check = Callable[[Call], Verdict]
 MAX_COMMAND = 1024 * 1024
 # The path list that `harness install` renders beside the `hooks/` directory that holds the package.
 PATH_LIST = str(Path(__file__).parents[3] / "guard-paths.json")
+# How the path list reads a command: a glob path reaches only the names that its glob segment
+# matches, so a pattern such as awk's `/^## \[Unreleased\]/` reaches no denied path below `/`.
+READING = path_list.Reading(segment_glob=True)
 # The neutral action of each tool, of both tool families: the main agent's `read_file`,
 # `write_file` and `edit_file`, and a sub-agent's `view_file`, `write_to_file`,
 # `replace_file_content`, `multi_replace_file_content`, `grep_search`, `find_by_name` and
@@ -140,7 +143,7 @@ GIT_KEPT = Verdict("deny", GIT_KEPT_MESSAGE)
 
 def listed(call: Call) -> Verdict:
     """The path list's verdict on `call`."""
-    return path_list.check(call, PATH_LIST)
+    return path_list.check(call, PATH_LIST, READING)
 
 
 # The checks of each action. The token check stands first in each list that holds it, before the

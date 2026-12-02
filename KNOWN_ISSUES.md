@@ -1344,3 +1344,29 @@
   no mount order, and the paths are writable.
 - kind: upstream
 - found: 2026-12-01, the branch `agentbox/linux-omp-opencode`
+
+### K231 · The path list misses a denied path in a brace expansion past its first item, inside a name, or in zsh's `a~b` and `(x|)` patterns.
+
+- location: `hooks/guard/path_list.py`, `command_words`
+- evidence: with the deny list of `~/.gemini/config/guard-paths.json` and the working directory
+  `/w/proj`, `cat {x,.env}`, `cat .env{,}`, `cat .e{n,}v`, `cat a/{x,.env}`, `cat .env~x` and
+  `cat .en(v|)` pass on `main`; the shell reads `.env` in each. An excluded word
+  `--exclude={x,/../.env}` after `grep -f` passes for the same reason.
+- kind: defect
+- found: 2026-12-02, the branch `antigravity/approval-prompts`
+
+### K232 · The path list checks no word inside a quoted `$(…)` or a backquote.
+
+- location: `hooks/guard/path_list.py`, `command_words`
+- evidence: on `main`, `echo "$(cat .secret)"` and ``rsync --exclude=`cat .secret` a b`` pass the
+  path list with a deny rule `**/.secret`; the unquoted `--exclude=$(cat .secret)` is refused.
+- kind: defect
+- found: 2026-12-02, the branch `antigravity/approval-prompts`
+
+### K233 · A glob word never reaches a basename rule such as `**/.env`, whose literal prefix is empty.
+
+- location: `hooks/guard/path_list.py`, `refused_path`
+- evidence: on `main`, `cat .e*` and `cat .secre?` pass the path list with the deny rules `**/.env`
+  and `**/.secret`; `cat .env` is refused.
+- kind: defect
+- found: 2026-12-02, the branch `antigravity/approval-prompts`

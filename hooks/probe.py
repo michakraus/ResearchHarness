@@ -4992,10 +4992,10 @@ class AgyFixture:
         profile = importlib.import_module("harness.profile")
         self.adapter: Any = frontends.adapter("antigravity")
         self.dummy: Any = profile.load(REPO + "/examples/profile.toml")
-        settings: Any = frontends.adapter("claude").settings_template(
+        self.settings: Any = frontends.adapter("claude").settings_template(
             self.dummy, FIXTURE.name + "/no-network.toml"
         )
-        self.rules: dict[str, list[str]] = self.adapter.render_permissions(settings, self.dummy)[0]
+        self.rules: dict[str, list[str]] = self.adapter.render_permissions(self.settings, self.dummy)[0]
 
     def rendered(self, home: str) -> str:
         """The path list that the adapter renders for the home `home`."""
@@ -5063,6 +5063,25 @@ def agy_policy_cases(report: AgyReport, fixture: AgyFixture, home: str) -> None:
             ok=got.decision == expected and granted,
             line=f"exp {expected} got {got.decision}  [agy-grant]  {command}, which the allow rule {grant} "
             f"matches: {granted}",
+        )
+
+
+def agy_worktree_grant_cases(report: AgyReport, fixture: AgyFixture, home: str) -> None:
+    """The worktree hook rule of the allow rules rendered for the home `home` matches each worktree
+    hook line of the corpus exactly when its record says that the guard lifts it: a lifted line
+    runs with no prompt, and the rule grants no other line that names the hook."""
+    rules = fixture.adapter.render_permissions(fixture.settings, replace(fixture.dummy, home=home))[0]
+    rule = fixture.adapter.worktree_rule(home)
+    report(ok=rule in rules["allow"], line=f"exp True got {rule in rules['allow']}  [agy-grant]  {rule}")
+    for record in agy_records(home):
+        command = cast("dict[str, Any]", record["args"]).get("CommandLine")
+        if not isinstance(command, str) or "/.claude/hooks/worktree.py" not in command:
+            continue
+        granted = bool(fixture.adapter.rule_matches(rule, command))
+        lifted = record["decision"] == "ask" and record["bypass"] is True
+        report(
+            ok=granted == lifted,
+            line=f"exp {lifted} got {granted}  [agy-grant]  the worktree hook rule matches {command[:160]}",
         )
 
 
@@ -5473,6 +5492,7 @@ def agy_cases() -> tuple[int, int]:
         f"{record['tool']} {json.dumps(record['args'])[:120]}",
     )
     agy_policy_cases(report, fixture, home)
+    agy_worktree_grant_cases(report, fixture, home)
     agy_home_cases(report, fixture)
     agy_payload_cases(report, home)
     agy_timed_cases(report, home)

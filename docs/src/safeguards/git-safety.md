@@ -75,7 +75,7 @@ Other guards of git and `gh`:
 
 - [The rm check](guard-hooks.md#the-rm-check) asks for a `git rm` outside a worktree, and for a
   `git rm -f` inside one too; it asks for a `git merge` outside a worktree, except a plain
-  fast-forward or `--no-edit` merge.
+  fast-forward or `--no-edit` merge. A `git -C <worktree>` is in the worktree.
 - [The `gh pr create` check](guard-hooks.md#the-gh-pr-create-check) refuses a pull request that
   names no repository with `-R`, and asks for one outside your own organisations.
 - [The `gh api` check](guard-hooks.md#the-gh-api-check) refuses a DELETE, passes a review or a
