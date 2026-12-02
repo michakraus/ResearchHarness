@@ -685,7 +685,10 @@ groups `(a|b)` and bash `extglob` groups, an `extglob` group that repeats or neg
 `*(…)` or `!(…)`, also as a `*`, and with its parts at `=`, `:`, `,` and `#` and with each `a#` or
 `a##` as a `*`, each also cut at a `~` that is not its first character, where zsh's `extendedglob`
 ends a pattern: `cat {x,.env}`, `cat .e{n,}v`, `cat .env~x`, `cat .en(v|)`, `cat .e!(x)v` and
-`cat .e#nv` are refused. A word with a parameter expansion `${x:-word}`, with the operator `:-`,
+`cat .e#nv` are refused. A name that starts with a `^` outside quotes, which zsh's `extendedglob`
+reads as a pattern that matches each name but the rest, is also checked as a `*`, so
+`cat ^a.py` is refused beside a `server.key`; `grep '^foo'`, `HEAD^` and `a^b` stay literal. A
+word with a parameter expansion `${x:-word}`, with the operator `:-`,
 `-`, `:=`, `=`, `:+`, `+`, `:?` or `?`, is also checked with the expansion replaced by its word,
 the text that the shell gives in some case, also inside a nested expansion, so `cat ${x:-.env}` is
 refused, while `${#a[@]}`, `${x%.*}`, `${x#*/}` and `${x/a/b}` give no further word. A word whose
@@ -711,8 +714,11 @@ can be the argument of the option before it, as in `grep -e --exclude <file>`, w
 file. A word with a glob is expanded as the shell expands it, against the file system, and each
 path that it gives meets the list: a relative word in the working directory of the call and in
 the directory of each `cd`, `pushd` or `chdir` of the command; a wildcard matches no leading dot
-unless the command names `dotglob`, `GLOBIGNORE` or zsh's `GLOB_DOTS`, or holds a glob qualifier
-with `D`; `**` matches any directories below, and any one name, as bash without `globstar` reads
+unless the command names `dotglob`, `GLOBIGNORE` or zsh's `GLOB_DOTS` in any case and with any
+underscores, gives zsh's `set -4` or `setopt -4`, or holds a glob qualifier with `D`, or the
+frontend's shell gets one of them before the command: `GLOBIGNORE` in the guard's environment, or
+the option in `$BASH_ENV`, `/etc/zshenv`, `~/.zshenv` or `$ZDOTDIR/.zshenv`, where a file that is
+there and cannot be read counts as one that sets it; `**` matches any directories below, and any one name, as bash without `globstar` reads
 it; and a word of a command that reads below, such as `find . -name 'serv*'`, matches at any
 depth, a leading dot and a link to a directory too. The check only lists
 directories, at most 5000 entries for one word, and reads no file. So beside a `server.key`,
@@ -721,7 +727,12 @@ directory, a glob is also refused when it can match a path of a rule in which a 
 of its glob part stands at a literal character of the rule, a `.` only at the start of a name; a
 wildcard matches no leading dot, as in the shell. So `cat .e*` and `cat .en?` reach `**/.env`
 and `tar czf x.tgz --exclude='*.pem' .` reaches `**/*.pem`, also in a directory with no denied
-name, and so does a glob that a program matches itself, as in `find <dir> -name '.e*'`. Where the
+name, and so does a glob that a program matches itself, as in `find <dir> -name '.e*'`. Both
+tests read a run of `*` as one. A glob name whose shortest match is longer than 255 characters,
+the longest name on macOS and Linux, matches no name and needs neither test, unless it holds a `$`
+or a backquote, which can expand to a shorter text or to a `/`; a glob name that can
+match a name and is longer than 4096 characters refuses its word, since the textual test of so
+long a name would take too long. Where the
 check cannot list the expansion, as for a word with a variable, after a `cd` to a directory that
 it cannot place, or in a directory that does not exist, `cat *` and `cat serv*` reach no rule
 (K236). In the tables of

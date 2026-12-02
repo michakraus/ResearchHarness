@@ -1363,35 +1363,26 @@
 - kind: defect
 - found: 2026-12-02, the fix of K234 on the branch `antigravity/path-list-expansions`
 
-### K237 · The path list reads no zsh `^` negation of `extendedglob`, so `cat ^a.py` passes beside a `server.key`.
+### K240 · The textual test of the path list reads no option that lets a wildcard match a leading dot.
 
-- location: `hooks/guard/path_list.py`, `word_texts`
-- evidence: in a directory that holds `a.py`, `id_rsa` and `server.key`, `zsh -f` with
-  `setopt extendedglob` prints `7 id_rsa secrets server.key` for `print -r -- ^a.py`, and the path
-  list passes `setopt extendedglob; cat ^a.py` in Antigravity, oh-my-pi and OpenCode. A word with
-  no `*`, `?` or `[` is no glob to the check, so it is neither expanded nor checked as a glob.
+- location: `hooks/guard/path_list.py`, `overlaps`
+- evidence: with OpenCode's deny list and the working directory `/w/missing`, which does not
+  exist, the path list passes `shopt -s dotglob; cat *v`; bash with `dotglob` reads a `.env`
+  there. The options of DOTS, `lettered_dots` and `startup_dots` reach only the expansion against
+  the file system (`on_disk`); the textual test lets a wildcard match no leading dot, so where the
+  check cannot list the expansion, the `*` of `*v` cannot stand for the `.en` of `.env`.
 - kind: defect
-- found: 2026-12-02, the fix of K234 on the branch `antigravity/path-list-expansions`
+- found: 2026-12-02, the fix of K238 on the branch `guard/path-list-k236-k239`
 
-### K238 · The path list reads only the command for the options that let a wildcard match a leading dot.
-
-- location: `hooks/guard/path_list.py`, `DOTS`
-- evidence: a wildcard of an expanded glob matches a leading dot only when the command names
-  `dotglob`, `GLOBIGNORE` or `GLOB_DOTS`, or holds a glob qualifier with `D`. A `setopt globdots`
-  in `~/.zshenv`, which every zsh reads, a `GLOBIGNORE` in the environment of the frontend's shell,
-  and zsh's single-letter form `set -4` let `cat *` read a `.env`, and the path list passes
-  `cat *v` beside a `.env` there.
-- kind: defect
-- found: 2026-12-02, the fix of K234 on the branch `antigravity/path-list-expansions`
-
-### K239 · The textual test of one long glob word grows faster than its length, so a word of 1 MiB can take the guard past the hook's time limit.
+### K241 · The textual test of one glob word of many short names costs about 50 µs per character, so a word of 1 MiB takes the guard past the hook's time limit.
 
 - location: `hooks/guard/path_list.py`, `crossing`
 - evidence: with OpenCode's deny list and the working directory `/w/proj`, the path list takes
-  0.56 s, 1.47 s and 3.15 s for `cat $[$[…` of 8, 16 and 32 KiB, one word that `on_disk` cannot
-  expand. The product of the word's
-  automaton and each rule's (`overlaps`) has a state for each character of the word's glob part,
-  and each state tries the candidate characters of both moves. A line of many short glob words
-  costs each rule one product per directory and glob part, which the cache shares.
+  1.6 s, 6.4 s and 53 s for `cat */a/a/a…` of 32 KiB, 128 KiB and 1 MiB, and 55 s for
+  `cat [/[/[/…` of 1 MiB; `origin/main` takes 1.6 s and 6.6 s at 32 KiB and 128 KiB. Each name
+  is short, so the limit of one glob name (`fitted`) does not apply, and the product of the
+  word's automaton and each rule's (`overlaps`) has a state for each character of the glob part.
+  `glob_automaton` also looks for the `]` of each `[` from that `[` on, which is quadratic in a
+  word of many `[`.
 - kind: defect
-- found: 2026-12-02, the fix of K234 on the branch `antigravity/path-list-expansions`
+- found: 2026-12-02, the fix of K239 on the branch `guard/path-list-k236-k239`

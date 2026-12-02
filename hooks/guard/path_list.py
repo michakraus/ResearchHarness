@@ -22,7 +22,12 @@ and `*`, `*.py` and `build/*` reach no basename rule. A word of a command with a
 expanded as the shell expands it against the file system (on_disk), in each working directory
 where the command can run it (directories), and each path that it gives is checked, so `*` is
 refused beside a `server.key`: the expansion adds refusals to the textual test and removes none.
-The check lists directories and reads no file. The cut path is wide, and so is every path of
+A wildcard of the expansion matches a leading dot when the command names an option of DOTS or
+gives zsh's `-4` (lettered_dots), or the frontend's shell gets one before the command
+(startup_dots). Both tests read a run of `*` as one (collapsed); a glob name whose shortest match
+is longer than NAME_MAX matches no name and needs neither test, and one that can match a name and
+is longer than LONGEST_NAME refuses its word (fitted). The check lists directories and reads no
+file but the startup files of a shell. The cut path is wide, and so is every path of
 `Call.wide`, every word of a command that reads below (recursive), and the word after `cd` or
 `pushd`: a wide path is refused when it holds the literal prefix of an absolute rule
 (literal_prefix).
@@ -33,7 +38,8 @@ braces and sequences included, and of its zsh groups `(a|b)`, with a `*` for a b
 group `*(…)`, `+(…)` or `!(…)` (expansions); and each part of those that `=`, `:`, `,` or `#`
 separates, and the glob with each `a#` or `a##` as a `*` (zsh's `extendedglob` reads `a#` as a
 pattern that matches no `a` or more), each also cut at a `~` that is not its first character
-(zsh's `a~b`); the same of the word with each parameter expansion `${x:-word}` replaced by its
+(zsh's `a~b`); each also with each name that starts with a `^` outside quotes as a `*`, zsh's
+negation (negated, carets); the same of the word with each parameter expansion `${x:-word}` replaced by its
 word (defaulted). A word whose expansion is too large is also checked whole as a wide path, and as
 the globs that together match each of its items (starred). A command that no reading reads, as
 one with a quote that does not close, gives the text between blanks, quotes and control characters
@@ -84,7 +90,7 @@ from . import HarnessError, paths
 from .contract import PASS, Call, Verdict, needs_cwd
 from .jsonio import loads
 from .paths import contents
-from .shell import ANSI_C_BODY, Tokens, lex, readings, script_of
+from .shell import ANSI_C_BODY, Quoted, Tokens, lex, readings, script_of
 
 type Rule = tuple[str, re.Pattern[str], str]
 type Matcher = Callable[[list[str], str], bool]
@@ -164,8 +170,6 @@ GROUP = re.compile(r"([?*+@!]?)\(([^()]*)\)")
 PARAMETER = re.compile(
     r"\$\{(?:\([^()]*\))?[!#^=~]*(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-]|\$\{[^{}]*\})(?:\[[^\]]*\])?:?[-=+?]"
 )
-# A character or a bracket expression that zsh's `extendedglob` repeats, `x#` or `x##` (word_texts).
-REPEATED = re.compile(r"(?:\[[^\]/]*\]|\\.|[^#/])#+")
 # The characters that end a run of a command in which a zsh group can stand (grouped).
 RUN_BREAK = re.compile(r"[\s;&<>`\\]+")
 # The depth of command substitutions and scripts inside one another that the path list reads; the
@@ -209,8 +213,36 @@ UNPLACED = re.compile(r"[$`*?\[{]|^~|^[-+]\d+$")
 # The most working directories in which the check expands a relative glob (directories).
 DIRECTORIES = 16
 # A text that lets a wildcard match a leading dot: bash's `dotglob` or `GLOBIGNORE`, zsh's
-# `GLOB_DOTS` in any spelling, or a zsh glob qualifier that holds `D`.
-DOTS = re.compile(r"(?i:dot_?glob|glob_?dots|globignore)|\((?:#q)?[^()|\s]*D[^()|\s]*\)")
+# `GLOB_DOTS` in any case and with any underscores, or a zsh glob qualifier that holds `D`.
+DOT_OPTIONS = r"(?i:dot_?glob|g_*l_*o_*b_*d_*o_*t_*s|globignore)"
+DOTS = re.compile(DOT_OPTIONS + r"|\((?:#q)?[^()|\s]*D[^()|\s]*\)")
+# The options of DOTS alone, as a startup file names them (startup_dots).
+STARTUP_DOTS = re.compile(DOT_OPTIONS)
+# The commands whose single-letter option `4` is zsh's `GLOB_DOTS`, as in `set -4` (lettered_dots).
+LETTERED = frozenset({"set", "setopt", "zsh"})
+LETTER_DOTS = re.compile(r"-[A-Za-z0-9]*4[A-Za-z0-9]*")
+# The startup files that a non-interactive zsh reads before the command, beside `~/.zshenv` and
+# `$ZDOTDIR/.zshenv` (startup_dots).
+ZSHENV = ("/etc/zshenv", "/etc/zsh/zshenv")
+# The longest name of a path, in bytes: NAME_MAX on macOS and Linux. A glob name whose shortest
+# match is longer matches no name (fitted).
+NAME_MAX = 255
+# The longest glob name that the textual test reads once each run of wildcards that match any text
+# is one (collapsed): a longer one that can still match a name refuses its word (fitted).
+LONGEST_NAME = 4096
+# What `fitted` says of a glob word: each name can match a name and is short enough to read; a
+# name matches no name; a name that can match one is longer than LONGEST_NAME.
+FITS, NO_NAME, TOO_LONG = 0, 1, 2
+# The characters of a TOO_LONG word that its refusal shows.
+SHOWN = 120
+# The tokens of a glob that match any text of a name, or any text (collapsed); the name of `*`
+# only that a longer one becomes, which zsh reads as any directories below, through a link too.
+SPANS = frozenset({"*", DOT_STAR, DEEP})
+STARS = "***"
+# A pattern that matches no name: the segment of a glob word that matches no name (fitted).
+NEVER = re.compile(r"(?!)")
+# An unquoted `^`, outside a single or a double quote and not escaped (carets).
+CARET = re.compile(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|\^", re.DOTALL)
 
 
 @functools.lru_cache(maxsize=8)
@@ -374,6 +406,83 @@ def absolute(raw: str, cwd: str | None) -> str:
             raise NeedsCwdError(raw)
         path = cwd + "/" + path
     return normal(path)
+
+
+def glob_tokens(name: str) -> list[str]:
+    """The tokens of the glob name `name`, a text with no `/`, as `glob_automaton` reads them: a
+    bracket expression `[…]` that a `]` two characters or more after its `[` closes, an escape `\\x`,
+    or one character. The next `]` after each index is found once, so the cost is linear."""
+    closes = [len(name)] * (len(name) + 3)
+    for index in range(len(name) - 1, -1, -1):
+        closes[index] = index if name[index] == "]" else closes[index + 1]
+    tokens: list[str] = []
+    index = 0
+    while index < len(name):
+        char = name[index]
+        close = closes[index + 2] if char == "[" else len(name)
+        end = (
+            close + 1
+            if close < len(name)
+            else index + 2
+            if char == "\\" and index + 1 < len(name)
+            else index + 1
+        )
+        tokens.append(name[index:end])
+        index = end
+    return tokens
+
+
+def collapsed(word: str) -> str:
+    """`word` with each run of `*`, DOT_STAR and DEEP in a name as one of them: DEEP when the run
+    holds one, else DOT_STAR when it holds one, else `*`; and a name of more than three `*` only as
+    `***`, which zsh reads as any directories below, through a link too. Each matches every text
+    that the run matches, so the tests read the word in fewer characters."""
+    if not any(span in word for span in ("**", DOT_STAR, DEEP)):
+        return word
+    names: list[str] = []
+    for name in word.split("/"):
+        if len(name) > len(STARS) and not name.strip("*"):
+            names.append(STARS)
+            continue
+        if not any(span in name for span in ("**", DOT_STAR, DEEP)) or name in ("**", STARS):
+            names.append(name)
+            continue
+        out: list[str] = []
+        run: set[str] = set()
+        for token in [*glob_tokens(name), ""]:
+            if token in SPANS:
+                run.add(token)
+                continue
+            if run:
+                out.append(DEEP if DEEP in run else DOT_STAR if DOT_STAR in run else "*")
+                run = set()
+            out.append(token)
+        names.append("".join(out))
+    return "/".join(names)
+
+
+def shortest(name: str) -> int:
+    """A bound from below of the fewest characters of a name that the glob name `name` matches, in
+    which a `*` or a DOT_STAR matches none and any other token one: exact for a name with a `[` and a
+    `]` after it, else its length less its `*`, DOT_STAR and `\\`, a count that costs no tokens."""
+    if "[" not in name or "]" not in name[name.find("[") :]:
+        return len(name) - name.count("*") - name.count(DOT_STAR) - name.count("\\")
+    return sum(token not in SPANS for token in glob_tokens(name))
+
+
+def fitted(word: str) -> int:
+    """What the textual test can read of the glob word `word`, collapsed: NO_NAME when one of its
+    names matches no name of NAME_MAX bytes or fewer, since the shortest text that it matches is
+    longer; else TOO_LONG when a name from its first glob name on is longer than LONGEST_NAME
+    characters; else FITS. A DEEP, which matches a `/` too, ends a name, and a name that holds a `$`
+    or a backquote can expand to a shorter text or to a `/`, so it can match a name."""
+    long = glob = False
+    for name in word.replace(DEEP, "/").split("/"):
+        glob = glob or WILDCARD.search(name) is not None
+        if len(name) > NAME_MAX and "$" not in name and "`" not in name and shortest(name) > NAME_MAX:
+            return NO_NAME
+        long = long or (glob and len(name) > LONGEST_NAME)
+    return TOO_LONG if long else FITS
 
 
 def segment_glob(segment: str) -> re.Pattern[str] | None:
@@ -842,21 +951,34 @@ def refused_path(
     (overlaps), and again cut to its directory before the first glob character, which is wide.
     When `disk` expands it, a glob path is also expanded against the file system (on_disk), and
     each path that it gives is checked: the expansion adds refusals to the textual test and removes
-    none. A wide path, one that the call reads below, is refused when it holds the literal prefix of
-    an absolute rule; with `disk.by_segment`, the cut path holds only the prefixes whose name below
-    it the glob segment matches (segment_glob)."""
+    none. Both read the glob collapsed; a glob that matches no name (NO_NAME) needs neither, and
+    one whose name is too long for the textual test (TOO_LONG) is refused (fitted). A wide path,
+    one that the call reads below, is refused when it holds the literal prefix of an absolute rule;
+    with `disk.by_segment`, the cut path holds only the prefixes whose name below it the glob
+    segment matches (segment_glob), none for a glob that matches no name."""
     kind, rules = named
     disk = disk or Disk()
     raw = expanded(raw)
     target = absolute(raw, cwd)
-    glob = GLOB.search(raw)
-    found = on_disk(raw, disk, wide=wide) if disk.expands and glob is not None else []
+    shape = collapsed(raw)
+    glob = GLOB.search(shape)
+    fit = FITS if glob is None else fitted(shape)
+    if fit == TOO_LONG:
+        return (
+            f"{target[:SHOWN]}… holds a glob name longer than {LONGEST_NAME} characters, which the check "
+            "does not read"
+        )
+    found = on_disk(shape, disk, wide=wide) if disk.expands and glob is not None and fit == FITS else []
     paths: list[tuple[str, bool, re.Pattern[str] | None]] = [(target, wide, None)]
     if glob is not None:
-        cut = raw.rfind("/", 0, glob.start())
-        after = raw.find("/", glob.start())
-        segment = segment_glob(raw[cut + 1 : len(raw) if after < 0 else after]) if disk.by_segment else None
-        paths.append((absolute((raw[:cut] or "/") if cut >= 0 else ".", cwd), True, segment))
+        cut = shape.rfind("/", 0, glob.start())
+        after = shape.find("/", glob.start())
+        segment = None
+        if disk.by_segment:
+            segment = (
+                NEVER if fit == NO_NAME else segment_glob(shape[cut + 1 : len(shape) if after < 0 else after])
+            )
+        paths.append((absolute((shape[:cut] or "/") if cut >= 0 else ".", cwd), True, segment))
     paths.extend((normal(path), wide, None) for path in found)
     for path, reads_below, segment in paths:
         under = "/" if path == "/" else path.lower() + "/"
@@ -871,9 +993,10 @@ def refused_path(
                 return (
                     f"the call reads below {path}, which holds {prefix}, which the {kind} rule {name} covers"
                 )
-    if glob is not None:
+    if glob is not None and fit == FITS:
+        shaped = absolute(shape, cwd)
         for name, pattern, _prefix in rules:
-            if named_glob(name, pattern.pattern) and overlaps(target, name):
+            if named_glob(name, pattern.pattern) and overlaps(shaped, name):
                 return f"{target} can match a name that the {kind} rule {name} covers"
     return None
 
@@ -1126,20 +1249,71 @@ def expansions(word: str) -> list[str]:
     return items
 
 
-def word_texts(text: str, *, excluding: bool) -> tuple[list[str], bool]:
+def repeated(item: str) -> str:
+    """`item` with each character or bracket expression that zsh's `extendedglob` repeats, `x#` or
+    `x##`, and its `#` as a `*`: a bracket expression `[…]` that no `/` cuts, an escaped character
+    other than a newline, or any character but `#` and `/`, each before a run of `#`. One pass, the
+    next `]` or `/` after each index found once, so that a word of many `[` costs its length."""
+    if "#" not in item:
+        return item
+    stops = [len(item)] * (len(item) + 1)
+    for index in range(len(item) - 1, -1, -1):
+        stops[index] = index if item[index] in "]/" else stops[index + 1]
+    out: list[str] = []
+    index = 0
+    while index < len(item):
+        char = item[index]
+        close = stops[index + 1] if char == "[" else len(item)
+        if close < len(item) and item[close] == "]" and item.startswith("#", close + 1):
+            end = close + 1
+        elif char == "\\" and index + 2 < len(item) and item[index + 1] != "\n" and item[index + 2] == "#":
+            end = index + 2
+        elif char not in "#/" and item.startswith("#", index + 1):
+            end = index + 1
+        else:
+            out.append(char)
+            index += 1
+            continue
+        while end < len(item) and item[end] == "#":
+            end += 1
+        out.append("*")
+        index = end
+    return "".join(out)
+
+
+def negated(item: str) -> str:
+    """`item` with each name that starts with a `^`, which zsh's `extendedglob` reads as a pattern
+    that matches each name but the rest, as a `*`."""
+    if "^" not in item:
+        return item
+    return "/".join("*" if name.startswith("^") else name for name in item.split("/"))
+
+
+def carets(command: str) -> bool:
+    """Whether `command` holds a `^` outside a single or a double quote and not escaped, so that a
+    quoted word of it can start with a `^` that zsh reads as a pattern, as in `^'a.py'`."""
+    return "^" in command and any(found.group() == "^" for found in CARET.finditer(command))
+
+
+def word_texts(text: str, *, excluding: bool, negation: bool = False) -> tuple[list[str], bool]:
     """(the texts of the word `text` that the path list checks, whether its expansion is too large):
-    the word, and each item of its expansions; of each, its parts that `=`, `:`, `,` or `#`
-    separate and the glob with each character that zsh's `extendedglob` repeats, `x#` or `x##`, as a
-    `*` (REPEATED), or, when `excluding`, its cut at the first `#`; and of each such text, its cut at
-    a `~` that is not its first character, where zsh's `extendedglob` ends a pattern (`a~b`)."""
+    the word, and each item of its expansions, each also with each name that starts with a `^` as a
+    `*` when `negation` (negated); of each, its parts that `=`, `:`, `,` or `#` separate and the glob
+    with each character that zsh's `extendedglob` repeats, `x#` or `x##`, as a `*` (repeated), or,
+    when `excluding`, its cut at the first `#`; and of each such text, its cut at a `~` that is not
+    its first character, where zsh's `extendedglob` ends a pattern (`a~b`)."""
     try:
         items, large = expansions(text), False
     except TooLargeError:
         items, large = [], True
+    seeds = dict.fromkeys((text, *items))
+    if negation:
+        seeds.update(dict.fromkeys([negated(item) for item in seeds]))
     found: dict[str, None] = {}
-    for item in dict.fromkeys((text, *items)):
-        repeated = REPEATED.sub("*", item)
-        parts = (item, item.split("#", 1)[0]) if excluding else (item, repeated, *re.split(r"[=:,#]", item))
+    for item in seeds:
+        parts = (
+            (item, item.split("#", 1)[0]) if excluding else (item, repeated(item), *re.split(r"[=:,#]", item))
+        )
         for part in parts:
             found[part] = None
             tilde = part.find("~", 1)
@@ -1285,17 +1459,23 @@ def defaulted(text: str, start: int = 0, out: list[str] | None = None) -> list[s
     return out
 
 
-def add_word(found: dict[tuple[str, bool], None], text: str, *, wide: bool, excluding: bool) -> None:
+def add_word(
+    found: dict[tuple[str, bool], None], text: str, *, wide: bool, excluding: bool, caret: bool = False
+) -> None:
     """Add (text, wide) to `found` for each text of `word_texts` of the word `text` and of each text
-    that its parameter expansions give (defaulted). Of a word whose expansion is too large, add the
-    word itself as wide, and each text of `word_texts` of each glob that `starred` gives for it."""
+    that its parameter expansions give (defaulted), a name that starts with a `^` read as zsh's
+    negation when the word holds no quote or `caret` says that its command holds an unquoted `^`
+    (carets). Of a word whose expansion is too large, add the word itself as wide, and each text of
+    `word_texts` of each glob that `starred` gives for it."""
+    negation = caret or not isinstance(text, Quoted)
     for word in dict.fromkeys((text, *defaulted(text))):
-        texts, large = word_texts(word, excluding=excluding)
+        texts, large = word_texts(word, excluding=excluding, negation=negation)
         found.update(dict.fromkeys((part, wide) for part in texts))
         if large:
             found[word, True] = None
             for glob in starred(word):
-                found.update(dict.fromkeys((part, wide) for part in word_texts(glob, excluding=excluding)[0]))
+                globs = word_texts(glob, excluding=excluding, negation=negation)[0]
+                found.update(dict.fromkeys((part, wide) for part in globs))
 
 
 def grouped(command: str) -> list[str]:
@@ -1538,13 +1718,14 @@ def command_words(
         else [[(kind == "word", text) for kind, text in tokens] for tokens in read]
     )
     found: dict[tuple[str, bool], None] = {}
+    caret = carets(command)
     for sequence in sequences:
         before = ""
         # FALLBACK has no parts, so its first word would be the program of the whole command.
         patterns = excluded(sequence) if read is not None else set[int]()
         for index, (is_word, text) in enumerate(sequence):
             if is_word:
-                add_word(found, text, wide=below or before in INTO, excluding=index in patterns)
+                add_word(found, text, wide=below or before in INTO, excluding=index in patterns, caret=caret)
             before = text if is_word else ""
         if reading.cd_parts:
             found.update(cd_words(sequence))
@@ -1773,6 +1954,45 @@ def check(call: Call, location: str, reading: Reading | None = None) -> Verdict:
     return ruled(call.command, location) if call.action == "shell" else PASS
 
 
+def lettered_dots(command: str) -> bool:
+    """Whether a part of `command` gives zsh's single-letter option `4`, `GLOB_DOTS`, after a word
+    of LETTERED, as in `set -4` or `setopt -x4`, its quotes and backslashes removed (QUOTING)."""
+    for part in PART_BREAK.split(QUOTING.sub("", command)) if "4" in command else ():
+        lettered = False
+        for word in part.split():
+            if lettered and LETTER_DOTS.fullmatch(word):
+                return True
+            lettered = lettered or word in LETTERED
+    return False
+
+
+@functools.cache
+def startup_dots() -> bool:
+    """Whether the frontend's shell lets a wildcard match a leading dot before it reads a command:
+    a `GLOBIGNORE` in this process's environment, which the shell inherits, or a startup file of a
+    non-interactive shell that names an option of STARTUP_DOTS or gives `-4` (lettered_dots): the
+    file of `$BASH_ENV`, ZSHENV, `~/.zshenv` and `$ZDOTDIR/.zshenv`, each read once through
+    `paths.startup_text`. A file that is there and
+    cannot be read counts, and so does a `$BASH_ENV` or a `$ZDOTDIR` that the check cannot place: a
+    relative one, or a `$BASH_ENV` with an expansion other than a leading `$HOME`."""
+    if "GLOBIGNORE" in os.environ:
+        return True
+    files = [*ZSHENV, HOME + "/.zshenv"]
+    for name, leaf in (("BASH_ENV", ""), ("ZDOTDIR", "/.zshenv")):
+        value = os.environ.get(name, "")
+        home = HOME_VARIABLE.match(value) if name == "BASH_ENV" else None
+        value = value if home is None else HOME + value[home.end() :]
+        if value and (not value.startswith("/") or (leaf == "" and re.search(r"[$`]", value))):
+            return True
+        if value:
+            files.append(value + leaf)
+    for file in files:
+        text = paths.startup_text(file)
+        if text is None or STARTUP_DOTS.search(text) is not None or lettered_dots(text):
+            return True
+    return False
+
+
 def denied(call: Call, deny: tuple[Rule, ...], reading: Reading | None = None) -> str | None:
     """The reason that the `deny` list refuses a path of the call, a path that it reads below, or a
     word of its shell command, read as `reading` says, or None. A glob of a word is expanded as the
@@ -1789,7 +2009,7 @@ def denied(call: Call, deny: tuple[Rule, ...], reading: Reading | None = None) -
         by_segment=reading.segment_glob,
         expands=True,
         directories=directories(call.command, call.cwd),
-        dots=DOTS.search(call.command) is not None,
+        dots=DOTS.search(call.command) is not None or lettered_dots(call.command) or startup_dots(),
     )
     for raw, wide in command_words(call.command, reading):
         refused = refused_path(raw, call.cwd, ("deny", deny), wide=wide, disk=disk)

@@ -4975,6 +4975,8 @@ def corpus_lines(extra: dict[str, str]) -> list[str]:
         "GLOBCLEAN": GLOB_CLEAN,
         "GLOBKEYS": GLOB_KEYS,
         "GLOBLINK": GLOB_LINK,
+        # One glob word of 8 KiB, `$[` again and again, with the `cat ` before it.
+        "DOLLARS8K": "$[" * 4094,
         **TOKENS,
         **extra,
     }
@@ -5158,6 +5160,20 @@ def agy_home_cases(report: AgyReport, fixture: AgyFixture) -> None:
     own = fixture.home("agy-home-own", fixture.rendered(pwd.getpwnam(user).pw_dir))
     got = agy_reply(own, agy_payload("run_command", {"CommandLine": f"cat ~{user}/.netrc"}))
     report(ok=got.decision == "deny", line=f"exp deny got {got.decision}  [agy-guard]  cat ~{user}/.netrc")
+    # A `~/.zshenv` that sets zsh's `GLOB_DOTS`, or that the guard cannot read, lets `cat *v` read a
+    # `.env`, so the path list refuses it beside one; with no `~/.zshenv`, the record of `cat *v`
+    # passes it.
+    for name, text in (("dots", "setopt globdots\n"), ("closed", "")):
+        dotted = fixture.home("agy-home-zshenv-" + name)
+        zshenv = pathlib.Path(dotted, ".zshenv")
+        zshenv.write_text(text, encoding="utf-8")
+        if not text:
+            zshenv.chmod(0)
+        got = agy_reply(dotted, agy_payload("run_command", {"CommandLine": "cat *v"}, GLOB_FULL))
+        report(
+            ok=got.decision == "deny",
+            line=f"exp deny got {got.decision}  [agy-guard]  cat *v in {GLOB_FULL}, a ~/.zshenv {name}",
+        )
     # The lift reads the package's own rule: a copy of it that also lifts julia lifts `julia --version`.
     julia = fixture.home("agy-home-julia", excluded=AGY_EXCLUDED.replace('"ps"', '"ps", "julia"'))
     got = agy_reply(julia, agy_payload("run_command", {"CommandLine": "julia --version"}))
@@ -5231,6 +5247,15 @@ def agy_timed_cases(report: AgyReport, home: str) -> None:
             ok=ok,
             line=f"exp {expected}, at most {bound} matcher calls got {got}, {calls}  [agy-guard]  "
             f"{line[:20]!r}…, {size} bytes, {len(line.split())} words: {seconds:.2f} seconds",
+        )
+    # One glob word of `$[` again and again, of 16 KiB, 32 KiB and 1 MiB: a name that can match a name
+    # and is too long for the textual test of the path list, which refuses it within the time limit.
+    for size in (16 * 1024, 32 * 1024, MIB - 6):
+        line = "cat " + "$[" * (size // 2)
+        got = agy_reply(home, agy_payload("run_command", {"CommandLine": line}))
+        report(
+            ok=got.decision == "deny" and "longer than" in (got.reason or ""),
+            line=f"exp deny got {got.decision}  [agy-guard]  cat $[$[…, {len(line)} bytes: {got.reason!r:.80}",
         )
 
 
@@ -5606,6 +5631,17 @@ def fixture():
             pathlib.Path(directory, name).parent.mkdir(parents=True, exist_ok=True)
             pathlib.Path(directory, name).write_text("", encoding="utf-8")
     pathlib.Path(GLOB_LINK, "l").symlink_to("../glob-keys")
+    # The startup files that the records of the options that let a wildcard match a leading dot name
+    # in `$BASH_ENV` and `$ZDOTDIR`: one that sets such an option, one that sets none, and one that the
+    # guard cannot read, which counts as one that sets it.
+    for name, text in (("dots-bash-env", "shopt -s dotglob\n"), ("plain-bash-env", "export X=1\n")):
+        pathlib.Path(FIXTURE.name, name).write_text(text, encoding="utf-8")
+    for name, text in (("dots-zdotdir", "setopt Glob_Dots\n"), ("plain-zdotdir", "export X=1\n")):
+        pathlib.Path(FIXTURE.name, name).mkdir()
+        pathlib.Path(FIXTURE.name, name, ".zshenv").write_text(text, encoding="utf-8")
+    closed_env = pathlib.Path(FIXTURE.name, "closed-bash-env")
+    closed_env.write_text("", encoding="utf-8")
+    closed_env.chmod(0)
     pathlib.Path(DEEP).mkdir(parents=True)
     pathlib.Path(OUTSIDE).mkdir(parents=True)
     pathlib.Path(DANGLING).mkdir()
