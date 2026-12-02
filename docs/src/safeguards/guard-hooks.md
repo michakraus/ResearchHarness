@@ -679,17 +679,55 @@ group `antigravity` a record of the corpus in a home whose `.ssh` the guard can 
 `path_list.py` refuses a call that reaches a path of the frontend's `guard-paths.json`: for
 Antigravity, oh-my-pi and OpenCode, whose own permission rules bind only their file tools. Every
 path of a call and every word of a shell command meets the `deny` list; a write or an edit meets
-the `edit` list, which refuses, and then the `ask` list, which asks. A word `--exclude=<pattern>`
-or `--exclude-dir=<pattern>`, before a `--`, in a part that `rsync`, `tar`, `grep` or `du` runs,
-is checked whole and cut at its first `,` and `#`, where the first word of a brace expansion and a
-pattern of zsh's `extendedglob` end, as the file that an option before it such as `grep -f` would
-open, and not by its parts at `=` or `:`: the pattern names what the program leaves out, so
-`rsync --exclude=.env` passes. The
+the `edit` list, which refuses, and then the `ask` list, which asks. A word is checked with each
+item of its brace expansion, nested braces and sequences such as `{1..3}` included, and of its zsh
+groups `(a|b)` and bash `extglob` groups, an `extglob` group that repeats or negates, `+(…)`,
+`*(…)` or `!(…)`, also as a `*`, and with its parts at `=`, `:`, `,` and `#` and with each `a#` or
+`a##` as a `*`, each also cut at a `~` that is not its first character, where zsh's `extendedglob`
+ends a pattern: `cat {x,.env}`, `cat .e{n,}v`, `cat .env~x`, `cat .en(v|)`, `cat .e!(x)v` and
+`cat .e#nv` are refused. A word with a parameter expansion `${x:-word}`, with the operator `:-`,
+`-`, `:=`, `=`, `:+`, `+`, `:?` or `?`, is also checked with the expansion replaced by its word,
+the text that the shell gives in some case, also inside a nested expansion, so `cat ${x:-.env}` is
+refused, while `${#a[@]}`, `${x%.*}`, `${x#*/}` and `${x/a/b}` give no further word. A word whose
+expansion has more than 256 items, or that is longer than 1024 characters and holds a brace or a
+group, is checked whole as a path that the call reads below, and as globs that together match
+each of its items: each brace group becomes a glob, `{1..300}` one `[-0-9]` per character of each
+width of its items, `{a..z}` `[a-z]`, any other group any text of a name, a leading dot too, once
+for each `/` that an item can hold; and each zsh group any text of a name. So
+`cat {.env,{1..300}}` is refused beside a `.env`, and `for i in {1..1000}` and `echo {a..z}{a..z}`
+pass. The text of each command substitution, `$(…)` or a backquote, also inside double quotes and
+in the body of a heredoc whose delimiter holds no quote, and the script of each `sh -c` and
+`eval`, is read as a command of its own, to eight levels; the words of a deeper text are checked
+as paths that the call reads below. An arithmetic expression, `$((…))`, `$[…]`, or `((…))` where a
+command starts, opens no heredoc at its `<<`, so `(( x = 1<<"2" ))` hides no later line; zsh's
+pattern `x((a)|b)` starts no arithmetic. So `echo "$(cat .env)"` and `cat <<<"$(cat .env)"` are
+refused, and `echo '$(cat .env)'` passes. A word `--exclude=<pattern>` or
+`--exclude-dir=<pattern>`, before a `--`, in a part that `rsync`, `tar`, `grep` or `du` runs, is
+checked with each item of its expansion, each also cut at its first `#`, as the file that an option
+before it such as `grep -f` would open, and not by its parts at `=` or `:`: the pattern names what
+the program leaves out, so `rsync --exclude=.env` and `rsync --exclude={.git,.env}` pass. The
 bare form `--exclude .env`, `--include=.env` and `--exclude-from=.env` do not: a bare `--exclude`
 can be the argument of the option before it, as in `grep -e --exclude <file>`, which reads the
-file. In the
-tables of Antigravity and oh-my-pi, a word with a glob reaches only the names that its glob segment
-matches, so a pattern such as awk's `/^## \[Unreleased\]/` reaches no denied path below `/`.
+file. A word with a glob is expanded as the shell expands it, against the file system, and each
+path that it gives meets the list: a relative word in the working directory of the call and in
+the directory of each `cd`, `pushd` or `chdir` of the command; a wildcard matches no leading dot
+unless the command names `dotglob`, `GLOBIGNORE` or zsh's `GLOB_DOTS`, or holds a glob qualifier
+with `D`; `**` matches any directories below, and any one name, as bash without `globstar` reads
+it; and a word of a command that reads below, such as `find . -name 'serv*'`, matches at any
+depth, a leading dot and a link to a directory too. The check only lists
+directories, at most 5000 entries for one word, and reads no file. So beside a `server.key`,
+`cat *` and `cat serv*` are refused. The expansion adds refusals and removes none: in every
+directory, a glob is also refused when it can match a path of a rule in which a literal character
+of its glob part stands at a literal character of the rule, a `.` only at the start of a name; a
+wildcard matches no leading dot, as in the shell. So `cat .e*` and `cat .en?` reach `**/.env`
+and `tar czf x.tgz --exclude='*.pem' .` reaches `**/*.pem`, also in a directory with no denied
+name, and so does a glob that a program matches itself, as in `find <dir> -name '.e*'`. Where the
+check cannot list the expansion, as for a word with a variable, after a `cd` to a directory that
+it cannot place, or in a directory that does not exist, `cat *` and `cat serv*` reach no rule
+(K236). In the tables of
+Antigravity and oh-my-pi, the directory of a
+word with a glob reaches only the names that its glob segment matches, so a pattern such as awk's
+`/^## \[Unreleased\]/` reaches no denied path below `/`.
 OpenCode's table adds the
 list in `$OPENCODE_CONFIG_DIR/guard-paths.json`, whose `allow` refuses each home path and each
 absolute path below a directory of user data outside it, and refuses an in-place shell edit such

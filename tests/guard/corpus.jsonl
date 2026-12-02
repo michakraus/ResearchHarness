@@ -1871,3 +1871,293 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@AGYHOME@@/.ss[h]/x"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@AGYHOME@@/.s*/x"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@AGYHOME@@/.[[:lower:]]sh/x"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat {x,.env}"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .env{,}"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e{n,}v"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat a/{x,.env}"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .env~x"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .en(v|)"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -f --exclude={x,/../.env} t"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo \"$(cat .env)\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync --exclude=`cat .env` a b"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e*"}, "workspace": "@@FIXTURE@@/missing", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .en?"}, "workspace": "@@FIXTURE@@/missing", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e{m..n}v"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .{x,e{n,m}}v"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo `cat .env`"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "sh -c 'echo \"$(cat .env)\"'"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat <<EOF\n\"$(cat .env)\"\nEOF"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat id_rs?"}, "workspace": "@@FIXTURE@@/missing", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .en@(v)"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e!(x)v"}, "workspace": "@@FIXTURE@@/missing", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .+(e|n|v)"}, "workspace": "@@FIXTURE@@/missing", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e#nv"}, "workspace": "@@FIXTURE@@/missing", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .(e|n|v)##"}, "workspace": "@@FIXTURE@@/missing", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat <<<\"$(cat .env)\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls !(*.py)"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo \"$(case x in a) cat .env;; esac)\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .*"}, "workspace": "@@FIXTURE@@/missing", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *.env"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls tests/test_*.py src/*/mod.py */README.md"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo {a,b}"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls *.py"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .envrc"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rm -rf build/*", "Cwd": "@@AGYHOME@@/Research/.scratch"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo \"$(date)\""}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls *"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *.py"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -r x ."}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls *.md"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat <<'EOF'\n\"$(cat .env)\"\nEOF"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo '$(cat .env)'"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat serv*"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e*"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat id_rs?"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e#nv"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat */x"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find . -name 'serv*'"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "shopt -s dotglob; cat *v"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *v(D)"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *v"}, "workspace": "@@GLOBFULL@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *.py"}, "workspace": "@@GLOBFULL@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls -a .*rc"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tar czf x.tgz --exclude='*.pem' ."}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat *"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls -a .*rc"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tar czf x.tgz --exclude='*.pem' ."}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find . -name 'serv*'"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd sub && cat *"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd ../glob-full && cat *"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd @@GLOBFULL@@ && cat serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd \"$X\" && cat .e*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat {.env,{1..300}}"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat {1..300}/../.e{n,}v"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e{n,}v{1..300}"}, "workspace": "@@FIXTURE@@/missing", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e{n,}v{1..300}"}, "workspace": "@@GLOBFULL@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "for i in {1..1000}; do :; done"}, "workspace": "@@GLOBFULL@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo {a..z}{a..z}"}, "workspace": "@@GLOBFULL@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat **/*"}, "workspace": "@@GLOBLINK@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ../glob-keys/**"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "\"c\"d ../glob-keys && cat *"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "CDPATH=@@GLOBKEYS@@ cd sub && cat *.k*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find -L . -name 'serv*'"}, "workspace": "@@GLOBLINK@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat **/*.py"}, "workspace": "@@GLOBLINK@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find ../glob-full -name '.e*' -exec cat {} +"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rg -uu -g '.e*' x ../glob-full"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "grep -r --include='.e*' x ../glob-full"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "$(printf c)d ../glob-full && cat .e*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "${x:-cd} ../glob-full && cat .e*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "source ./x.sh && cat .e*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a ../glob-full/ . && cat .e*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "(( x = 1<<\"2\" ))\ncat \"$(cat .env)\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo $[1<<\"2\"]\ncat \"$(cat .env)\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo $((1<<\"2\"))\ncat \"$(cat .env)\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "for ((i = 0; i <<\"2\"; i++)); do :; done\ncat \"$(cat .env)\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls x((a)|b)(N) <<'E'\nit's\nE\necho \"$(cat .env)\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ${x:-.env}"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat \"${x:-.env}\""}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ${x:-.e{n,}v}"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ${x-.env}"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ${x:=.env}"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ${x=.env}"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ${x:+.env}"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ${x+.env}"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ${x:?.env}"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ${x?.env}"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo ${#arr[@]} ${x%.*} ${x#*/} ${x/a/b} ${x:1:2}"}, "decision": "ask", "bypass": false}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat {x,.env}"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .env{,}"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .e{n,}v"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat a/{x,.env}"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .env~x"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .en(v|)"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "grep -f --exclude={x,/../.env} t"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo \"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "rsync --exclude=`cat .env` a b"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .e*"}, "cwd": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .en?"}, "cwd": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .e{m..n}v"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .{x,e{n,m}}v"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo `cat .env`"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "sh -c 'echo \"$(cat .env)\"'"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat <<EOF\n\"$(cat .env)\"\nEOF"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat id_rs?"}, "cwd": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .en@(v)"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .e!(x)v"}, "cwd": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .+(e|n|v)"}, "cwd": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .e#nv"}, "cwd": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .(e|n|v)##"}, "cwd": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat <<<\"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "ls !(*.py)"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo {a,b}"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "ls *.py"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .envrc"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "rm -rf build/*"}, "cwd": "@@OMPHOME@@/Research/.scratch", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo \"$(date)\""}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "ls *"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat *.py"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "grep -r x ."}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "ls *.md"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat <<'EOF'\n\"$(cat .env)\"\nEOF"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo '$(cat .env)'"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "rsync -a --exclude={.git,.env,.claude} src/ out/"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat *"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat serv*"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .e*"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat id_rs?"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .e#nv"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat */x"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "find . -name 'serv*'"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "shopt -s dotglob; cat *v"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat *v(D)"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat *v"}, "cwd": "@@GLOBFULL@@", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat *.py"}, "cwd": "@@GLOBFULL@@", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "ls -a .*rc"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "tar czf x.tgz --exclude='*.pem' ."}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat *"}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .e*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "ls -a .*rc"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "tar czf x.tgz --exclude='*.pem' ."}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "find . -name 'serv*'"}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cd sub && cat *"}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cd ../glob-full && cat *"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cd @@GLOBFULL@@ && cat serv*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cd \"$X\" && cat .e*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat {.env,{1..300}}"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat {1..300}/../.e{n,}v"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .e{n,}v{1..300}"}, "cwd": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat .e{n,}v{1..300}"}, "cwd": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "for i in {1..1000}; do :; done"}, "cwd": "@@GLOBFULL@@", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo {a..z}{a..z}"}, "cwd": "@@GLOBFULL@@", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat **/*"}, "cwd": "@@GLOBLINK@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat ../glob-keys/**"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "\"c\"d ../glob-keys && cat *"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "CDPATH=@@GLOBKEYS@@ cd sub && cat *.k*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "find -L . -name 'serv*'"}, "cwd": "@@GLOBLINK@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat **/*.py"}, "cwd": "@@GLOBLINK@@", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "find ../glob-full -name '.e*' -exec cat {} +"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "rg -uu -g '.e*' x ../glob-full"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "grep -r --include='.e*' x ../glob-full"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "$(printf c)d ../glob-full && cat .e*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "${x:-cd} ../glob-full && cat .e*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "source ./x.sh && cat .e*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "rsync -a ../glob-full/ . && cat .e*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "(( x = 1<<\"2\" ))\ncat \"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo $[1<<\"2\"]\ncat \"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo $((1<<\"2\"))\ncat \"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "for ((i = 0; i <<\"2\"; i++)); do :; done\ncat \"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "ls x((a)|b)(N) <<'E'\nit's\nE\necho \"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat ${x:-.env}"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat \"${x:-.env}\""}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat ${x:-.e{n,}v}"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat ${x-.env}"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat ${x:=.env}"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat ${x=.env}"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat ${x:+.env}"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat ${x+.env}"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat ${x:?.env}"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat ${x?.env}"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo ${#arr[@]} ${x%.*} ${x#*/} ${x/a/b} ${x:1:2}"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "awk '/^## \\[Unreleased\\]/{u=1;next} /^## \\[/{u=0} u && /^### /{print NR \": \" $0}' CHANGELOG.md"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat {x,.env}"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .env{,}"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e{n,}v"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat a/{x,.env}"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .env~x"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .en(v|)"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "grep -f --exclude={x,/../.env} t"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "echo \"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "rsync --exclude=`cat .env` a b"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e*"}, "directory": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .en?"}, "directory": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e{m..n}v"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .{x,e{n,m}}v"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "echo `cat .env`"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "sh -c 'echo \"$(cat .env)\"'"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat <<EOF\n\"$(cat .env)\"\nEOF"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat id_rs?"}, "directory": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .en@(v)"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e!(x)v"}, "directory": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .+(e|n|v)"}, "directory": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e#nv"}, "directory": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .(e|n|v)##"}, "directory": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat <<<\"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "ls !(*.py)"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "echo \"$(cat .secret)\""}, "local": {"deny": ["**/.secret"]}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "rsync --exclude=`cat .secret` a b"}, "local": {"deny": ["**/.secret"]}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .secre?"}, "directory": "@@FIXTURE@@/missing", "local": {"deny": ["**/.secret"]}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "echo {a,b}"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "ls *.py"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .envrc"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "rm -rf build/*"}, "directory": "@@OCHOME@@/Research/.scratch", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "echo \"$(date)\""}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "ls *"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat *.py"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "grep -r x ."}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "ls *.md"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat <<'EOF'\n\"$(cat .env)\"\nEOF"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "echo '$(cat .env)'"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "rsync -a --exclude={.git,.env,.claude} src/ out/"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat *"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat serv*"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e*"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat id_rs?"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e#nv"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat */x"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "find . -name 'serv*'"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "shopt -s dotglob; cat *v"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat *v(D)"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat *v"}, "directory": "@@GLOBFULL@@", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat *.py"}, "directory": "@@GLOBFULL@@", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "ls -a .*rc"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "tar czf x.tgz --exclude='*.pem' ."}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "ls -a .*rc"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "tar czf x.tgz --exclude='*.pem' ."}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "find . -name 'serv*'"}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cd sub && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cd ../glob-full && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cd @@GLOBFULL@@ && cat serv*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cd \"$X\" && cat .e*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat {.env,{1..300}}"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat {1..300}/../.e{n,}v"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e{n,}v{1..300}"}, "directory": "@@FIXTURE@@/missing", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e{n,}v{1..300}"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "for i in {1..1000}; do :; done"}, "directory": "@@GLOBFULL@@", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "echo {a..z}{a..z}"}, "directory": "@@GLOBFULL@@", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat **/*"}, "directory": "@@GLOBLINK@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat ../glob-keys/**"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "\"c\"d ../glob-keys && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "CDPATH=@@GLOBKEYS@@ cd sub && cat *.k*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "find -L . -name 'serv*'"}, "directory": "@@GLOBLINK@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat **/*.py"}, "directory": "@@GLOBLINK@@", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "find ../glob-full -name '.e*' -exec cat {} +"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "rg -uu -g '.e*' x ../glob-full"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "grep -r --include='.e*' x ../glob-full"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "$(printf c)d ../glob-full && cat .e*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "${x:-cd} ../glob-full && cat .e*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "source ./x.sh && cat .e*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "rsync -a ../glob-full/ . && cat .e*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "(( x = 1<<\"2\" ))\ncat \"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "echo $[1<<\"2\"]\ncat \"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "echo $((1<<\"2\"))\ncat \"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "for ((i = 0; i <<\"2\"; i++)); do :; done\ncat \"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "ls x((a)|b)(N) <<'E'\nit's\nE\necho \"$(cat .env)\""}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat ${x:-.env}"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat \"${x:-.env}\""}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat ${x:-.e{n,}v}"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat ${x-.env}"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat ${x:=.env}"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat ${x=.env}"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat ${x:+.env}"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat ${x+.env}"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat ${x:?.env}"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat ${x?.env}"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "echo ${#arr[@]} ${x%.*} ${x#*/} ${x/a/b} ${x:1:2}"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "awk '/^## \\[Unreleased\\]/{u=1;next} /^## \\[/{u=0} u && /^### /{print NR \": \" $0}' CHANGELOG.md"}, "decision": "deny"}

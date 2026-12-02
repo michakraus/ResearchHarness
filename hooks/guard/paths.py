@@ -26,7 +26,8 @@ once. `contents` reads the text of a file once per process, as the path list of 
 `regular_text` that of a regular file only, as the query file of a `gh api graphql` call.
 `regular_prefix` reads the first `PREFIX` bytes of a regular file once per process, opened without
 blocking, as a `.jl` script that a shell `julia` run names. `entries` lists a directory once per
-process, as the gate files of Kaimon.
+process, as the gate files of Kaimon, and `typed_entries` with whether each entry is a directory,
+as the path list expands a glob; `is_directory` asks a path once per process.
 """
 
 import functools
@@ -265,6 +266,28 @@ def entries(path: str) -> tuple[str, ...]:
     """The names in the directory `path`, sorted, listed once per process; an `OSError` when it
     cannot be listed, such as a `FileNotFoundError` when it does not exist."""
     return tuple(sorted(entry.name for entry in Path(path).iterdir()))
+
+
+@functools.cache
+def is_directory(path: str) -> bool:
+    """Whether `path` names a directory, a symbolic link followed, asked once per process."""
+    return Path(path).is_dir()
+
+
+@functools.cache
+def typed_entries(path: str, most: int) -> tuple[tuple[str, bool, bool], ...] | None:
+    """(name, a directory with a symbolic link followed, a directory itself) of each entry of the
+    directory `path`, listed once per process; None when it cannot be listed or holds more than
+    `most` entries, which are not read."""
+    try:
+        with os.scandir(path) as listing:
+            found = tuple(
+                (entry.name, entry.is_dir(), entry.is_dir(follow_symlinks=False))
+                for _index, entry in zip(range(most + 1), listing, strict=False)
+            )
+    except OSError:
+        return None
+    return found if len(found) <= most else None
 
 
 @functools.cache

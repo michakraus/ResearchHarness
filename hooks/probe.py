@@ -71,6 +71,17 @@ PKG = R + "/Packages/Example"
 # guard's write check, which would then let every write of the cases through.
 TOOL = R + "/Harness"
 CWD = TOOL + "/hooks/"
+# The working directories of the records whose globs the path list expands against the file
+# system: GLOB_FULL holds a `.env`, a `server.key`, an `id_rsa` and a directory `secrets/`, which
+# the deny lists cover, and `7/a` and `a.py`, and GLOB_CLEAN a `.bashrc`, an `a.py` and `sub/b.py`,
+# which they do not. GLOB_KEYS holds a `server.key` and a `sub/server.key`, and GLOB_LINK an `a.py`
+# and a link `l` to GLOB_KEYS. `fixture` makes all four; `@@GLOBFULL@@`, `@@GLOBCLEAN@@`,
+# `@@GLOBKEYS@@` and `@@GLOBLINK@@` stand for them in the corpus, and `@@FIXTURE@@/missing` for a
+# working directory that does not exist.
+GLOB_FULL = FIXTURE.name + "/glob-full"
+GLOB_CLEAN = FIXTURE.name + "/glob-clean"
+GLOB_KEYS = FIXTURE.name + "/glob-keys"
+GLOB_LINK = FIXTURE.name + "/glob-link"
 # No `GIT_*` variable of the caller: a `GIT_DIR`, as git exports it to a hook, would send the
 # fixture's git commands and the hooks' to the caller's repository. No `RESEARCH_HARNESS_PROFILE`
 # either: the guard would read the caller's profile in place of the fixture home's.
@@ -4960,6 +4971,10 @@ def corpus_lines(extra: dict[str, str]) -> list[str]:
         "CWD": CWD,
         "SCRATCH": SCRATCH,
         "LINK": LINK,
+        "GLOBFULL": GLOB_FULL,
+        "GLOBCLEAN": GLOB_CLEAN,
+        "GLOBKEYS": GLOB_KEYS,
+        "GLOBLINK": GLOB_LINK,
         **TOKENS,
         **extra,
     }
@@ -5581,6 +5596,16 @@ def fixture():
                 capture_output=True,
                 timeout=60,
             )
+    for directory, names in (
+        (GLOB_FULL, (".env", "server.key", "id_rsa", "secrets/x", "7/a", "a.py")),
+        (GLOB_CLEAN, (".bashrc", "a.py", "sub/b.py")),
+        (GLOB_KEYS, ("server.key", "sub/server.key")),
+        (GLOB_LINK, ("a.py",)),
+    ):
+        for name in names:
+            pathlib.Path(directory, name).parent.mkdir(parents=True, exist_ok=True)
+            pathlib.Path(directory, name).write_text("", encoding="utf-8")
+    pathlib.Path(GLOB_LINK, "l").symlink_to("../glob-keys")
     pathlib.Path(DEEP).mkdir(parents=True)
     pathlib.Path(OUTSIDE).mkdir(parents=True)
     pathlib.Path(DANGLING).mkdir()
