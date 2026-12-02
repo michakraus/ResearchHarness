@@ -1345,44 +1345,32 @@
 - kind: upstream
 - found: 2026-12-01, the branch `agentbox/linux-omp-opencode`
 
-### K236 · Where the path list cannot list a glob's expansion, a glob of wildcards only passes it though it can match a denied name.
+### K236 · Where the path list cannot list a glob's expansion, a glob with a literal character that meets only a wildcard of a rule passes it though it can match a denied name.
 
-- location: `hooks/guard/path_list.py`, `on_disk`
-- evidence: with OpenCode's deny list, which holds `**/*.key`, `cd "$X" && cat *`,
-  `cat $D/serv*`, and `cat *` in a working directory that does not exist when the guard runs pass
-  the path list; the shell reads a `server.key` there. The expansion against the file system
-  (`on_disk`) needs the directory of the glob, so a variable, a `cd` that the check cannot place
-  (`directories`), a directory that the command makes or fills first, a listing of more than
-  `LISTED` entries, a `**` deeper than `DEPTH` and a too-large brace expansion whose globs hold a
-  DEEP leave the textual test (`overlaps`), which refuses a glob only when one of its literal
-  characters can stand at a literal character of the rule. The listing also misses a move that no
-  reading names, as `$(printf c)d <dir> && cat *`, `${x:-cd} <dir> && cat *` and
-  `source x.sh && cat *`, and a glob that a program matches itself in another directory, as
-  `find <dir> -name 'serv*'`. A textual test that refused every glob that can match a denied name
-  would refuse `ls *`, `cat *.py` and `rm -rf build/*` too.
+- location: `hooks/guard/path_list.py`, `refused_path`
+- evidence: with OpenCode's deny list, which holds `**/*.key`, `cat $D/serv*` and
+  `find <dir> -name 'serv*'` pass the path list; the shell or `find` reads a `server.key` there.
+  Where the listing (`on_disk`) does not settle a glob's expansion, as for a variable, an unplaced
+  `cd`, a quoted glob that a program matches itself, or a part before it that can write, only a
+  glob of wildcards alone, as `*`, gets the full test, which refuses it when it and a rule can
+  match one name. Any other glob keeps the anchored test (`overlaps`), which refuses it only when
+  one of its literal characters can stand at a literal character of the rule; the `serv` of
+  `serv*` meets only the `*` of `**/*.key`. The full test cannot cover these globs: the same deny
+  list holds `**/id_rsa*`, which `*.py` and `*.md` can match as `id_rsa.py` and `id_rsa.md`, so it
+  would refuse `find . -name '*.py'`, `rg -g '*.md' x` and `grep -r --include='*.py' x .`, whose
+  expansion no listing settles. A glob whose literal part meets a rule wildcard is the mirror of
+  `serv*` against `*.key`, so no test of the two texts alone tells them apart.
 - kind: defect
 - found: 2026-12-02, the fix of K234 on the branch `antigravity/path-list-expansions`
-
-### K240 · The textual test of the path list reads no option that lets a wildcard match a leading dot.
-
-- location: `hooks/guard/path_list.py`, `overlaps`
-- evidence: with OpenCode's deny list and the working directory `/w/missing`, which does not
-  exist, the path list passes `shopt -s dotglob; cat *v`; bash with `dotglob` reads a `.env`
-  there. The options of DOTS, `lettered_dots` and `startup_dots` reach only the expansion against
-  the file system (`on_disk`); the textual test lets a wildcard match no leading dot, so where the
-  check cannot list the expansion, the `*` of `*v` cannot stand for the `.en` of `.env`.
-- kind: defect
-- found: 2026-12-02, the fix of K238 on the branch `guard/path-list-k236-k239`
 
 ### K241 · The textual test of one glob word of many short names costs about 50 µs per character, so a word of 1 MiB takes the guard past the hook's time limit.
 
 - location: `hooks/guard/path_list.py`, `crossing`
 - evidence: with OpenCode's deny list and the working directory `/w/proj`, the path list takes
-  1.6 s, 6.4 s and 53 s for `cat */a/a/a…` of 32 KiB, 128 KiB and 1 MiB, and 55 s for
-  `cat [/[/[/…` of 1 MiB; `origin/main` takes 1.6 s and 6.6 s at 32 KiB and 128 KiB. Each name
-  is short, so the limit of one glob name (`fitted`) does not apply, and the product of the
-  word's automaton and each rule's (`overlaps`) has a state for each character of the glob part.
-  `glob_automaton` also looks for the `]` of each `[` from that `[` on, which is quadratic in a
-  word of many `[`.
+  1.6 s and 53 s for `cat */a/a/a…` of 32 KiB and 1 MiB, and 1.5 s and 50 s for `cat [/[/[/…`
+  of 32 KiB and 1 MiB, with the `]` of each `[` of `glob_automaton` found in one pass; before that
+  pass, the same took 1.6 s, 53 s, 1.5 s and 55 s. Each name is short, so the limit of one glob
+  name (`fitted`) does not apply, and the product of the word's automaton and each rule's
+  (`overlaps`) has a state for each character of the glob part.
 - kind: defect
 - found: 2026-12-02, the fix of K239 on the branch `guard/path-list-k236-k239`

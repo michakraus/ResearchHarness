@@ -3951,7 +3951,8 @@ STAMP = ".harness-install.json"
 # therefore hold JavaScript syntax only. A home holds the extension in `extensions/`, or the plugins
 # in `plugins/`, beside the path list that `harness install` renders with the dummy profile and the
 # home, with this interpreter as its `python`; a copy of the guard package in `hooks/guard/`, never a
-# link; and `.ssh/` with mode 000 (CLOSED_SSH), `.omp/`, `Research/P/.git/` and `bin/`. The groups
+# link; and `.ssh/` with mode 000 (CLOSED_SSH), `.omp/`, `Research/P/.git/`,
+# `Research/.scratch/build/`, in which the path list lists `rm -rf build/*`, and `bin/`. The groups
 # `omp` and `opencode` run each record of their frontend in `tests/guard/corpus.jsonl` through the
 # extension or the plugin and the guard, and the edges of the transport that a record cannot hold: an
 # interpreter that is missing, a guard that exits 3 after its answer, prints `{`, is killed after its
@@ -4089,7 +4090,7 @@ def plugin_home(
         if frontend == "omp"
         else {plugin: f"adapters/opencode/plugins/{plugin}.ts" for plugin in OC_PLUGINS}
     )
-    for directory in (layout, ".omp", "Research/P/.git", "bin"):
+    for directory in (layout, ".omp", "Research/P/.git", "Research/.scratch/build", "bin"):
         (home / directory).mkdir(parents=True)
     closed_ssh(home)
     own_profile(str(home))
@@ -5021,10 +5022,12 @@ class AgyFixture:
     def home(self, name: str, paths: str | None = "", excluded: str | None = None) -> str:
         """A fixture home `name` with a copy of the guard package and the path list `paths`: the
         rendered one for "", none for None. `excluded` replaces the line AGY_EXCLUDED of the copy's
-        `sandbox_semantics.py`."""
+        `sandbox_semantics.py`. The home holds `Research/.scratch/build/`, in which the path list
+        lists `rm -rf build/*`."""
         home = FIXTURE.name + "/" + name
         config = pathlib.Path(home, ".gemini", "config")
         config.mkdir(parents=True)
+        pathlib.Path(home, "Research", ".scratch", "build").mkdir(parents=True)
         own_profile(home)
         shutil.copytree(GUARD, config / "hooks" / "guard", ignore=shutil.ignore_patterns("__pycache__"))
         if excluded is not None:

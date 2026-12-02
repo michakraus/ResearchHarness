@@ -725,17 +725,27 @@ directories, at most 5000 entries for one word, and reads no file. So beside a `
 `cat *` and `cat serv*` are refused. The expansion adds refusals and removes none: in every
 directory, a glob is also refused when it can match a path of a rule in which a literal character
 of its glob part stands at a literal character of the rule, a `.` only at the start of a name; a
-wildcard matches no leading dot, as in the shell. So `cat .e*` and `cat .en?` reach `**/.env`
+wildcard matches a leading dot only under the options above, as in the shell. So `cat .e*` and
+`cat .en?` reach `**/.env`, and so does `shopt -s dotglob; cat *v`,
 and `tar czf x.tgz --exclude='*.pem' .` reaches `**/*.pem`, also in a directory with no denied
 name, and so does a glob that a program matches itself, as in `find <dir> -name '.e*'`. Both
 tests read a run of `*` as one. A glob name whose shortest match is longer than 255 characters,
 the longest name on macOS and Linux, matches no name and needs neither test, unless it holds a `$`
 or a backquote, which can expand to a shorter text or to a `/`; a glob name that can
 match a name and is longer than 4096 characters refuses its word, since the textual test of so
-long a name would take too long. Where the
-check cannot list the expansion, as for a word with a variable, after a `cd` to a directory that
-it cannot place, or in a directory that does not exist, `cat *` and `cat serv*` reach no rule
-(K236). In the tables of
+long a name would take too long. Where the listing does not settle the expansion, a glob made of
+wildcards alone, as `*`, `?*` or `[a-z]*`, is refused when it and a rule can match one name at
+all. The listing does not settle it for a word with a variable, in a directory that does not
+exist or that holds more than 5000 entries, after a `cd` that the check cannot place, after a
+part whose command word is a substitution or a variable, or that runs `source` or `.`, for a
+quoted glob, which a program can match itself, and after an earlier part of the command that can
+write: any program but `cd`, `pushd`, `popd`, `echo`, `printf`, `test`, `[`, `true`, `false`,
+`ls`, `cat`, `pwd`, `set`, `setopt`, `shopt`, `export` and a few more, and `git status`, `log`,
+`diff` and `show`, or a redirection to a file other than `/dev/null`. So `cd "$X" && cat *`,
+`cat *` in a missing directory, `source x.sh && cat *` and `cp -r ../keys/. . && cat *` are
+refused, and so are `npm run build && ls dist/*`, `git add x && ls *` and `echo '*'`. Any other
+glob keeps the anchored test, since the full one would refuse `find . -name '*.py'` beside a rule
+`**/id_rsa*`: `cat $D/serv*` and `find <dir> -name 'serv*'` reach no rule (K236). In the tables of
 Antigravity and oh-my-pi, the directory of a
 word with a glob reaches only the names that its glob segment matches, so a pattern such as awk's
 `/^## \[Unreleased\]/` reaches no denied path below `/`.
