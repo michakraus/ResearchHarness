@@ -191,12 +191,14 @@ OUTSIDE = chr(0xE000)
 # below one another that a `**` descends: past either, the word is checked as text (overlaps).
 LISTED = 5000
 DEPTH = 32
-# A name of a glob that stands for any directories below, hidden ones included: what a program that
-# reads below adds before its word (on_disk).
+# A name of a glob that stands for any directories below, hidden ones and links included: what a
+# program that reads below adds before its word (on_disk).
 ALL_DEPTHS = chr(0xE003)
-# The words that move the shell to another directory, and a text that holds one of them.
+# The words that move the shell to another directory, and a text that holds one of them once its
+# quotes and backslashes (QUOTING) are removed, as in `"c"d` or `c\d`.
 CHANGERS = frozenset({"cd", "pushd", "popd", "chdir"})
 CHANGER = re.compile(r"(?<![\w.-])(?:cd|pushd|popd|chdir)(?![\w.-])")
+QUOTING = re.compile(r"\\\n|[\\'\"]")
 # A text that can run one `cd` more than once: a loop or a function.
 REPEATING = re.compile(r"(?<![\w.-])(?:for|while|until|select|repeat|function)(?![\w.-])|\(\s*\)")
 # A word of a move that the check cannot place: a variable, a substitution, a glob, a brace, a
@@ -758,8 +760,9 @@ def name_pattern(segment: str, *, dots: bool) -> re.Pattern[str] | None:
 
 def walked(start: str, pattern: list[str], budget: list[int], *, dots: bool) -> list[str] | None:
     """The paths below the directory `start` that the names of `pattern` match, as the shell expands
-    them: `**` any directories below, `***` also through a link, ALL_DEPTHS any directories below,
-    hidden ones included, each to DEPTH names; `.`, `..` and an empty name the directory itself or
+    them: `**` and `***` any one name, as bash without `globstar` reads them, and any directories
+    below, `***` also through a link; ALL_DEPTHS any directories below, through a link and hidden
+    ones included, each to DEPTH names; `.`, `..` and an empty name the directory itself or
     its parent; any other name each entry that `name_pattern` matches, also `.` and `..` for a name
     that starts with a `.`, and a directory where more names follow. None when a name cannot be
     read, a directory cannot be listed, the listings pass `budget`, or a `**` passes DEPTH."""
@@ -775,7 +778,7 @@ def walked(start: str, pattern: list[str], budget: list[int], *, dots: bool) -> 
             todo.append((directory + ("/" + segment if segment else ""), index + 1, depth))
             continue
         recursive = segment in ("**", "***", ALL_DEPTHS)
-        matcher = None if recursive else name_pattern(segment, dots=dots)
+        matcher = None if segment == ALL_DEPTHS else name_pattern("*" if recursive else segment, dots=dots)
         if recursive:
             todo.append((directory, index + 1, depth))
             if depth >= DEPTH:
@@ -792,11 +795,10 @@ def walked(start: str, pattern: list[str], budget: list[int], *, dots: bool) -> 
                 (directory + "/" + name, index + 1, depth) for name in (".", "..") if matcher.fullmatch(name)
             )
         for name, is_dir, itself in entries:
-            if matcher is None:
-                hidden = segment == ALL_DEPTHS or dots or not name.startswith(".")
-                if (is_dir if segment == "***" else itself) and hidden:
-                    todo.append((directory + "/" + name, index, depth + 1))
-            elif matcher.fullmatch(name) and (last or is_dir):
+            hidden = segment == ALL_DEPTHS or dots or not name.startswith(".")
+            if recursive and (itself if segment == "**" else is_dir) and hidden:
+                todo.append((directory + "/" + name, index, depth + 1))
+            if matcher is not None and matcher.fullmatch(name) and (last or is_dir):
                 todo.append((directory + "/" + name, index + 1, depth))
     return found
 
@@ -976,7 +978,7 @@ def moves(text: str, level: int = 0) -> list[str | None]:
     """The directory of each `cd`, `pushd`, `popd` or `chdir` of `text` in any reading, and of each
     text that it runs inside it to NESTING levels (move_target), up to the first that the check
     cannot place, None; [None] for a text that names one and that no reading reads."""
-    if CHANGER.search(text) is None:
+    if CHANGER.search(QUOTING.sub("", text)) is None:
         return []
     read = readings(text, nested=True)
     if read is None:
@@ -1008,13 +1010,16 @@ def directories(command: str, cwd: str | None) -> tuple[str, ...] | None:
     `cwd`: `cwd`, and the directory of each move of the command (moves), a relative one below each
     directory before it. None when the check cannot place them: no `cwd`, a text that names a move
     that no reading names, a move that it cannot place, a relative move in a text that can repeat
-    it (REPEATING) or under a `CDPATH` that does not start with `.`, or more than DIRECTORIES."""
+    it (REPEATING), or one that the shell looks up in a `CDPATH` of the environment or of the
+    command, any but `.`, `..` and one that starts with `./` or `../`; or more than DIRECTORIES."""
     if cwd is None:
         return None
-    if CHANGER.search(command) is None:
+    plain = QUOTING.sub("", command)
+    if CHANGER.search(plain) is None:
         return (cwd,)
     targets = moves(command)
     repeating = REPEATING.search(command) is not None
+    cdpath = "CDPATH" in os.environ or "CDPATH" in plain
     found = [cwd]
     for target in targets or [None]:
         if target is None:
@@ -1022,7 +1027,7 @@ def directories(command: str, cwd: str | None) -> tuple[str, ...] | None:
         if target.startswith("/"):
             found.append(normal(target))
         elif target:
-            if repeating or ("CDPATH" in os.environ and not target.startswith(".")):
+            if repeating or (cdpath and target not in (".", "..") and not target.startswith(("./", "../"))):
                 return None
             found.extend([normal(directory + "/" + target) for directory in found])
         found = list(dict.fromkeys(found))

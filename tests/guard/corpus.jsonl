@@ -1939,6 +1939,12 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .e{n,}v{1..300}"}, "workspace": "@@GLOBFULL@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "for i in {1..1000}; do :; done"}, "workspace": "@@GLOBFULL@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo {a..z}{a..z}"}, "workspace": "@@GLOBFULL@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat **/*"}, "workspace": "@@GLOBLINK@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ../glob-keys/**"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "\"c\"d ../glob-keys && cat *"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "CDPATH=@@GLOBKEYS@@ cd sub && cat *.k*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find -L . -name 'serv*'"}, "workspace": "@@GLOBLINK@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat **/*.py"}, "workspace": "@@GLOBLINK@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "(( x = 1<<\"2\" ))\ncat \"$(cat .env)\""}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo $[1<<\"2\"]\ncat \"$(cat .env)\""}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo $((1<<\"2\"))\ncat \"$(cat .env)\""}, "decision": "deny", "bypass": null}
@@ -2020,6 +2026,12 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat .e{n,}v{1..300}"}, "cwd": "@@GLOBFULL@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "for i in {1..1000}; do :; done"}, "cwd": "@@GLOBFULL@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "echo {a..z}{a..z}"}, "cwd": "@@GLOBFULL@@", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat **/*"}, "cwd": "@@GLOBLINK@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat ../glob-keys/**"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "\"c\"d ../glob-keys && cat *"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "CDPATH=@@GLOBKEYS@@ cd sub && cat *.k*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "find -L . -name 'serv*'"}, "cwd": "@@GLOBLINK@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat **/*.py"}, "cwd": "@@GLOBLINK@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "(( x = 1<<\"2\" ))\ncat \"$(cat .env)\""}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "echo $[1<<\"2\"]\ncat \"$(cat .env)\""}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "echo $((1<<\"2\"))\ncat \"$(cat .env)\""}, "decision": "deny"}
@@ -2105,6 +2117,12 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat .e{n,}v{1..300}"}, "directory": "@@GLOBFULL@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "for i in {1..1000}; do :; done"}, "directory": "@@GLOBFULL@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "echo {a..z}{a..z}"}, "directory": "@@GLOBFULL@@", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat **/*"}, "directory": "@@GLOBLINK@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat ../glob-keys/**"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "\"c\"d ../glob-keys && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "CDPATH=@@GLOBKEYS@@ cd sub && cat *.k*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "find -L . -name 'serv*'"}, "directory": "@@GLOBLINK@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat **/*.py"}, "directory": "@@GLOBLINK@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "(( x = 1<<\"2\" ))\ncat \"$(cat .env)\""}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "echo $[1<<\"2\"]\ncat \"$(cat .env)\""}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "echo $((1<<\"2\"))\ncat \"$(cat .env)\""}, "decision": "deny"}

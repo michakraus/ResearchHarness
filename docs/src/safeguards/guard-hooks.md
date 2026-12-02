@@ -712,8 +712,9 @@ file. A word with a glob is expanded as the shell expands it, against the file s
 path that it gives meets the list: a relative word in the working directory of the call and in
 the directory of each `cd`, `pushd` or `chdir` of the command; a wildcard matches no leading dot
 unless the command names `dotglob`, `GLOBIGNORE` or zsh's `GLOB_DOTS`, or holds a glob qualifier
-with `D`; `**` matches any directories below; and a word of a command that reads below, such as
-`find . -name 'serv*'`, matches at any depth, a leading dot too. The check only lists
+with `D`; `**` matches any directories below, and any one name, as bash without `globstar` reads
+it; and a word of a command that reads below, such as `find . -name 'serv*'`, matches at any
+depth, a leading dot and a link to a directory too. The check only lists
 directories, at most 5000 entries for one word, and reads no file. So beside a `server.key`,
 `cat *` and `cat serv*` are refused, and in a directory with no denied name, `cat .e*`,
 `ls -a .*rc` and `tar czf x.tgz --exclude='*.pem' .` pass: an `--exclude=<pattern>` whose
