@@ -685,7 +685,12 @@ groups `(a|b)` and bash `extglob` groups, an `extglob` group that repeats or neg
 `*(…)` or `!(…)`, also as a `*`, and with its parts at `=`, `:`, `,` and `#` and with each `a#` or
 `a##` as a `*`, each also cut at a `~` that is not its first character, where zsh's `extendedglob`
 ends a pattern: `cat {x,.env}`, `cat .e{n,}v`, `cat .env~x`, `cat .en(v|)`, `cat .e!(x)v` and
-`cat .e#nv` are refused. A word with a parameter expansion `${x:-word}`, with the operator `:-`,
+`cat .e#nv` are refused. A name with a `^` outside quotes and outside a bracket expression,
+which zsh's `extendedglob` reads as a pattern that matches any text but the rest of the name, is
+also checked cut at that `^` and ended with a `*`, so `cat ^a.py` and `cat s^x` are refused
+beside a `server.key`, `HEAD^` and `a^b` are checked as `HEAD*` and `a*`, and `grep '^foo'` stays
+literal. A
+word with a parameter expansion `${x:-word}`, with the operator `:-`,
 `-`, `:=`, `=`, `:+`, `+`, `:?` or `?`, is also checked with the expansion replaced by its word,
 the text that the shell gives in some case, also inside a nested expansion, so `cat ${x:-.env}` is
 refused, while `${#a[@]}`, `${x%.*}`, `${x#*/}` and `${x/a/b}` give no further word. A word whose
@@ -711,20 +716,45 @@ can be the argument of the option before it, as in `grep -e --exclude <file>`, w
 file. A word with a glob is expanded as the shell expands it, against the file system, and each
 path that it gives meets the list: a relative word in the working directory of the call and in
 the directory of each `cd`, `pushd` or `chdir` of the command; a wildcard matches no leading dot
-unless the command names `dotglob`, `GLOBIGNORE` or zsh's `GLOB_DOTS`, or holds a glob qualifier
-with `D`; `**` matches any directories below, and any one name, as bash without `globstar` reads
+unless the command names `dotglob`, `GLOBIGNORE` or zsh's `GLOB_DOTS` in any case and with any
+underscores, also with quotes or backslashes inside, as `setopt 'glob'dots`, gives zsh's `set -4` or `setopt -4`, or holds a glob qualifier with `D`, or the
+frontend's shell gets one of them before the command: `GLOBIGNORE` in the guard's environment, or
+the option in `$BASH_ENV`, `/etc/zshenv`, `~/.zshenv` or `$ZDOTDIR/.zshenv`, where a file that is
+there and cannot be read counts as one that sets it; `**` matches any directories below, and any one name, as bash without `globstar` reads
 it; and a word of a command that reads below, such as `find . -name 'serv*'`, matches at any
 depth, a leading dot and a link to a directory too. The check only lists
 directories, at most 5000 entries for one word, and reads no file. So beside a `server.key`,
 `cat *` and `cat serv*` are refused. The expansion adds refusals and removes none: in every
 directory, a glob is also refused when it can match a path of a rule in which a literal character
 of its glob part stands at a literal character of the rule, a `.` only at the start of a name; a
-wildcard matches no leading dot, as in the shell. So `cat .e*` and `cat .en?` reach `**/.env`
+wildcard matches a leading dot only under the options above, as in the shell. So `cat .e*` and
+`cat .en?` reach `**/.env`, and so does `shopt -s dotglob; cat *v`,
 and `tar czf x.tgz --exclude='*.pem' .` reaches `**/*.pem`, also in a directory with no denied
-name, and so does a glob that a program matches itself, as in `find <dir> -name '.e*'`. Where the
-check cannot list the expansion, as for a word with a variable, after a `cd` to a directory that
-it cannot place, or in a directory that does not exist, `cat *` and `cat serv*` reach no rule
-(K236). In the tables of
+name, and so does a glob that a program matches itself, as in `find <dir> -name '.e*'`. Both
+tests read a run of `*` as one. A glob name whose shortest match is longer than 255 characters,
+the longest name on macOS and Linux, matches no name and needs neither test, unless it holds a `$`
+or a backquote, which can expand to a shorter text or to a `/`; a glob name that can
+match a name and is longer than 4096 characters refuses its word, since the textual test of so
+long a name would take too long. Where the listing does not settle the expansion, a glob made of
+wildcards alone, as `*`, `?*` or `[a-z]*`, is refused when it and a rule can match one name at
+all. The listing does not settle it for a word with a variable, in a directory that does not
+exist or that holds more than 5000 entries, after a `cd` that the check cannot place, after a
+part whose command word is a substitution or a variable, or that runs `source` or `.`, for a
+quoted glob, which a program can match itself, and after an earlier part of the command that can
+write: any program but `cd`, `pushd`, `popd`, `echo`, `printf`, `test`, `[`, `true`, `false`,
+`ls`, `cat`, `pwd`, `set`, `setopt`, `shopt`, `export` and a few more, and `git status`, `log`,
+`diff` and `show`, or a redirection to a file other than `/dev/null`. A part with a command
+substitution, also in double quotes, can write, and so can a part that sets `GIT_EXTERNAL_DIFF`
+or a `GIT_CONFIG` variable, through which `git diff` runs a program. In a loop, a part that can
+write and that follows the glob in the body, or in the condition of a `while` or an `until`, runs
+before the glob's next pass, so it counts as earlier; the list of a `for` is expanded once, before
+the body. So `cd "$X" && cat *`,
+`cat *` in a missing directory, `source x.sh && cat *`, `cp -r ../keys/. . && cat *`,
+`echo "$(cp -r ../keys/. .)"; cat *` and `for i in 1 2; do cat *; cp -r ../keys/. .; done` are
+refused, and so are `npm run build && ls dist/*`, `git add x && ls *`, `echo "$(date)"; ls *` and
+`echo '*'`, while `for f in *; do cp "$f" ../out/; done` passes. Any other
+glob keeps the anchored test, since the full one would refuse `find . -name '*.py'` beside a rule
+`**/id_rsa*`: `cat $D/serv*` and `find <dir> -name 'serv*'` reach no rule (K236). In the tables of
 Antigravity and oh-my-pi, the directory of a
 word with a glob reaches only the names that its glob segment matches, so a pattern such as awk's
 `/^## \[Unreleased\]/` reaches no denied path below `/`.

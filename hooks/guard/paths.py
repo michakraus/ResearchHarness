@@ -25,8 +25,10 @@ absolute path text once in each mode, so a walk that every check and every readi
 once. `contents` reads the text of a file once per process, as the path list of a frontend, and
 `regular_text` that of a regular file only, as the query file of a `gh api graphql` call.
 `regular_prefix` reads the first `PREFIX` bytes of a regular file once per process, opened without
-blocking, as a `.jl` script that a shell `julia` run names. `entries` lists a directory once per
-process, as the gate files of Kaimon, and `typed_entries` with whether each entry is a directory,
+blocking, as a `.jl` script that a shell `julia` run names. `startup_text` reads a startup file of
+a shell once per process, and tells a missing file from one that it cannot read. `entries` lists a
+directory once per process, as the gate files of Kaimon, and `typed_entries` with whether each
+entry is a directory,
 as the path list expands a glob; `is_directory` asks a path once per process.
 """
 
@@ -257,6 +259,32 @@ def regular_prefix(path: str) -> str:
         return b"".join(chunks).decode("utf-8", "replace")
     except OSError:
         return ""
+    finally:
+        os.close(handle)
+
+
+@functools.cache
+def startup_text(path: str) -> str | None:
+    """The text of the file `path`, read once per process, as the path list reads a startup file of
+    a shell: "" when nothing is there, None when something is there that it cannot read whole: no
+    regular file, a file that it may not open, or one longer than PREFIX bytes. It opens without
+    blocking, so a FIFO returns at once."""
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except FileNotFoundError, NotADirectoryError:
+        return ""
+    except OSError:
+        return None
+    try:
+        info = os.fstat(handle)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > PREFIX:
+            return None
+        chunks: list[bytes] = []
+        while chunk := os.read(handle, PREFIX):
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8", "replace")
+    except OSError:
+        return None
     finally:
         os.close(handle)
 

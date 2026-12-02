@@ -1345,53 +1345,55 @@
 - kind: upstream
 - found: 2026-12-01, the branch `agentbox/linux-omp-opencode`
 
-### K236 · Where the path list cannot list a glob's expansion, a glob of wildcards only passes it though it can match a denied name.
+### K236 · Where the path list cannot list a glob's expansion, a glob with a literal character that meets only a wildcard of a rule passes it though it can match a denied name.
 
-- location: `hooks/guard/path_list.py`, `on_disk`
-- evidence: with OpenCode's deny list, which holds `**/*.key`, `cd "$X" && cat *`,
-  `cat $D/serv*`, and `cat *` in a working directory that does not exist when the guard runs pass
-  the path list; the shell reads a `server.key` there. The expansion against the file system
-  (`on_disk`) needs the directory of the glob, so a variable, a `cd` that the check cannot place
-  (`directories`), a directory that the command makes or fills first, a listing of more than
-  `LISTED` entries, a `**` deeper than `DEPTH` and a too-large brace expansion whose globs hold a
-  DEEP leave the textual test (`overlaps`), which refuses a glob only when one of its literal
-  characters can stand at a literal character of the rule. The listing also misses a move that no
-  reading names, as `$(printf c)d <dir> && cat *`, `${x:-cd} <dir> && cat *` and
-  `source x.sh && cat *`, and a glob that a program matches itself in another directory, as
-  `find <dir> -name 'serv*'`. A textual test that refused every glob that can match a denied name
-  would refuse `ls *`, `cat *.py` and `rm -rf build/*` too.
+- location: `hooks/guard/path_list.py`, `refused_path`
+- evidence: with OpenCode's deny list, which holds `**/*.key`, `cat $D/serv*` and
+  `find <dir> -name 'serv*'` pass the path list; the shell or `find` reads a `server.key` there.
+  Where the listing (`on_disk`) does not settle a glob's expansion, as for a variable, an unplaced
+  `cd`, a quoted glob that a program matches itself, or a part before it that can write, only a
+  glob of wildcards alone, as `*`, gets the full test, which refuses it when it and a rule can
+  match one name. Any other glob keeps the anchored test (`overlaps`), which refuses it only when
+  one of its literal characters can stand at a literal character of the rule; the `serv` of
+  `serv*` meets only the `*` of `**/*.key`. The full test cannot cover these globs: the same deny
+  list holds `**/id_rsa*`, which `*.py` and `*.md` can match as `id_rsa.py` and `id_rsa.md`, so it
+  would refuse `find . -name '*.py'`, `rg -g '*.md' x` and `grep -r --include='*.py' x .`, whose
+  expansion no listing settles. A glob whose literal part meets a rule wildcard is the mirror of
+  `serv*` against `*.key`, so no test of the two texts alone tells them apart.
 - kind: defect
 - found: 2026-12-02, the fix of K234 on the branch `antigravity/path-list-expansions`
 
-### K237 · The path list reads no zsh `^` negation of `extendedglob`, so `cat ^a.py` passes beside a `server.key`.
-
-- location: `hooks/guard/path_list.py`, `word_texts`
-- evidence: in a directory that holds `a.py`, `id_rsa` and `server.key`, `zsh -f` with
-  `setopt extendedglob` prints `7 id_rsa secrets server.key` for `print -r -- ^a.py`, and the path
-  list passes `setopt extendedglob; cat ^a.py` in Antigravity, oh-my-pi and OpenCode. A word with
-  no `*`, `?` or `[` is no glob to the check, so it is neither expanded nor checked as a glob.
-- kind: defect
-- found: 2026-12-02, the fix of K234 on the branch `antigravity/path-list-expansions`
-
-### K238 · The path list reads only the command for the options that let a wildcard match a leading dot.
-
-- location: `hooks/guard/path_list.py`, `DOTS`
-- evidence: a wildcard of an expanded glob matches a leading dot only when the command names
-  `dotglob`, `GLOBIGNORE` or `GLOB_DOTS`, or holds a glob qualifier with `D`. A `setopt globdots`
-  in `~/.zshenv`, which every zsh reads, a `GLOBIGNORE` in the environment of the frontend's shell,
-  and zsh's single-letter form `set -4` let `cat *` read a `.env`, and the path list passes
-  `cat *v` beside a `.env` there.
-- kind: defect
-- found: 2026-12-02, the fix of K234 on the branch `antigravity/path-list-expansions`
-
-### K239 · The textual test of one long glob word grows faster than its length, so a word of 1 MiB can take the guard past the hook's time limit.
+### K241 · The textual test of one glob word of many short names costs about 50 µs per character, so a word of 1 MiB takes the guard past the hook's time limit.
 
 - location: `hooks/guard/path_list.py`, `crossing`
 - evidence: with OpenCode's deny list and the working directory `/w/proj`, the path list takes
-  0.56 s, 1.47 s and 3.15 s for `cat $[$[…` of 8, 16 and 32 KiB, one word that `on_disk` cannot
-  expand. The product of the word's
-  automaton and each rule's (`overlaps`) has a state for each character of the word's glob part,
-  and each state tries the candidate characters of both moves. A line of many short glob words
-  costs each rule one product per directory and glob part, which the cache shares.
+  1.6 s and 53 s for `cat */a/a/a…` of 32 KiB and 1 MiB, and 1.5 s and 50 s for `cat [/[/[/…`
+  of 32 KiB and 1 MiB, with the `]` of each `[` of `glob_automaton` found in one pass; before that
+  pass, the same took 1.6 s, 53 s, 1.5 s and 55 s. Each name is short, so the limit of one glob
+  name (`fitted`) does not apply, and the product of the word's automaton and each rule's
+  (`overlaps`) has a state for each character of the glob part.
 - kind: defect
-- found: 2026-12-02, the fix of K234 on the branch `antigravity/path-list-expansions`
+- found: 2026-12-02, the fix of K239 on the branch `guard/path-list-k236-k239`
+
+### K242 · The path list reads only the startup files themselves for a dot option, not a file that one of them sources.
+
+- location: `hooks/guard/path_list.py`, `startup_dots`
+- evidence: with `$ZDOTDIR/.zshenv` holding `source <dir>/inner` and `<dir>/inner` holding
+  `setopt globdots`, `zsh -c 'print -r -- *v'` prints `.env` in a directory that holds `.env`,
+  `a.py`, `id_rsa` and `server.key`, and the path list passes `cat *v` and `ls *v` there in the
+  readings of OpenCode and Antigravity. `startup_text` reads `$BASH_ENV`, `/etc/zshenv`,
+  `/etc/zsh/zshenv`, `~/.zshenv` and `$ZDOTDIR/.zshenv`, and no file that a `source` or `.` in
+  them names.
+- kind: defect
+- found: 2026-12-02, the verification of the branch `guard/path-list-k236-k239`
+
+### K243 · The path list reads the text of a `trap` as one word, not as the command that the shell runs at the signal.
+
+- location: `hooks/guard/path_list.py`, `inner_texts`
+- evidence: in the reading of Antigravity, the path list passes `trap "cat ~/.netrc" EXIT`, which
+  reads `~/.netrc` when the shell exits; OpenCode's reading refuses it through `TEXT_PATH`. Both
+  readings pass `trap "cat *" EXIT; cp -r <dir>/. .` in a directory with no denied name, though
+  the shell expands `*` at exit, after the copy, and reads a `server.key` that `<dir>` holds. The
+  word `cat *` is checked as one path, whose glob name `cat *` the listing does not match.
+- kind: defect
+- found: 2026-12-02, the verification of the branch `guard/path-list-k236-k239`
