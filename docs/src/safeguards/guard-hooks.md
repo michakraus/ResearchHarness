@@ -106,7 +106,8 @@ word on (`shell.commands`): after the reserved words `!`, `{`, `if`, `then`, `el
 the shell), after the assignments, and after each wrapper with its options, such as
 `env`, `sudo`, `time`, `timeout`, `nice`, `nohup`, `exec`, `command`, `xargs` and `rtk`. The body
 of `( … )`, of `$( … )` and of backticks is a command of its own, the target of a redirection is
-no word, the string of `env -S` is read as a script, and a program name counts in any case, since
+no word, the string of `env -S` and the script of `trap` are read as scripts, so
+`trap 'rm -rf ~/Research' EXIT` meets the rm check, and a program name counts in any case, since
 macOS runs git for `GIT`. `tests/guard/corpus.jsonl` holds the decision of each payload that
 the probe checks, and each difference from the base's hook scripts and plugin checks, with its
 reason. A check of a shell
@@ -751,7 +752,9 @@ variable is resolved in any part. In a command that can set `HOME`, one that nam
 than as `$HOME`, as `HOME=d` or `read HOME`, or that has a part that can set a variable that the
 check does not see, as above, a leading `~`
 or `$HOME` of a glob word takes the value that the command assigns, else it stays a `$` that is
-left, and a `cd` to the home is a move that the check cannot place. The check only lists directories,
+left, and a `cd` to the home is a move that the check cannot place. A leading `~+` of a glob word
+is read as `$PWD` and a leading `~-` as `$OLDPWD`, as the shell reads them, and neither is
+resolved, so `cd <dir>; cat ~+/serv*` gets the full test. The check only lists directories,
 at most 5000 entries for one word, and reads no file but the startup files above. So beside a
 `server.key`, `cat *` and `cat serv*` are refused. A pattern that
 a program matches itself is also matched as that program matches it, each item of a brace
