@@ -2040,6 +2040,18 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find -L . -path '*/l/serv*'"}, "workspace": "@@GLOBLINK@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find -L . -path '*/m/serv*'"}, "workspace": "@@GLOBLINK@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "D=sub; for i in 1 2; do rg -g 'serv*' x $D; D=../glob-keys; done"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ../glob-keys/serv*$x"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ../glob-keys/serv*\"$x\""}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "sed -n '/\\[compat\\]/,$p' x.toml"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tree -P 'serv*' ../glob-keys"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tree -a -P 'x|serv*' ../glob-keys"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find ../glob-keys -regex '.*serv.*'"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "tree -P '*.py' ."}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "HOME=@@GLOBKEYS@@; cat ~/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "read HOME; cat ~/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "for i in 1 2; do rg -g 'serv*' x $CLEANDIR; eval \"$X\"; done"}, "workspace": "@@GLOBCLEAN@@", "env": {"CLEANDIR": "@@GLOBCLEAN@@"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "f() { cat $CLEANDIR/serv*; }; eval \"$X\"; f"}, "workspace": "@@GLOBCLEAN@@", "env": {"CLEANDIR": "@@GLOBCLEAN@@"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rg -g '*.py' x $CLEANDIR; eval \"$X\""}, "workspace": "@@GLOBCLEAN@@", "env": {"CLEANDIR": "@@GLOBCLEAN@@"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "@@ASSIGNS100K@@; ls *.py"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find . -name '*'"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "fd py sub"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
