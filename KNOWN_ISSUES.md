@@ -1355,7 +1355,7 @@
   the glob name as LOOSE, which gives the full test only to a glob of wildcards alone; the
   anchored test reads `$x` as text. Reading a variable in the glob name as UNLISTED refused
   `sed -n '/\[compat\]/,$p' Project.toml`, whose `$p` is inside single quotes, which the word that
-  `lex` gives no longer shows.
+  `lex` gives does not show, since it drops the quotes.
 - kind: defect
 - found: 2026-12-02, the fix of K236 on the branch `guard/path-list-k236-k241-k243`
 
@@ -1408,3 +1408,15 @@
   `find -regex` or `tree -P`, is a quoted glob whose expansion no listing settles.
 - kind: defect
 - found: 2026-12-02, the fix of K236 on the branch `guard/path-list-k236-k241-k243`
+
+### K249 · The path list expands a `~` and a `cd` with no directory to the guard's home, also after the command assigns `HOME`, so `HOME=<dir>; cat ~/serv*` passes beside a `server.key` in `<dir>`.
+
+- location: `hooks/guard/path_list.py`, `expanded`
+- evidence: with Antigravity's deny list, which holds `**/*.key`, and a working directory with no
+  denied name, the path list passes `HOME=<dir>; cat ~/serv*` and `HOME=<dir>; cd; cat serv*`,
+  where `<dir>` holds `server.key`, on `origin/main` and on the branch, and refuses
+  `HOME=<dir>; cat $HOME/serv*` on the branch. `zsh -c 'HOME=<dir>; echo ~/serv*; cd; echo serv*'`
+  prints `<dir>/server.key` and `server.key`. `expanded` reads a leading `~` as `HOME`, the home
+  of the guard's process, and the listing and the move of `cd` follow that directory.
+- kind: defect
+- found: 2026-12-02, the verification of the branch `guard/path-list-k236-k241-k243`

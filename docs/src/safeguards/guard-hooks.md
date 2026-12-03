@@ -734,12 +734,16 @@ that reads below, such as `find . -name 'serv*'`, `grep -r`, `diff -r` or
 `git diff --no-index`, matches at any depth, a leading dot and a link to a directory too. A
 variable of a glob word whose value the check knows is resolved first: a literal value that an
 assignment earlier in the command gives, as in `D=hooks; ls $D/*.py`, when that assignment runs
-whenever the word does, and else the value in the guard's environment, which the frontend's shell
+whenever the word does, outside a `local`, a function body and a compound command, and is the
+only one of its name in the command; else, for a name that the command does not assign, also in
+a text that runs inside it, the value in the guard's environment, which the frontend's shell
 inherits. A variable whose name the command also names in another way, as the `d` of `for d in`
-or `read d`, or whose `$NAME` stands inside single quotes, and `$PWD` and `$OLDPWD` stay
-unresolved. The check only lists directories, at most 5000 entries for one word,
-and reads no file. So beside a `server.key`, `cat *` and `cat serv*` are refused. A pattern that
-a program matches itself is also matched as that program matches it, against the paths that it
+or `read d`, or whose `$NAME` stands inside single quotes, a variable of a command that assigns
+more than 64 names, and `$PWD` and `$OLDPWD` stay unresolved. The check only lists directories,
+at most 5000 entries for one word, and reads no file but the startup files above. So beside a
+`server.key`, `cat *` and `cat serv*` are refused. A pattern that
+a program matches itself is also matched as that program matches it, each item of a brace
+`{a,b}` too, as `rg` and `fd` read it, up to 16 items and as every path past them, against the paths that it
 walks below its start directories, links followed and hidden names included, at most 50000
 entries in all: the `-name`, `-iname`, `-path` and `-wholename` of `find` below its start points,
 the `-g`, `--glob` and `--iglob` of `rg` and the `--include` of `grep` below their path operands,

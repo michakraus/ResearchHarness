@@ -23,7 +23,8 @@ expanded as the shell expands it against the file system (on_disk), in each work
 where the command can run it (directories), and each path that it gives is checked, so `*` is
 refused beside a `server.key`: the expansion adds refusals to the textual test and removes none.
 A glob word's variable whose value the check knows is resolved first (resolved): a literal
-assignment earlier in the command that runs whenever the word does, else the guard's environment.
+assignment earlier in the command that runs whenever the word does, and the only one of its name,
+else the guard's environment for a name that the command does not assign (known_values).
 Where the listing cannot place or list the directory of the glob, a `$` that is left before the
 glob name or a listing past LISTED entries (UNLISTED), every glob gets the full textual test,
 which refuses it when it and a rule can match one path at all, each variable that is left read as
@@ -32,7 +33,8 @@ that does not exist, or the word is loose (Word), only a glob of wildcards alone
 gets the full test, and any other glob keeps the anchored one, since the full test would refuse
 `*.py` beside `**/id_rsa*`. A pattern that a program matches itself, the `-name` or `-path` of
 `find`, the `-g` of `rg`, the `--include` of `grep` and the pattern of `fd` (program_globs), is
-also matched as that program matches it against the paths that it walks below its start
+also matched as that program matches it, each item of its braces too (program_items), against the
+paths that it walks below its start
 directories (program_refused), within WALKED entries; where that walk does not settle it, the
 pattern gets the full test there. A wildcard of both tests matches a leading dot when the command
 names an option of DOTS or gives zsh's `-4` (lettered_dots), or the frontend's shell gets one
@@ -231,6 +233,9 @@ SETTLED, LOOSE, UNLISTED = 0, 1, 2
 # The most entries that the walk of a program's own glob lists below all its start directories
 # (program_paths): past it, the walk does not settle what the program matches.
 WALKED = 50000
+# The most items of the braces of a program's own glob that the walk matches one by one
+# (program_items): a glob with more matches every path there.
+PROGRAM_ITEMS = 16
 # The longest glob part of one glob word that the textual test reads, and the most characters of
 # the glob parts of all the glob words of one call: past either, the word is refused (fail closed).
 GLOB_PART = 16 * 1024
@@ -263,10 +268,12 @@ LETTER_DOTS = re.compile(r"-[A-Za-z0-9]*4[A-Za-z0-9]*")
 # The startup files that a non-interactive zsh reads before the command, beside `~/.zshenv` and
 # `$ZDOTDIR/.zshenv` (startup_dots).
 ZSHENV = ("/etc/zshenv", "/etc/zsh/zshenv")
-# A `source` or `.` where a command starts in a startup file, and the word of the file that it
-# names; the files that one startup file sources in turn, it included, that the check reads.
+# A `source` or `.` where a command starts in a startup file, also at the start of a quote, as in
+# `eval ". x"`, and the word of the file that it names; the files that one startup file sources in
+# turn, it included, that the check reads.
 SOURCE_LINE = re.compile(
-    r"(?:^|[;&|({]|\b(?:then|do|else)\b)[ \t]*(?:(?:builtin|command)[ \t]+)?(?:source|\.)[ \t]+([^\s;&|)]+)",
+    r"(?:^|[;&|({\"'`]|\b(?:then|do|else)\b)[ \t]*"
+    r"(?:(?:builtin|command)[ \t]+)?(?:source|\.)[ \t]+([^\s;&|)]+)",
     re.MULTILINE,
 )
 SOURCED_DEPTH = 4
@@ -345,12 +352,18 @@ VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]
 NAMED = re.compile(r"(?<![$\w{])([A-Za-z_][A-Za-z0-9_]*)(?![\w=])|\$\{([A-Za-z_][A-Za-z0-9_]*)[^}\w]")
 SINGLE_QUOTED = re.compile(r"'[^']*'")
 # The variables that the shell sets itself, whose value in the guard's environment is not the
-# shell's; and the words that make a part's assignments set the shell's variables.
+# shell's; and the words that make a part's assignments set the shell's variables, but `local`,
+# which sets none outside a function in bash.
 SHELL_SET = frozenset({"PWD", "OLDPWD", "_", "SHLVL", "RANDOM", "SECONDS", "LINENO", "PPID", "IFS"})
-DECLARING = frozenset({"export", "declare", "typeset", "local", "readonly"})
-# The words that open a compound command, after which an assignment may not run (resolved).
+DECLARING = frozenset({"export", "declare", "typeset", "readonly"})
+# The most names that the assignments of one reading of a command give whose values the check
+# follows (known_values): past it, each of them is unknown.
+ASSIGNED = 64
+# The words that open a compound command or the body of a function, after which an assignment may
+# not run (resolved).
 COMPOUND = frozenset(
     {
+        "function",
         "if",
         "then",
         "elif",
@@ -1392,19 +1405,32 @@ def stepped(steps: tuple[Test | None, ...], text: str) -> bool:
     return all(test is None for test in steps[step:])
 
 
+def program_items(pattern: str) -> list[str] | None:
+    """The glob `pattern` and each item of its expansions, as rg and fd read a brace `{a,b}`, so
+    that the walk and the full test match no fewer paths than the program; None for a pattern whose
+    expansion is too large (TooLargeError) or gives more than PROGRAM_ITEMS items, each of which
+    the walk would match against every path, which is then read as one that matches every path."""
+    try:
+        items = list(dict.fromkeys((pattern, *expansions(pattern))))
+    except TooLargeError:
+        return None
+    return items if len(items) <= PROGRAM_ITEMS else None
+
+
 def program_matcher(glob: ProgramGlob) -> Callable[[str], bool]:
     """Whether a path text, as `glob.target` gives it, matches the pattern of `glob`, as its program
     matches it, case ignored, so that it matches no fewer paths: a glob's `*` and `?` match a
-    leading dot and a `/` too, and a glob of a relative path that starts with `**/` also matches
-    without it."""
-    if glob.syntax == "every":
+    leading dot and a `/` too, each item of its braces is matched too (program_items), and a glob
+    of a relative path that starts with `**/` also matches without it."""
+    items = program_items(glob.pattern) if glob.syntax == "glob" else []
+    if glob.syntax == "every" or items is None:
         return lambda _text: True
     if glob.syntax == "fixed":
         fixed = glob.pattern.lower()
         return lambda text: fixed in text.lower()
-    texts = [glob.pattern.lstrip("/")] if glob.target == "relative" else [glob.pattern]
-    if texts[0].startswith("**/") and glob.target == "relative":
-        texts.append(texts[0][3:])
+    texts = [item.lstrip("/") for item in items] if glob.target == "relative" else items
+    if glob.target == "relative":
+        texts = [*texts, *(text[3:] for text in texts if text.startswith("**/"))]
     steps = [glob_steps(text) for text in texts]
     return lambda text: any(stepped(each, text.lower()) for each in steps)
 
@@ -1452,19 +1478,23 @@ def program_paths(start: str, shown: str, glob: ProgramGlob, budget: list[int]) 
 
 def program_free_texts(glob: ProgramGlob, bases: list[str]) -> list[str]:
     """The absolute globs that the full test reads for the program glob `glob` below each directory
-    of `bases`: a name at any depth below it, any name for a pattern of every path, any name that
-    holds the text of a fixed one; a glob of a path with each `*` and `?` as DEEP, any text, after
-    any text below the directory."""
-    if glob.syntax == "every":
-        name = DOT_STAR
+    of `bases`: a name at any depth below it, any name for a pattern of every path or one whose
+    braces expand too far, any name that holds the text of a fixed one; a glob of a path with each
+    `*` and `?` as DEEP, any text, after any text below the directory; for a glob, each item of its
+    braces too (program_items)."""
+    items = program_items(glob.pattern) if glob.syntax == "glob" else []
+    if glob.syntax == "every" or items is None:
+        names = [DOT_STAR]
     elif glob.syntax == "fixed":
-        name = DOT_STAR + re.sub(r"([*?\[\\])", r"\\\1", glob.pattern) + DOT_STAR
+        names = [DOT_STAR + re.sub(r"([*?\[\\])", r"\\\1", glob.pattern) + DOT_STAR]
     else:
-        name = glob.pattern
-    if glob.syntax == "glob" and glob.target != "name":
-        pattern = "".join(DEEP if token in ("*", "?") else token for token in glob_tokens(glob.pattern))
-        return [f"{base}/{DEEP}{pattern}" for base in bases]
-    return [text for base in bases for text in (f"{base}/{name}", f"{base}/{DEEP}/{name}")]
+        names = items
+    if glob.syntax == "glob" and items is not None and glob.target != "name":
+        patterns = [
+            "".join(DEEP if token in ("*", "?") else token for token in glob_tokens(item)) for item in items
+        ]
+        return [f"{base}/{DEEP}{pattern}" for base in bases for pattern in patterns]
+    return [text for base in bases for name in names for text in (f"{base}/{name}", f"{base}/{DEEP}/{name}")]
 
 
 def program_starts(glob: ProgramGlob, disk: Disk) -> tuple[list[tuple[str, str]], list[str]]:
@@ -1539,7 +1569,8 @@ def option_words(
     """(each option of `arguments` with its value and the index of the word that holds the value,
     each operand with its index), as a program reads them: a long option takes its value after a
     `=`, or as the next word when it is one of `long`; a cluster of short options ends at the
-    first of `short`, whose value is the rest of the word or the next word; `--` ends the options."""
+    first of `short`, whose value is the rest of the word, a `=` before it dropped, as rg and fd
+    read `-g=x`, or the next word; `--` ends the options."""
     options: list[tuple[str, str, int]] = []
     operands: list[tuple[str, int]] = []
     index, ended = 0, False
@@ -1565,7 +1596,7 @@ def option_words(
                     index += 1
                     options.append((letter, arguments[index], index))
                 else:
-                    options.append((letter, word[at + 1 :], index))
+                    options.append((letter, word[at + 1 :].removeprefix("="), index))
                 break
         index += 1
     return options, operands
@@ -1573,8 +1604,8 @@ def option_words(
 
 def find_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
     """The patterns of the `find` with the words `arguments` (program_globs): its start points,
-    after its leading options and up to the first word of its expression, `.` when there is none,
-    and each pattern of FIND_TESTS outside an action of FIND_EXEC."""
+    after its leading options and a `--` that ends them and up to the first word of its expression,
+    `.` when there is none, and each pattern of FIND_TESTS outside an action of FIND_EXEC."""
     index = 0
     starts: list[str] = []
     while index < len(arguments):
@@ -1585,6 +1616,9 @@ def find_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
             if word == "-f":
                 starts.append(arguments[index + 1])
             index += 2
+        elif word == "--":
+            index += 1
+            break
         else:
             break
     while (
@@ -1721,9 +1755,22 @@ def known_values(sequence: list[tuple[bool, str]]) -> list[dict[str, str | None]
     where the check knows it, else None: a part of assignments alone, or after a word of DECLARING,
     whose values hold no `$`, backquote or backslash, that a `;`, a newline, `&&` or `||` ends, and
     before which every part ended at a `;` or a newline and opened no compound command (COMPOUND),
-    so that it runs whenever the item does. Any other assignment makes its variable unknown."""
+    so that it runs whenever the item does. Any other assignment makes its variable unknown, and so
+    does a second assignment of the name anywhere in `sequence`, as in a loop that runs the item
+    again after it; a name that `sequence` assigns is unknown before its assignment too, not read
+    from the guard's environment (resolved). A `sequence` that assigns more than ASSIGNED names
+    leaves each of them unknown, and the values are copied only where one changes, so the cost is
+    linear in the length of `sequence`."""
+    names = [word.partition("=")[0] for is_word, word in sequence if is_word and ASSIGNMENT.match(word)]
+    once: set[str] = set()
+    twice: set[str] = set()
+    for name in names:
+        (twice if name in once else once).add(name)
+    if len(once) > ASSIGNED:
+        unknown: dict[str, str | None] = dict.fromkeys(once)
+        return [unknown] * len(sequence)
     states: list[dict[str, str | None]] = []
-    values: dict[str, str | None] = {}
+    values: dict[str, str | None] = dict.fromkeys(names)
     certain = True
     part: list[str] = []
     for is_word, text in [*sequence, (False, "")]:
@@ -1740,18 +1787,19 @@ def known_values(sequence: list[tuple[bool, str]]) -> list[dict[str, str | None]
         # `lex` gives a newline after an operator with it, as `;\n` or `&&\n`.
         plain = text.replace("\n", "")
         lasting = plain in ("", ";", "&&", "||")
-        if assigned:
-            values = dict(values)
-            for word in assigned:
-                name, _equals, value = word.partition("=")
-                literal = (
-                    pure
-                    and certain
-                    and lasting
-                    and not name.endswith("+")
-                    and not re.search(r"[$`\\]", value)
-                )
-                values[name.rstrip("+")] = expanded(value) if literal else None
+        for word in assigned:
+            name, _equals, value = word.partition("=")
+            literal = (
+                pure
+                and certain
+                and lasting
+                and not name.endswith("+")
+                and name not in twice
+                and not re.search(r"[$`\\]", value)
+            )
+            known = expanded(value) if literal else None
+            if values.get(name.rstrip("+")) != known:
+                values = {**values, name.rstrip("+"): known}
         certain = certain and plain in ("", ";")
         part = []
     return states[: len(sequence)]
@@ -2603,7 +2651,8 @@ def command_words(
     (inner_texts), read the same way to NESTING levels, below which the FALLBACK words of the text
     are wide and loose. Every word is wide in a command that reads below (recursive), and the word
     after `cd` or `pushd` is. A glob word with a variable has each variable whose value the check
-    knows resolved (known_values, resolved), but those of `names` and of unknowable. A word is
+    knows resolved (known_values, resolved), but those of `names` and of unknowable, and, in a text
+    that runs inside the command, those that the command assigns. A word is
     loose after a part that can write or move the shell (loosened), and so is each piece of zsh's
     groups and each word of a text that runs inside a command with such a part before its last,
     and each word of the script of a `trap`, which runs later, when any part of the command can
@@ -2660,8 +2709,16 @@ def command_words(
     else:
         # A `trap` runs its script after the parts that follow it: a part anywhere counts as before.
         later = set(trap_bodies(read)) if anywhere else set[str]()
+        # A variable that the command assigns has a value in a text that runs inside it that is not
+        # the guard's environment's.
+        assigning = frozenset(
+            word.partition("=")[0]
+            for sequence in sequences
+            for is_word, word in sequence
+            if is_word and ASSIGNMENT.match(word)
+        )
         for inner in inner_texts(command, read):
-            for word, wide, loose in command_words(inner, reading, level + 1, globs, names):
+            for word, wide, loose in command_words(inner, reading, level + 1, globs, names | assigning):
                 found[word, wide or below, loose or tainted or inner in later] = None
     if reading.text_paths:
         # A path is wide when the text after a `cd` starts with it. Each such text is itself a match

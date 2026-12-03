@@ -4984,6 +4984,9 @@ def corpus_lines(extra: dict[str, str]) -> list[str]:
         "STARS32K": "*/" + "a/" * 16384,
         "BRACKETS32K": "[/" * 16384,
         "GLOBS84K": " ".join(f"w{index}/*" + "/a" * 7000 for index in range(6)),
+        # 100000 assignments of distinct names, 0.99 MB, past the names whose values the path list
+        # follows.
+        "ASSIGNS100K": "; ".join(f"a{index}=1" for index in range(100000)),
         **TOKENS,
         **extra,
     }
@@ -5649,8 +5652,9 @@ def fixture():
         pathlib.Path(FIXTURE.name, name).mkdir()
         pathlib.Path(FIXTURE.name, name, ".zshenv").write_text(text, encoding="utf-8")
     # The `$ZDOTDIR`s whose `.zshenv` sources another file: one that sets such an option, named by
-    # a literal path and by `$ZDOTDIR`; rustup's `$HOME/.cargo/env`, which is followed and is not
-    # there; one that sets none; one that the guard cannot place; and a chain deeper than it reads.
+    # a literal path, by `$ZDOTDIR` and through `eval`; rustup's `$HOME/.cargo/env`, which is
+    # followed and is not there; one that sets none; one that the guard cannot place; and a chain
+    # deeper than it reads.
     sourced = FIXTURE.name + "/sourced-zdotdir"
     for name, files in (
         ("sourced-zdotdir", {".zshenv": f"source {sourced}/inner\n", "inner": "setopt globdots\n"}),
@@ -5658,6 +5662,7 @@ def fixture():
             "zdotdir-zdotdir",
             {".zshenv": '[ -f "$ZDOTDIR/inner" ] && . "$ZDOTDIR/inner"\n', "inner": "set -4\n"},
         ),
+        ("eval-zdotdir", {".zshenv": 'eval ". $ZDOTDIR/inner"\n', "inner": "setopt globdots\n"}),
         ("cargo-zdotdir", {".zshenv": '. "$HOME/.cargo/env"\n'}),
         ("chain-zdotdir", {".zshenv": "source ${ZDOTDIR}/1\n", "1": "export X=1\n"}),
         ("unplaced-zdotdir", {".zshenv": 'source "$PLUGINS/x.zsh"\n'}),
