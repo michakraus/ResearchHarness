@@ -1462,7 +1462,8 @@ def program_paths(start: str, shown: str, glob: ProgramGlob, budget: list[int]) 
     the pattern of `glob` matches (program_matcher), as its program walks them: links followed and
     hidden names included, by each path that reaches a directory, but a link to a directory above
     it, to DEPTH names below `start`; a start that is no directory is the one path. None when a
-    directory cannot be listed, the walk passes DEPTH, or the listings pass `budget`."""
+    directory cannot be listed or holds more than WALKED entries, which lowers `budget` by
+    WALKED + 1, the walk passes DEPTH, or the listings pass `budget`."""
     matches = program_matcher(glob)
 
     def target(path: str, display: str, relative: str) -> str:
@@ -1485,7 +1486,9 @@ def program_paths(start: str, shown: str, glob: ProgramGlob, budget: list[int]) 
             continue
         inside = above if key is None else above | {key}
         entries = paths.typed_entries(directory or "/", WALKED)
-        budget[0] -= len(entries or ())
+        # A directory past the cap has had WALKED + 1 entries read, which count too, so that starts
+        # past it cannot list without bound; one that cannot be listed counts as such.
+        budget[0] -= WALKED + 1 if entries is None else len(entries)
         if entries is None or budget[0] < 0:
             return None
         for name, is_dir, _itself in entries:

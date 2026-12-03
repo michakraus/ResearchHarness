@@ -5463,8 +5463,10 @@ def agy_walk_cases(report: AgyReport) -> None:
     one listing more: with `WALKED` at 40, the walks of `rg` with 20 globs in a tree of 30 names
     list at most 190 entries, where a budget for each glob alone lists 600, and it still passes
     beside `**/*.key`;
-    a glob past the call's budget that can reach a `.key` gets the full test and is refused. The
-    count of the listed entries decides each case, not its seconds."""
+    a glob past the call's budget that can reach a `.key` gets the full test and is refused. A
+    directory past the cap counts its 41 entries read, so that 10 links to one as start directories
+    of 20 globs list at most 201, not 8200. The count of the listed entries decides each case, not
+    its seconds."""
     sys.path.insert(0, HOOKS)
     try:
         path_list: Any = importlib.import_module("guard.path_list")
@@ -5475,6 +5477,12 @@ def agy_walk_cases(report: AgyReport) -> None:
     tree.mkdir()
     for index in range(30):
         (tree / f"f{index}.txt").write_text("x\n", encoding="utf-8")
+    past = pathlib.Path(FIXTURE.name, "walk-past")
+    (past / "big").mkdir(parents=True)
+    for index in range(41):
+        (past / "big" / f"f{index}.txt").write_text("x\n", encoding="utf-8")
+    for index in range(10):
+        (past / f"b{index}").symlink_to("big")
     deny = tuple(
         (glob, path_list.rule(glob), path_list.literal_prefix(glob).lower()) for glob in ("**/*.key",)
     )
@@ -5483,23 +5491,30 @@ def agy_walk_cases(report: AgyReport) -> None:
 
     def counted(directory: str, cap: int) -> object:
         entries = typed_entries(directory, cap)
-        # The walks list with the cap WALKED; the listing of a glob word with LISTED.
-        listed[0] += len(entries or ()) if cap == path_list.WALKED else 0
+        # The walks list with the cap WALKED; the listing of a glob word with LISTED. A directory
+        # past the cap has had WALKED + 1 entries read.
+        if cap == path_list.WALKED:
+            listed[0] += cap + 1 if entries is None else len(entries)
         return entries
 
     globs = " ".join(f"-g q{index}.py" for index in range(20))
     # 4 walks of 40 entries and one listing more: the bound does not read WALKS, so that a change
     # of WALKS or of its use fails here.
     bound = 4 * 40 + 30
+    links = " ".join(f"b{index}" for index in range(10))
     path_list.paths.typed_entries, path_list.WALKED = counted, 40
     try:
-        for command, want in ((f"rg x . {globs}", None), (f"rg x . {globs} -g 'serv*'", "deny")):
+        for command, want, cwd, most in (
+            (f"rg x . {globs}", None, tree, bound),
+            (f"rg x . {globs} -g 'serv*'", "deny", tree, bound),
+            (f"rg x {links} {globs}", None, past, 4 * 40 + 41),
+        ):
             listed[0] = 0
-            got = path_list.denied(contract.Call("shell", command, (), str(tree), "main"), deny)
+            got = path_list.denied(contract.Call("shell", command, (), str(cwd), "main"), deny)
             decision = None if got is None else "deny"
             report(
-                ok=decision == want and listed[0] <= bound,
-                line=f"exp {want}, at most {bound} entries listed got {decision}, {listed[0]}  [agy-walk ]  "
+                ok=decision == want and listed[0] <= most,
+                line=f"exp {want}, at most {most} entries listed got {decision}, {listed[0]}  [agy-walk ]  "
                 f"{command[:60]}…",
             )
     finally:

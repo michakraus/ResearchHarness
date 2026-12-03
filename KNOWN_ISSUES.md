@@ -1420,3 +1420,18 @@
   of the guard's process, and the listing and the move of `cd` follow that directory.
 - kind: defect
 - found: 2026-12-02, the verification of the branch `guard/path-list-k236-k241-k243`
+
+### K250 · The path list resolves a variable from the guard's environment in a word that runs again after an opaque part, so `for i in 1 2; do rg -g 'serv*' x $D; eval "$X"; done` passes beside a `server.key`.
+
+- location: `hooks/guard/path_list.py`, `known_values`
+- evidence: with the deny list `**/*.key`, a working directory with no denied name and `D` in the
+  guard's environment set to a directory with no denied name, the path list of the branch passes
+  `for i in 1 2; do rg -g "serv*" x $D; eval "$X"; done`,
+  `while true; do cat $D/serv*; eval "$X"; done`, `for i in 1 2; do cat $D/serv*; . ./x.sh; done`
+  and `f() { cat $D/serv*; }; eval "$X"; f`, and refuses `eval "$X"; rg -g "serv*" x $D` and
+  `for i in 1 2; do cat $D/serv*; read D; done`. The second pass of the loop and the call of `f`
+  run after the `eval` or `.`, which can set `D` to a directory with a `server.key`. An opaque part
+  (`opaque`) makes every name unknown only in the items after it, and a function body or a loop
+  body before it keeps the value of the guard's environment. `origin/main` passes all six.
+- kind: defect
+- found: 2026-12-03, the verification of the branch `guard/path-list-k236-k241-k243`
