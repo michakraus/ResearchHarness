@@ -1380,16 +1380,6 @@
 - found: 2026-12-02, the choice of `LOOSE` for a missing directory on the branch
   `guard/path-list-k236-k241-k243`
 
-### K246 · The checks of the guard other than the path list read the script of a `trap` as one word.
-
-- location: `hooks/guard/shell.py`, `script_of`
-- evidence: the guard of Claude Code in this repository refuses `rm -rf ~/Research` and
-  `sh -c 'rm -rf ~/Research'` (exit 2) and passes `trap 'rm -rf ~/Research' EXIT` (exit 0), which
-  removes `~/Research` when the shell exits. `scripts` splices the script of `sh -c`, `eval` and
-  `env -S` into a reading; the path list reads the script of a `trap` itself (`trap_bodies`).
-- kind: defect
-- found: 2026-12-02, the fix of K243 on the branch `guard/path-list-k236-k241-k243`
-
 ### K249 · After a command that can set `HOME`, a `cd` to the home is a move that the check cannot place, so a glob with a literal character keeps the anchored test, and `HOME=<dir>; cd; cat serv*` passes beside a `server.key` in `<dir>`.
 
 - location: `hooks/guard/path_list.py`, `move_target`
@@ -1403,15 +1393,3 @@
 - found: 2026-12-02, the verification of the branch `guard/path-list-k236-k241-k243`; narrowed
   to the move of `cd` by the fix of its `~` and `$HOME` words on the branch
   `guard/path-list-k244-k247-k249-k250`
-
-### K251 · The path list reads a leading `~+` or `~-` of a glob word as no directory, so `cd <dir>; cat ~+/serv*` passes beside a `server.key` in `<dir>`.
-
-- location: `hooks/guard/path_list.py`, `expanded`
-- evidence: with the deny list `**/*.key` and a working directory with no denied name, the path
-  list passes `cd <dir>; cat ~+/serv*` and `cd <dir>; cd /; cat ~-/serv*`, where `<dir>` holds
-  `server.key`, on `origin/main` and on the branch `guard/path-list-k244-k247-k249-k250`.
-  `bash -c 'cd <dir>; echo ~+/serv*; cd /; echo ~-/serv*'` prints `<dir>/server.key` twice, and so
-  does zsh: the shell reads `~+` as `$PWD` and `~-` as `$OLDPWD`. A `~` that `expanded` leaves
-  gives `LOOSE` (`on_disk`), so a glob with a literal character keeps the anchored test.
-- kind: defect
-- found: 2026-12-03, the verification of the branch `guard/path-list-k244-k247-k249-k250`

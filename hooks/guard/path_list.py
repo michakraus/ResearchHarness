@@ -120,6 +120,8 @@ from .paths import contents
 from .shell import (
     ANSI_C_BODY,
     REDIRECTION,
+    SIGNAL,
+    TRAP_OPTIONS,
     Quoted,
     Tokens,
     command_word,
@@ -148,6 +150,8 @@ HOME_VARIABLE = re.compile(r"(?:\$HOME|\$\{HOME\})(?=/|$)")
 HOME_NAMED = re.compile(r"(?<![\w${])HOME(?!\w)")
 # A leading `~`, `$HOME` or `${HOME}` of a word (rehomed).
 HOME_LEAD = re.compile(r"(?:~|\$HOME|\$\{HOME\})(?=/|$)")
+# A leading `~+` or `~-` of a word, the shell's `$PWD` and `$OLDPWD` (glob_word).
+TILDE_DIRECTORY = re.compile(r"~([+-])(?=/|$)")
 # A command that reads below its paths (recursive): a program that always does, one of
 # RECURSIVE_PROGRAM with a RECURSIVE_OPTION after it in the same part of the command (PART_BREAK),
 # or `git diff --no-index` (NO_INDEX).
@@ -430,8 +434,6 @@ COMPOUND = frozenset(
         "{",
     }
 )
-# A signal of `trap`, as `EXIT`, `SIGINT` or `15` (trap_body).
-SIGNAL = re.compile(r"(?:SIG)?[A-Z][A-Z0-9+]*|[0-9]+")
 # The programs that match a glob or a pattern of their own against the names below their start
 # directories (program_globs), and their options.
 FINDS = frozenset({"find", "gfind"})
@@ -2004,12 +2006,17 @@ def rehomed(text: str, values: dict[str, str | None]) -> str:
 def glob_word(
     text: str, values: dict[str, str | None], names: frozenset[str], *, homes: bool, literal: frozenset[str]
 ) -> str:
-    """The word `text` as the check reads it: a glob word of a command that can set `HOME`
-    (`homes`) rehomed, and a glob word with a variable with each variable that `values` or the
-    guard's environment knows resolved but those of `names` (resolved), and each `$NAME` of
-    `literal` as text (literal_dollars); any other word as it is."""
+    """The word `text` as the check reads it: a glob word with a leading `~+` or `~-` with it as
+    `$PWD` or `$OLDPWD`, as the shell reads it, which the check leaves (SHELL_SET); a glob word of a
+    command that can set `HOME` (`homes`) rehomed, and a glob word with a variable with each
+    variable that `values` or the guard's environment knows resolved but those of `names`
+    (resolved), and each `$NAME` of `literal` as text (literal_dollars); any other word as it is."""
     if WILDCARD.search(text) is None:
         return text
+    found = TILDE_DIRECTORY.match(text)
+    if found is not None:
+        out = ("$PWD" if found.group(1) == "+" else "$OLDPWD") + text[found.end() :]
+        text = Quoted(out) if isinstance(text, Quoted) else out
     text = rehomed(text, values) if homes else text
     return literal_dollars(resolved(text, values, names), literal) if "$" in text else text
 
@@ -2019,7 +2026,7 @@ def trap_body(arguments: list[str]) -> str | None:
     first word after the options `-p`, `-l` and `--`, unless that is `-` or the one signal (SIGNAL)
     that a `trap` with no script resets; None when it has none."""
     words = list(arguments)
-    while words and words[0] in ("-p", "-l", "-P", "--"):
+    while words and words[0] in TRAP_OPTIONS:
         words.pop(0)
     if not words or words[0] == "-" or (len(words) == 1 and SIGNAL.fullmatch(words[0])):
         return None

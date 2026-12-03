@@ -181,6 +181,10 @@ SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "csh", "t
 # The long options of these shells that take the next word as their value. A cluster of short
 # options that ends in `o` or `O` takes it too, as `-o pipefail` does.
 SHELL_VALUED = frozenset({"--rcfile", "--init-file"})
+# A signal of `trap`, as `EXIT`, `SIGINT` or `15` (trap_script), and the options of `trap` that
+# come before its script.
+SIGNAL = re.compile(r"(?:SIG)?[A-Z][A-Z0-9+]*|[0-9]+")
+TRAP_OPTIONS = frozenset({"-p", "-l", "-P", "--"})
 # The levels of scripts inside scripts that `scripts` reads.
 DEPTH = 3
 # The texts that close an open quote at the end of a script: a second character where the last one
@@ -424,14 +428,11 @@ def script_of(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
     first word after its options when one of them is `-c`, also in a cluster such as `-lc`, or
     fish's `--command`; the value of `--command=<script>`; the script of `eval` is its words up to
     the next operator, joined by blanks, as `eval` joins them; the script of `env` is the value of
-    its `-S` or `--split-string` option (`split_string`)."""
+    its `-S` or `--split-string` option (`split_string`); the script of `trap`, which the shell runs
+    at a signal, is its first word after its options (`trap_script`)."""
     name = tokens[index][1]
-    if name == "eval":
-        end = index + 1
-        while end < len(tokens) and tokens[end][0] == "word":
-            end += 1
-        script = " ".join(text for _, text in tokens[index + 1 : end])
-        return (script, index + 1, end) if end > index + 1 else None
+    if name in ("trap", "eval"):
+        return (trap_script if name == "trap" else eval_script)(tokens, index)
     called = program(name)
     if called == "env":
         return split_string(tokens, index)
@@ -454,6 +455,35 @@ def script_of(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
     if not command or at >= len(tokens) or tokens[at][0] != "word":
         return None
     return tokens[at][1], at, at + 1
+
+
+def eval_script(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
+    """(the script, the index of its first token, the index after its last) of the `eval` at
+    `index`: its words up to the next operator, joined by blanks; None when it has none."""
+    end = index + 1
+    while end < len(tokens) and tokens[end][0] == "word":
+        end += 1
+    script = " ".join(text for _, text in tokens[index + 1 : end])
+    return (script, index + 1, end) if end > index + 1 else None
+
+
+def trap_script(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
+    """(the script, the index of its token, the index after the signals that follow it) of the
+    `trap` at `index`: its first word after the options of TRAP_OPTIONS, unless that is `-` or the
+    one signal (SIGNAL) that a `trap` with no script resets; None when it has none. The signals are
+    no command, so `scripts` makes no part of them."""
+    at = index + 1
+    while at < len(tokens) and tokens[at][0] == "word" and tokens[at][1] in TRAP_OPTIONS:
+        at += 1
+    if at >= len(tokens) or tokens[at][0] != "word" or tokens[at][1] == "-":
+        return None
+    alone = at + 1 >= len(tokens) or tokens[at + 1][0] != "word"
+    if alone and SIGNAL.fullmatch(tokens[at][1]) is not None:
+        return None
+    end = at + 1
+    while end < len(tokens) and tokens[end][0] == "word":
+        end += 1
+    return tokens[at][1], at, end
 
 
 def split_string(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
