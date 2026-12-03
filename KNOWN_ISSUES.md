@@ -1394,19 +1394,6 @@
   to the move of `cd` by the fix of its `~` and `$HOME` words on the branch
   `guard/path-list-k244-k247-k249-k250`
 
-### K253 · The path list reads a leading `~N`, `~+N` or `~-N` of a glob word as no directory, so `cd <dir>; cat ~0/serv*` passes beside a `server.key` in `<dir>`.
-
-- location: `hooks/guard/path_list.py`, `glob_word`
-- evidence: with the deny list `**/*.key` and a working directory with no denied name, the path
-  list passes `cd <dir>; cat ~0/serv*`, `cd <dir>; cat ~+0/serv*` and `cd <dir>; cat ~-0/serv*`,
-  where `<dir>` holds `server.key`, on `origin/main` and on the branch `guard/trap-scripts-k246`.
-  bash and zsh read each word as an entry of the directory stack and print `<dir>/server.key`;
-  after a `pushd`, `~1` and `~+1` name the directory before it. `TILDE_DIRECTORY` reads only `~+`
-  and `~-` with no number, and a `~` that `expanded` leaves gives `LOOSE` (`on_disk`), so a glob
-  with a literal character keeps the anchored test.
-- kind: defect
-- found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
-
 ### K254 · The rm check reads the body of a heredoc whose delimiter starts with a backslash as commands, so `cat <<\EOF` with the body line `$(rm -rf ~/Research)` is refused.
 
 - location: `hooks/guard/shell.py:87`

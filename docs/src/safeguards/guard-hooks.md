@@ -762,8 +762,9 @@ than as `$HOME`, as `HOME=d` or `read HOME`, or that has a part that can set a v
 check does not see, as above, a leading `~`
 or `$HOME` of a glob word takes the value that the command assigns, else it stays a `$` that is
 left, and a `cd` to the home is a move that the check cannot place. A leading `~+` of a glob word
-is read as `$PWD` and a leading `~-` as `$OLDPWD`, as the shell reads them, and neither is
-resolved, so `cd <dir>; cat ~+/serv*` gets the full test. The check only lists directories,
+is read as `$PWD` and a leading `~-` as `$OLDPWD`, as the shell reads them, and an entry of the
+directory stack, `~N`, `~+N` or `~-N`, as `$OLDPWD`; none is resolved, so `cd <dir>; cat ~+/serv*`
+and `cd <dir>; cat ~0/serv*` get the full test. The check only lists directories,
 at most 5000 entries for one word, and reads no file but the startup files above. So beside a
 `server.key`, `cat *` and `cat serv*` are refused. A pattern that
 a program matches itself is also matched as that program matches it, each item of a brace

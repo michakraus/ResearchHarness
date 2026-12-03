@@ -150,8 +150,9 @@ HOME_VARIABLE = re.compile(r"(?:\$HOME|\$\{HOME\})(?=/|$)")
 HOME_NAMED = re.compile(r"(?<![\w${])HOME(?!\w)")
 # A leading `~`, `$HOME` or `${HOME}` of a word (rehomed).
 HOME_LEAD = re.compile(r"(?:~|\$HOME|\$\{HOME\})(?=/|$)")
-# A leading `~+` or `~-` of a word, the shell's `$PWD` and `$OLDPWD` (glob_word).
-TILDE_DIRECTORY = re.compile(r"~([+-])(?=/|$)")
+# A leading `~+` or `~-` of a word, the shell's `$PWD` and `$OLDPWD`, or `~N`, `~+N` or `~-N`, an
+# entry of its directory stack (glob_word).
+TILDE_DIRECTORY = re.compile(r"~(?:[+-][0-9]*|[0-9]+)(?=/|$)")
 # A command that reads below its paths (recursive): a program that always does, one of
 # RECURSIVE_PROGRAM with a RECURSIVE_OPTION after it in the same part of the command (PART_BREAK),
 # or `git diff --no-index` (NO_INDEX).
@@ -2007,7 +2008,9 @@ def glob_word(
     text: str, values: dict[str, str | None], names: frozenset[str], *, homes: bool, literal: frozenset[str]
 ) -> str:
     """The word `text` as the check reads it: a glob word with a leading `~+` or `~-` with it as
-    `$PWD` or `$OLDPWD`, as the shell reads it, which the check leaves (SHELL_SET); a glob word of a
+    `$PWD` or `$OLDPWD`, as the shell reads it, and one with an entry of the directory stack, `~N`,
+    `~+N` or `~-N`, which the check cannot know, as `$OLDPWD`; the check leaves both (SHELL_SET),
+    so the word gets the full test (TILDE_DIRECTORY); a glob word of a
     command that can set `HOME` (`homes`) rehomed, and a glob word with a variable with each
     variable that `values` or the guard's environment knows resolved but those of `names`
     (resolved), and each `$NAME` of `literal` as text (literal_dollars); any other word as it is."""
@@ -2015,7 +2018,7 @@ def glob_word(
         return text
     found = TILDE_DIRECTORY.match(text)
     if found is not None:
-        out = ("$PWD" if found.group(1) == "+" else "$OLDPWD") + text[found.end() :]
+        out = ("$PWD" if found.group(0) == "~+" else "$OLDPWD") + text[found.end() :]
         text = Quoted(out) if isinstance(text, Quoted) else out
     text = rehomed(text, values) if homes else text
     return literal_dollars(resolved(text, values, names), literal) if "$" in text else text
