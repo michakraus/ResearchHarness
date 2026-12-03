@@ -40,6 +40,10 @@ Weak criteria force constant clarification; strong ones let you finish independe
 2. **Structural reads prefer the specialised tool** over grepping the tree.
 3. **Shell is last**, and RTK proxies it. It never writes a file.
 
+**`Edit` drops a trailing space of `new_string`.** An edit whose `new_string` ends in a space
+writes the text without it, and `old_string` still matches with its own. End both strings on a
+character that is not a space.
+
 Where a hook or a helper says "always use me first", that claim is scoped to its own kind of work,
 not to the session. Verify a helper actually ran: a tool that silently fell back to grep is not the
 tool you asked for, and a green result from a helper that did nothing is worse than an error.

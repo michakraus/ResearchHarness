@@ -74,7 +74,9 @@
 # A <unit> is as for run-tests.jl. Without units, the units that the diff against origin/main
 # reaches in the package are run. Each run compiles the copy once; in a large package, choose the
 # units, and run only the mutants that the part's acceptance items name. The copy leaves out a
-# manifest that another Julia resolved, as run-tests.jl does.
+# manifest that another Julia resolved, as run-tests.jl does. Each copy compiles into a depot of
+# its own beside it, first in JULIA_DEPOT_PATH (`with_depot`), so no run evicts the cache files
+# of another run or of the shared depot.
 #
 # A mutant is INVALID, and does not run, when an edit's `from` does not occur exactly once in its
 # file, when a mutated file does not parse (JuliaSyntax), or when it adds an undefined name (the
@@ -123,6 +125,20 @@ function fresh_copy(pkg)
     run(copy_command(pkg, copy, RunTests.foreign_manifests(pkg)))
     return copy
 end
+
+"""
+`cmd` with the depot of `copy` first in its JULIA_DEPOT_PATH, so that the package of the copy
+compiles there. Copies of one package that compile into one cache directory evict each other's
+files, and Julia's search of that directory opens each file it listed without the precompile
+lock: a file that another run evicted in between fails the run, and the failure reads as CAUGHT.
+The depots of this process follow, so the dependencies load from their caches; they are named, as
+an empty entry would add Julia's bundled depots and not the user's.
+"""
+with_depot(cmd, copy) = addenv(cmd, "JULIA_DEPOT_PATH" =>
+    join([mkpath(copy * ".depot"); DEPOT_PATH], Sys.iswindows() ? ';' : ':'))
+
+"Remove a copy and its depot."
+remove_copy(copy) = foreach(d -> rm(d; recursive = true, force = true), (copy, copy * ".depot"))
 
 "An edit of a mutant: `from` in `file` becomes `to`, at the byte `at`, or where `from` occurs once."
 const Edit = Tuple{String, String, String, Union{Int, Nothing}}
@@ -325,14 +341,14 @@ the run passed `limit` seconds and was killed, and its output.
 function run_units(copy, units; quiet = false, limit = cold_limit())
     out = IOBuffer()
     # `detach`: run-tests.jl leads a process group, so that the kill reaches the julia it starts
-    p = run(pipeline(ignorestatus(detach(julia(RUNTESTS, copy, units...)));
+    p = run(pipeline(ignorestatus(detach(with_depot(julia(RUNTESTS, copy, units...), copy)));
         stdout = quiet ? out : stdout, stderr = quiet ? out : stderr); wait = false)
     push!(RUNNING, p)
     timed_out = timedwait(() -> process_exited(p), limit) === :timed_out
     timed_out && kill_group(p)
     wait(p)
     delete!(RUNNING, p)
-    rm(copy; recursive = true)
+    remove_copy(copy)
     # a run that a signal ends has exit code 0; 128 + the signal, as a shell reports it
     return timed_out ? nothing : p.termsignal == 0 ? p.exitcode : 128 + p.termsignal, String(take!(out))
 end
@@ -601,11 +617,11 @@ function unit_coverage(pkg, warm_units, n, dir)
         job, info = joinpath(dir, "coverage-$k.toml"), joinpath(dir, "coverage-$k.info")
         open(io -> TOML.print(io, Dict("package" => name, "units" => [joinpath(copy, "test", u)],
                 "every" => 20, "results" => joinpath(dir, "coverage-$k.txt"), "mutant" => Dict{String, Any}[])), job, "w")
-        p = run(pipeline(ignorestatus(`$(Base.julia_cmd()) --startup-file=no $(RunTests.CHECKBOUNDS) --code-coverage=user --code-coverage=$info --project=$copy $WORKER $job 1`);
+        p = run(pipeline(ignorestatus(with_depot(`$(Base.julia_cmd()) --startup-file=no $(RunTests.CHECKBOUNDS) --code-coverage=user --code-coverage=$info --project=$copy $WORKER $job 1`, copy));
             stdout = log, stderr = log, append = true))
         success(p) && isfile(info) ? read_lcov(info, copy) : nothing
     end
-    rm(copy; recursive = true, force = true)
+    remove_copy(copy)
     any(isnothing, maps) && return nothing
     return Dict(zip(warm_units, maps))
 end
@@ -693,7 +709,7 @@ function drive_worker(pkg, jobs, warm_units, dir, verdicts, spent, ended)
     stop(proc) = process_exited(proc) || (kill(proc, Base.SIGKILL); wait(proc))
     done = isempty(jobs)
     while !done
-        proc = run(pipeline(`$(Base.julia_cmd()) --startup-file=no $(RunTests.CHECKBOUNDS) --project=$copy $WORKER $job $pos`;
+        proc = run(pipeline(with_depot(`$(Base.julia_cmd()) --startup-file=no $(RunTests.CHECKBOUNDS) --project=$copy $WORKER $job $pos`, copy);
             stdout = log, stderr = log, append = true); wait = false)
         waited = time()
         # read the worker's lines until it writes DONE or a failing baseline, or stops, or hangs;
@@ -750,7 +766,7 @@ function drive_worker(pkg, jobs, warm_units, dir, verdicts, spent, ended)
                     end
                     w[end] == "0.0" || (confirmed = pos - 1)
                 elseif startswith(l, "RESULT ")
-                    _, i, secs, verdict = split(l, ' '; limit = 4)
+                    _, _, secs, verdict = split(l, ' '; limit = 4)
                     j = jobs[pos]
                     v = first(split(verdict))
                     units_s = haskey(j, "reach") ? ", $(length(j["reach"])) of $(length(warm_units)) units" : ""
@@ -764,7 +780,7 @@ function drive_worker(pkg, jobs, warm_units, dir, verdicts, spent, ended)
         end
         stop(proc)
     end
-    rm(copy; recursive = true, force = true)
+    remove_copy(copy)
 end
 
 """
