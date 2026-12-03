@@ -745,7 +745,13 @@ or `read d`, or whose `$NAME` stands inside single quotes, a variable that an `e
 that runs `eval`, `source` or `.`, whose command word holds a `$` or a backquote, or that gives a
 builtin such as `read`, `declare` or `printf -v` a word with a `$` or a backquote, no variable is
 resolved, also none of the guard's environment, so
-`source .venv/bin/activate; ls $VIRTUAL_ENV/*` is not read with the guard's own `VIRTUAL_ENV`. The check only lists directories,
+`source .venv/bin/activate; ls $VIRTUAL_ENV/*` is not read with the guard's own `VIRTUAL_ENV`;
+in a command with such a part and a loop or a function, whose body can run again after it, no
+variable is resolved in any part. In a command that can set `HOME`, one that names `HOME` other
+than as `$HOME`, as `HOME=d` or `read HOME`, or that has a part that can set a variable that the
+check does not see, as above, a leading `~`
+or `$HOME` of a glob word takes the value that the command assigns, else it stays a `$` that is
+left, and a `cd` to the home is a move that the check cannot place. The check only lists directories,
 at most 5000 entries for one word, and reads no file but the startup files above. So beside a
 `server.key`, `cat *` and `cat serv*` are refused. A pattern that
 a program matches itself is also matched as that program matches it, each item of a brace
@@ -753,10 +759,12 @@ a program matches itself is also matched as that program matches it, each item o
 walks below its start directories, links followed and hidden names included, at most 50000
 entries for one pattern and 200000 for all the patterns of a call, so that a command with many
 patterns stays inside the hooks' time limits: the `-name`, `-iname`, `-path` and `-wholename` of `find` below its start points,
-the `-g`, `--glob` and `--iglob` of `rg` and the `--include` of `grep` below their path operands,
-and the pattern of `fd` below its paths, read as a text when it holds no character of a regular
-expression and as every path when it does. Each path that the pattern matches meets the list, so
-`find <dir> -name 'serv*'`, `rg -g 'serv*' x <dir>` and `fd serv <dir>` are refused beside a
+the `-regex` and `-iregex` of `find` as every path, the `-g`, `--glob` and `--iglob` of `rg` and
+the `--include` of `grep` below their path operands, each alternative of the `-P` of `tree` below
+its directories, and the pattern of `fd` below its paths, read as a text when it holds no
+character of a regular expression and as every path when it does. Each path that the pattern
+matches meets the list, so `find <dir> -name 'serv*'`, `rg -g 'serv*' x <dir>`,
+`tree -P 'serv*' <dir>` and `fd serv <dir>` are refused beside a
 `server.key`, and `find . -name '*'` passes in a directory with no denied name. The expansion adds refusals and removes none: in every
 directory, a glob is also refused when it can match a path of a rule in which a literal character
 of its glob part stands at a literal character of the rule, a `.` only at the start of a name; a
@@ -773,14 +781,17 @@ character on, is longer than 16 KiB refuses its word too, and so does each glob 
 glob parts of the call pass 64 KiB together: the textual test of many short names, as in
 `cat */a/a/…`, costs time for each character. Where the check cannot place or list the directory
 of a glob, every glob is refused when it and a rule can match one name at all, each variable that
-is left read as any text: a glob word with a `$` that is left before its glob name, as in
-`cat $D/serv*`, or a directory that holds more than 5000 entries; and a program's start directory
+is left read as any text: a glob word with a `$` that is left before its glob name or in its glob
+part, as in `cat $D/serv*` and `cat serv*$x`, but a `$NAME` of the glob part that stands only
+inside single quotes, in a command with no other quoting, no backslash, comment or heredoc,
+which is text, as in `sed -n '/\[compat\]/,$p' Project.toml`, or a directory that holds more
+than 5000 entries; and a program's start directory
 with a `$` that is left, or a walk that passes 50000 entries or the rest of the 200000 of the call.
 Where the listing does not settle
 the expansion for another reason, only a glob made of wildcards alone, as `*`, `?*` or `[a-z]*`,
 gets that full test; any other glob keeps the anchored test, since the full one would refuse
-`ls *.py` beside a rule `**/id_rsa*`. The listing does not settle it for a word with a `$` in its
-glob part or a backquote, in a directory or below a start directory that does not exist, which
+`ls *.py` beside a rule `**/id_rsa*`. The listing does not settle it for a word with a backquote,
+in a directory or below a start directory that does not exist, which
 gives no path unless an earlier part makes it, so `cat missing/serv*` and `ls src/*.jl` pass where
 the directory does not exist, after a `cd` that the check cannot place, after a part whose command word is a
 substitution or a variable, or that runs `source` or `.`, for a quoted glob that no listed
@@ -799,7 +810,8 @@ the body. So `cd "$X" && cat *`,
 refused, and so are `npm run build && ls dist/*`, `git add x && ls *`, `echo "$(date)"; ls *` and
 `echo '*'`, while `for f in *; do cp "$f" ../out/; done` passes. After an earlier part that can
 write, a glob with a literal character keeps the anchored test, so
-`mkdir -p d && cp -r ../keys/. d && cat d/serv*` passes (K248). The full test also refuses globs
+`mkdir -p d && cp -r ../keys/. d && cat d/serv*` passes (K248), and so does
+`HOME=<dir>; cd; cat serv*` (K249). The full test also refuses globs
 that read no denied file, beside a rule such as `**/id_rsa*` or `**/*.key`: `cat $UNSET/*.py`,
 `find "$X" -name '*.py'` and a program glob in a tree of more than 50000 entries, such as
 `find ~/Research -name '*.py'` (K245). In the tables of Antigravity and oh-my-pi, the directory

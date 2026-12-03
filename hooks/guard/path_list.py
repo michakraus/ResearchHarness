@@ -25,15 +25,19 @@ refused beside a `server.key`: the expansion adds refusals to the textual test a
 A glob word's variable whose value the check knows is resolved first (resolved): a literal
 assignment earlier in the command that runs whenever the word does, and the only one of its name,
 else the guard's environment for a name that the command does not assign (known_values); none
-after a part that can set a variable in a way that the check does not read (opaque).
+after a part that can set a variable in a way that the check does not read (opaque), and none at
+all where a loop or a function can run a word again after such a part. In a command that can set
+`HOME` (home_set), a leading `~` of a glob word is read as that `HOME` (rehomed).
 Where the listing cannot place or list the directory of the glob, a `$` that is left before the
-glob name or a listing past LISTED entries (UNLISTED), every glob gets the full textual test,
+glob name or in it, but text in single quotes in it (literal_dollars), or a listing past LISTED entries
+(UNLISTED), every glob gets the full textual test,
 which refuses it when it and a rule can match one path at all, each variable that is left read as
 any text (free_texts). Where it does not settle the expansion for another reason, as a directory
 that does not exist, or the word is loose (Word), only a glob of wildcards alone (wildcards_only)
 gets the full test, and any other glob keeps the anchored one, since the full test would refuse
-`*.py` beside `**/id_rsa*`. A pattern that a program matches itself, the `-name` or `-path` of
-`find`, the `-g` of `rg`, the `--include` of `grep` and the pattern of `fd` (program_globs), is
+`*.py` beside `**/id_rsa*`. A pattern that a program matches itself, the `-name`, `-path` or
+`-regex` of `find`, the `-g` of `rg`, the `--include` of `grep`, the `-P` of `tree` and the
+pattern of `fd` (program_globs), is
 also matched as that program matches it, each item of its braces too (program_items), against the
 paths that it walks below its start
 directories (program_refused), within WALKED entries for one pattern and WALKS times as many for
@@ -113,7 +117,18 @@ from . import HarnessError, paths
 from .contract import PASS, Call, Verdict, needs_cwd
 from .jsonio import loads
 from .paths import contents
-from .shell import ANSI_C_BODY, REDIRECTION, Quoted, Tokens, command_word, lex, program, readings, script_of
+from .shell import (
+    ANSI_C_BODY,
+    REDIRECTION,
+    Quoted,
+    Tokens,
+    command_word,
+    commands,
+    lex,
+    program,
+    readings,
+    script_of,
+)
 
 type Rule = tuple[str, re.Pattern[str], str]
 type Matcher = Callable[[list[str], str], bool]
@@ -128,6 +143,11 @@ type Word = tuple[str, bool, bool]
 HOME = str(Path.home())
 # A leading `$HOME` or `${HOME}`, which the shell expands as `~`.
 HOME_VARIABLE = re.compile(r"(?:\$HOME|\$\{HOME\})(?=/|$)")
+# A command that names `HOME` but as `$HOME` or `${HOME}`, as `HOME=d`, `export HOME` or
+# `read HOME` (home_set).
+HOME_NAMED = re.compile(r"(?<![\w${])HOME(?!\w)")
+# A leading `~`, `$HOME` or `${HOME}` of a word (rehomed).
+HOME_LEAD = re.compile(r"(?:~|\$HOME|\$\{HOME\})(?=/|$)")
 # A command that reads below its paths (recursive): a program that always does, one of
 # RECURSIVE_PROGRAM with a RECURSIVE_OPTION after it in the same part of the command (PART_BREAK),
 # or `git diff --no-index` (NO_INDEX).
@@ -347,6 +367,10 @@ GIT_PROGRAM = re.compile(r"GIT_(?:EXTERNAL_DIFF|CONFIG\w*)=")
 # `{` opens the body of a loop, as in zsh's `for x in a b; { … }` and `repeat 2 { … }`.
 REPEATS = frozenset({"while", "until", "do"})
 LOOPS = frozenset({"for", "foreach", "select", "repeat", "while", "until"})
+# The words that make a part one that can run again after the parts that follow it, anywhere in
+# it, as after the `then` of `if x; then for …`: a loop and the body of a function, which a `()`
+# after its name opens too (known_values).
+AGAIN = LOOPS | {"function"}
 # An unquoted `^`, outside a single or a double quote and not escaped (carets).
 CARET = re.compile(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|\^", re.DOTALL)
 # A variable of a glob word, `$NAME` or `${NAME}` (resolved), and a name that a command names in
@@ -356,6 +380,10 @@ CARET = re.compile(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|\^", re.DOTALL)
 VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 NAMED = re.compile(r"(?<![$\w{])([A-Za-z_][A-Za-z0-9_]*)(?![\w=])|\$\{([A-Za-z_][A-Za-z0-9_]*)[^}\w]")
 SINGLE_QUOTED = re.compile(r"'[^']*'")
+# Outside the single quotes of a command, each with a NUL in its place, a quoting other than
+# theirs: a backslash, a double quote, a backquote, a quote left open, a comment, a heredoc, or
+# the `$` of an ANSI-C or a locale quote (quoted_only).
+OTHER_QUOTING = re.compile(r"[\\\"`'#]|<<|\$\x00")
 # The variables that the shell sets itself, whose value in the guard's environment is not the
 # shell's; and the words that make a part's assignments set the shell's variables, but `local`,
 # which sets none outside a function in bash.
@@ -509,6 +537,13 @@ FD_LONG = frozenset(
     }
 )
 FD_EXEC = frozenset({"-x", "-X", "--exec", "--exec-batch"})
+TREES = frozenset({"tree"})
+TREE_SHORT = frozenset("LPIoHT")
+TREE_LONG = frozenset(
+    {"--filelimit", "--charset", "--timefmt", "--sort", "--gitfile", "--infofile", "--hintro", "--houtro"}
+)
+# The tests of `find` whose regular expression the check does not read: they match every path.
+FIND_REGEX = frozenset({"-regex", "-iregex"})
 
 
 @functools.lru_cache(maxsize=8)
@@ -1230,10 +1265,11 @@ def on_disk(raw: str, disk: Disk, *, wide: bool) -> tuple[list[str], int]:
     UNLISTED), from the directory before its first glob name: for a relative word, in each of
     `disk.directories`; for a word that the call reads below (`wide`), in any directory below that
     one, as a program that reads below matches it, and a wildcard matches a leading dot. It gives
-    none, and the expansion is UNLISTED, for a word with a `$` before its first glob name, and in a
-    directory before the glob name that `walked` cannot list within LISTED entries; it gives none,
-    and the expansion is LOOSE, for a word with a `$` in its glob part, a backquote, a DEEP or a `~`
-    left, a relative word with no directories, and in a directory before the glob name that is no
+    none, and the expansion is UNLISTED, for a word with a `$` that is left, before its first glob
+    name or in its glob part, and in a directory before the glob name that `walked` cannot list
+    within LISTED entries; it gives none, and the expansion is LOOSE, for a word with a backquote,
+    a DEEP or a `~` left, a relative word with no directories, and in a directory before the glob
+    name that is no
     directory: the glob expands to nothing there unless a part before it makes the directory, which
     the rule of a part that can write covers. Of a wide word, the expansion is the shell's, in that
     directory alone: a program's walk below that passes LISTED leaves it settled."""
@@ -1243,9 +1279,9 @@ def on_disk(raw: str, disk: Disk, *, wide: bool) -> tuple[list[str], int]:
     if first is None:
         return [], SETTLED
     lead = "/".join(names[:first])
-    if "$" in lead:
+    if "$" in lead or "$" in "/".join(names[first:]):
         return [], UNLISTED
-    if path.startswith("~") or any(char in path for char in ("$", "`", DEEP)):
+    if path.startswith("~") or any(char in path for char in ("`", DEEP)):
         return [], LOOSE
     if path.startswith("/"):
         starts = [lead or "/"]
@@ -1638,7 +1674,8 @@ def option_words(
 def find_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
     """The patterns of the `find` with the words `arguments` (program_globs): its start points,
     after its leading options and a `--` that ends them and up to the first word of its expression,
-    `.` when there is none, and each pattern of FIND_TESTS outside an action of FIND_EXEC."""
+    `.` when there is none, and each pattern of FIND_TESTS outside an action of FIND_EXEC; a test
+    of FIND_REGEX as one that matches every path."""
     index = 0
     starts: list[str] = []
     while index < len(arguments):
@@ -1661,17 +1698,37 @@ def find_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
     ):
         starts.append(arguments[index])
         index += 1
-    found: list[tuple[str, str, int]] = []
+    found: list[tuple[str, str, str, int]] = []
     while index < len(arguments):
         word = arguments[index]
         if word in FIND_EXEC:
             while index < len(arguments) and arguments[index] not in (";", "+"):
                 index += 1
         elif word in FIND_TESTS and index + 1 < len(arguments):
-            found.append((arguments[index + 1], FIND_TESTS[word], index + 1))
+            found.append((arguments[index + 1], "glob", FIND_TESTS[word], index + 1))
+            index += 1
+        elif word in FIND_REGEX and index + 1 < len(arguments):
+            found.append(("", "every", "shown", index + 1))
             index += 1
         index += 1
-    return [(ProgramGlob(text, "glob", target, tuple(starts or ["."])), at) for text, target, at in found]
+    return [
+        (ProgramGlob(text, syntax, target, tuple(starts or ["."])), at) for text, syntax, target, at in found
+    ]
+
+
+def tree_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
+    """The patterns of the `tree` with the words `arguments` (program_globs): each alternative of
+    a `-P`, which tree separates with `|`, a glob of the name; the starts are its operands, `.` when
+    there is none."""
+    options, operands = option_words(arguments, TREE_SHORT, TREE_LONG)
+    starts = tuple(word for word, _index in operands) or (".",)
+    return [
+        (ProgramGlob(item, "glob", "name", starts), index)
+        for name, value, index in options
+        if name == "-P"
+        for item in value.split("|")
+        if item
+    ]
 
 
 def search_globs(arguments: list[str], *, ripgrep: bool) -> list[tuple[ProgramGlob, int]]:
@@ -1748,9 +1805,9 @@ def program_globs(
     sequence: list[tuple[bool, str]], states: list[dict[str, str | None]], names: frozenset[str]
 ) -> list[tuple[ProgramGlob, int]]:
     """(each pattern that a program of a part of `sequence` matches itself, the index of the word
-    that holds it in `sequence`): of `find` (find_globs), `rg` and `grep` (search_globs), and `fd`
-    (fd_globs), each start directory with its variables resolved by the values of `states`
-    (resolved), those of `names` left."""
+    that holds it in `sequence`): of `find` (find_globs), `rg` and `grep` (search_globs), `fd`
+    (fd_globs) and `tree` (tree_globs), each start directory with its variables resolved by the
+    values of `states` (resolved), those of `names` left."""
     found: list[tuple[ProgramGlob, int]] = []
     for part in simple_parts(sequence):
         words = [sequence[index][1] for index in part]
@@ -1765,6 +1822,8 @@ def program_globs(
             globs = search_globs(arguments, ripgrep=name in RIPGREPS)
         elif name in FDS:
             globs = fd_globs(arguments)
+        elif name in TREES:
+            globs = tree_globs(arguments)
         else:
             continue
         values = states[part[0]]
@@ -1810,7 +1869,9 @@ def known_values(sequence: list[tuple[bool, str]]) -> tuple[list[dict[str, str |
     of the name anywhere in `sequence`, as in a loop that runs the item again after it; a name that
     `sequence` assigns is unknown before its assignment too, not read from the guard's environment
     (resolved). After a part that can set a variable in a way that the check does not read
-    (opaque), every name is unknown, also one of the guard's environment. A `sequence` that assigns
+    (opaque), every name is unknown, also one of the guard's environment; in a `sequence` with such
+    a part and a loop or a function (AGAIN), which can run an item before it again after it, every
+    name is unknown in every item. A `sequence` that assigns
     more than ASSIGNED names leaves each of them unknown, and the values are copied only where one
     changes, so the cost is linear in the length of `sequence`."""
     names = [word.partition("=")[0] for is_word, word in sequence if is_word and ASSIGNMENT.match(word)]
@@ -1822,7 +1883,7 @@ def known_values(sequence: list[tuple[bool, str]]) -> tuple[list[dict[str, str |
     states: list[dict[str, str | None]] = []
     values: dict[str, str | None] = dict.fromkeys(names)
     certain = not crowded
-    hidden = False
+    hidden = again = False
     part: list[str] = []
     for is_word, text in [*sequence, (False, "")]:
         states.append(values)
@@ -1857,10 +1918,14 @@ def known_values(sequence: list[tuple[bool, str]]) -> tuple[list[dict[str, str |
             if values.get(name.rstrip("+")) != known:
                 values = {**values, name.rstrip("+"): known}
         certain = certain and plain in ("", ";")
+        again = again or plain == "()" or any(word in AGAIN for word in part)
         if not hidden and opaque(part):
             hidden, certain = True, False
             values = dict.fromkeys((*values, *os.environ))
         part = []
+    if hidden and again:
+        # A loop or a function body can run an item again after the opaque part.
+        return [dict.fromkeys((*values, *os.environ))] * len(sequence), hidden
     return states[: len(sequence)], hidden
 
 
@@ -1880,6 +1945,73 @@ def resolved(text: str, values: dict[str, str | None], names: frozenset[str]) ->
 
     out = VARIABLE.sub(value, text)
     return text if out == text else Quoted(out) if isinstance(text, Quoted) else out
+
+
+def quoted_only(command: str) -> frozenset[str]:
+    """The names of each `$NAME` that stands inside single quotes in `command` and nowhere else,
+    where it is no variable but text (literal_dollars); none when single quotes are not the only
+    quoting of `command` (OTHER_QUOTING), where a quote that SINGLE_QUOTED reads can be none, as
+    the `'` of `echo "it's"; cat serv*$x; echo "don't"`."""
+    if OTHER_QUOTING.search(SINGLE_QUOTED.sub("\x00", command)) is not None:
+        return frozenset()
+    inside = {
+        first or second
+        for quoted in SINGLE_QUOTED.finditer(command)
+        for first, second in VARIABLE.findall(quoted.group())
+    }
+    outside = {first or second for first, second in VARIABLE.findall(SINGLE_QUOTED.sub("", command))}
+    return frozenset(inside - outside)
+
+
+def literal_dollars(text: str, literal: frozenset[str]) -> str:
+    """The glob word `text` with the `$` of each `$NAME` dropped when every `$NAME` of it is one of
+    `literal` (quoted_only), text that the lexer gives without its quotes, and none stands before
+    its glob name, so that the check does not read it as a variable (on_disk). A `$` before the
+    glob name stays, since a quoted text can be a script that a program runs later, as in
+    `watch 'cat $D/serv*'`."""
+    found = [first or second for first, second in VARIABLE.findall(text)]
+    glob = WILDCARD.search(text)
+    if not found or not set(found) <= literal or "$" in VARIABLE.sub("", text) or glob is None:
+        return text
+    if "$" in text[: text.rfind("/", 0, glob.start()) + 1]:
+        return text
+    out = VARIABLE.sub(lambda match: match.group()[1:], text)
+    return Quoted(out) if isinstance(text, Quoted) else out
+
+
+def home_set(command: str) -> bool:
+    """Whether `command` can give `HOME` another value than the guard's: it names `HOME`
+    (HOME_NAMED), a part of a reading of it can set a variable in a way that the check does not
+    read (opaque), as `eval`, `source`, `.` or `declare ${X}ME=d`, or no reading reads it."""
+    if HOME_NAMED.search(QUOTING.sub("", command)) is not None:
+        return True
+    read = readings(command, nested=True)
+    return read is None or any(opaque(words) for tokens in read for words in commands(tokens))
+
+
+def rehomed(text: str, values: dict[str, str | None]) -> str:
+    """The glob word `text` of a command that can set `HOME` (home_set) with a leading `~` or
+    `$HOME` as the value of `HOME` that `values` knows, else as `${HOME-}`, a variable that the
+    check leaves, so that its directory gets the full test (on_disk)."""
+    found = HOME_LEAD.match(text)
+    if found is None:
+        return text
+    known = values.get("HOME")
+    out = ("${HOME-}" if known is None else known) + text[found.end() :]
+    return Quoted(out) if isinstance(text, Quoted) else out
+
+
+def glob_word(
+    text: str, values: dict[str, str | None], names: frozenset[str], *, homes: bool, literal: frozenset[str]
+) -> str:
+    """The word `text` as the check reads it: a glob word of a command that can set `HOME`
+    (`homes`) rehomed, and a glob word with a variable with each variable that `values` or the
+    guard's environment knows resolved but those of `names` (resolved), and each `$NAME` of
+    `literal` as text (literal_dollars); any other word as it is."""
+    if WILDCARD.search(text) is None:
+        return text
+    text = rehomed(text, values) if homes else text
+    return literal_dollars(resolved(text, values, names), literal) if "$" in text else text
 
 
 def trap_body(arguments: list[str]) -> str | None:
@@ -1981,11 +2113,12 @@ def excluded(sequence: list[tuple[bool, str]]) -> set[int]:
     return found
 
 
-def move_target(word: str, arguments: list[str], *, pushed: bool) -> str | None:
+def move_target(word: str, arguments: list[str], *, pushed: bool, homed: bool = True) -> str | None:
     """The directory that the move `word`, a word of CHANGERS, with the words `arguments` after it
     goes to: the home for a `cd` or `chdir` with no directory; "" for no new one, a `popd` after a
     `pushd` of the same text or a `cd ""`; None when the check cannot place it (UNPLACED), a `cd -`,
-    zsh's `cd old new`, a `pushd` with no directory or a `popd` with none before it."""
+    zsh's `cd old new`, a `pushd` with no directory or a `popd` with none before it, and, unless
+    the home is the guard's (`homed`), a move to the home, a leading `~` or `$HOME`."""
     operands: list[str] = []
     for index, argument in enumerate(arguments):
         if argument == "--":
@@ -1996,17 +2129,19 @@ def move_target(word: str, arguments: list[str], *, pushed: bool) -> str | None:
     if word == "popd":
         return "" if pushed and not operands else None
     if not operands:
-        return HOME if word != "pushd" else None
+        return HOME if word != "pushd" and homed else None
+    if not homed and (HOME_VARIABLE.match(operands[0]) or re.match(r"~(?:/|$)", operands[0])):
+        return None
     target = expanded(operands[0])
     if len(operands) > 1 or target == "-" or UNPLACED.search(target):
         return None
     return target
 
 
-def moves(text: str, level: int = 0) -> list[str | None]:
+def moves(text: str, level: int = 0, *, homed: bool = True) -> list[str | None]:
     """The directory of each `cd`, `pushd`, `popd` or `chdir` of `text` in any reading, and of each
-    text that it runs inside it to NESTING levels (move_target), up to the first that the check
-    cannot place, None; [None] for a text that names one and that no reading reads."""
+    text that it runs inside it to NESTING levels (move_target, `homed` passed on), up to the first
+    that the check cannot place, None; [None] for a text that names one and that no reading reads."""
     if CHANGER.search(QUOTING.sub("", text)) is None:
         return []
     read = readings(text, nested=True)
@@ -2023,12 +2158,12 @@ def moves(text: str, level: int = 0) -> list[str | None]:
             while after < len(tokens) and tokens[after][0] == "word":
                 arguments.append(tokens[after][1])
                 after += 1
-            found.append(move_target(word, arguments, pushed=pushed))
+            found.append(move_target(word, arguments, pushed=pushed, homed=homed))
             if found[-1] is None:
                 return found
             pushed = pushed or word == "pushd"
     for inner in inner_texts(text, read) if level < NESTING else ():
-        found.extend(moves(inner, level + 1))
+        found.extend(moves(inner, level + 1, homed=homed))
         if found and found[-1] is None:
             return found
     return found
@@ -2040,13 +2175,14 @@ def directories(command: str, cwd: str | None) -> tuple[str, ...] | None:
     directory before it. None when the check cannot place them: no `cwd`, a text that names a move
     that no reading names, a move that it cannot place, a relative move in a text that can repeat
     it (REPEATING), or one that the shell looks up in a `CDPATH` of the environment or of the
-    command, any but `.`, `..` and one that starts with `./` or `../`; or more than DIRECTORIES."""
+    command, any but `.`, `..` and one that starts with `./` or `../`; a move to the home in a
+    command that can set `HOME` (home_set); or more than DIRECTORIES."""
     if cwd is None:
         return None
     plain = QUOTING.sub("", command)
     if CHANGER.search(plain) is None:
         return (cwd,)
-    targets = moves(command)
+    targets = moves(command, homed=not home_set(command))
     repeating = REPEATING.search(command) is not None
     cdpath = "CDPATH" in os.environ or "CDPATH" in plain
     found = [cwd]
@@ -2712,7 +2848,10 @@ def command_words(
     after `cd` or `pushd` is. A glob word with a variable has each variable whose value the check
     knows resolved (known_values, resolved), but those of `names` and of unknowable, and, in a text
     that runs inside the command, those that the command assigns, and every one when a part of the
-    command is opaque. A word is
+    command is opaque; a `$NAME` of the glob part that stands only inside single quotes is text
+    (literal_dollars), and in a command that can set `HOME` (home_set), a leading `~` of a glob
+    word is read as `$HOME`
+    (rehomed). A word is
     loose after a part that can write or move the shell (loosened), and so is each piece of zsh's
     groups and each word of a text that runs inside a command with such a part before its last,
     and each word of the script of a `trap`, which runs later, when any part of the command can
@@ -2733,6 +2872,8 @@ def command_words(
     )
     found: dict[Word, None] = {}
     caret = carets(command)
+    homes = home_set(command)
+    literal = quoted_only(command)
     tainted = anywhere = hidden = False
     for sequence in sequences:
         before = ""
@@ -2754,10 +2895,9 @@ def command_words(
         anywhere = anywhere or wrote
         for index, (is_word, text) in enumerate(sequence):
             if is_word:
-                globbed = "$" in text and WILDCARD.search(text) is not None
                 add_word(
                     found,
-                    resolved(text, states[index], names) if globbed else text,
+                    glob_word(text, states[index], names, homes=homes, literal=literal),
                     wide=below or before in INTO,
                     excluding=index in patterns,
                     context=Context(caret, flags[index], index in lists),
