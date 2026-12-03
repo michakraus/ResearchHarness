@@ -1,5 +1,6 @@
-- **The rm check reads a command substitution inside double quotes and in an expanded heredoc
-  (K252).** `echo "$(rm -rf ~/Research)"`, ``x="`rm -rf ~/Research`"`` and a heredoc whose
+- **The rm check reads a command substitution inside double quotes, in an expanded heredoc and in
+  the script of `sh -c`, `eval` or `trap` (K252, K256).** `echo "$(rm -rf ~/Research)"`,
+  ``x="`rm -rf ~/Research`"``, `sh -c 'echo "$(rm -rf ~/Research)"'` and a heredoc whose
   delimiter holds no quote with `$(rm -rf ~/Research)` in its body passed the guard of every
   frontend; they are now refused. The check reads the body of each substitution, quoted or not, in
   every directory that a part of the command reaches, so `echo "$(rm -rf build)"; cd ~` and

@@ -6742,6 +6742,7 @@ def command_cases():
         # bytes for the call (BODY_BYTES), and asks past it; a body that refuses still refuses.
         (WT, mib_command('echo "$(echo $(rm -rf o{0} p{0} q{0}))"; ', "true", "cd a; cd b; "), "ask"),
         (CWD, mib_command('echo "$(rm -rf x{})"; ', "true"), "deny"),
+        (WT, mib_command("sh -c 'echo \"$(rm -rf x{})\"'; ", "true"), "ask"),
         (CWD, mib_command("cd a; git status; ", "git init x"), "deny"),
         (CWD, mib_command(f"cd {LINK}; cd ..; ", "rm -rf ."), "deny"),
         (CWD, mib_command("while git ", "x"), "pass"),

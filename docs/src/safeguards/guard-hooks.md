@@ -421,10 +421,11 @@ operand swaps the top two directories. The check follows at most 4 directories; 
 reads the commands after the last `cd` in the first directory and in an unknown one. In a
 nesting such as `cd x && (cd y && (…` whose scopes take more than 65,536 commands to read, the
 check reads the outer `cd`s as ones that can fail. The body of each command substitution that the
-shell runs is read as a command of its own, also one inside double quotes or in a heredoc whose
-delimiter holds no quote, to three levels, as `echo "$(rm -rf ~/Research)"` and `x="$(git merge
-y)"`. The check cannot tell where in the command a substitution stands, so it reads the body of
-each, quoted or not, in every directory that a part of the command reaches, which can only refuse
+shell runs is read as a command of its own, also one inside double quotes, in a heredoc whose
+delimiter holds no quote, or in the script of `sh -c`, `eval` or `trap`, to three levels, as
+`echo "$(rm -rf ~/Research)"`, `x="$(git merge y)"` and `sh -c 'echo "$(rm -rf ~/Research)"'`.
+The check cannot tell where in the command a substitution stands, so it reads the body of each,
+quoted or not, once, in every directory that a part of the command reaches, which can only refuse
 more: `echo "$(rm -rf build)"; cd ~` and `echo $(rm -rf build); cd ~` are refused. It reads
 the bodies that name `rm` or `merge` up to 256 KiB for a call, each body counted with 256 bytes
 more and once for each such directory, and asks past that. In single quotes or a heredoc with a

@@ -37,7 +37,7 @@ from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .paths import Place, place
-from .path_list import substitution_bodies
+from .path_list import inner_texts, substitution_bodies
 from .shell import DEPTH, Simple, Tokens, builtin_commands, cut_heredocs, flow, joined, program, readings
 
 HOME = str(Path.home().resolve())
@@ -439,10 +439,25 @@ def mentions(command: str) -> bool:
     return "rm" in keywords or "merge" in keywords
 
 
+def bodies_of(command: str, read: list[Tokens], depth: int = DEPTH) -> list[str]:
+    """The body of each command substitution of `command` (`path_list.substitution_bodies`), and of
+    each in the script of a `sh -c`, `eval` or `trap` of a reading of `read`
+    (`path_list.inner_texts`), read the same way from its own text to `depth` levels, each once.
+    A reading splices a script with its quotes gone, so a substitution inside double quotes in it
+    stays inside its word, and only the text of the script shows it."""
+    found = substitution_bodies(command)
+    own = set(found)
+    if depth > 0:
+        for text in inner_texts(command, read):
+            if text not in own:
+                found.extend(bodies_of(text, readings(cut_heredocs(text), nested=True) or [], depth - 1))
+    return list(dict.fromkeys(found))
+
+
 def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verdict:
     """The verdict on `command` run in each directory of `cwds`: each of its readings (decide), and
-    the body of each command substitution that the shell runs, also one inside double quotes or in
-    a heredoc whose delimiter holds no quote (`path_list.substitution_bodies`), read the same way
+    the body of each command substitution that the shell runs, also one inside double quotes, in
+    a heredoc whose delimiter holds no quote or in a script (bodies_of), read the same way
     in each directory where a part of the command can run, to `depth` levels. The check cannot tell
     where in the command a substitution stands, so it reads the body in every such directory. Each
     body that `mentions` a removal costs its length and BODY_COST once for each such directory from
@@ -452,7 +467,7 @@ def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verd
     read = readings(cut_heredocs(command), nested=True)
     if read is None:
         return Verdict("ask", UNREADABLE)
-    bodies = [body for body in substitution_bodies(command) if mentions(body)] if depth > 0 else []
+    bodies = [body for body in bodies_of(command, read) if mentions(body)] if depth > 0 else []
     reached: list[Cwd] | None = list(cwds) if bodies else None
     verdicts = [decide(tokens, cwd, reached) for tokens in read for cwd in cwds]
     if reached is not None:

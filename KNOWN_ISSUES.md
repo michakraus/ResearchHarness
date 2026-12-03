@@ -1431,16 +1431,3 @@
   repeat one name (`cd a; `) or reset the depth with an absolute `cd`.
 - kind: defect
 - found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
-
-### K256 · The rm check reads no command substitution inside double quotes in the script of `sh -c`, `eval` or `trap`, so `sh -c 'echo "$(rm -rf ~/Research)"'` passes.
-
-- location: `hooks/guard/rm_scope.py`, `judged`
-- evidence: `rm_scope.check` from a worktree answers `pass` to `sh -c 'echo "$(rm -rf ~/Research)"'`,
-  `eval 'echo "$(rm -rf ~/Research)"'`, `trap 'echo "$(rm -rf ~/Research)"' EXIT` and
-  `bash -c "echo \"\$(rm -rf ~/Research)\""`, on `origin/main` and on the branch
-  `guard/trap-scripts-k246`, and `deny` to `echo "$(rm -rf ~/Research)"` on the branch. `judged`
-  reads the bodies of `path_list.substitution_bodies`, which finds none in a single-quoted script
-  or behind an escaped `$`; `readings(…, nested=True)` splices the script, and a substitution
-  inside double quotes stays inside its word. `path_list.inner_texts` also returns the scripts.
-- kind: defect
-- found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
