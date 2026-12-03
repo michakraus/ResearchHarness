@@ -748,7 +748,8 @@ resolved, also none of the guard's environment, so
 `source .venv/bin/activate; ls $VIRTUAL_ENV/*` is not read with the guard's own `VIRTUAL_ENV`;
 in a command with such a part and a loop or a function, whose body can run again after it, no
 variable is resolved in any part. In a command that can set `HOME`, one that names `HOME` other
-than as `$HOME`, as `HOME=d` or `read HOME`, or that runs `eval`, `source` or `.`, a leading `~`
+than as `$HOME`, as `HOME=d` or `read HOME`, or that has a part that can set a variable that the
+check does not see, as above, a leading `~`
 or `$HOME` of a glob word takes the value that the command assigns, else it stays a `$` that is
 left, and a `cd` to the home is a move that the check cannot place. The check only lists directories,
 at most 5000 entries for one word, and reads no file but the startup files above. So beside a
@@ -781,7 +782,8 @@ glob parts of the call pass 64 KiB together: the textual test of many short name
 `cat */a/a/…`, costs time for each character. Where the check cannot place or list the directory
 of a glob, every glob is refused when it and a rule can match one name at all, each variable that
 is left read as any text: a glob word with a `$` that is left before its glob name or in its glob
-part, as in `cat $D/serv*` and `cat serv*$x`, but a `$NAME` that stands only inside single quotes,
+part, as in `cat $D/serv*` and `cat serv*$x`, but a `$NAME` of the glob part that stands only
+inside single quotes, in a command with no other quoting, no backslash, comment or heredoc,
 which is text, as in `sed -n '/\[compat\]/,$p' Project.toml`, or a directory that holds more
 than 5000 entries; and a program's start directory
 with a `$` that is left, or a walk that passes 50000 entries or the rest of the 200000 of the call.

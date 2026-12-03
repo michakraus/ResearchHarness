@@ -1353,11 +1353,17 @@
   `find ~/Research -name '*.py'` (more than 50000 entries; 0.43 s to 1.19 s at a load average of
   20 to 110), and the same globs in the body of a quoted heredoc, such as a commit message, whose
   words are checked too. `origin/main` passes all of them. The full test refuses a glob when it
-  and a rule can match one name at all, as `id_rsa.py`.
+  and a rule can match one name at all, as `id_rsa.py`. A `$` in the glob part gets the full test
+  too, so the path list refuses `ls *.$EXT`, `ls report-$N*.csv`, `printf '%s\n' *$suffix`,
+  `ls "*$x"`, which the shell does not expand, and `sed -n "/\[a\]/,\$p" x.toml`, whose `$`
+  stands after a backslash, in a working directory with no denied name; and a `-regex` of `find`
+  reads every path, so `find . -regex '.*\.py'` is refused in a directory that holds a `.env`.
+  `origin/main` passes these as well.
 - kind: defect
 - found: 2026-12-02, the design of the K236 fix on the branch `guard/path-list-k236-k241-k243`:
   a glob whose start directory or glob directory the check cannot resolve, or a listing past its
-  cap, gets the full test
+  cap, gets the full test; widened by the design of the K244 and K247 fixes on the branch
+  `guard/path-list-k244-k247-k249-k250`
 
 ### K248 · After an earlier part that can write, a glob with a literal character keeps the anchored test, so `mkdir -p d && cp -r <dir>/. d && cat d/serv*` passes beside a `server.key` in `<dir>`.
 
@@ -1397,3 +1403,15 @@
 - found: 2026-12-02, the verification of the branch `guard/path-list-k236-k241-k243`; narrowed
   to the move of `cd` by the fix of its `~` and `$HOME` words on the branch
   `guard/path-list-k244-k247-k249-k250`
+
+### K251 · The path list reads a leading `~+` or `~-` of a glob word as no directory, so `cd <dir>; cat ~+/serv*` passes beside a `server.key` in `<dir>`.
+
+- location: `hooks/guard/path_list.py`, `expanded`
+- evidence: with the deny list `**/*.key` and a working directory with no denied name, the path
+  list passes `cd <dir>; cat ~+/serv*` and `cd <dir>; cd /; cat ~-/serv*`, where `<dir>` holds
+  `server.key`, on `origin/main` and on the branch `guard/path-list-k244-k247-k249-k250`.
+  `bash -c 'cd <dir>; echo ~+/serv*; cd /; echo ~-/serv*'` prints `<dir>/server.key` twice, and so
+  does zsh: the shell reads `~+` as `$PWD` and `~-` as `$OLDPWD`. A `~` that `expanded` leaves
+  gives `LOOSE` (`on_disk`), so a glob with a literal character keeps the anchored test.
+- kind: defect
+- found: 2026-12-03, the verification of the branch `guard/path-list-k244-k247-k249-k250`

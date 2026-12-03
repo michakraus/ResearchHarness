@@ -2052,6 +2052,11 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "for i in 1 2; do rg -g 'serv*' x $CLEANDIR; eval \"$X\"; done"}, "workspace": "@@GLOBCLEAN@@", "env": {"CLEANDIR": "@@GLOBCLEAN@@"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "f() { cat $CLEANDIR/serv*; }; eval \"$X\"; f"}, "workspace": "@@GLOBCLEAN@@", "env": {"CLEANDIR": "@@GLOBCLEAN@@"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rg -g '*.py' x $CLEANDIR; eval \"$X\""}, "workspace": "@@GLOBCLEAN@@", "env": {"CLEANDIR": "@@GLOBCLEAN@@"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo \"it's\"; cat ../glob-keys/serv*$x; echo \"don't\""}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "watch 'cat $KEYS/serv*'"}, "workspace": "@@GLOBCLEAN@@", "env": {"KEYS": "@@GLOBKEYS@@"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "ls -la . ; cat ~/*.py"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "X=HO; declare ${X}ME=@@GLOBKEYS@@; cat ~/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "if true; then for i in 1 2; do rg -g 'serv*' x $CLEANDIR; eval \"$X\"; done; fi"}, "workspace": "@@GLOBCLEAN@@", "env": {"CLEANDIR": "@@GLOBCLEAN@@"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "@@ASSIGNS100K@@; ls *.py"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find . -name '*'"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "fd py sub"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}

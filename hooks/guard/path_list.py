@@ -27,9 +27,9 @@ assignment earlier in the command that runs whenever the word does, and the only
 else the guard's environment for a name that the command does not assign (known_values); none
 after a part that can set a variable in a way that the check does not read (opaque), and none at
 all where a loop or a function can run a word again after such a part. In a command that can set
-`HOME` (HOME_SET), a leading `~` of a glob word is read as that `HOME` (rehomed).
+`HOME` (home_set), a leading `~` of a glob word is read as that `HOME` (rehomed).
 Where the listing cannot place or list the directory of the glob, a `$` that is left before the
-glob name or in it, but text in single quotes (literal_dollars), or a listing past LISTED entries
+glob name or in it, but text in single quotes in it (literal_dollars), or a listing past LISTED entries
 (UNLISTED), every glob gets the full textual test,
 which refuses it when it and a rule can match one path at all, each variable that is left read as
 any text (free_texts). Where it does not settle the expansion for another reason, as a directory
@@ -117,7 +117,18 @@ from . import HarnessError, paths
 from .contract import PASS, Call, Verdict, needs_cwd
 from .jsonio import loads
 from .paths import contents
-from .shell import ANSI_C_BODY, REDIRECTION, Quoted, Tokens, command_word, lex, program, readings, script_of
+from .shell import (
+    ANSI_C_BODY,
+    REDIRECTION,
+    Quoted,
+    Tokens,
+    command_word,
+    commands,
+    lex,
+    program,
+    readings,
+    script_of,
+)
 
 type Rule = tuple[str, re.Pattern[str], str]
 type Matcher = Callable[[list[str], str], bool]
@@ -132,10 +143,9 @@ type Word = tuple[str, bool, bool]
 HOME = str(Path.home())
 # A leading `$HOME` or `${HOME}`, which the shell expands as `~`.
 HOME_VARIABLE = re.compile(r"(?:\$HOME|\$\{HOME\})(?=/|$)")
-# A command that can give `HOME` another value than the guard's: one that names it but as `$HOME`
-# or `${HOME}`, as `HOME=d`, `export HOME` or `read HOME`, or that runs `eval`, `source` or `.`
-# (directories, command_words).
-HOME_SET = re.compile(r"(?<![\w${])HOME(?!\w)|(?<![\w.-])(?:eval|source|\.)(?=\s)")
+# A command that names `HOME` but as `$HOME` or `${HOME}`, as `HOME=d`, `export HOME` or
+# `read HOME` (home_set).
+HOME_NAMED = re.compile(r"(?<![\w${])HOME(?!\w)")
 # A leading `~`, `$HOME` or `${HOME}` of a word (rehomed).
 HOME_LEAD = re.compile(r"(?:~|\$HOME|\$\{HOME\})(?=/|$)")
 # A command that reads below its paths (recursive): a program that always does, one of
@@ -357,8 +367,9 @@ GIT_PROGRAM = re.compile(r"GIT_(?:EXTERNAL_DIFF|CONFIG\w*)=")
 # `{` opens the body of a loop, as in zsh's `for x in a b; { … }` and `repeat 2 { … }`.
 REPEATS = frozenset({"while", "until", "do"})
 LOOPS = frozenset({"for", "foreach", "select", "repeat", "while", "until"})
-# The words that open a part that can run again after the parts that follow it: a loop and the
-# body of a function, which a `()` after its name opens too (known_values).
+# The words that make a part one that can run again after the parts that follow it, anywhere in
+# it, as after the `then` of `if x; then for …`: a loop and the body of a function, which a `()`
+# after its name opens too (known_values).
 AGAIN = LOOPS | {"function"}
 # An unquoted `^`, outside a single or a double quote and not escaped (carets).
 CARET = re.compile(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|\^", re.DOTALL)
@@ -369,6 +380,10 @@ CARET = re.compile(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|\^", re.DOTALL)
 VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 NAMED = re.compile(r"(?<![$\w{])([A-Za-z_][A-Za-z0-9_]*)(?![\w=])|\$\{([A-Za-z_][A-Za-z0-9_]*)[^}\w]")
 SINGLE_QUOTED = re.compile(r"'[^']*'")
+# Outside the single quotes of a command, each with a NUL in its place, a quoting other than
+# theirs: a backslash, a double quote, a backquote, a quote left open, a comment, a heredoc, or
+# the `$` of an ANSI-C or a locale quote (quoted_only).
+OTHER_QUOTING = re.compile(r"[\\\"`'#]|<<|\$\x00")
 # The variables that the shell sets itself, whose value in the guard's environment is not the
 # shell's; and the words that make a part's assignments set the shell's variables, but `local`,
 # which sets none outside a function in bash.
@@ -1903,7 +1918,7 @@ def known_values(sequence: list[tuple[bool, str]]) -> tuple[list[dict[str, str |
             if values.get(name.rstrip("+")) != known:
                 values = {**values, name.rstrip("+"): known}
         certain = certain and plain in ("", ";")
-        again = again or plain == "()" or (bool(part) and part[0] in AGAIN)
+        again = again or plain == "()" or any(word in AGAIN for word in part)
         if not hidden and opaque(part):
             hidden, certain = True, False
             values = dict.fromkeys((*values, *os.environ))
@@ -1934,7 +1949,11 @@ def resolved(text: str, values: dict[str, str | None], names: frozenset[str]) ->
 
 def quoted_only(command: str) -> frozenset[str]:
     """The names of each `$NAME` that stands inside single quotes in `command` and nowhere else,
-    where it is no variable but text (literal_dollars)."""
+    where it is no variable but text (literal_dollars); none when single quotes are not the only
+    quoting of `command` (OTHER_QUOTING), where a quote that SINGLE_QUOTED reads can be none, as
+    the `'` of `echo "it's"; cat serv*$x; echo "don't"`."""
+    if OTHER_QUOTING.search(SINGLE_QUOTED.sub("\x00", command)) is not None:
+        return frozenset()
     inside = {
         first or second
         for quoted in SINGLE_QUOTED.finditer(command)
@@ -1946,17 +1965,32 @@ def quoted_only(command: str) -> frozenset[str]:
 
 def literal_dollars(text: str, literal: frozenset[str]) -> str:
     """The glob word `text` with the `$` of each `$NAME` dropped when every `$NAME` of it is one of
-    `literal` (quoted_only), text that the lexer gives without its quotes, so that the check does
-    not read it as a variable (on_disk)."""
+    `literal` (quoted_only), text that the lexer gives without its quotes, and none stands before
+    its glob name, so that the check does not read it as a variable (on_disk). A `$` before the
+    glob name stays, since a quoted text can be a script that a program runs later, as in
+    `watch 'cat $D/serv*'`."""
     found = [first or second for first, second in VARIABLE.findall(text)]
-    if not found or not set(found) <= literal or "$" in VARIABLE.sub("", text):
+    glob = WILDCARD.search(text)
+    if not found or not set(found) <= literal or "$" in VARIABLE.sub("", text) or glob is None:
+        return text
+    if "$" in text[: text.rfind("/", 0, glob.start()) + 1]:
         return text
     out = VARIABLE.sub(lambda match: match.group()[1:], text)
     return Quoted(out) if isinstance(text, Quoted) else out
 
 
+def home_set(command: str) -> bool:
+    """Whether `command` can give `HOME` another value than the guard's: it names `HOME`
+    (HOME_NAMED), a part of a reading of it can set a variable in a way that the check does not
+    read (opaque), as `eval`, `source`, `.` or `declare ${X}ME=d`, or no reading reads it."""
+    if HOME_NAMED.search(QUOTING.sub("", command)) is not None:
+        return True
+    read = readings(command, nested=True)
+    return read is None or any(opaque(words) for tokens in read for words in commands(tokens))
+
+
 def rehomed(text: str, values: dict[str, str | None]) -> str:
-    """The glob word `text` of a command that can set `HOME` (HOME_SET) with a leading `~` or
+    """The glob word `text` of a command that can set `HOME` (home_set) with a leading `~` or
     `$HOME` as the value of `HOME` that `values` knows, else as `${HOME-}`, a variable that the
     check leaves, so that its directory gets the full test (on_disk)."""
     found = HOME_LEAD.match(text)
@@ -2142,13 +2176,13 @@ def directories(command: str, cwd: str | None) -> tuple[str, ...] | None:
     that no reading names, a move that it cannot place, a relative move in a text that can repeat
     it (REPEATING), or one that the shell looks up in a `CDPATH` of the environment or of the
     command, any but `.`, `..` and one that starts with `./` or `../`; a move to the home in a
-    command that can set `HOME` (HOME_SET); or more than DIRECTORIES."""
+    command that can set `HOME` (home_set); or more than DIRECTORIES."""
     if cwd is None:
         return None
     plain = QUOTING.sub("", command)
     if CHANGER.search(plain) is None:
         return (cwd,)
-    targets = moves(command, homed=HOME_SET.search(plain) is None)
+    targets = moves(command, homed=not home_set(command))
     repeating = REPEATING.search(command) is not None
     cdpath = "CDPATH" in os.environ or "CDPATH" in plain
     found = [cwd]
@@ -2814,8 +2848,9 @@ def command_words(
     after `cd` or `pushd` is. A glob word with a variable has each variable whose value the check
     knows resolved (known_values, resolved), but those of `names` and of unknowable, and, in a text
     that runs inside the command, those that the command assigns, and every one when a part of the
-    command is opaque; a `$NAME` that stands only inside single quotes is text (literal_dollars),
-    and in a command that can set `HOME`, a leading `~` of a glob word is read as `$HOME`
+    command is opaque; a `$NAME` of the glob part that stands only inside single quotes is text
+    (literal_dollars), and in a command that can set `HOME` (home_set), a leading `~` of a glob
+    word is read as `$HOME`
     (rehomed). A word is
     loose after a part that can write or move the shell (loosened), and so is each piece of zsh's
     groups and each word of a text that runs inside a command with such a part before its last,
@@ -2837,7 +2872,7 @@ def command_words(
     )
     found: dict[Word, None] = {}
     caret = carets(command)
-    homes = HOME_SET.search(QUOTING.sub("", command)) is not None
+    homes = home_set(command)
     literal = quoted_only(command)
     tainted = anywhere = hidden = False
     for sequence in sequences:
