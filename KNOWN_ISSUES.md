@@ -1406,3 +1406,41 @@
   with a literal character keeps the anchored test.
 - kind: defect
 - found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
+
+### K254 · The rm check reads the body of a heredoc whose delimiter starts with a backslash as commands, so `cat <<\EOF` with the body line `$(rm -rf ~/Research)` is refused.
+
+- location: `hooks/guard/shell.py:87`
+- evidence: `HEREDOC` matches a delimiter in no quote or in `'` or `"`, and no `\EOF`, so
+  `cut_heredocs` keeps the body, and `readings` reads its line `$(rm -rf ~/Research)` as a
+  command. `rm_scope.check` answers `deny` to that command from a worktree on `origin/main` and on
+  the branch `guard/trap-scripts-k246`, and `pass` to the same body after `<<'EOF'` or `<<"EOF"`.
+  The shell expands no body whose delimiter holds a backslash. The scanner of `path_list.py`
+  (`unquoted`) reads `\EOF` as a quoted delimiter.
+- kind: defect
+- found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
+
+### K255 · The rm check takes a time quadratic in the number of relative `cd`s into distinct names, so a command of 190 KB passes the hook's time limit.
+
+- location: `hooks/guard/paths.py:162`
+- evidence: `rm_scope.check` from a worktree on `cd d0 ; echo a; cd d1 ; echo a; …` with 10,000
+  `cd`s and a final `rm -rf a` (188,898 bytes) takes 12.4 s on `origin/main` and 14.3 s on the
+  branch `guard/trap-scripts-k246`, and with 20,000 `cd`s 52 s on `origin/main`, at a load average
+  of 100 to 185; the settings template gives the guard hook a `timeout` of 5 s (K121). Under
+  `cProfile`, 65 s of 66.5 s go to `rm_scope.distinct` → `same_cwd` → `Place.same`, which builds
+  `Place.text` of a path up to 10,000 names deep for each comparison. The probe's 1 MiB cases
+  repeat one name (`cd a; `) or reset the depth with an absolute `cd`.
+- kind: defect
+- found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
+
+### K256 · The rm check reads no command substitution inside double quotes in the script of `sh -c`, `eval` or `trap`, so `sh -c 'echo "$(rm -rf ~/Research)"'` passes.
+
+- location: `hooks/guard/rm_scope.py`, `judged`
+- evidence: `rm_scope.check` from a worktree answers `pass` to `sh -c 'echo "$(rm -rf ~/Research)"'`,
+  `eval 'echo "$(rm -rf ~/Research)"'`, `trap 'echo "$(rm -rf ~/Research)"' EXIT` and
+  `bash -c "echo \"\$(rm -rf ~/Research)\""`, on `origin/main` and on the branch
+  `guard/trap-scripts-k246`, and `deny` to `echo "$(rm -rf ~/Research)"` on the branch. `judged`
+  reads the bodies of `path_list.substitution_bodies`, which finds none in a single-quoted script
+  or behind an escaped `$`; `readings(…, nested=True)` splices the script, and a substitution
+  inside double quotes stays inside its word. `path_list.inner_texts` also returns the scripts.
+- kind: defect
+- found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`

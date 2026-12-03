@@ -54,6 +54,11 @@ DIRECTORIES = 4
 # The resolutions of `rm` operands that `decide` makes besides one per operand, in the other
 # directories where an `rm` can run, so that a command of 1 MiB costs it a bounded time.
 EXTRA = 4096
+# The bytes of command substitution bodies that `judged` reads in one call, each body once for each
+# directory where it can run, so that a command of 1 MiB full of them costs it a bounded time. Each
+# body also costs BODY_COST bytes, the work of reading a text at all, so that many short bodies do too.
+BODY_BYTES = 1 << 18
+BODY_COST = 256
 
 # `git` global options that consume the token after them.
 TAKES_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"})
@@ -84,6 +89,12 @@ UNKNOWN_DIRECTORY = (
 TOO_MANY = (
     "`{segment}` can run in several directories, after a `cd` that can fail, and its operands are "
     "too many for the check to read in each. Join each `cd` with `&&`."
+)
+
+TOO_MANY_BODIES = (
+    "The command substitutions of the command that name `rm` or `merge` are more than the check "
+    "reads in all the directories where they can run, so it cannot tell what they remove. Split "
+    "the command."
 )
 
 
@@ -362,18 +373,23 @@ def removal(words: list[str], operands: list[str], cwds: list[Cwd]) -> Verdict |
     return unknown
 
 
-def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd]) -> Verdict:
+def note(reached: list[Cwd] | None, cwds: list[Cwd]) -> None:
+    """Add the directories `cwds` to `reached`, kept to DIRECTORIES as `distinct` keeps them; with
+    no `reached`, a command with no body to read in them (`judged`), do nothing."""
+    if reached is not None:
+        reached[:] = distinct([*reached, *cwds])
+
+
+def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
     """The verdict on one reading of the command, with each directory where a part of it can run
-    added to `reached`, kept to DIRECTORIES as `distinct` keeps them: each simple command from its
-    command word on
-    (`shell.commands`), so also an `rm` behind `sudo`, `env` or `then`, or spelled `RM`. A `cd`
-    moves the directory as `moved_to` reads it, and each command after it is read in each
-    directory where it can run: after a sure move (`shell.flow`), the directories before it come
-    back where its scope ends. A `popd` returns to the directories before its `pushd`, or to one
-    that the check cannot know. A recursive `rm` of a relative operand in a directory that the
-    check cannot know asks, and so does one whose operands, read in every such directory, would
-    take more than EXTRA resolutions besides one per operand: it is then read only where every
-    `cd` succeeded."""
+    added to `reached` (note): each simple command from its command word on (`shell.commands`), so
+    also an `rm` behind `sudo`, `env` or `then`, or spelled `RM`. A `cd` moves the directory as
+    `moved_to` reads it, and each command after it is read in each directory where it can run:
+    after a sure move (`shell.flow`), the directories before it come back where its scope ends. A
+    `popd` returns to the directories before its `pushd`, or to one that the check cannot know. A
+    recursive `rm` of a relative operand in a directory that the check cannot know asks, and so does
+    one whose operands, read in every such directory, would take more than EXTRA resolutions
+    besides one per operand: it is then read only where every `cd` succeeded."""
     cwds: list[Cwd] = [cwd]
     stack: list[list[Cwd]] = []
     unknown, extra = None, 0
@@ -383,7 +399,7 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd]) -> Verdict:
     for index, simple in enumerate(simples):
         for before in returning.pop(index, []):
             cwds = distinct([*cwds, *before])
-        reached[:] = distinct([*reached, *cwds])
+        note(reached, cwds)
         words = simple.words
         head = program(words[0])
         end = plan.ends[index]
@@ -413,27 +429,40 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd]) -> Verdict:
                 )
             if subcommand == "merge" and not local and git_merge_asks(arguments):
                 return Verdict("ask", "`git merge` outside a worktree, or aimed at another repository.")
-    reached[:] = distinct([*reached, *cwds])
+    note(reached, cwds)
     return unknown or PASS
 
 
-def judged(command: str, cwds: list[Cwd], depth: int) -> Verdict:
+def mentions(command: str) -> bool:
+    """Whether `command` names `rm` or `merge` in any spelling that the shell joins (`joined`)."""
+    keywords = joined(command).lower()
+    return "rm" in keywords or "merge" in keywords
+
+
+def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verdict:
     """The verdict on `command` run in each directory of `cwds`: each of its readings (decide), and
     the body of each command substitution that the shell runs, also one inside double quotes or in
     a heredoc whose delimiter holds no quote (`path_list.substitution_bodies`), read the same way
     in each directory where a part of the command can run, to `depth` levels. The check cannot tell
-    where in the command a substitution stands, so it reads the body in every such directory."""
-    keywords = joined(command).lower()
-    if "rm" not in keywords and "merge" not in keywords:
+    where in the command a substitution stands, so it reads the body in every such directory. Each
+    body that `mentions` a removal costs its length and BODY_COST once for each such directory from
+    `budget`, the BODY_BYTES of the call; a body past it asks (TOO_MANY_BODIES)."""
+    if not mentions(command):
         return PASS
     read = readings(cut_heredocs(command), nested=True)
     if read is None:
         return Verdict("ask", UNREADABLE)
-    reached: list[Cwd] = list(cwds)
+    bodies = [body for body in substitution_bodies(command) if mentions(body)] if depth > 0 else []
+    reached: list[Cwd] | None = list(cwds) if bodies else None
     verdicts = [decide(tokens, cwd, reached) for tokens in read for cwd in cwds]
-    if depth > 0:
+    if reached is not None:
         places = distinct(reached)
-        verdicts.extend(judged(body, places, depth - 1) for body in substitution_bodies(command))
+        for body in bodies:
+            budget[0] -= (len(body) + BODY_COST) * len(places)
+            if budget[0] < 0:
+                verdicts.append(Verdict("ask", TOO_MANY_BODIES))
+                break
+            verdicts.append(judged(body, places, depth - 1, budget))
     return strongest(verdicts)
 
 
@@ -441,6 +470,6 @@ def check(call: Call) -> Verdict:
     """Deny a recursive `rm` outside the zones; ask for a `git rm` or `git merge` outside a worktree."""
     cwd: Cwd = MISSING if call.cwd is None else place(call.cwd, "real")
     try:
-        return judged(call.command, [cwd], DEPTH)
+        return judged(call.command, [cwd], DEPTH, [BODY_BYTES])
     except NeedsCwdError:
         return needs_cwd("rm", call.command)

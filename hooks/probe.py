@@ -6738,6 +6738,10 @@ def command_cases():
         # Each `cd a` can fail, so the `rm` can run in more directories than the rm check follows.
         (SCRATCH, mib_command("cd a; rm -rf x; ", "true"), "ask"),
         (SCRATCH, mib_command("cd a; echo x > f.txt; ", "true"), "pass"),
+        # The rm check reads each substitution body in each directory where it can run, to a bound of
+        # bytes for the call (BODY_BYTES), and asks past it; a body that refuses still refuses.
+        (WT, mib_command('echo "$(echo $(rm -rf o{0} p{0} q{0}))"; ', "true", "cd a; cd b; "), "ask"),
+        (CWD, mib_command('echo "$(rm -rf x{})"; ', "true"), "deny"),
         (CWD, mib_command("cd a; git status; ", "git init x"), "deny"),
         (CWD, mib_command(f"cd {LINK}; cd ..; ", "rm -rf ."), "deny"),
         (CWD, mib_command("while git ", "x"), "pass"),
