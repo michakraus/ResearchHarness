@@ -1393,3 +1393,28 @@
 - found: 2026-12-02, the verification of the branch `guard/path-list-k236-k241-k243`; narrowed
   to the move of `cd` by the fix of its `~` and `$HOME` words on the branch
   `guard/path-list-k244-k247-k249-k250`
+
+### K252 · The rm check reads no command substitution inside double quotes, so `echo "$(rm -rf ~/Research)"` passes.
+
+- location: `hooks/guard/rm_scope.py`, `check`
+- evidence: on a fixture home, the guard of Claude Code (`--from claude`) refuses
+  `rm -rf ~/Research` and `echo $(rm -rf ~/Research)` (exit 2), and passes
+  `echo "$(rm -rf ~/Research)"`, ``echo "`rm -rf ~/Research`"``, `x="$(rm -rf ~/Research)"` and
+  `trap 'x' "$(rm -rf ~/Research)" INT` (exit 0), on `origin/main` and on the branch
+  `guard/trap-scripts-k246`. The shell runs each substitution. `shell.commands` reads the body of
+  an unquoted `$( … )` or backtick as a command of its own; a quoted one stays inside its word.
+- kind: defect
+- found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
+
+### K253 · The path list reads a leading `~N`, `~+N` or `~-N` of a glob word as no directory, so `cd <dir>; cat ~0/serv*` passes beside a `server.key` in `<dir>`.
+
+- location: `hooks/guard/path_list.py`, `glob_word`
+- evidence: with the deny list `**/*.key` and a working directory with no denied name, the path
+  list passes `cd <dir>; cat ~0/serv*`, `cd <dir>; cat ~+0/serv*` and `cd <dir>; cat ~-0/serv*`,
+  where `<dir>` holds `server.key`, on `origin/main` and on the branch `guard/trap-scripts-k246`.
+  bash and zsh read each word as an entry of the directory stack and print `<dir>/server.key`;
+  after a `pushd`, `~1` and `~+1` name the directory before it. `TILDE_DIRECTORY` reads only `~+`
+  and `~-` with no number, and a `~` that `expanded` leaves gives `LOOSE` (`on_disk`), so a glob
+  with a literal character keeps the anchored test.
+- kind: defect
+- found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`

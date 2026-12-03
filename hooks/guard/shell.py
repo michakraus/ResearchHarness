@@ -423,13 +423,13 @@ def redirected(tokens: Tokens) -> Tokens | None:
 
 
 def script_of(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
-    """(the script, the index of its first token, the index after its last) of the shell call or
-    the `eval` whose name is the word at `index`, or None. The script of a shell of SHELLS is the
-    first word after its options when one of them is `-c`, also in a cluster such as `-lc`, or
-    fish's `--command`; the value of `--command=<script>`; the script of `eval` is its words up to
-    the next operator, joined by blanks, as `eval` joins them; the script of `env` is the value of
-    its `-S` or `--split-string` option (`split_string`); the script of `trap`, which the shell runs
-    at a signal, is its first word after its options (`trap_script`)."""
+    """(the script, the index of its first token, the index after its last) of the shell call, the
+    `eval` or the `trap` whose name is the word at `index`, or None. The script of a shell of
+    SHELLS is the first word after its options when one of them is `-c`, also in a cluster such as
+    `-lc`, or fish's `--command`; the value of `--command=<script>`; the script of `eval` is its
+    words up to the next operator, joined by blanks, as `eval` joins them; the script of `env` is
+    the value of its `-S` or `--split-string` option (`split_string`); the script of `trap`, which
+    the shell runs at a signal, is its first word after its options (`trap_script`)."""
     name = tokens[index][1]
     if name in ("trap", "eval"):
         return (trap_script if name == "trap" else eval_script)(tokens, index)
@@ -518,11 +518,12 @@ def script_tokens(script: str, dialect: Dialect) -> Tokens | None:
 
 
 def scripts(tokens: Tokens, depth: int = DEPTH) -> Tokens:
-    """`tokens` with the script of each shell call and each `eval` (`script_of`) spliced in where
-    it stands, as parts of their own between `;` operators; a script inside a script is read to
-    `depth` levels. A script is read in each of its `dialects`, and the readings follow one another
-    as parts. The words after a script, such as the arguments of `sh -c` or the `{} \\;` of a
-    `find -exec`, form a part of their own. A script with an open quote is read with the quote
+    """`tokens` with the script of each shell call, each `eval` and each `trap` (`script_of`)
+    spliced in where it stands, as parts of their own between `;` operators; a script inside a
+    script is read to `depth` levels. A script is read in each of its `dialects`, and the readings
+    follow one another as parts. The words after a script, such as the arguments of `sh -c` or the
+    `{} \\;` of a `find -exec`, form a part of their own; the signals after the script of a `trap`
+    form none (`trap_script`). A script with an open quote is read with the quote
     closed (`script_tokens`). With no script, it is `tokens` itself."""
     result: list[Token] = []
     index, spliced = 0, False
