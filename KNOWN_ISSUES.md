@@ -1345,55 +1345,93 @@
 - kind: upstream
 - found: 2026-12-01, the branch `agentbox/linux-omp-opencode`
 
-### K236 · Where the path list cannot list a glob's expansion, a glob with a literal character that meets only a wildcard of a rule passes it though it can match a denied name.
+### K244 · A glob with a variable in its glob name, not before it, keeps the anchored test, so `cat serv*$x` passes beside a `server.key`.
+
+- location: `hooks/guard/path_list.py`, `on_disk`
+- evidence: with OpenCode's deny list and a working directory that holds `.env` and
+  `server.key`, the path list passes `cat serv*$x`, `cat .e$x*` and `cat *.$EXT`; with `x` or
+  `EXT` empty or `key`, the shell reads `server.key` or `.env`. `on_disk` reads a `$` before the
+  glob name as a directory that it cannot place (UNLISTED), which gets the full test, and a `$` in
+  the glob name as LOOSE, which gives the full test only to a glob of wildcards alone; the
+  anchored test reads `$x` as text. Reading a variable in the glob name as UNLISTED refused
+  `sed -n '/\[compat\]/,$p' Project.toml`, whose `$p` is inside single quotes, which the word that
+  `lex` gives does not show, since it drops the quotes.
+- kind: defect
+- found: 2026-12-02, the fix of K236 on the branch `guard/path-list-k236-k241-k243`
+
+### K245 · The full textual test that a glob gets where the check cannot place or list its directory refuses globs that read no denied file.
+
+- location: `hooks/guard/path_list.py`, `refused_path` and `program_refused`
+- evidence: with the deny list of Antigravity or OpenCode, which holds `**/id_rsa*` and
+  `**/*.key`, the path list refuses `cat $UNSET/*.py`, `find "$X" -name '*.py'` and
+  `find ~/Research -name '*.py'` (more than 50000 entries; 0.43 s to 1.19 s at a load average of
+  20 to 110), and the same globs in the body of a quoted heredoc, such as a commit message, whose
+  words are checked too. `origin/main` passes all of them. The full test refuses a glob when it
+  and a rule can match one name at all, as `id_rsa.py`.
+- kind: defect
+- found: 2026-12-02, the design of the K236 fix on the branch `guard/path-list-k236-k241-k243`:
+  a glob whose start directory or glob directory the check cannot resolve, or a listing past its
+  cap, gets the full test
+
+### K248 · After an earlier part that can write, a glob with a literal character keeps the anchored test, so `mkdir -p d && cp -r <dir>/. d && cat d/serv*` passes beside a `server.key` in `<dir>`.
 
 - location: `hooks/guard/path_list.py`, `refused_path`
-- evidence: with OpenCode's deny list, which holds `**/*.key`, `cat $D/serv*` and
-  `find <dir> -name 'serv*'` pass the path list; the shell or `find` reads a `server.key` there.
-  Where the listing (`on_disk`) does not settle a glob's expansion, as for a variable, an unplaced
-  `cd`, a quoted glob that a program matches itself, or a part before it that can write, only a
-  glob of wildcards alone, as `*`, gets the full test, which refuses it when it and a rule can
-  match one name. Any other glob keeps the anchored test (`overlaps`), which refuses it only when
-  one of its literal characters can stand at a literal character of the rule; the `serv` of
-  `serv*` meets only the `*` of `**/*.key`. The full test cannot cover these globs: the same deny
-  list holds `**/id_rsa*`, which `*.py` and `*.md` can match as `id_rsa.py` and `id_rsa.md`, so it
-  would refuse `find . -name '*.py'`, `rg -g '*.md' x` and `grep -r --include='*.py' x .`, whose
-  expansion no listing settles. A glob whose literal part meets a rule wildcard is the mirror of
-  `serv*` against `*.key`, so no test of the two texts alone tells them apart.
+- evidence: with the deny list of Antigravity, oh-my-pi or OpenCode, which holds `**/*.key`, in a
+  working directory with no `d`, the path list passes `mkdir -p d && cp -r <dir>/. d && cat d/serv*`
+  and `mkdir -p d && cp -r <dir>/. d && find d -name 'serv*'`, where `<dir>` holds `server.key`,
+  and refuses the same commands with `cat d/*` and `find d -name '*'`. An earlier part that can
+  write makes the word loose (`loosened`), and a directory that does not exist gives `LOOSE`
+  (`on_disk`), so only a glob of wildcards alone gets the full test; the anchored test does not
+  refuse `serv*` against `**/*.key`. The full test for every loose glob would refuse
+  `npm run build && ls dist/*.js` beside `**/id_rsa*`.
 - kind: defect
-- found: 2026-12-02, the fix of K234 on the branch `antigravity/path-list-expansions`
+- found: 2026-12-02, the choice of `LOOSE` for a missing directory on the branch
+  `guard/path-list-k236-k241-k243`
 
-### K241 · The textual test of one glob word of many short names costs about 50 µs per character, so a word of 1 MiB takes the guard past the hook's time limit.
+### K246 · The checks of the guard other than the path list read the script of a `trap` as one word.
 
-- location: `hooks/guard/path_list.py`, `crossing`
-- evidence: with OpenCode's deny list and the working directory `/w/proj`, the path list takes
-  1.6 s and 53 s for `cat */a/a/a…` of 32 KiB and 1 MiB, and 1.5 s and 50 s for `cat [/[/[/…`
-  of 32 KiB and 1 MiB, with the `]` of each `[` of `glob_automaton` found in one pass; before that
-  pass, the same took 1.6 s, 53 s, 1.5 s and 55 s. Each name is short, so the limit of one glob
-  name (`fitted`) does not apply, and the product of the word's automaton and each rule's
-  (`overlaps`) has a state for each character of the glob part.
+- location: `hooks/guard/shell.py`, `script_of`
+- evidence: the guard of Claude Code in this repository refuses `rm -rf ~/Research` and
+  `sh -c 'rm -rf ~/Research'` (exit 2) and passes `trap 'rm -rf ~/Research' EXIT` (exit 0), which
+  removes `~/Research` when the shell exits. `scripts` splices the script of `sh -c`, `eval` and
+  `env -S` into a reading; the path list reads the script of a `trap` itself (`trap_bodies`).
 - kind: defect
-- found: 2026-12-02, the fix of K239 on the branch `guard/path-list-k236-k239`
+- found: 2026-12-02, the fix of K243 on the branch `guard/path-list-k236-k241-k243`
 
-### K242 · The path list reads only the startup files themselves for a dot option, not a file that one of them sources.
+### K247 · A pattern that a program other than `find`, `rg`, `grep` and `fd` matches itself keeps the anchored test, so `tree -P 'serv*' <dir>` passes beside a `server.key`.
 
-- location: `hooks/guard/path_list.py`, `startup_dots`
-- evidence: with `$ZDOTDIR/.zshenv` holding `source <dir>/inner` and `<dir>/inner` holding
-  `setopt globdots`, `zsh -c 'print -r -- *v'` prints `.env` in a directory that holds `.env`,
-  `a.py`, `id_rsa` and `server.key`, and the path list passes `cat *v` and `ls *v` there in the
-  readings of OpenCode and Antigravity. `startup_text` reads `$BASH_ENV`, `/etc/zshenv`,
-  `/etc/zsh/zshenv`, `~/.zshenv` and `$ZDOTDIR/.zshenv`, and no file that a `source` or `.` in
-  them names.
+- location: `hooks/guard/path_list.py`, `program_globs`
+- evidence: with OpenCode's deny list, the path list passes `tree -P 'serv*' <dir>` where `<dir>`
+  holds `server.key` and `.env`, and refuses `find <dir> -name 'serv*'`. `program_globs` reads
+  the patterns of `find` (`-name`, `-iname`, `-path`, `-ipath`, `-wholename`, `-iwholename`), of
+  `rg` (`-g`, `--glob`, `--iglob`), of `grep` (`--include`) and of `fd`; any other pattern, such as
+  `find -regex` or `tree -P`, is a quoted glob whose expansion no listing settles.
 - kind: defect
-- found: 2026-12-02, the verification of the branch `guard/path-list-k236-k239`
+- found: 2026-12-02, the fix of K236 on the branch `guard/path-list-k236-k241-k243`
 
-### K243 · The path list reads the text of a `trap` as one word, not as the command that the shell runs at the signal.
+### K249 · The path list expands a `~` and a `cd` with no directory to the guard's home, also after the command assigns `HOME`, so `HOME=<dir>; cat ~/serv*` passes beside a `server.key` in `<dir>`.
 
-- location: `hooks/guard/path_list.py`, `inner_texts`
-- evidence: in the reading of Antigravity, the path list passes `trap "cat ~/.netrc" EXIT`, which
-  reads `~/.netrc` when the shell exits; OpenCode's reading refuses it through `TEXT_PATH`. Both
-  readings pass `trap "cat *" EXIT; cp -r <dir>/. .` in a directory with no denied name, though
-  the shell expands `*` at exit, after the copy, and reads a `server.key` that `<dir>` holds. The
-  word `cat *` is checked as one path, whose glob name `cat *` the listing does not match.
+- location: `hooks/guard/path_list.py`, `expanded`
+- evidence: with Antigravity's deny list, which holds `**/*.key`, and a working directory with no
+  denied name, the path list passes `HOME=<dir>; cat ~/serv*` and `HOME=<dir>; cd; cat serv*`,
+  where `<dir>` holds `server.key`, on `origin/main` and on the branch, and refuses
+  `HOME=<dir>; cat $HOME/serv*` on the branch. `zsh -c 'HOME=<dir>; echo ~/serv*; cd; echo serv*'`
+  prints `<dir>/server.key` and `server.key`. `expanded` reads a leading `~` as `HOME`, the home
+  of the guard's process, and the listing and the move of `cd` follow that directory.
 - kind: defect
-- found: 2026-12-02, the verification of the branch `guard/path-list-k236-k239`
+- found: 2026-12-02, the verification of the branch `guard/path-list-k236-k241-k243`
+
+### K250 · The path list resolves a variable from the guard's environment in a word that runs again after an opaque part, so `for i in 1 2; do rg -g 'serv*' x $D; eval "$X"; done` passes beside a `server.key`.
+
+- location: `hooks/guard/path_list.py`, `known_values`
+- evidence: with the deny list `**/*.key`, a working directory with no denied name and `D` in the
+  guard's environment set to a directory with no denied name, the path list of the branch passes
+  `for i in 1 2; do rg -g "serv*" x $D; eval "$X"; done`,
+  `while true; do cat $D/serv*; eval "$X"; done`, `for i in 1 2; do cat $D/serv*; . ./x.sh; done`
+  and `f() { cat $D/serv*; }; eval "$X"; f`, and refuses `eval "$X"; rg -g "serv*" x $D` and
+  `for i in 1 2; do cat $D/serv*; read D; done`. The second pass of the loop and the call of `f`
+  run after the `eval` or `.`, which can set `D` to a directory with a `server.key`. An opaque part
+  (`opaque`) makes every name unknown only in the items after it, and a function body or a loop
+  body before it keeps the value of the guard's environment. `origin/main` passes all six.
+- kind: defect
+- found: 2026-12-03, the verification of the branch `guard/path-list-k236-k241-k243`

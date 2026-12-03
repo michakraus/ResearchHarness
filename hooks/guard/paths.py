@@ -29,7 +29,8 @@ blocking, as a `.jl` script that a shell `julia` run names. `startup_text` reads
 a shell once per process, and tells a missing file from one that it cannot read. `entries` lists a
 directory once per process, as the gate files of Kaimon, and `typed_entries` with whether each
 entry is a directory,
-as the path list expands a glob; `is_directory` asks a path once per process.
+as the path list expands a glob; `is_directory`, `names_file` and `identity` ask a path once per
+process.
 """
 
 import functools
@@ -300,6 +301,23 @@ def entries(path: str) -> tuple[str, ...]:
 def is_directory(path: str) -> bool:
     """Whether `path` names a directory, a symbolic link followed, asked once per process."""
     return Path(path).is_dir()
+
+
+@functools.cache
+def names_file(path: str) -> bool:
+    """Whether `path` names a file of any kind, a symbolic link followed, asked once per process."""
+    return Path(path).exists()
+
+
+@functools.cache
+def identity(path: str) -> tuple[int, int] | None:
+    """(device, inode) of the file that `path` names, a symbolic link followed, asked once per
+    process; None when it cannot be read."""
+    try:
+        found = Path(path).stat()
+    except OSError, ValueError:
+        return None
+    return found.st_dev, found.st_ino
 
 
 @functools.cache
