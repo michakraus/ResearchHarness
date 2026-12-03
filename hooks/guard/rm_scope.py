@@ -8,7 +8,10 @@ list, every command after an outermost `cd x || exit`, or the `then` of `if cd x
 directory before its `pushd`, and a `pushd` alone swaps the two (`moved_by`). Past DIRECTORIES,
 the check reads the first directory and an unknown one. A recursive `rm` of a relative operand
 after a `cd` to a directory that the check cannot know asks, and so does one whose operands need
-more than EXTRA further resolutions (TOO_MANY).
+more than EXTRA further resolutions (TOO_MANY). The body of each command substitution, also one
+inside double quotes, in a heredoc whose delimiter holds no quote or in the script of `sh -c`,
+`eval` or `trap`, is read as a command of its own in every directory that a part of the command
+reaches (`judged`); past BODY_BYTES of such bodies, the check asks (TOO_MANY_BODIES).
 
   * **`rm`**: pass when every operand lies strictly below a worktree, `~/Research/.worktrees/<name>/`,
     or strictly below `~/Research/.scratch/`. Deny a **recursive** `rm` of any other path under the
@@ -439,18 +442,24 @@ def mentions(command: str) -> bool:
     return "rm" in keywords or "merge" in keywords
 
 
-def bodies_of(command: str, read: list[Tokens], depth: int = DEPTH) -> list[str]:
+def bodies_of(command: str, depth: int, budget: list[int]) -> list[str]:
     """The body of each command substitution of `command` (`path_list.substitution_bodies`), and of
-    each in the script of a `sh -c`, `eval` or `trap` of a reading of `read`
-    (`path_list.inner_texts`), read the same way from its own text to `depth` levels, each once.
-    A reading splices a script with its quotes gone, so a substitution inside double quotes in it
-    stays inside its word, and only the text of the script shows it."""
+    each in the script of a `sh -c`, `eval` or `trap` of its readings (`path_list.inner_texts`)
+    that `mentions` a removal, read the same way from the script's own text to `depth` levels, each
+    once. A reading that splices a script loses its quotes, so a substitution inside double quotes
+    in it stays inside its word, and only the text of the script shows it; the readings here splice
+    nothing, since this recursion reads each level of script once. Each script costs its length and
+    BODY_COST from `budget`; past it, the rest is not read, and `judged` asks."""
     found = substitution_bodies(command)
     own = set(found)
     if depth > 0:
-        for text in inner_texts(command, read):
-            if text not in own:
-                found.extend(bodies_of(text, readings(cut_heredocs(text), nested=True) or [], depth - 1))
+        for text in inner_texts(command, readings(cut_heredocs(command)) or []):
+            if text in own or not mentions(text):
+                continue
+            budget[0] -= len(text) + BODY_COST
+            if budget[0] < 0:
+                break
+            found.extend(bodies_of(text, depth - 1, budget))
     return list(dict.fromkeys(found))
 
 
@@ -461,16 +470,20 @@ def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verd
     in each directory where a part of the command can run, to `depth` levels. The check cannot tell
     where in the command a substitution stands, so it reads the body in every such directory. Each
     body that `mentions` a removal costs its length and BODY_COST once for each such directory from
-    `budget`, the BODY_BYTES of the call; a body past it asks (TOO_MANY_BODIES)."""
+    `budget`, the BODY_BYTES of the call, as each script that bodies_of reads costs it once; past
+    it, the check asks (TOO_MANY_BODIES)."""
     if not mentions(command):
         return PASS
     read = readings(cut_heredocs(command), nested=True)
     if read is None:
         return Verdict("ask", UNREADABLE)
-    bodies = [body for body in bodies_of(command, read) if mentions(body)] if depth > 0 else []
-    reached: list[Cwd] | None = list(cwds) if bodies else None
+    bodies = [body for body in bodies_of(command, DEPTH, budget) if mentions(body)] if depth > 0 else []
+    over = budget[0] < 0
+    reached: list[Cwd] | None = list(cwds) if bodies and not over else None
     verdicts = [decide(tokens, cwd, reached) for tokens in read for cwd in cwds]
-    if reached is not None:
+    if over:
+        verdicts.append(Verdict("ask", TOO_MANY_BODIES))
+    elif reached is not None:
         places = distinct(reached)
         for body in bodies:
             budget[0] -= (len(body) + BODY_COST) * len(places)

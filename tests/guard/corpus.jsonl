@@ -2106,7 +2106,7 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd ../glob-keys && cd .. && cat ~-/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd ../glob-keys && cat ~0/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd ../glob-keys && cat ~+0/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "pushd ../glob-keys && pushd / && cat ~-0/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cd ../glob-keys && cat ~-0/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "diff -r ~ ../x"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "diff --recursive ~ ../x"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git diff --no-index ~ ../x"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}

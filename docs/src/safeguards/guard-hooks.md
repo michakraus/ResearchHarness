@@ -428,7 +428,8 @@ The check cannot tell where in the command a substitution stands, so it reads th
 quoted or not, once, in every directory that a part of the command reaches, which can only refuse
 more: `echo "$(rm -rf build)"; cd ~` and `echo $(rm -rf build); cd ~` are refused. It reads
 the bodies that name `rm` or `merge` up to 256 KiB for a call, each body counted with 256 bytes
-more and once for each such directory, and asks past that. In single quotes or a heredoc with a
+more and once for each such directory, and each script that it reads them from counted once the
+same way, and asks past that. In single quotes or a heredoc with a
 quoted delimiter, the text is data. A recursive `rm` of a relative operand after
 a `cd` to a directory that the check cannot know, such as `cd $X` or
 `cd -`, asks, and so does a command whose operands need too many resolutions in all the
