@@ -10,6 +10,11 @@ a file you **Read**.
 
 @instructions/research-tree.md
 
+## End both strings of an `Edit` on a character that is not a space
+
+An edit whose `old_string` and `new_string` end in a space can write the text without that space,
+and two words then run together.
+
 ## Worktrees and clones under Claude Code
 
 **The `WorktreeCreate` hook makes every worktree.** Claude Code runs a `git worktree add` to

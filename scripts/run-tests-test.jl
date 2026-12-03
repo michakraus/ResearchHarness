@@ -441,7 +441,7 @@ end
     for (units, n) in ((["core"], "2"), (["Options", "Newton", "Aqua"], "3"))
         bad = fixture(merge(KS, Dict{String, Union{String, Nothing}}(
             "test/solvers/newton.jl" => "using Test, Fixture\n@test Fixture.k() == 5\n")))
-        one, out1 = script(RUNTESTS, bad, units...)
+        one = first(script(RUNTESTS, bad, units...))
         code, out = script(RUNTESTS, bad, "--jobs", n, units...)
         @test one == code == 1
         @test occursin("\nFAIL in", out)
@@ -638,7 +638,7 @@ end
 end
 
 @testset "mutate.jl reports UNKNOWN when run-tests.jl ran nothing" begin
-    code, out = script(MUTATE, fixture(), "src/base/options.jl", "g() = 2", "g() = 3",
+    _, out = script(MUTATE, fixture(), "src/base/options.jl", "g() = 2", "g() = 3",
         "runtests.jl")
     @test occursin("UNKNOWN", out)
     @test !occursin("SURVIVED", out)
@@ -831,7 +831,7 @@ end
                 "from = \"2\"\nto = \"3\"\nat = $at\n\n" *
                 "[[mutant]]\nname = \"at points elsewhere\"\nfile = \"src/base/options.jl\"\n" *
                 "from = \"2\"\nto = \"3\"\nat = 1\n")
-    code, out = script(MUTATE, pkg, "--check", list)
+    _, out = script(MUTATE, pkg, "--check", list)
     @test occursin("VALID: q is wrong", out)
     @test occursin("INVALID: at points elsewhere — `2` is not at byte 1 of src/base/options.jl", out)
     @test M.mutated_at("g() = 2\nq() = 2\n", "2", "3", at) == "g() = 2\nq() = 3\n"
@@ -912,6 +912,40 @@ end
     @test script(MUTATE, pkg, "--list", list, "--jobs", "2", "base/options.jl")[1] == 2
     # the package is as it was
     @test read(joinpath(pkg, "src/base/options.jl"), String) == "g() = 2\n"
+end
+
+# Copies of one package that compile into one cache directory evict each other's files, and a run
+# whose search of that directory opens an evicted file fails, which reads as CAUGHT; so each copy
+# compiles into a depot of its own
+@testset "the runs of mutate.jl compile no copy into the shared depot" begin
+    dir = mktempdir(mkpath(expanduser("~/Research/.scratch/run-tests-test")))
+    list = joinpath(dir, "mutants.toml")
+    write(list, """
+    [[mutant]]
+    name = "g is wrong"
+    file = "src/base/options.jl"
+    from = "g() = 2"
+    to = "g() = 3"
+
+    [[mutant]]
+    name = "h is not tested by the unit"
+    file = "src/base/tools.jl"
+    from = "h() = 3"
+    to = "h() = 4"
+    """)
+    pkg = fixture()
+    # mutate.jl's own depot comes first, so that no other process's compile of a Fixture counts
+    shared = mktempdir(dir)
+    # the smoke mutant, the coverage run, two workers and the cold runs each load a copy
+    code, out = withenv("JULIA_DEPOT_PATH" => join([shared; DEPOT_PATH], Sys.iswindows() ? ';' : ':')) do
+        script(MUTATE, pkg, "--warm", list, "--jobs", "2", "base/options.jl")
+    end
+    @test code == 0
+    @test occursin("SURVIVED: h is not tested by the unit", out)
+    @test !isdir(joinpath(shared, "compiled", "v$(VERSION.major).$(VERSION.minor)", "Fixture"))
+    # each copy's depot goes with the copy; the result file stays
+    mutants = expanduser("~/Research/.scratch/mutants")
+    @test isempty(filter(f -> startswith(f, basename(pkg) * "-") && !endswith(f, ".result.json"), readdir(mutants)))
 end
 
 @testset "the warm mode stops a mutant at the time limit, and goes on" begin

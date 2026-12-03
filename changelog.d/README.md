@@ -4,8 +4,8 @@ Each branch adds its changelog entry here, as a file of its own, not as an edit 
 `CHANGELOG.md`. The file name is the branch name with each `/` as `-` and `.md` added: the branch
 `topic/part-a` writes `changelog.d/topic-part-a.md`.
 
-The file holds one entry in the form of `CHANGELOG.md`: one bullet that opens with a bold lead
-sentence.
+The file holds the branch's entries in the form of `CHANGELOG.md`: one bullet or more, each of
+which opens with a bold lead sentence.
 
     - **What changed, in one sentence.** Why it matters to someone who uses it.
 
