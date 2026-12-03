@@ -10,6 +10,11 @@ a file you **Read**.
 
 @instructions/research-tree.md
 
+## `Edit` drops a trailing space of `new_string`
+
+An edit whose `new_string` ends in a space writes the text without it, and `old_string` still
+matches with its own. End both strings on a character that is not a space.
+
 ## Worktrees and clones under Claude Code
 
 **The `WorktreeCreate` hook makes every worktree.** Claude Code runs a `git worktree add` to

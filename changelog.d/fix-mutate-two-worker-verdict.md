@@ -9,7 +9,7 @@
   process that loads a copy now has the copy's own depot first in `JULIA_DEPOT_PATH`, removed with
   the copy; the dependencies still load from the shared depot, and a sweep no longer evicts the
   user's own cache files of the package.
-- **`instructions/core.md` warns that `Edit` drops a trailing space of `new_string`.** End both
-  strings on a character that is not a space.
+- **The Claude Code instructions warn that `Edit` drops a trailing space of `new_string`.** End
+  both strings on a character that is not a space.
 - **`changelog.d/README.md` says a fragment holds one bullet or more**, as `harness changelog
   --check` accepts.

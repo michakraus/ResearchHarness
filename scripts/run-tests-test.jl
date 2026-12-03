@@ -934,14 +934,15 @@ end
     to = "h() = 4"
     """)
     pkg = fixture()
-    shared = joinpath(DEPOT_PATH[1], "compiled", "v$(VERSION.major).$(VERSION.minor)", "Fixture")
-    new_caches() = isdir(shared) ? filter(f -> endswith(f, ".ji") && mtime(joinpath(shared, f)) >= t0, readdir(shared)) : String[]
-    t0 = time()
+    # mutate.jl's own depot comes first, so that no other process's compile of a Fixture counts
+    shared = mktempdir(dir)
     # the smoke mutant, the coverage run, two workers and the cold runs each load a copy
-    code, out = script(MUTATE, pkg, "--warm", list, "--jobs", "2", "base/options.jl")
+    code, out = withenv("JULIA_DEPOT_PATH" => join([shared; DEPOT_PATH], Sys.iswindows() ? ';' : ':')) do
+        script(MUTATE, pkg, "--warm", list, "--jobs", "2", "base/options.jl")
+    end
     @test code == 0
     @test occursin("SURVIVED: h is not tested by the unit", out)
-    @test isempty(new_caches())
+    @test !isdir(joinpath(shared, "compiled", "v$(VERSION.major).$(VERSION.minor)", "Fixture"))
     # each copy's depot goes with the copy; the result file stays
     mutants = expanduser("~/Research/.scratch/mutants")
     @test isempty(filter(f -> startswith(f, basename(pkg) * "-") && !endswith(f, ".result.json"), readdir(mutants)))
