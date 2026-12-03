@@ -2761,12 +2761,19 @@ def scanned(text: str, index: int, level: Level, found: list[str]) -> int:
     return len(text)
 
 
-def inner_texts(command: str, read: list[Tokens] | None) -> list[str]:
-    """The texts that `command` runs inside it: the body of each command substitution (scanned),
-    the script of each `sh -c`, `bash -c` or `eval` of each reading of `read` (script_of), and the
-    script of each `trap` (trap_bodies)."""
+def substitution_bodies(command: str) -> list[str]:
+    """The body of each command substitution of `command` at its outer level, also inside double
+    quotes and in the body of a heredoc whose delimiter holds no quote (scanned)."""
     found: list[str] = []
     scanned(command, 0, Level(""), found)
+    return found
+
+
+def inner_texts(command: str, read: list[Tokens] | None) -> list[str]:
+    """The texts that `command` runs inside it: the body of each command substitution
+    (substitution_bodies), the script of each `sh -c`, `bash -c` or `eval` of each reading of
+    `read` (script_of), and the script of each `trap` (trap_bodies)."""
+    found = substitution_bodies(command)
     for tokens in read or []:
         index = 0
         while index < len(tokens):

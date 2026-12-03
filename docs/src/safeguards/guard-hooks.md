@@ -420,7 +420,13 @@ loop is read as one move, though it runs once for each pass, as in `repeat 2 cd 
 operand swaps the top two directories. The check follows at most 4 directories; past that, it
 reads the commands after the last `cd` in the first directory and in an unknown one. In a
 nesting such as `cd x && (cd y && (…` whose scopes take more than 65,536 commands to read, the
-check reads the outer `cd`s as ones that can fail. A recursive `rm` of a relative operand after
+check reads the outer `cd`s as ones that can fail. The body of each command substitution that the
+shell runs is read as a command of its own, also one inside double quotes or in a heredoc whose
+delimiter holds no quote, to eight levels, as `echo "$(rm -rf ~/Research)"` and `x="$(git merge
+y)"`. The check cannot tell where in the command a quoted substitution stands, so it reads the
+body in every directory that a part of the command reaches, which can only refuse more:
+`echo "$(rm -rf build)"; cd ~` is refused. In single quotes or a heredoc with a quoted delimiter,
+the text is data. A recursive `rm` of a relative operand after
 a `cd` to a directory that the check cannot know, such as `cd $X` or
 `cd -`, asks, and so does a command whose operands need too many resolutions in all the
 directories. An `rm` is

@@ -37,7 +37,8 @@ from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .paths import Place, place
-from .shell import Simple, Tokens, builtin_commands, cut_heredocs, flow, joined, program, readings
+from .path_list import substitution_bodies
+from .shell import DEPTH, Simple, Tokens, builtin_commands, cut_heredocs, flow, joined, program, readings
 
 HOME = str(Path.home().resolve())
 ROOT = Path(HOME, "Research").resolve()
@@ -361,8 +362,10 @@ def removal(words: list[str], operands: list[str], cwds: list[Cwd]) -> Verdict |
     return unknown
 
 
-def decide(tokens: Tokens, cwd: Cwd) -> Verdict:
-    """The verdict on one reading of the command: each simple command from its command word on
+def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd]) -> Verdict:
+    """The verdict on one reading of the command, with each directory where a part of it can run
+    added to `reached`, kept to DIRECTORIES as `distinct` keeps them: each simple command from its
+    command word on
     (`shell.commands`), so also an `rm` behind `sudo`, `env` or `then`, or spelled `RM`. A `cd`
     moves the directory as `moved_to` reads it, and each command after it is read in each
     directory where it can run: after a sure move (`shell.flow`), the directories before it come
@@ -380,6 +383,7 @@ def decide(tokens: Tokens, cwd: Cwd) -> Verdict:
     for index, simple in enumerate(simples):
         for before in returning.pop(index, []):
             cwds = distinct([*cwds, *before])
+        reached[:] = distinct([*reached, *cwds])
         words = simple.words
         head = program(words[0])
         end = plan.ends[index]
@@ -409,20 +413,34 @@ def decide(tokens: Tokens, cwd: Cwd) -> Verdict:
                 )
             if subcommand == "merge" and not local and git_merge_asks(arguments):
                 return Verdict("ask", "`git merge` outside a worktree, or aimed at another repository.")
+    reached[:] = distinct([*reached, *cwds])
     return unknown or PASS
 
 
-def check(call: Call) -> Verdict:
-    """Deny a recursive `rm` outside the zones; ask for a `git rm` or `git merge` outside a worktree."""
-    command = call.command
+def judged(command: str, cwds: list[Cwd], depth: int) -> Verdict:
+    """The verdict on `command` run in each directory of `cwds`: each of its readings (decide), and
+    the body of each command substitution that the shell runs, also one inside double quotes or in
+    a heredoc whose delimiter holds no quote (`path_list.substitution_bodies`), read the same way
+    in each directory where a part of the command can run, to `depth` levels. The check cannot tell
+    where in the command a substitution stands, so it reads the body in every such directory."""
     keywords = joined(command).lower()
     if "rm" not in keywords and "merge" not in keywords:
         return PASS
     read = readings(cut_heredocs(command), nested=True)
     if read is None:
         return Verdict("ask", UNREADABLE)
+    reached: list[Cwd] = list(cwds)
+    verdicts = [decide(tokens, cwd, reached) for tokens in read for cwd in cwds]
+    if depth > 0:
+        places = distinct(reached)
+        verdicts.extend(judged(body, places, depth - 1) for body in substitution_bodies(command))
+    return strongest(verdicts)
+
+
+def check(call: Call) -> Verdict:
+    """Deny a recursive `rm` outside the zones; ask for a `git rm` or `git merge` outside a worktree."""
     cwd: Cwd = MISSING if call.cwd is None else place(call.cwd, "real")
     try:
-        return strongest(decide(tokens, cwd) for tokens in read)
+        return judged(call.command, [cwd], DEPTH)
     except NeedsCwdError:
-        return needs_cwd("rm", command)
+        return needs_cwd("rm", call.command)
