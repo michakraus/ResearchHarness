@@ -738,14 +738,21 @@ whenever the word does, outside a `local`, a function body and a compound comman
 only one of its name in the command; else, for a name that the command does not assign, also in
 a text that runs inside it, the value in the guard's environment, which the frontend's shell
 inherits. A variable whose name the command also names in another way, as the `d` of `for d in`
-or `read d`, or whose `$NAME` stands inside single quotes, a variable of a command that assigns
-more than 64 names, and `$PWD` and `$OLDPWD` stay unresolved. The check only lists directories,
+or `read d`, or whose `$NAME` stands inside single quotes, a variable that an `export`,
+`declare`, `typeset` or `readonly` with an option assigns, as the name reference of
+`declare -n D=X`, a variable of a command that assigns more than 64 names, and `$PWD` and
+`$OLDPWD` stay unresolved. After a part that can set a variable that the check does not see, one
+that runs `eval`, `source` or `.`, whose command word holds a `$` or a backquote, or that gives a
+builtin such as `read`, `declare` or `printf -v` a word with a `$` or a backquote, no variable is
+resolved, also none of the guard's environment, so
+`source .venv/bin/activate; ls $VIRTUAL_ENV/*` is not read with the guard's own `VIRTUAL_ENV`. The check only lists directories,
 at most 5000 entries for one word, and reads no file but the startup files above. So beside a
 `server.key`, `cat *` and `cat serv*` are refused. A pattern that
 a program matches itself is also matched as that program matches it, each item of a brace
 `{a,b}` too, as `rg` and `fd` read it, up to 16 items and as every path past them, against the paths that it
 walks below its start directories, links followed and hidden names included, at most 50000
-entries in all: the `-name`, `-iname`, `-path` and `-wholename` of `find` below its start points,
+entries for one pattern and 200000 for all the patterns of a call, so that a command with many
+patterns stays inside the hooks' time limits: the `-name`, `-iname`, `-path` and `-wholename` of `find` below its start points,
 the `-g`, `--glob` and `--iglob` of `rg` and the `--include` of `grep` below their path operands,
 and the pattern of `fd` below its paths, read as a text when it holds no character of a regular
 expression and as every path when it does. Each path that the pattern matches meets the list, so
@@ -768,7 +775,8 @@ glob parts of the call pass 64 KiB together: the textual test of many short name
 of a glob, every glob is refused when it and a rule can match one name at all, each variable that
 is left read as any text: a glob word with a `$` that is left before its glob name, as in
 `cat $D/serv*`, or a directory that holds more than 5000 entries; and a program's start directory
-with a `$` that is left, or a walk that passes 50000 entries. Where the listing does not settle
+with a `$` that is left, or a walk that passes 50000 entries or the rest of the 200000 of the call.
+Where the listing does not settle
 the expansion for another reason, only a glob made of wildcards alone, as `*`, `?*` or `[a-z]*`,
 gets that full test; any other glob keeps the anchored test, since the full one would refuse
 `ls *.py` beside a rule `**/id_rsa*`. The listing does not settle it for a word with a `$` in its

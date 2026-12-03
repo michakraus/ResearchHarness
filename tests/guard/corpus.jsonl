@@ -2032,6 +2032,13 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "KEYDIR=../glob-keys; echo \"$(rg -g 'serv*' x $KEYDIR)\""}, "workspace": "@@GLOBCLEAN@@", "env": {"KEYDIR": "@@GLOBCLEAN@@"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "function f {\nKEYDIR=sub\n}\nrg -g 'serv*' x $KEYDIR"}, "workspace": "@@GLOBCLEAN@@", "env": {"KEYDIR": "@@GLOBKEYS@@"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "local KEYDIR=sub; rg -g 'serv*' x $KEYDIR"}, "workspace": "@@GLOBCLEAN@@", "env": {"KEYDIR": "@@GLOBKEYS@@"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "declare -n D=KEYDIR; cat $D/serv*"}, "workspace": "@@GLOBCLEAN@@", "env": {"KEYDIR": "@@GLOBKEYS@@"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "D=sub; . ./x.sh; cat $D/serv*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "eval \"$X\"; rg -g 'serv*' x $CLEANDIR"}, "workspace": "@@GLOBCLEAN@@", "env": {"CLEANDIR": "@@GLOBCLEAN@@"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "eval \"$X\"; echo \"$(rg -g 'serv*' x $CLEANDIR)\""}, "workspace": "@@GLOBCLEAN@@", "env": {"CLEANDIR": "@@GLOBCLEAN@@"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "printf '%s' \"$X\"; ls $CLEANDIR/*.py"}, "workspace": "@@GLOBFULL@@", "env": {"CLEANDIR": "@@GLOBCLEAN@@"}, "decision": "ask", "bypass": false}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find -L . -path '*/l/serv*'"}, "workspace": "@@GLOBLINK@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find -L . -path '*/m/serv*'"}, "workspace": "@@GLOBLINK@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "D=sub; for i in 1 2; do rg -g 'serv*' x $D; D=../glob-keys; done"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "@@ASSIGNS100K@@; ls *.py"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find . -name '*'"}, "workspace": "@@GLOBCLEAN@@", "decision": "ask", "bypass": false}

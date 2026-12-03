@@ -75,7 +75,7 @@ CWD = TOOL + "/hooks/"
 # system: GLOB_FULL holds a `.env`, a `server.key`, an `id_rsa` and a directory `secrets/`, which
 # the deny lists cover, and `7/a` and `a.py`, and GLOB_CLEAN a `.bashrc`, an `a.py` and `sub/b.py`,
 # which they do not. GLOB_KEYS holds a `server.key` and a `sub/server.key`, and GLOB_LINK an `a.py`
-# and a link `l` to GLOB_KEYS. `fixture` makes all four; `@@GLOBFULL@@`, `@@GLOBCLEAN@@`,
+# and two links to GLOB_KEYS, `l` and `m`. `fixture` makes all four; `@@GLOBFULL@@`, `@@GLOBCLEAN@@`,
 # `@@GLOBKEYS@@` and `@@GLOBLINK@@` stand for them in the corpus, and `@@FIXTURE@@/missing` for a
 # working directory that does not exist.
 GLOB_FULL = FIXTURE.name + "/glob-full"
@@ -5458,6 +5458,54 @@ def agy_handler_cases(report: AgyReport, fixture: AgyFixture, home: str) -> None
         )
 
 
+def agy_walk_cases(report: AgyReport) -> None:
+    """The walks of the program globs of one call list at most `WALKS` times `WALKED` entries, and
+    one listing more: with `WALKED` at 40, the walks of `rg` with 20 globs in a tree of 30 names
+    list at most 190 entries, where a budget for each glob alone lists 600, and it still passes
+    beside `**/*.key`;
+    a glob past the call's budget that can reach a `.key` gets the full test and is refused. The
+    count of the listed entries decides each case, not its seconds."""
+    sys.path.insert(0, HOOKS)
+    try:
+        path_list: Any = importlib.import_module("guard.path_list")
+        contract: Any = importlib.import_module("guard.contract")
+    finally:
+        sys.path.remove(HOOKS)
+    tree = pathlib.Path(FIXTURE.name, "walk-budget")
+    tree.mkdir()
+    for index in range(30):
+        (tree / f"f{index}.txt").write_text("x\n", encoding="utf-8")
+    deny = tuple(
+        (glob, path_list.rule(glob), path_list.literal_prefix(glob).lower()) for glob in ("**/*.key",)
+    )
+    listed = [0]
+    typed_entries, walked = path_list.paths.typed_entries, path_list.WALKED
+
+    def counted(directory: str, cap: int) -> object:
+        entries = typed_entries(directory, cap)
+        # The walks list with the cap WALKED; the listing of a glob word with LISTED.
+        listed[0] += len(entries or ()) if cap == path_list.WALKED else 0
+        return entries
+
+    globs = " ".join(f"-g q{index}.py" for index in range(20))
+    # 4 walks of 40 entries and one listing more: the bound does not read WALKS, so that a change
+    # of WALKS or of its use fails here.
+    bound = 4 * 40 + 30
+    path_list.paths.typed_entries, path_list.WALKED = counted, 40
+    try:
+        for command, want in ((f"rg x . {globs}", None), (f"rg x . {globs} -g 'serv*'", "deny")):
+            listed[0] = 0
+            got = path_list.denied(contract.Call("shell", command, (), str(tree), "main"), deny)
+            decision = None if got is None else "deny"
+            report(
+                ok=decision == want and listed[0] <= bound,
+                line=f"exp {want}, at most {bound} entries listed got {decision}, {listed[0]}  [agy-walk ]  "
+                f"{command[:60]}…",
+            )
+    finally:
+        path_list.paths.typed_entries, path_list.WALKED = typed_entries, walked
+
+
 def agy_unit_cases(report: AgyReport, home: str) -> None:
     """The table's rendering of a neutral `allow`, and a check that raises under `--from antigravity`."""
     sys.path.insert(0, HOOKS)
@@ -5550,6 +5598,7 @@ def agy_cases() -> tuple[int, int]:
     agy_timed_cases(report, home)
     agy_work_cases(report, home)
     agy_rules_cases(report, home)
+    agy_walk_cases(report)
     agy_handler_cases(report, fixture, home)
     agy_unit_cases(report, home)
     return report.total, report.wrong
@@ -5643,6 +5692,7 @@ def fixture():
             pathlib.Path(directory, name).parent.mkdir(parents=True, exist_ok=True)
             pathlib.Path(directory, name).write_text("", encoding="utf-8")
     pathlib.Path(GLOB_LINK, "l").symlink_to("../glob-keys")
+    pathlib.Path(GLOB_LINK, "m").symlink_to("../glob-keys")
     # The startup files that the records of the options that let a wildcard match a leading dot name
     # in `$BASH_ENV` and `$ZDOTDIR`: one that sets such an option, one that sets none, and one that the
     # guard cannot read, which counts as one that sets it.

@@ -24,7 +24,8 @@ where the command can run it (directories), and each path that it gives is check
 refused beside a `server.key`: the expansion adds refusals to the textual test and removes none.
 A glob word's variable whose value the check knows is resolved first (resolved): a literal
 assignment earlier in the command that runs whenever the word does, and the only one of its name,
-else the guard's environment for a name that the command does not assign (known_values).
+else the guard's environment for a name that the command does not assign (known_values); none
+after a part that can set a variable in a way that the check does not read (opaque).
 Where the listing cannot place or list the directory of the glob, a `$` that is left before the
 glob name or a listing past LISTED entries (UNLISTED), every glob gets the full textual test,
 which refuses it when it and a rule can match one path at all, each variable that is left read as
@@ -35,7 +36,8 @@ gets the full test, and any other glob keeps the anchored one, since the full te
 `find`, the `-g` of `rg`, the `--include` of `grep` and the pattern of `fd` (program_globs), is
 also matched as that program matches it, each item of its braces too (program_items), against the
 paths that it walks below its start
-directories (program_refused), within WALKED entries; where that walk does not settle it, the
+directories (program_refused), within WALKED entries for one pattern and WALKS times as many for
+all the patterns of the call; where that walk does not settle it, the
 pattern gets the full test there. A wildcard of both tests matches a leading dot when the command
 names an option of DOTS or gives zsh's `-4` (lettered_dots), or the frontend's shell gets one
 before the command (startup_dots), also in a file that a startup file sources. Both tests read a
@@ -231,8 +233,11 @@ DEPTH = 32
 # directory that the glob is below, so that every glob gets the full test.
 SETTLED, LOOSE, UNLISTED = 0, 1, 2
 # The most entries that the walk of a program's own glob lists below all its start directories
-# (program_paths): past it, the walk does not settle what the program matches.
+# (program_paths): past it, the walk does not settle what the program matches. The walks of all the
+# program globs of one call list at most WALKS times as many (program_refused), so that a command
+# with many globs stays inside the hooks' time limits.
 WALKED = 50000
+WALKS = 4
 # The most items of the braces of a program's own glob that the walk matches one by one
 # (program_items): a glob with more matches every path there.
 PROGRAM_ITEMS = 16
@@ -356,6 +361,23 @@ SINGLE_QUOTED = re.compile(r"'[^']*'")
 # which sets none outside a function in bash.
 SHELL_SET = frozenset({"PWD", "OLDPWD", "_", "SHLVL", "RANDOM", "SECONDS", "LINENO", "PPID", "IFS"})
 DECLARING = frozenset({"export", "declare", "typeset", "readonly"})
+# The builtins that set a variable that one of their words names, which a `$` or a backquote in a
+# word hides from the check (opaque); `printf` and `print` set one only with `-v`.
+NAMING = frozenset(
+    {
+        *DECLARING,
+        "local",
+        "read",
+        "mapfile",
+        "readarray",
+        "getopts",
+        "unset",
+        "let",
+        "vared",
+        "printf",
+        "print",
+    }
+)
 # The most names that the assignments of one reading of a command give whose values the check
 # follows (known_values): past it, each of them is unknown.
 ASSIGNED = 64
@@ -1438,9 +1460,9 @@ def program_matcher(glob: ProgramGlob) -> Callable[[str], bool]:
 def program_paths(start: str, shown: str, glob: ProgramGlob, budget: list[int]) -> list[str] | None:
     """The paths at and below the start directory `start`, which the command names `shown`, that
     the pattern of `glob` matches (program_matcher), as its program walks them: links followed and
-    hidden names included, each directory once, to DEPTH names below `start`; a start that is no
-    directory is the one path. None when a directory cannot be listed, the walk passes DEPTH, or the
-    listings pass `budget`."""
+    hidden names included, by each path that reaches a directory, but a link to a directory above
+    it, to DEPTH names below `start`; a start that is no directory is the one path. None when a
+    directory cannot be listed, the walk passes DEPTH, or the listings pass `budget`."""
     matches = program_matcher(glob)
 
     def target(path: str, display: str, relative: str) -> str:
@@ -1452,15 +1474,16 @@ def program_paths(start: str, shown: str, glob: ProgramGlob, budget: list[int]) 
     found = [start] if matches(target(start, shown, "")) else []
     if not is_directory(start):
         return found
-    seen: set[tuple[int, int]] = set()
-    todo = [(start.rstrip("/"), shown.rstrip("/") or shown, "", 0)]
+    # A directory is walked by each path that reaches it, so that a pattern of the path, as
+    # `-path '*/keys/*'`, meets the path that the program shows, also after a link to it.
+    above: frozenset[tuple[int, int]] = frozenset()
+    todo = [(start.rstrip("/"), shown.rstrip("/") or shown, "", 0, above)]
     while todo:
-        directory, display, relative, depth = todo.pop()
+        directory, display, relative, depth, above = todo.pop()
         key = paths.identity(directory or "/")
-        if key in seen:
+        if key in above:
             continue
-        if key is not None:
-            seen.add(key)
+        inside = above if key is None else above | {key}
         entries = paths.typed_entries(directory or "/", WALKED)
         budget[0] -= len(entries or ())
         if entries is None or budget[0] < 0:
@@ -1472,7 +1495,7 @@ def program_paths(start: str, shown: str, glob: ProgramGlob, budget: list[int]) 
             if is_dir:
                 if depth >= DEPTH:
                     return None
-                todo.append((path, looked, inner, depth + 1))
+                todo.append((path, looked, inner, depth + 1, inside))
     return found
 
 
@@ -1524,29 +1547,36 @@ def program_starts(glob: ProgramGlob, disk: Disk) -> tuple[list[tuple[str, str]]
 
 
 def program_refused(
-    glob: ProgramGlob, disk: Disk, named: tuple[str, tuple[Rule, ...]], spent: list[int] | None
+    glob: ProgramGlob,
+    disk: Disk,
+    named: tuple[str, tuple[Rule, ...]],
+    spent: list[int] | None,
+    left: list[int],
 ) -> str | None:
     """The reason that the rules of `named` refuse a path that the program glob `glob` reaches, or
     None. Each start directory that the check places (program_starts) is walked as its program
-    walks it (program_paths), within WALKED entries in all, and each path that the pattern matches
-    is checked. Where the walk does not settle what the program matches, a start that it cannot
-    place, or the cap or DEPTH reached, the pattern gets the full textual test below that start, or
-    below any directory (program_free_texts); below a start that does not exist, only a pattern of
-    wildcards alone gets it (program_starts)."""
+    walks it (program_paths), within WALKED entries in all and within the entries `left` to the
+    walks of the call, which it lowers, and each path that the pattern matches is checked. Where
+    the walk does not settle what the program matches, a start that it cannot place, or a cap or
+    DEPTH reached, the pattern gets the full textual test below that start, or below any directory
+    (program_free_texts); below a start that does not exist, only a pattern of wildcards alone gets
+    it (program_starts)."""
     kind, rules = named
     costly = spent_on(glob.pattern, 0, spent)
     if costly is not None:
         return costly
     starts, bases = program_starts(glob, disk)
-    budget = [WALKED]
+    allowed = min(WALKED, left[0])
+    budget = [allowed]
     for start, shown in dict.fromkeys(starts):
-        found = program_paths(start, shown, glob, budget)
+        found = program_paths(start, shown, glob, budget) if budget[0] > 0 else None
         if found is None:
             bases.append(start)
         for path in found or ():
             for name, pattern, _prefix in rules:
                 if pattern.fullmatch(normal(path)):
                     return f"{path} matches the {kind} rule {name}, and the command's own pattern reaches it"
+    left[0] = max(0, left[0] - (allowed - budget[0]))
     for text in program_free_texts(glob, list(dict.fromkeys(bases))):
         shape = collapsed(text)
         if fitted(shape) == TOO_LONG:
@@ -1750,28 +1780,46 @@ def unknowable(command: str) -> frozenset[str]:
     return frozenset(found)
 
 
-def known_values(sequence: list[tuple[bool, str]]) -> list[dict[str, str | None]]:
-    """For each item of `sequence`, the variables that a part before it assigns, each with its value
-    where the check knows it, else None: a part of assignments alone, or after a word of DECLARING,
-    whose values hold no `$`, backquote or backslash, that a `;`, a newline, `&&` or `||` ends, and
-    before which every part ended at a `;` or a newline and opened no compound command (COMPOUND),
-    so that it runs whenever the item does. Any other assignment makes its variable unknown, and so
-    does a second assignment of the name anywhere in `sequence`, as in a loop that runs the item
-    again after it; a name that `sequence` assigns is unknown before its assignment too, not read
-    from the guard's environment (resolved). A `sequence` that assigns more than ASSIGNED names
-    leaves each of them unknown, and the values are copied only where one changes, so the cost is
-    linear in the length of `sequence`."""
+def opaque(words: list[str]) -> bool:
+    """Whether the part `words` can set a variable in a way that the check does not read
+    (known_values): its command word holds a `$` or a backquote, runs `eval` or sources a file
+    (SOURCING), or is a builtin of NAMING with a `$` or a backquote in a word after it, `printf`
+    and `print` only with an option that holds `v`."""
+    at = command_word(words)
+    if at is None:
+        return False
+    word, rest = words[at], words[at + 1 :]
+    name = program(word)
+    if "$" in word or "`" in word or word in SOURCING or name == "eval":
+        return True
+    if name in ("printf", "print") and not any(each.startswith("-") and "v" in each for each in rest):
+        return False
+    return name in NAMING and any("$" in each or "`" in each for each in rest)
+
+
+def known_values(sequence: list[tuple[bool, str]]) -> tuple[list[dict[str, str | None]], bool]:
+    """(for each item of `sequence`, the variables that a part before it assigns, each with its value
+    where the check knows it, else None; whether a part of `sequence` is opaque): a part of
+    assignments alone, or after a word of DECLARING with no option, whose values hold no `$`,
+    backquote or backslash, that a `;`, a newline, `&&` or `||` ends, and before which every part
+    ended at a `;` or a newline and opened no compound command (COMPOUND), so that it runs whenever
+    the item does. Any other assignment makes its variable unknown, and so does a second assignment
+    of the name anywhere in `sequence`, as in a loop that runs the item again after it; a name that
+    `sequence` assigns is unknown before its assignment too, not read from the guard's environment
+    (resolved). After a part that can set a variable in a way that the check does not read
+    (opaque), every name is unknown, also one of the guard's environment. A `sequence` that assigns
+    more than ASSIGNED names leaves each of them unknown, and the values are copied only where one
+    changes, so the cost is linear in the length of `sequence`."""
     names = [word.partition("=")[0] for is_word, word in sequence if is_word and ASSIGNMENT.match(word)]
     once: set[str] = set()
     twice: set[str] = set()
     for name in names:
         (twice if name in once else once).add(name)
-    if len(once) > ASSIGNED:
-        unknown: dict[str, str | None] = dict.fromkeys(once)
-        return [unknown] * len(sequence)
+    crowded = len(once) > ASSIGNED
     states: list[dict[str, str | None]] = []
     values: dict[str, str | None] = dict.fromkeys(names)
-    certain = True
+    certain = not crowded
+    hidden = False
     part: list[str] = []
     for is_word, text in [*sequence, (False, "")]:
         states.append(values)
@@ -1783,7 +1831,12 @@ def known_values(sequence: list[tuple[bool, str]]) -> list[dict[str, str | None]
         assigned = [word for word in part if ASSIGNMENT.match(word)]
         if part and part[0] in COMPOUND:
             certain = False
-        pure = bool(part) and (part[0] in DECLARING or len(assigned) == len(part))
+        # An option of a word of DECLARING, as the `-n` of a name reference, changes what the value
+        # means.
+        declaring = (
+            bool(part) and part[0] in DECLARING and not any(word.startswith(("-", "+")) for word in part)
+        )
+        pure = bool(part) and (declaring or len(assigned) == len(part))
         # `lex` gives a newline after an operator with it, as `;\n` or `&&\n`.
         plain = text.replace("\n", "")
         lasting = plain in ("", ";", "&&", "||")
@@ -1801,8 +1854,11 @@ def known_values(sequence: list[tuple[bool, str]]) -> list[dict[str, str | None]
             if values.get(name.rstrip("+")) != known:
                 values = {**values, name.rstrip("+"): known}
         certain = certain and plain in ("", ";")
+        if not hidden and opaque(part):
+            hidden, certain = True, False
+            values = dict.fromkeys((*values, *os.environ))
         part = []
-    return states[: len(sequence)]
+    return states[: len(sequence)], hidden
 
 
 def resolved(text: str, values: dict[str, str | None], names: frozenset[str]) -> str:
@@ -2652,7 +2708,8 @@ def command_words(
     are wide and loose. Every word is wide in a command that reads below (recursive), and the word
     after `cd` or `pushd` is. A glob word with a variable has each variable whose value the check
     knows resolved (known_values, resolved), but those of `names` and of unknowable, and, in a text
-    that runs inside the command, those that the command assigns. A word is
+    that runs inside the command, those that the command assigns, and every one when a part of the
+    command is opaque. A word is
     loose after a part that can write or move the shell (loosened), and so is each piece of zsh's
     groups and each word of a text that runs inside a command with such a part before its last,
     and each word of the script of a `trap`, which runs later, when any part of the command can
@@ -2673,14 +2730,17 @@ def command_words(
     )
     found: dict[Word, None] = {}
     caret = carets(command)
-    tainted = anywhere = False
+    tainted = anywhere = hidden = False
     for sequence in sequences:
         before = ""
         # FALLBACK has no parts, so its first word would be the program of the whole command.
         patterns = excluded(sequence) if read is not None else set[int]()
         flags, wrote = loosened(sequence) if read is not None else ([False] * len(sequence), False)
         nothing: dict[str, str | None] = {}
-        states = known_values(sequence) if read is not None else [nothing] * len(sequence)
+        states, opaque_part = (
+            known_values(sequence) if read is not None else ([nothing] * len(sequence), False)
+        )
+        hidden = hidden or opaque_part
         listed = program_globs(sequence, states, names) if read is not None else []
         if globs is not None:
             globs.extend(glob for glob, _index in listed)
@@ -2710,13 +2770,13 @@ def command_words(
         # A `trap` runs its script after the parts that follow it: a part anywhere counts as before.
         later = set(trap_bodies(read)) if anywhere else set[str]()
         # A variable that the command assigns has a value in a text that runs inside it that is not
-        # the guard's environment's.
+        # the guard's environment's, and so has every variable after an opaque part.
         assigning = frozenset(
             word.partition("=")[0]
             for sequence in sequences
             for is_word, word in sequence
             if is_word and ASSIGNMENT.match(word)
-        )
+        ) | (frozenset(os.environ) if hidden else frozenset[str]())
         for inner in inner_texts(command, read):
             for word, wide, loose in command_words(inner, reading, level + 1, globs, names | assigning):
                 found[word, wide or below, loose or tainted or inner in later] = None
@@ -3043,8 +3103,9 @@ def denied(call: Call, deny: tuple[Rule, ...], reading: Reading | None = None) -
         refused = refused_path(raw, call.cwd, ("deny", deny), wide=wide, disk=disks[loose])
         if refused is not None:
             return refused
+    left = [WALKS * WALKED]
     for glob in dict.fromkeys(globs):
-        refused = program_refused(glob, disk, ("deny", deny), disk.spent)
+        refused = program_refused(glob, disk, ("deny", deny), disk.spent, left)
         if refused is not None:
             return refused
     return None

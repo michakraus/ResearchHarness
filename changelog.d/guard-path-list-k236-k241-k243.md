@@ -6,9 +6,11 @@
   passed beside a `server.key`. The pattern of `find` (`-name`, `-iname`, `-path`, `-wholename`),
   `rg` (`-g`, `--glob`, `--iglob`), `grep` (`--include`) and `fd` is now matched as that program
   matches it against the paths below its start directories, links followed and hidden names
-  included, at most 50000 entries; a glob word's variable is resolved from a literal assignment
+  included, at most 50000 entries for one pattern and 200000 for all the patterns of a call, so
+  that `rg x <tree> -g q0.py … -g q499.py` over 48000 files takes 0.2 s, not 15 s; a glob word's variable is resolved from a literal assignment
   earlier in the command, as in `D=hooks; ls $D/*.py`, or, for a name that the command does not
-  assign, from the guard's environment; and a glob whose directory holds a `$` that is left, or
+  assign, from the guard's environment, but none after a part that runs `eval`, `source` or `.`;
+  and a glob whose directory holds a `$` that is left, or
   passes the cap of its listing, gets the full test.
   A directory that does not exist gives no path, so `ls src/*.jl` still passes there, and a glob of
   wildcards alone below it gets the full test, as after an earlier part that can write.
