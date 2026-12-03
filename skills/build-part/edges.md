@@ -656,6 +656,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   steps and 1 step return the same iterate. A mutant that clamps to one step survived the whole
   testset. Start such a test where one step changes the result, off the root, and keep the case at
   the root beside it (NI1 verify 2, *a port of the solver consumers to the solver package*)
+- **a measurement column that reads a field the code under test never fills:** a script printed the
+  maximum multiplier of a projection from the solution's `λ`, which the projection never writes,
+  so the column read zero for every method, and the report built a finding on it. Before a column
+  goes into a table, run it on a case where the value is known to be nonzero, such as a method
+  that the projection must correct, and read the value from where the solver keeps it (R3 round
+  1, *a Runge–Kutta diagnostics plan*)
 
 ## A type or an interface
 
