@@ -1425,19 +1425,6 @@
 - kind: defect
 - found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
 
-### K259 · The rm check takes a time quadratic in the number of relative `cd`s into distinct names, so a command of 190 KB passes the hook's time limit.
-
-- location: `hooks/guard/paths.py:162`
-- evidence: `rm_scope.check` from a worktree on `cd d0 ; echo a; cd d1 ; echo a; …` with 10,000
-  `cd`s and a final `rm -rf a` (188,898 bytes) takes 12.4 s on `origin/main` and 14.3 s on the
-  branch `guard/trap-scripts-k246`, and with 20,000 `cd`s 52 s on `origin/main`, at a load average
-  of 100 to 185; the settings template gives the guard hook a `timeout` of 5 s (K121). Under
-  `cProfile`, 65 s of 66.5 s go to `rm_scope.distinct` → `same_cwd` → `Place.same`, which builds
-  `Place.text` of a path up to 10,000 names deep for each comparison. The probe's 1 MiB cases
-  repeat one name (`cd a; `) or reset the depth with an absolute `cd`.
-- kind: defect
-- found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
-
 ### K261 · The keyword pre-filters decode nested ANSI-C quotes to three levels, so an `rm` behind four levels passes.
 
 - location: `hooks/guard/shell.py:276`, `levels`
@@ -1450,3 +1437,17 @@
   and `pass` at four; bash runs the four-level forms, as the same forms with `\x65cho` show.
 - kind: defect
 - found: 2026-12-04, the verification of the branch `guard/rm-quoted-substitutions-k252`
+
+### K265 · The shell-write check asks git about a redirection target tens of thousands of names deep for up to 5 s, so the guard passes the hook's time limit on such a command.
+
+- location: `hooks/guard/no_shell_file_write.py:289`, `asked_together`
+- evidence: `cd d0; cd d1; …` followed by `echo x > f`, from a worktree, makes the target a path
+  of one name per `cd`. `git check-ignore` on it takes a time that grows faster than its depth:
+  the full guard takes 0.16 s at 16 KiB (1,748 `cd`s), 0.54 s at 64 KiB, 5.44 s at 256 KiB
+  (24,840 `cd`s) and 6.47 s at 1 MiB, with `deny`, on `origin/main` 68654ac1 and the same on
+  the branch `guard/cd-chain-linear-k259`. Under `cProfile` at 256 KiB, 5.05 s of 6.05 s go to
+  two `subprocess.run` calls: `asked_together` with `timeout=3`, then `ignored_alone` with
+  `timeout=2`; the time stops growing at their sum. A time-out reads the path as not ignored, so
+  the verdict stays `deny`. The settings template gives the guard hook a `timeout` of 5 s (K121).
+- kind: defect
+- found: 2026-12-04, the work on the branch `guard/cd-chain-linear-k259`

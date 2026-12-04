@@ -161,8 +161,19 @@ class Place:
         return self.size > len(root) and self.starts(root)
 
     def same(self, other: Place) -> bool:
-        """True when both are one path."""
-        return self.size == other.size and self.head == other.head and self.text() == other.text()
+        """True when both are one path: the same names, read from the last one up to a `Place` that
+        both share, so that two deep paths that end in different names differ at once. Each name
+        is one name of `PurePosixPath.parts`, and the text of a path is that of its names."""
+        if self.size != other.size or self.head != other.head:
+            return False
+        one, two = self, other
+        while one is not two:
+            if one.name != two.name:
+                return False
+            if one.up is None or two.up is None:
+                return one.up is two.up
+            one, two = one.up, two.up
+        return True
 
 
 def start(path: PurePosixPath, mode: Mode) -> Place:

@@ -6768,6 +6768,10 @@ def mib_cases():
         # The git checks and the sandbox check read the leading assignments of a part once.
         (CWD, leading("git -C $x a: ", "true"), "pass"),
         (CWD, leading("git -C $x a: ", "git push o :x"), "ask"),
+        # The rm check compares two directories of a chain of `cd` into distinct names from their
+        # last names up, and the git checks join the moves of a chain of `pushd` once.
+        (WT, mib_command("cd d{}; ", "rm -rf a"), "ask"),
+        (WT, mib_command("pushd d{}; ", "rm -rf a"), "ask"),
         (CWD, mib_command("while git ", "x"), "pass"),
         (CWD, mib_command("for do ", "git status"), "pass"),
         (CWD, mib_command("echo x > __pycache__/a{}.log; ", "true"), "pass"),
@@ -6832,6 +6836,53 @@ def mib_cases():
     report(
         ok=got == "pass" and 0 <= spawns <= 2,
         line=f"exp pass, at most 2 git spawns got {got}, {spawns}  [guard    ]  {shape}",
+    )
+    # `Place.same` reads the names of two paths from the last one up; it agrees with a comparison
+    # of their texts on each pair of: a path in both modes, its parent and a missing child, the two
+    # anchors of the plain mode and a path below each, a link and the path it resolves to, and
+    # paths of a thousand names below a directory, each built twice by `Place.joined`, which gives
+    # a new `Place` on each call, that differ in the last name or in one name past `head`.
+    sys.path.insert(0, HOOKS)
+    try:
+        paths: Any = importlib.import_module("guard.paths")
+    finally:
+        sys.path.remove(HOOKS)
+
+    def joined(names: list[str]) -> Any:
+        found = paths.place(LOGS, "real")
+        for name in names:
+            found = found.joined(name)
+        return found
+
+    thousand = [f"d{i}" for i in range(1000)]
+    places = [
+        *(paths.place(path, mode) for path in (DEEP, DEEP + "/x", LOGS) for mode in ("real", "plain")),
+        *(paths.place(path, "plain") for path in ("/", "//", "/a", "//a")),
+        paths.place(LINK, "real"),
+        paths.place(str(pathlib.Path(LINK).resolve()), "real"),
+        *(
+            joined(names)
+            for names in (thousand, thousand, [*thousand[:-1], "y"], [*thousand[:500], "e", *thousand[501:]])
+        ),
+        *(joined(["x"]) for _ in range(2)),
+    ]
+    pairs = [(one, other) for one in places for other in places]
+    texts = [
+        one.size == other.size and one.head == other.head and one.text() == other.text()
+        for one, other in pairs
+    ]
+    differing = [
+        f"{one.text()[-40:]!r} {other.text()[-40:]!r}"
+        for (one, other), expected in zip(pairs, texts, strict=True)
+        if one.same(other) != expected
+    ]
+    distinct_objects = sum(
+        expected and one is not other for (one, other), expected in zip(pairs, texts, strict=True)
+    )
+    report(
+        ok=not differing and distinct_objects > 0,
+        line=f"exp 0 differences, some equal pairs of two objects got {len(differing)} {differing[:3]}, "
+        f"{distinct_objects} such pairs of {len(pairs)}  [Place    ]  same against the texts",
     )
     return total, wrong
 
