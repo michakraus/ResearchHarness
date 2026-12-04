@@ -1438,24 +1438,27 @@
 - kind: defect
 - found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
 
-### K260 · The keyword pre-filters do not see an `rm` spelled as an ANSI-C quote inside a quoted script of `bash -c`, so `bash -c "\$'\\x72m' -rf ~/Research/x"` passes.
-
-- location: `hooks/guard/shell.py:283`, `joined`
-- evidence: `joined` decodes only the `$'…'` that `ANSI_C_QUOTE` finds in the raw text, not the
-  words of `lex`, which hold the script `$'\x72m' -rf ~/Research/x`. `claude.decide` from a
-  worktree gives `pass` for `bash -c "\$'\\x72m' -rf ~/Research/x"` and for
-  `bash -c '$'"'"'\x72m'"'"' -rf ~/Research/x'`, on `origin/main` and on the branch
-  `guard/rm-quoted-substitutions-k252`; bash runs that form, as the same spellings with `\x65cho`
-  show. Running the decoding loop over the joined `lex` words as well would close it.
-- kind: defect
-- found: 2026-12-04, the verification of the branch `guard/rm-quoted-substitutions-k252`
-
 ### K261 · The keyword pre-filters decode nested ANSI-C quotes to three levels, so an `rm` behind four levels passes.
 
-- location: `hooks/guard/shell.py:284`, `joined`
+- location: `hooks/guard/shell.py:276`, `levels`
 - evidence: `echo "$($'\x72m' -rf ~/Research/x)"` wrapped in `bash -c $'…'` gives `deny` at one to
   three levels and `pass` at four, five and six levels on the branch
   `guard/rm-quoted-substitutions-k252`; nested in `eval` it gives `deny` at depth 3 and `pass` at
   depth 4. The bound is `shell.DEPTH`, which also bounds the splice of scripts.
 - kind: defect
 - found: 2026-12-04, the verification of the branch `guard/rm-quoted-substitutions-k252`
+
+### K262 · The keyword pre-filters do not see an `rm` spelled as an ANSI-C quote behind two levels of quote removal, so `bash -c "bash -c \"\\\$'\\\\x72m' -rf ~/Research\""` passes.
+
+- location: `hooks/guard/shell.py:286`, `joined`
+- evidence: `joined` decodes the ANSI-C quotes of the text as written and of the words of `lex`,
+  which remove one level of quotes. `rm_scope.judged` stops at `mentions(command)` on the
+  top-level text, so it never reaches the inner script, whose own `joined` would decode the
+  `rm`. `claude.decide` gives `pass` on `origin/main` and on the branch
+  `guard/joined-lex-words-k260` for `bash -c "bash -c \"\\\$'\\\\x72m' -rf ~/Research/.scratch\""`,
+  `sh -c 'eval "\$'"'"'\\x72m'"'"' -rf …"'`, `eval "eval \"\\\$'\\\\x72m' -rf …\""` and
+  `trap "bash -c \"\\\$'\\\\x72m' -rf …\"" EXIT`; bash runs each of the four, as the same forms
+  with `\x65cho` show. Joining the words of `lex` of each script that `scripts` reads, to
+  `DEPTH` levels, would close it.
+- kind: defect
+- found: 2026-12-04, the verification of the branch `guard/joined-lex-words-k260`
