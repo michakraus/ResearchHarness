@@ -192,9 +192,9 @@ The hook is a Python script that imports only the standard library, in the close
 3.0 forms of `bin/harness`, so an old `python3` prints the version refusal of `bin/harness`
 instead of a syntax error. It runs `harness wiki-lint --quiet` with `bin/harness` of
 `$RESEARCH_ROOT/Harness`, or of `~/Research/Harness` if `RESEARCH_ROOT` is not set, over those of
-the four trees that are cloned on the machine. An ERROR in any tree blocks the commit, even an ERROR in another repository: the trees
-link to each other, so an edit here can break a link there. A warning does not block. A missing
-`bin/harness` blocks too. The lint takes about a second.
+the four trees that are cloned on the machine. An ERROR in any tree blocks the commit, even an
+ERROR in another repository: the trees link to each other, so an edit here can break a link there.
+A warning does not block. A missing `bin/harness` blocks too. The lint takes about a second.
 
 In a repository whose staged `pyproject.toml` holds a `[tool.ruff]` table, the hook also runs
 `ruff format --check`, `ruff check` and `basedpyright` on the staged Python files and the tools'

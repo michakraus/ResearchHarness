@@ -598,8 +598,8 @@ the task board too. The lint skips each `CHANGELOG.md`. It reads only the workin
 no index, no network.
 
 Without a `TREE`, the lint skips a tree that is not cloned on this machine, and a line before the
-totals names it: `not cloned, so not linted: Library.`. A path into it is a WARN, as a path into
-any other repository that is not cloned. A `TREE` that does not exist is an error, and so is a
+totals names it: `not cloned, so not linted: Library.`. A path into it counts as a path into any
+other repository that is not cloned. A `TREE` that does not exist is an error, and so is a
 research root that holds none of the four trees.
 
 A frontmatter is YAML. In the vaults and in `Tasks`, a block that does not parse is an ERROR on
@@ -1695,7 +1695,9 @@ sweep does not run it, because it needs a spec and runs `harness test`.
 The subcommand `harness wiki-lint [TREE ...] [--strict] [--quiet]`, the lint of the prose
 repositories. `lint` reads the Markdown of each tree below the research root and runs the checks
 of the module docstring; `report` prints the finding lines, the counts by check and the totals,
-and gives the exit status. A tree that is no directory raises `HarnessError`.
+and gives the exit status. Without a tree named, `lint` skips a tree that is not cloned, and
+`report` names it before the totals. A named tree that is no directory raises `HarnessError`, and
+so does a research root that holds none of the four trees.
 
 `yaml_reader` imports PyYAML when the first frontmatter is read, so an environment synced without
 it fails only this subcommand, with one line that names `harness install --apply`. Its loader,

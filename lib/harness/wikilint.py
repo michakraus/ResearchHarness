@@ -1,7 +1,7 @@
 """`harness wiki-lint`: the structural lint of the Markdown that carries claims and cross
 references.
 
-    harness wiki-lint                    # the four trees
+    harness wiki-lint                    # those of the four trees that are cloned
     harness wiki-lint Knowledge          # one of them
     harness wiki-lint --strict           # warnings fail too
     harness wiki-lint --quiet            # the errors, the counts and the totals only
@@ -9,7 +9,7 @@ references.
 The trees are the two vaults `Knowledge/` and `Environment/` and the two reference trees `Tasks/`
 and `Library/` below the research root, $RESEARCH_ROOT, else ~/Research: the `SCOPES` below.
 Without a tree named, the lint skips a tree that is not cloned on this machine and names it in the
-report; a path into it is a WARN, as a path into any other repository that is not cloned. A tree
+report; a path into it counts as a path into any other repository that is not cloned. A tree
 that is named must exist.
 
 A **vault** is a wiki: one claim per page and `[[wiki-links]]`. It gets every check. A **reference
@@ -1591,7 +1591,6 @@ def absent_cases(check: Callable[[bool, str], None], tmp: pathlib.Path) -> None:
     """A tree of SCOPES that is not cloned: skipped and named without a tree named, refused when
     named; a root with no tree of SCOPES refused."""
     root = write_tree(tmp, {k: v for k, v in CLEAN.items() if not k.startswith("Library/")})
-    shutil.rmtree(root / "Library", ignore_errors=True)
     with contextlib.redirect_stdout(io.StringIO()) as out:
         code = cmd_wiki_lint(argparse.Namespace(trees=[], strict=False, quiet=True), Root(str(root)))
     lines = out.getvalue().split("\n")[:-1]
