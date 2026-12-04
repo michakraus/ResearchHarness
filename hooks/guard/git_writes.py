@@ -598,25 +598,34 @@ def configuring(words: list[str]) -> int:
     return next((index for index, word in enumerate(words) if CONFIG_VARIABLE.match(word)), len(words))
 
 
+def command_index(words: list[str]) -> int:
+    """The index of the command word of `words` (`shell.command_word`), or -1 where it has none:
+    the `head` that `subcommand` takes."""
+    found = command_word(words)
+    return -1 if found is None else found
+
+
 def subcommand(
     words: list[str],
     index: int,
     directory: str | None = None,
     configured: int | None = None,
     *,
-    lookup: bool = False,
+    head: int | None = None,
 ) -> tuple[int, bool]:
     """(the index of the subcommand, whether the check cannot know it) of the `git` call at
     `index` of `words`. The subcommand follows the global options, as `git` reads them. It is
     unknown when its word holds a character by which the shell expands it (EXPANSIONS), as
     `pus{h,}` or `${x}push` do; when a `-c` or `--config-env` option defines an alias; when a word
     before `index` assigns a variable of git configuration (`configuring`, which `configured`
-    gives when the caller has it); and, with `lookup`, when the subcommand is a name that is no
-    builtin and that the configuration of the repository of the call, in `directory`, makes an
-    alias that can run a write (`alias_writes`). Where that repository cannot be known, as after
-    `cd $X`, a name that git can read as an alias (ALIAS_NAME) is unknown when the `git` is the
-    command word of `words` (`shell.command_word`); a `git` among the arguments of another
-    command, as in `grep -r git src`, is none."""
+    gives when the caller has it); and, given `head`, the index of the command word of `words`
+    (`command_index`), when the subcommand is a name that is no builtin and that the configuration of
+    the repository of the call, in `directory`, makes an alias that can run a write
+    (`alias_writes`). Where that repository cannot be known, as after `cd $X`, a name that git
+    can read as an alias (ALIAS_NAME) is unknown when the `git` is the command word of `words`; a
+    `git` among the arguments of another command, as in `grep -r git src`, is none. A loop over
+    the `git` calls of a long part finds `head` once, so that it reads the leading assignments of
+    the part once."""
     at, alias = index + 1, False
     while at < len(words) and words[at].startswith("-"):
         option, _, attached = words[at].partition("=")
@@ -633,11 +642,11 @@ def subcommand(
         return at, True
     if (configuring(words[:index]) if configured is None else configured) < index:
         return at, True
-    if not lookup or name in BUILTINS:
+    if head is None or name in BUILTINS:
         return at, False
     repository = repository_of(words[index:at], directory)
     if repository is None:
-        return at, command_word(words) == index and ALIAS_NAME.fullmatch(name) is not None
+        return at, head == index and ALIAS_NAME.fullmatch(name) is not None
     return at, alias_writes(repository, name)
 
 
@@ -658,10 +667,11 @@ def writes(
     last_option = options[-1] if options else -1
     last_lease = next((index for index in reversed(options) if lease_option(words[index])), -1)
     configured = -1 if configured_before else configuring(words)
+    head = command_index(words)
     for index, word in enumerate(words):
         if not is_git(word):
             continue
-        at, unknown = subcommand(words, index, directory, configured, lookup=True)
+        at, unknown = subcommand(words, index, directory, configured, head=head)
         name = words[at] if at < len(words) else None
         if unknown:
             yield ("push" if last_lease > at else "cherry-pick"), index, at + 1
@@ -765,7 +775,7 @@ def decide(tokens: Tokens, cwd: str | None) -> Verdict:
     refusal = push_refusal(tokens, cwd)
     if refusal is not None:
         return refusal
-    unknown = subcommand(words, index, cwd, lookup=True)[1]
+    unknown = subcommand(words, index, cwd, head=command_index(words))[1]
     alone = len(words) == len(tokens) and index == 0 and words[0] == "git" and words[1] == write.split()[0]
     if unknown or not alone or cwd is None:
         return Verdict(

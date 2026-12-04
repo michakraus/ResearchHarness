@@ -6720,6 +6720,13 @@ def mib_cases():
     # guard's decision decides each case, and its line gives the seconds; the counted cases below
     # bound the work of several of them.
     four = "; git status > /dev/null; rm -rf x; echo x > y.log ';' \\\n"
+    # Half a MiB of leading assignments, which each check of a `git` call of the part can read.
+    assigned = "X=1 " * (MIB // 8)
+
+    def leading(unit: str, tail: str) -> tuple[str, str]:
+        command, shape = mib_command(unit, tail, assigned)
+        return command, shape.replace(repr(assigned), f"{len(assigned) // len('X=1 ')} x 'X=1 '")
+
     # Commands of 1 MiB whose operands and `git init` targets a check resolves many times: the same or
     # distinct operands of a recursive `rm` below a directory ten names deep, operands in distinct
     # directories below it and below an absolute directory 40 names deep, and a `git init` from a
@@ -6758,6 +6765,9 @@ def mib_cases():
         # The push-delete check reads the refspecs of every `git` call of one part in one pass.
         (CWD, mib_command("git $x a: ", "true"), "ask"),
         (CWD, mib_command("git $x a: ", "git push o :x"), "ask"),
+        # The git checks and the sandbox check read the leading assignments of a part once.
+        (CWD, leading("git -C $x a: ", "true"), "pass"),
+        (CWD, leading("git -C $x a: ", "git push o :x"), "ask"),
         (CWD, mib_command("while git ", "x"), "pass"),
         (CWD, mib_command("for do ", "git status"), "pass"),
         (CWD, mib_command("echo x > __pycache__/a{}.log; ", "true"), "pass"),
