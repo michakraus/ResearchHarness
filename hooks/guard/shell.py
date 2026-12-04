@@ -286,18 +286,28 @@ def levels(text: str, dialect: Decoding) -> list[str]:
 def joined(text: str) -> str:
     """The text in which a keyword pre-filter looks for the name of a command or an option: the text
     without its quotes and backslashes, as written and with its `levels` in each dialect, and the
-    words of `lex` in each dialect, as they are and with their `levels`, joined by newlines. A `$'`
-    inside a quote opens no ANSI-C quote, and its decoding would turn the `\\r` of `echo '$';\\rm`
-    into a carriage return, so the text as written is kept as well; the words of `lex` read each
-    quote where the shell does, so that a `$'` that a quote or a backslash hides in the text, such
-    as the one of `bash -c "\\$'\\\\x72m' x"`, opens an ANSI-C quote in a word, which a shell that
-    runs the word decodes. Each check of a call reads it, so it is kept for the next."""
+    words of `lex` in each dialect, as they are and with their `levels`, and again the words of
+    `lex` of those words, to DEPTH levels, joined by newlines. A `$'` inside a quote opens no
+    ANSI-C quote, and its decoding would turn the `\\r` of `echo '$';\\rm` into a carriage return,
+    so the text as written is kept as well; the words of `lex` read each quote where the shell
+    does, so that a `$'` that a quote or a backslash hides in the text, such as the one of
+    `bash -c "\\$'\\\\x72m' x"`, opens an ANSI-C quote in a word, which a shell that runs the word
+    decodes. A script inside a script, as in `bash -c "bash -c \\"…\\""`, loses one level of
+    quotes in each shell that reads it, so the words are read again at each level. Each check of
+    a call reads it, so it is kept for the next."""
     texts = [JOINS.sub("", text)]
     for dialect in dialects(text):
-        words = " ".join(word for _, word in lex(text, dialect) or ())
-        texts.append(words)
         if dialect != "plain":
-            texts.extend(JOINS.sub("", level) for level in (*levels(text, dialect), *levels(words, dialect)))
+            texts.extend(JOINS.sub("", level) for level in levels(text, dialect))
+        words = text
+        for _ in range(DEPTH):
+            deeper = " ".join(word for _, word in lex(words, dialect) or ())
+            if deeper == words:
+                break
+            words = deeper
+            texts.append(words)
+            if dialect != "plain":
+                texts.extend(JOINS.sub("", level) for level in levels(words, dialect))
     return "\n".join(texts)
 
 
