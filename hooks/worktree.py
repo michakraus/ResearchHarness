@@ -1128,7 +1128,7 @@ def tunnel(address: str, payload: dict[str, JsonValue]) -> bytes:
         )
     token = os.environ.get(KEY_VARIABLE, "")
     if not token:
-        raise Refusal(f"{BROKER} is {address} and {KEY_VARIABLE} is unset or empty; agentbox sets both")
+        raise Refusal(f"{BROKER} is {address} and {KEY_VARIABLE} is unset or empty; the TCP mode needs both")
     proxy = proxy_of()
     target = f"127.0.0.1:{port}"
     lines = [f"CONNECT {target} HTTP/1.1", f"Host: {target}"]
