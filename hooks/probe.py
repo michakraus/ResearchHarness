@@ -6698,8 +6698,9 @@ def launcher_cases(report: Callable[..., None]) -> None:
         )
 
 
-def command_cases():
-    """The guard on each record of the corpus, and on the edges that a line of it cannot hold."""
+def mib_cases():
+    """The guard on commands of 1 MiB and on one byte more, a group of its own, so that its run time
+    is a part's own and not a share of the corpus's: (number of cases, number wrong)."""
     wrong = 0
     total = 0
 
@@ -6707,13 +6708,6 @@ def command_cases():
         nonlocal total, wrong
         total, wrong = total + 1, wrong + (not ok)
         print(f"{'ok ' if ok else 'BAD'} {line}")
-
-    for stdin, expected, profile in corpus_records():
-        got, _ = guard_run(stdin.encode("utf-8"), env={**ENV, **profile})
-        named = f" with {profile}" if profile else ""
-        report(ok=got == expected, line=f"exp {expected} got {got}  [guard    ]  {stdin[:200]!r}{named}")
-    launcher_cases(report)
-    quoted_reserved_cases(report)
 
     for size, expected in ((MIB, "pass"), (MIB + 1, "deny")):
         payload = {"tool_name": "Bash", "tool_input": {"command": "echo " + "a" * (size - 5)}, "cwd": CWD}
@@ -6829,6 +6823,26 @@ def command_cases():
         ok=got == "pass" and 0 <= spawns <= 2,
         line=f"exp pass, at most 2 git spawns got {got}, {spawns}  [guard    ]  {shape}",
     )
+    return total, wrong
+
+
+def command_cases():
+    """The guard on each record of the corpus, and on the edges that a line of it cannot hold; the
+    commands of 1 MiB are the group `mib` (mib_cases)."""
+    wrong = 0
+    total = 0
+
+    def report(*, ok: bool, line: str) -> None:
+        nonlocal total, wrong
+        total, wrong = total + 1, wrong + (not ok)
+        print(f"{'ok ' if ok else 'BAD'} {line}")
+
+    for stdin, expected, profile in corpus_records():
+        got, _ = guard_run(stdin.encode("utf-8"), env={**ENV, **profile})
+        named = f" with {profile}" if profile else ""
+        report(ok=got == expected, line=f"exp {expected} got {got}  [guard    ]  {stdin[:200]!r}{named}")
+    launcher_cases(report)
+    quoted_reserved_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.
@@ -7667,6 +7681,7 @@ def registry_cases():
 # wrong). `harness test` runs each group as the part `probe:<group>`.
 GROUPS = {
     "commands": command_cases,
+    "mib": mib_cases,
     "payloads": payload_cases,
     "manifest": manifest_cases,
     "drift": drift_cases,
