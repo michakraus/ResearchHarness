@@ -3161,8 +3161,9 @@ def broker_tcp_cases(hook: types.ModuleType, report: Callable[[object, str], Non
     """The broker's TCP mode and the client's tunnel through a proxy, every listener on 127.0.0.1,
     so that they run also where an AF_UNIX bind is refused: a start and an end (`tcp_start_cases`),
     the settings that refuse (`tcp_settings_cases`), a link at `.addr` (`tcp_link_case`), the token
-    and the tunnel in this process (`tcp_session_cases`), and the client's variables
-    (`tcp_client_cases`)."""
+    and the tunnel in this process (`tcp_session_cases`), the client's variables
+    (`tcp_client_cases`), and the reading of the proxy's answer and the broker's failures at its
+    start (`tcp_unit_cases`)."""
     pathlib.Path(WT_BASES).mkdir(exist_ok=True)
     tcp_start_cases(report)
     tcp_settings_cases(report)
@@ -3473,8 +3474,9 @@ def listen_inprocess(
 def tcp_link_case(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """A TCP broker in this process whose `.addr` is a symbolic link exits 1 with one `worktree
     hook:` line that names the path, leaves the link and its target's bytes, and removes the
-    `-box.json` that it wrote, which it opened with O_CREAT, O_EXCL and O_NOFOLLOW. O_EXCL alone
-    refuses a link at the path too, so the case reads the flags of each open of the two files."""
+    `-box.json` that it wrote, which it opened with O_CREAT, O_EXCL and O_NOFOLLOW. The broker
+    refuses the link before it opens `.addr`, and O_EXCL alone would refuse it too, so no outcome
+    shows a missing O_NOFOLLOW: the case reads the flags of each open of the two files."""
     base = pathlib.Path(WT_BASES, "link")
     addr, box = tcp_files(base)
     target = pathlib.Path(WT_BASES, "link-target")
@@ -3762,10 +3764,13 @@ def proxied(
 
 def tcp_tunnel_cases(add: Callable[[tuple[object, str]], None], port: int, token: str) -> None:
     """The hook under AGENTBOX with AGENTBOX_BROKER 127.0.0.1:`port` and the broker's `token`,
-    through a proxy of the probe: with an HTTP_PROXY whose user holds `%2B` and `%3D`, it sends the
-    CONNECT with the Basic credential of the decoded user and password and prints the path; with
-    only an http_proxy that has no user, it sends no Proxy-Authorization; a proxy that answers 403
-    gets no payload and the hook's line quotes it; an answer longer than 8 KiB refuses."""
+    through a proxy of the probe: with an HTTP_PROXY whose user holds `%2B` and `%3D`, and an
+    http_proxy where nothing listens, it sends the CONNECT through HTTP_PROXY with the Basic
+    credential of the decoded user and password and prints the path; with only an http_proxy that
+    has no user, it sends no Proxy-Authorization; with a user and no password, it sends the
+    credential of the user and an empty password; a proxy that answers 403 gets no payload and the
+    hook's line quotes it; an answer longer than 8 KiB refuses; and AGENTBOX_BROKER 127.0.0.1:1 and
+    127.0.0.1:65535 reach the proxy's CONNECT."""
     env = {
         **TCP_ENV,
         "AGENTBOX": "1",

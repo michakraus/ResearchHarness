@@ -1296,8 +1296,8 @@ def listen(base: Path, parent: int, settings: Path) -> None:
     listener at 127.0.0.1 on a port that the system picks, and make a token of 32 random bytes.
     Then write `<base>-box.json`, the settings with `127.0.0.1:<port>` appended to
     `network.allowedDomains`, and last `<base>.addr`, one line `127.0.0.1:<port> <token>`, each
-    with mode 600 (`private_file`): `agentbox` takes a whole line in `.addr` as the sign that the
-    broker accepts and that srt can read its settings. Answer each connection in turn
+    with mode 600 (`private_file`), so that a reader that finds a whole line in `.addr` finds a
+    broker that accepts and a settings file that srt can read. Answer each connection in turn
     (`connections`) while `parent` is this process's parent; then remove the files that it wrote,
     the profile and the staging directory, the last only where it is empty. SIGTERM and SIGHUP end
     it the same way."""
