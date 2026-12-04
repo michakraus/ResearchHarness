@@ -890,22 +890,29 @@ def bind_verdict(bind: Callable[[str], None], *, ci: bool) -> tuple[str, str]:
 
 def request(path: pathlib.Path, data: bytes) -> dict[str, Any] | None:
     """The JSON object of the first line that the broker at `path` replies to the line `data`, or
-    None where it gives none. A broker may close the connection before it has read the whole of a
-    large request, and Linux then resets it: the bytes read before the reset stay, and the reading
-    stops at the reply's newline."""
-    received = b""
+    None where it gives none (`reply_line`)."""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(TIMEOUT)
             s.connect(str(path))
-            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-                s.sendall(data + b"\n")
-                s.shutdown(socket.SHUT_WR)
-            with contextlib.suppress(ConnectionResetError):
-                while b"\n" not in received and (chunk := s.recv(65536)):
-                    received += chunk
+            return reply_line(s, data + b"\n")
     except OSError:
         return None
+
+
+def reply_line(connection: socket.socket, data: bytes) -> dict[str, Any] | None:
+    """Send `data` on `connection`, end its writing side, and give the JSON object of the first line
+    of the reply, or None where that is no JSON object. A broker may close the connection before it
+    has read the whole of a large request, and Linux then resets it: an error of the send or of the
+    end, such as ENOTCONN, is passed over, the bytes read before the reset stay, and the reading
+    stops at the reply's newline."""
+    received = b""
+    with contextlib.suppress(OSError):
+        connection.sendall(data)
+        connection.shutdown(socket.SHUT_WR)
+    with contextlib.suppress(ConnectionResetError):
+        while b"\n" not in received and (chunk := connection.recv(65536)):
+            received += chunk
     try:
         value = json_value(received.split(b"\n", 1)[0].decode("utf-8", "replace"), "the reply")
     except ValueError:
@@ -3160,14 +3167,17 @@ def broker_stale_cases(
 def broker_tcp_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """The broker's TCP mode and the client's tunnel through a proxy, every listener on 127.0.0.1,
     so that they run also where an AF_UNIX bind is refused: a start and an end (`tcp_start_cases`),
-    the settings that refuse (`tcp_settings_cases`), a link at `.addr` (`tcp_link_case`), the token
-    and the tunnel in this process (`tcp_session_cases`), the client's variables
+    the settings that refuse (`tcp_settings_cases`), a link at `.addr` (`tcp_link_case`), the ends
+    by SIGHUP and SIGTERM (`tcp_signal_cases`), files that the end cannot remove (`tcp_kept_case`),
+    the token and the tunnel in this process (`tcp_session_cases`), the client's variables
     (`tcp_client_cases`), and the reading of the proxy's answer and the broker's failures at its
     start (`tcp_unit_cases`)."""
     pathlib.Path(WT_BASES).mkdir(exist_ok=True)
     tcp_start_cases(report)
     tcp_settings_cases(report)
     tcp_link_case(hook, report)
+    tcp_signal_cases(report)
+    tcp_kept_case(hook, report)
     tcp_session_cases(hook, report)
     tcp_client_cases(report)
     tcp_unit_cases(hook, report)
@@ -3200,7 +3210,8 @@ def proxy_answer(hook: types.ModuleType, data: bytes, deadline: float, clock: Ca
 
 def tcp_unit_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """`proxy_status` takes an answer of 8192 bytes and refuses one of 8193, one that ends before its
-    blank line, and one past its deadline; a TCP broker whose parent is another process, whose bind
+    blank line, and one past its deadline; `tcp_request` reads the reply where the end of its
+    writing side fails with ENOTCONN; a TCP broker whose parent is another process, whose bind
     is refused, or whose write of `-box.json` is short exits 1 with one line, and leaves neither
     file nor its profile."""
     prefix, suffix = b"HTTP/1.1 200 ok\r\nX-Pad: ", b"\r\n\r\n"
@@ -3223,7 +3234,18 @@ def tcp_unit_cases(hook: types.ModuleType, report: Callable[[object, str], None]
     ]
     report(
         got[0].startswith("refused: ") and "closed" in got[0] and got[1].startswith("timeout: "),
-        f"the client refuses a proxy answer that ends before its blank line, and one past its deadline: {got}",
+        "the client refuses a proxy answer that ends before its blank line, and one past its deadline: "
+        f"{got}",
+    )
+    reset = mock.MagicMock()
+    reset.__enter__.return_value = reset
+    reset.shutdown.side_effect = OSError(errno.ENOTCONN, "Transport endpoint is not connected")
+    reset.recv.side_effect = [b'{"error": "the probe"}\n', b""]
+    with mock.patch.object(socket, "create_connection", return_value=reset):
+        got_reply = tcp_request(1, b"{}")
+    report(
+        got_reply == {"error": "the probe"},
+        f"tcp_request reads the reply of a broker that reset the connection before the shutdown: {got_reply}",
     )
     base = pathlib.Path(WT_BASES, "orphan")
     proc = listen_run(base, pathlib.Path(WT_SETTINGS), ended_pid())
@@ -3438,7 +3460,8 @@ def tcp_settings_cases(report: Callable[[object, str], None]) -> None:
             and str(settings) in lines[0]
             and not written,
             f"a TCP broker whose settings hold {label} exits 1 with one line that names the file and "
-            f"writes neither file: {'timeout' if proc is None else (proc.returncode, proc.stderr)}, {written}",
+            f"writes neither file: {'timeout' if proc is None else (proc.returncode, proc.stderr)}, "
+            f"{written}",
         )
 
 
@@ -3515,22 +3538,80 @@ def tcp_link_case(hook: types.ModuleType, report: Callable[[object, str], None])
     addr.unlink()
 
 
-def tcp_request(port: int, data: bytes) -> dict[str, object] | None:
-    """The JSON object of the first line that the broker at 127.0.0.1:`port` replies to the line
-    `data`, or None where it gives none. A broker may close the connection before it has read the
-    whole of a large request, as `request` says."""
-    received = b""
+def tcp_signal_cases(report: Callable[[object, str], None]) -> None:
+    """A TCP broker, a child of the probe, that gets SIGHUP or SIGTERM once its `.addr` holds a
+    whole line exits 0 with no output, and removes `.addr`, `-box.json` and its profile."""
+    profile = pathlib.Path(WT_STAGES, f"{os.getpid()}.json")
+    for signum in (signal.SIGHUP, signal.SIGTERM):
+        base = pathlib.Path(WT_BASES, f"signal-{signum.name}")
+        addr, box = tcp_files(base)
+        args = ["--listen", str(base), "--parent", str(os.getpid()), "--settings", WT_SETTINGS]
+        broker = subprocess.Popen(  # no timeout: ended by the signal below, then waited for with one
+            [sys.executable, WORKTREE, *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=TCP_ENV,
+        )
+        up = until(lambda addr=addr: tcp_address(addr) is not None, 10)
+        broker.send_signal(signum)
+        try:
+            out, err = broker.communicate(timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            broker.kill()
+            out, err = broker.communicate()
+        left = [path.name for path in (addr, box, profile) if path.exists(follow_symlinks=False)]
+        report(
+            up and broker.returncode == 0 and out == err == "" and not left,
+            f"a TCP broker that gets {signum.name} exits 0 with no output and removes .addr, -box.json "
+            f"and its profile: {up}, exit {broker.returncode}, {err!r}, left {left}",
+        )
+
+
+def tcp_kept_case(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
+    """A TCP broker in this process that cannot remove `.addr` and `-box.json` at its end writes one
+    `worktree hook:` line for each that names it, and exits 0."""
+    base = pathlib.Path(WT_BASES, "kept")
+    addr, box = tcp_files(base)
+    real = pathlib.Path.unlink
+
+    def refused(path: pathlib.Path, *, missing_ok: bool = False) -> None:
+        if path in (addr, box):
+            raise PermissionError(errno.EACCES, "refused by the probe", str(path))
+        real(path, missing_ok=missing_ok)
+
+    looks = iter([os.getpid(), os.getpid()])
+    code, said = listen_inprocess(
+        hook,
+        base,
+        lambda: next(looks, 1),
+        [mock.patch.object(pathlib.Path, "unlink", autospec=True, side_effect=refused)],
+    )
+    lines = said.splitlines()
+    kept = [path.name for path in (addr, box) if path.exists(follow_symlinks=False)]
+    report(
+        code == 0
+        and len(lines) == len(kept) == 2
+        and all(line.startswith("worktree hook: ") for line in lines)
+        and str(addr) in said
+        and str(box) in said,
+        f"a TCP broker that cannot remove its files writes one line that names each and exits 0: "
+        f"{code}, {said!r}, kept {kept}",
+    )
+    for path in (addr, box):
+        path.unlink(missing_ok=True)
+    clear_broker_stage()
+
+
+def tcp_request(port: int, data: bytes, end: bytes = b"\n") -> dict[str, Any] | None:
+    """The JSON object of the first line that the broker at 127.0.0.1:`port` replies to `data` and
+    `end`, or None where it gives none (`reply_line`)."""
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT) as s:
-            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-                s.sendall(data + b"\n")
-                s.shutdown(socket.SHUT_WR)
-            with contextlib.suppress(ConnectionResetError):
-                while b"\n" not in received and (chunk := s.recv(65536)):
-                    received += chunk
+            return reply_line(s, data + end)
     except OSError:
         return None
-    return json_object(received.split(b"\n", 1)[0].decode("utf-8", "replace"))
 
 
 def tcp_session_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
@@ -3609,8 +3690,9 @@ def tcp_token_cases(
     request with the token of another broker, without `broker_token`, with one that is no string,
     with a lone surrogate or with a character outside ASCII, and one that is no JSON or no UTF-8,
     gets the token error and starts no child; one with the token gets the stub's path, and the
-    stub's stdin holds no `broker_token`, also for a request of exactly 64 KiB; one of 70 KiB with
-    the token gets the error of the limit and starts no child."""
+    stub's stdin holds no `broker_token`, also for a request of exactly 64 KiB that holds characters
+    outside ASCII as UTF-8; one of 64 KiB and 1 byte with the token gets the error of the limit and
+    starts no child."""
     payload = {"hook_event_name": "WorktreeCreate", "cwd": WT_REPO, "name": "tcp"}
     refused = {"error": "the request carries no valid token", "stderr": ""}
     for label, value in [
@@ -3653,20 +3735,26 @@ def tcp_token_cases(
                 f"a TCP broker answers a request that is {label} with the token error: {reply}",
             )
         )
+    # 64 KiB and 1 byte with no newline: the broker reads every byte, so its close resets nothing.
+    padded = {**payload, "pad": "", "broker_token": token}
+    padded["pad"] = "x" * (64 * 1024 + 1 - len(json.dumps(padded).encode()))
+    data = json.dumps(padded).encode()
     before = len(inputs)
-    reply = tcp_request(port, json.dumps({**payload, "pad": "x" * 70 * 1024, "broker_token": token}).encode())
+    reply = tcp_request(port, data, b"")
     add(
         (
-            reply is not None
+            len(data) == 64 * 1024 + 1
+            and reply is not None
             and f"larger than {64 * 1024} bytes" in str(reply.get("error"))
             and len(inputs) == before,
-            f"a TCP broker answers a request of 70 KiB with its token with the error of the limit and starts no "
-            f"child: {reply}",
+            f"a TCP broker answers a request of 64 KiB and 1 byte with its token with the error of the "
+            f"limit and starts no child: {len(data)} bytes, {reply}",
         )
     )
-    padded = {**payload, "pad": "", "broker_token": token}
-    padded["pad"] = "x" * (64 * 1024 - len(json.dumps(padded).encode()))
-    data = json.dumps(padded).encode()
+    # Written as UTF-8, 'é' is 2 bytes; escaped as JSON writes it by default, 6.
+    padded = {**payload, "note": "é" * 100, "pad": "", "broker_token": token}
+    padded["pad"] = "x" * (64 * 1024 - len(json.dumps(padded, ensure_ascii=False).encode()))
+    data = json.dumps(padded, ensure_ascii=False).encode()
     before = len(inputs)
     reply = tcp_request(port, data)
     given = json_object(inputs[-1]) if len(inputs) > before else None
@@ -3675,9 +3763,11 @@ def tcp_token_cases(
             len(data) == 64 * 1024
             and reply == {"path": TCP_PATH, "stderr": "stub\n"}
             and given is not None
+            and given.get("note") == "é" * 100
             and "broker_token" not in given,
-            f"a TCP broker passes a request of exactly 64 KiB with its token to its child without "
-            f"broker_token: {len(data)} bytes, {reply}, keys {sorted(given or {})}",
+            f"a TCP broker passes a request of exactly 64 KiB with its token and 100 characters outside "
+            f"ASCII to its child without broker_token: {len(data)} bytes, {reply}, "
+            f"keys {sorted(given or {})}",
         )
     )
 
@@ -3739,6 +3829,26 @@ def relay(client: socket.socket, upstream: socket.socket) -> None:
             del ends[end]
 
 
+def reply_at_end(listener: socket.socket) -> None:
+    """Answer one connection at `listener` as a broker that reads the request to its end: the path
+    TCP_PATH where the client ends its writing side within 5 s, else an error."""
+    listener.settimeout(TIMEOUT)
+    try:
+        connection, _ = listener.accept()
+    except OSError:
+        return
+    with connection:
+        connection.settimeout(5)
+        reply: dict[str, str] = {"path": TCP_PATH, "stderr": ""}
+        try:
+            while connection.recv(65536):
+                pass
+        except TimeoutError:
+            reply = {"error": "the request did not end within 5 s"}
+        with contextlib.suppress(OSError):
+            connection.sendall((json.dumps(reply) + "\n").encode())
+
+
 def proxied(
     head: bytes, credential: str | None, env: dict[str, str], port: Callable[[int], dict[str, str]]
 ) -> tuple[subprocess.CompletedProcess[str] | None, list[str], dict[str, object]]:
@@ -3769,8 +3879,9 @@ def tcp_tunnel_cases(add: Callable[[tuple[object, str]], None], port: int, token
     credential of the decoded user and password and prints the path; with only an http_proxy that
     has no user, it sends no Proxy-Authorization; with a user and no password, it sends the
     credential of the user and an empty password; a proxy that answers 403 gets no payload and the
-    hook's line quotes it; an answer longer than 8 KiB refuses; and AGENTBOX_BROKER 127.0.0.1:1 and
-    127.0.0.1:65535 reach the proxy's CONNECT."""
+    hook's line quotes it; an answer longer than 8 KiB refuses; the hook ends its writing side, so
+    that a broker of the probe that reads the request to its end answers (`reply_at_end`); and
+    AGENTBOX_BROKER 127.0.0.1:1 and 127.0.0.1:65535 reach the proxy's CONNECT."""
     env = {
         **TCP_ENV,
         "AGENTBOX": "1",
@@ -3859,6 +3970,21 @@ def tcp_tunnel_cases(add: Callable[[tuple[object, str]], None], port: int, token
                 f"payload: {said(proc)}, {seen.get('after')!r}",
             )
         )
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as waiting:
+        waiting.bind(("127.0.0.1", 0))
+        waiting.listen()
+        thread = threading.Thread(target=reply_at_end, args=(waiting,), daemon=True)
+        thread.start()
+        target = f"127.0.0.1:{waiting.getsockname()[1]}"
+        proc, _, _ = proxied(TUNNEL, None, env, lambda proxy: {**lower(proxy), "AGENTBOX_BROKER": target})
+        thread.join(TIMEOUT)
+    add(
+        (
+            proc is not None and proc.returncode == 0 and proc.stdout == TCP_PATH + "\n",
+            f"the hook ends its request through the tunnel, so that a broker that reads to the end "
+            f"answers: {said(proc)}",
+        )
+    )
     for edge in ("127.0.0.1:1", "127.0.0.1:65535"):
         proc, _, seen = proxied(
             b"HTTP/1.1 403 refused by the probe\r\n\r\n",
@@ -3931,6 +4057,16 @@ def tcp_client_cases(report: Callable[[object, str], None]) -> None:
                 "AGENTBOX_BROKER 127.0.0.1:65536",
                 {"AGENTBOX_BROKER": "127.0.0.1:65536"},
                 ("AGENTBOX_BROKER", "127.0.0.1:65536"),
+            ),
+            (
+                "AGENTBOX_BROKER 127.0.0.1:123456",
+                {"AGENTBOX_BROKER": "127.0.0.1:123456"},
+                ("AGENTBOX_BROKER", "127.0.0.1:123456"),
+            ),
+            (
+                "AGENTBOX_BROKER 127.0.0.1:80 and a newline",
+                {"AGENTBOX_BROKER": "127.0.0.1:80\n"},
+                ("AGENTBOX_BROKER", "127.0.0.1:80\\n"),
             ),
             (
                 "AGENTBOX_BROKER localhost:8080",
