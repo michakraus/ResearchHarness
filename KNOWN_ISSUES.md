@@ -1451,3 +1451,33 @@
   the verdict stays `deny`. The settings template gives the guard hook a `timeout` of 5 s (K121).
 - kind: defect
 - found: 2026-12-04, the work on the branch `guard/cd-chain-linear-k259`
+
+### K266 · The git checks build the text of the working directory again at each part with a `git` word, so a chain of `cd` with a `git` call after each `cd` costs a time quadratic in its length.
+
+- location: `hooks/guard/git_writes.py:730`, `located`
+- evidence: the full guard on `cd d0; git status; cd d1; git status; …` followed by
+  `echo push :`, from a directory below `.worktrees` of a fixture home, answers `pass` in 1.52 s
+  at 128 KiB on `origin/main` 68654ac1, in 5.11 s at 256 KiB (11,880 `cd`s) on `origin/main` and
+  5.05 s on the branch `guard/cd-chain-linear-k259`, and in 18.4 s at 512 KiB on the branch.
+  Under `cProfile` at 256 KiB on the branch, 4.84 s of 6.09 s go to `located`, 4.11 s of them to
+  `PurePosixPath.__str__`: each part with a `git` word joins the moves into the text of the
+  directory, which grows by one name per `cd`. `cd d0; cd ..; git status; …` takes 1.60 s at
+  128 KiB, since the text keeps each `..`. The keywords `push` and `:` let
+  `git_push_delete.verdict_of` and `git_writes.moved_write` reach `located`. The settings
+  template gives the guard hook a `timeout` of 5 s (K121).
+- kind: defect
+- found: 2026-12-04, the verification of the branch `guard/cd-chain-linear-k259`
+
+### K267 · The shell-write check builds the text and the names of each write target from its root, so a chain of `cd` with a write after each `cd` costs a time quadratic in its length.
+
+- location: `hooks/guard/no_shell_file_write.py:252`, `target_of`
+- evidence: `claude.decide` in one process on `cd d0; echo x > f0.log; cd d1; echo x > f1.log; …`
+  from a directory that holds a `.git` directory takes 0.81 s for 2,000 pairs (57,784 bytes) and
+  12.6 s for 8,000 pairs (237,784 bytes) on the branch `guard/cd-chain-linear-k259`, and 0.81 s
+  and 12.7 s on `origin/main` 68654ac1, each with `deny`. Under `cProfile` at 6,000 pairs, 34.4 s
+  of 35.0 s go to `target_of`: 17.2 s to `Place.text` and most of the rest to the
+  `PurePosixPath` of `found.names()[tree.size :]`, each of a path one name deeper per `cd`. The
+  `.git` of the fixture is no repository, so `git check-ignore` fails at once; with a repository,
+  K265 adds its time. The settings template gives the guard hook a `timeout` of 5 s (K121).
+- kind: defect
+- found: 2026-12-04, the verification of the branch `guard/cd-chain-linear-k259`

@@ -6838,10 +6838,11 @@ def mib_cases():
         line=f"exp pass, at most 2 git spawns got {got}, {spawns}  [guard    ]  {shape}",
     )
     # `Place.same` reads the names of two paths from the last one up; it agrees with a comparison
-    # of their texts on each pair of: a path in both modes, its parent and a missing child, the two
-    # anchors of the plain mode and a path below each, a link and the path it resolves to, and
-    # paths of a thousand names below a directory, each built twice by `Place.joined`, which gives
-    # a new `Place` on each call, that differ in the last name or in one name past `head`.
+    # of their texts on each pair of: a path in both modes, a directory 40 names above it and a
+    # missing child, the two anchors of the plain mode and a path below each, a link and the path it
+    # resolves to, and paths of a thousand names below a directory, each built twice by
+    # `Place.joined`, which gives a new `Place` on each call, that differ in the last name or in one
+    # name past `head`.
     sys.path.insert(0, HOOKS)
     try:
         paths: Any = importlib.import_module("guard.paths")
