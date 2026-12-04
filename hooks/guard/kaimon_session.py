@@ -16,7 +16,13 @@ session id, which Kaimon matches as a prefix; the cache is `$KAIMON_CACHE_DIR`, 
 file when the session shuts down or when it reaps a gone one; a process that dies before that
 leaves it behind. Kaimon finds a gate only through its file, so a key without one names no session
 that Kaimon routes. So a session is live when a file of the key is there and its process runs. The
-socket files are no evidence: Kaimon leaves them behind when a session ends. The check reads the
+socket files are no evidence: Kaimon leaves them behind when a session ends.
+
+The file's `machine` ends in the PID namespace of the process, `pid:[<inode>]`, on Linux. When that
+is not the namespace of the check, the `pid` names no process the check can see: under `agentbox`
+the check runs in srt's namespace and the session in Kaimon's. There the session is live when the
+file changed within FRESH seconds: Kaimon writes the file again at each pong, every 5 seconds, so a
+session whose process has died leaves a file that ages. The check reads the
 files as they are at the call, and keeps nothing. When the directory does not exist, or a file
 cannot be read or holds no integer `pid`, the check cannot tell and passes. A key `tcp-…` names a
 remote gate, which writes no file, and passes. Under WSL, Kaimon also finds the gates of the
@@ -26,6 +32,7 @@ a session whose process has gone.
 """
 
 import os
+import time
 from pathlib import Path
 
 from . import HarnessError, paths
@@ -89,6 +96,9 @@ KEYS: dict[str, str | None] = {
 }
 # The tools that must name their session.
 REQUIRED = ("kaimon.ex", "kaimon.manage_repl")
+# The age in seconds up to which the gate file of a process in another PID namespace counts as live:
+# twelve of Kaimon's pongs.
+FRESH = 60.0
 
 EXAMPLES = {
     "kaimon.ex": "ex(e = …, q = false, ses = <key>)",
@@ -128,15 +138,33 @@ def gate_directory() -> Path:
     return Path(cache) / "kaimon" / "sock"
 
 
+def own_namespace() -> str | None:
+    """The PID namespace of this process, `pid:[<inode>]`, or None where `/proc` does not give it."""
+    return paths.link_target("/proc/self/ns/pid")
+
+
+def foreign(machine: object) -> bool:
+    """Whether the gate's `machine` names a PID namespace that is not this process's."""
+    if not isinstance(machine, str) or ":pid:[" not in machine:
+        return False
+    own = own_namespace()
+    return own is None or not machine.endswith(":" + own)
+
+
 def runs(metadata: Path) -> bool | None:
     """True when the process that the gate file `metadata` names runs, False when it does not,
-    None when the file cannot be read or names no process."""
+    None when the file cannot be read or names no process. A process in another PID namespace runs
+    when the file changed within FRESH seconds."""
     try:
-        pid = loads(paths.contents(str(metadata)), where=str(metadata)).get("pid")
+        gate = loads(paths.contents(str(metadata)), where=str(metadata))
     except OSError, UnicodeDecodeError, HarnessError:
         return None
+    pid = gate.get("pid")
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return None
+    if foreign(gate.get("machine")):
+        changed = paths.modified(str(metadata))
+        return None if changed is None else time.time() - changed <= FRESH
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

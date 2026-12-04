@@ -29,8 +29,9 @@ blocking, as a `.jl` script that a shell `julia` run names. `startup_text` reads
 a shell once per process, and tells a missing file from one that it cannot read. `entries` lists a
 directory once per process, as the gate files of Kaimon, and `typed_entries` with whether each
 entry is a directory,
-as the path list expands a glob; `is_directory`, `names_file` and `identity` ask a path once per
-process.
+as the path list expands a glob; `is_directory`, `names_file`, `identity` and `modified` ask a path
+once per process, the last as the age of a Kaimon gate file, and `link_target` reads a link once
+per process, as the PID namespace of the guard.
 """
 
 import functools
@@ -318,6 +319,25 @@ def identity(path: str) -> tuple[int, int] | None:
     except OSError, ValueError:
         return None
     return found.st_dev, found.st_ino
+
+
+@functools.cache
+def modified(path: str) -> float | None:
+    """The modification time of the file that `path` names, a symbolic link followed, asked once per
+    process; None when it cannot be read."""
+    try:
+        return Path(path).stat().st_mtime
+    except OSError:
+        return None
+
+
+@functools.cache
+def link_target(path: str) -> str | None:
+    """The target of the symbolic link `path`, read once per process; None when it cannot be read."""
+    try:
+        return str(Path(path).readlink())
+    except OSError:
+        return None
 
 
 @functools.cache
