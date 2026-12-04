@@ -144,7 +144,8 @@ def own_namespace() -> str | None:
 
 
 def foreign(machine: object) -> bool:
-    """Whether the gate's `machine` names a PID namespace that is not this process's."""
+    """Whether the gate's `machine` names a PID namespace that is not this process's. Any named
+    namespace is foreign where `/proc` does not give this process's own."""
     if not isinstance(machine, str) or ":pid:[" not in machine:
         return False
     own = own_namespace()
