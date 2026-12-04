@@ -597,6 +597,11 @@ check. A reference tree gets the checks of paths and line citations; `Tasks` get
 the task board too. The lint skips each `CHANGELOG.md`. It reads only the working tree: no model,
 no index, no network.
 
+Without a `TREE`, the lint skips a tree that is not cloned on this machine, and a line before the
+totals names it: `not cloned, so not linted: Library.`. A path into it is a WARN, as a path into
+any other repository that is not cloned. A `TREE` that does not exist is an error, and so is a
+research root that holds none of the four trees.
+
 A frontmatter is YAML. In the vaults and in `Tasks`, a block that does not parse is an ERROR on
 the line that PyYAML names, and so is a key that a block repeats. A key or a value that YAML 1.1
 converts, an item of a list included, such as `draft: no` (false) or `mode: 0755` (493), is a
