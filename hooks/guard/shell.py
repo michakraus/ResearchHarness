@@ -267,10 +267,11 @@ def dialects(text: str) -> tuple[Dialect, ...]:
 def joined(text: str) -> str:
     """The text in which a keyword pre-filter looks for the name of a command or an option: the text
     without its quotes and backslashes, as written and with each ANSI-C quote decoded in each
-    dialect, and the words of `lex` in each dialect, joined by newlines. A `$'` inside a quote
-    opens no ANSI-C quote, and its decoding would turn the `\\r` of `echo '$';\\rm` into a carriage
-    return, so the text as written is kept as well; the words of `lex` read each quote where the
-    shell does. Each check of a call reads it, so it is kept for the next."""
+    dialect, and again at each of up to DEPTH levels where a decoded quote holds another, and the
+    words of `lex` in each dialect, joined by newlines. A `$'` inside a quote opens no ANSI-C quote,
+    and its decoding would turn the `\\r` of `echo '$';\\rm` into a carriage return, so the text as
+    written is kept as well; the words of `lex` read each quote where the shell does. Each check of
+    a call reads it, so it is kept for the next."""
     texts = [JOINS.sub("", text)]
     for dialect in dialects(text):
         if dialect != "plain":
@@ -279,7 +280,13 @@ def joined(text: str) -> str:
                 quote = ansi_c(found.group(), 1, dialect)
                 return found.group() if quote is None else quote[0]
 
-            texts.append(JOINS.sub("", ANSI_C_QUOTE.sub(decoded, text)))
+            level = text
+            for _ in range(DEPTH):
+                deeper = ANSI_C_QUOTE.sub(decoded, level)
+                if deeper == level:
+                    break
+                level = deeper
+                texts.append(JOINS.sub("", level))
         texts.append(" ".join(word for _, word in lex(text, dialect) or ()))
     return "\n".join(texts)
 

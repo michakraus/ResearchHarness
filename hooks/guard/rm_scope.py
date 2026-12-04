@@ -8,7 +8,11 @@ list, every command after an outermost `cd x || exit`, or the `then` of `if cd x
 directory before its `pushd`, and a `pushd` alone swaps the two (`moved_by`). Past DIRECTORIES,
 the check reads the first directory and an unknown one. A recursive `rm` of a relative operand
 after a `cd` to a directory that the check cannot know asks, and so does one whose operands need
-more than EXTRA further resolutions (TOO_MANY).
+more than EXTRA further resolutions (TOO_MANY). The body of each command substitution, also one
+inside double quotes, in a heredoc whose delimiter holds no quote or in the script of `sh -c`,
+`eval` or `trap`, is read as a command of its own in every directory that a part of the command
+reaches (`judged`); past BODY_BYTES of such bodies and of the scripts that hold them, the check
+asks (TOO_MANY_BODIES).
 
   * **`rm`**: pass when every operand lies strictly below a worktree, `~/Research/.worktrees/<name>/`,
     or strictly below `~/Research/.scratch/`. Deny a **recursive** `rm` of any other path under the
@@ -37,7 +41,8 @@ from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .paths import Place, place
-from .shell import Simple, Tokens, builtin_commands, cut_heredocs, flow, joined, program, readings
+from .path_list import inner_texts, substitution_bodies
+from .shell import DEPTH, Simple, Tokens, builtin_commands, cut_heredocs, flow, joined, program, readings
 
 HOME = str(Path.home().resolve())
 ROOT = Path(HOME, "Research").resolve()
@@ -53,6 +58,12 @@ DIRECTORIES = 4
 # The resolutions of `rm` operands that `decide` makes besides one per operand, in the other
 # directories where an `rm` can run, so that a command of 1 MiB costs it a bounded time.
 EXTRA = 4096
+# The bytes of command substitution bodies that `judged` reads in one call, each body once for each
+# directory where it can run, so that a command of 1 MiB full of them costs it a bounded time. Each
+# body also costs BODY_COST bytes, the work of reading a text at all, so that many short bodies do too.
+# Each script that `bodies_of` reads costs its length and BODY_COST once.
+BODY_BYTES = 1 << 18
+BODY_COST = 256
 
 # `git` global options that consume the token after them.
 TAKES_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"})
@@ -83,6 +94,12 @@ UNKNOWN_DIRECTORY = (
 TOO_MANY = (
     "`{segment}` can run in several directories, after a `cd` that can fail, and its operands are "
     "too many for the check to read in each. Join each `cd` with `&&`."
+)
+
+TOO_MANY_BODIES = (
+    "The command substitutions of the command that name `rm` or `merge` are more than the check "
+    "reads in all the directories where they can run, so it cannot tell what they remove. Split "
+    "the command."
 )
 
 
@@ -361,16 +378,23 @@ def removal(words: list[str], operands: list[str], cwds: list[Cwd]) -> Verdict |
     return unknown
 
 
-def decide(tokens: Tokens, cwd: Cwd) -> Verdict:
-    """The verdict on one reading of the command: each simple command from its command word on
-    (`shell.commands`), so also an `rm` behind `sudo`, `env` or `then`, or spelled `RM`. A `cd`
-    moves the directory as `moved_to` reads it, and each command after it is read in each
-    directory where it can run: after a sure move (`shell.flow`), the directories before it come
-    back where its scope ends. A `popd` returns to the directories before its `pushd`, or to one
-    that the check cannot know. A recursive `rm` of a relative operand in a directory that the
-    check cannot know asks, and so does one whose operands, read in every such directory, would
-    take more than EXTRA resolutions besides one per operand: it is then read only where every
-    `cd` succeeded."""
+def note(reached: list[Cwd] | None, cwds: list[Cwd]) -> None:
+    """Add the directories `cwds` to `reached`, kept to DIRECTORIES as `distinct` keeps them; with
+    no `reached`, a command with no body to read in them (`judged`), do nothing."""
+    if reached is not None:
+        reached[:] = distinct([*reached, *cwds])
+
+
+def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
+    """The verdict on one reading of the command, with each directory where a part of it can run
+    added to `reached` (note): each simple command from its command word on (`shell.commands`), so
+    also an `rm` behind `sudo`, `env` or `then`, or spelled `RM`. A `cd` moves the directory as
+    `moved_to` reads it, and each command after it is read in each directory where it can run:
+    after a sure move (`shell.flow`), the directories before it come back where its scope ends. A
+    `popd` returns to the directories before its `pushd`, or to one that the check cannot know. A
+    recursive `rm` of a relative operand in a directory that the check cannot know asks, and so does
+    one whose operands, read in every such directory, would take more than EXTRA resolutions
+    besides one per operand: it is then read only where every `cd` succeeded."""
     cwds: list[Cwd] = [cwd]
     stack: list[list[Cwd]] = []
     unknown, extra = None, 0
@@ -380,6 +404,7 @@ def decide(tokens: Tokens, cwd: Cwd) -> Verdict:
     for index, simple in enumerate(simples):
         for before in returning.pop(index, []):
             cwds = distinct([*cwds, *before])
+        note(reached, cwds)
         words = simple.words
         head = program(words[0])
         end = plan.ends[index]
@@ -409,20 +434,72 @@ def decide(tokens: Tokens, cwd: Cwd) -> Verdict:
                 )
             if subcommand == "merge" and not local and git_merge_asks(arguments):
                 return Verdict("ask", "`git merge` outside a worktree, or aimed at another repository.")
+    note(reached, cwds)
     return unknown or PASS
 
 
-def check(call: Call) -> Verdict:
-    """Deny a recursive `rm` outside the zones; ask for a `git rm` or `git merge` outside a worktree."""
-    command = call.command
+def mentions(command: str) -> bool:
+    """Whether `command` names `rm` or `merge` in any spelling that the shell joins (`joined`)."""
     keywords = joined(command).lower()
-    if "rm" not in keywords and "merge" not in keywords:
+    return "rm" in keywords or "merge" in keywords
+
+
+def bodies_of(command: str, depth: int, budget: list[int]) -> list[str]:
+    """The body of each command substitution of `command` (`path_list.substitution_bodies`), and of
+    each in the script of a `sh -c`, `eval` or `trap` of its readings (`path_list.inner_texts`)
+    that `mentions` a removal, read the same way from the script's own text to `depth` levels, each
+    once. A reading that splices a script loses its quotes, so a substitution inside double quotes
+    in it stays inside its word, and only the text of the script shows it; the readings here splice
+    nothing, since this recursion reads each level of script once. Each script costs its length and
+    BODY_COST from `budget`; past it, the rest is not read, and `judged` asks."""
+    found = substitution_bodies(command)
+    own = set(found)
+    if depth > 0:
+        for text in inner_texts(command, readings(cut_heredocs(command)) or []):
+            if text in own or not mentions(text):
+                continue
+            budget[0] -= len(text) + BODY_COST
+            if budget[0] < 0:
+                break
+            found.extend(bodies_of(text, depth - 1, budget))
+    return list(dict.fromkeys(found))
+
+
+def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verdict:
+    """The verdict on `command` run in each directory of `cwds`: each of its readings (decide), and
+    the body of each command substitution that the shell runs, also one inside double quotes, in
+    a heredoc whose delimiter holds no quote or in a script (bodies_of), read the same way
+    in each directory where a part of the command can run, to `depth` levels. The check cannot tell
+    where in the command a substitution stands, so it reads the body in every such directory. Each
+    body that `mentions` a removal costs its length and BODY_COST once for each such directory from
+    `budget`, the BODY_BYTES of the call, as each script that bodies_of reads costs it once; past
+    it, the check asks (TOO_MANY_BODIES)."""
+    if not mentions(command):
         return PASS
     read = readings(cut_heredocs(command), nested=True)
     if read is None:
         return Verdict("ask", UNREADABLE)
+    bodies = [body for body in bodies_of(command, DEPTH, budget) if mentions(body)] if depth > 0 else []
+    over = budget[0] < 0
+    reached: list[Cwd] | None = list(cwds) if bodies and not over else None
+    verdicts = [decide(tokens, cwd, reached) for tokens in read for cwd in cwds]
+    if over:
+        verdicts.append(Verdict("ask", TOO_MANY_BODIES))
+    elif reached is not None:
+        places = distinct(reached)
+        for body in bodies:
+            budget[0] -= (len(body) + BODY_COST) * len(places)
+            if budget[0] < 0:
+                verdicts.append(Verdict("ask", TOO_MANY_BODIES))
+                break
+            verdicts.append(judged(body, places, depth - 1, budget))
+    return strongest(verdicts)
+
+
+def check(call: Call) -> Verdict:
+    """Deny a recursive `rm` outside the zones; ask for a `git rm` or `git merge` outside a worktree."""
     cwd: Cwd = MISSING if call.cwd is None else place(call.cwd, "real")
     try:
-        return strongest(decide(tokens, cwd) for tokens in read)
+        return judged(call.command, [cwd], DEPTH, [BODY_BYTES])
     except NeedsCwdError:
-        return needs_cwd("rm", command)
+        return needs_cwd("rm", call.command)

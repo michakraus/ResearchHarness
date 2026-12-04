@@ -420,7 +420,17 @@ loop is read as one move, though it runs once for each pass, as in `repeat 2 cd 
 operand swaps the top two directories. The check follows at most 4 directories; past that, it
 reads the commands after the last `cd` in the first directory and in an unknown one. In a
 nesting such as `cd x && (cd y && (…` whose scopes take more than 65,536 commands to read, the
-check reads the outer `cd`s as ones that can fail. A recursive `rm` of a relative operand after
+check reads the outer `cd`s as ones that can fail. The body of each command substitution that the
+shell runs is read as a command of its own, also one inside double quotes, in a heredoc whose
+delimiter holds no quote, or in the script of `sh -c`, `eval` or `trap`, to three levels, as
+`echo "$(rm -rf ~/Research)"`, `x="$(git merge y)"` and `sh -c 'echo "$(rm -rf ~/Research)"'`.
+The check cannot tell where in the command a substitution stands, so it reads the body of each,
+quoted or not, once, in every directory that a part of the command reaches, which can only refuse
+more: `echo "$(rm -rf build)"; cd ~` and `echo $(rm -rf build); cd ~` are refused. It reads
+the bodies that name `rm` or `merge` up to 256 KiB for a call, each body counted with 256 bytes
+more and once for each such directory, and each script that it reads them from counted once the
+same way, and asks past that. In single quotes or a heredoc with a
+quoted delimiter, the text is data. A recursive `rm` of a relative operand after
 a `cd` to a directory that the check cannot know, such as `cd $X` or
 `cd -`, asks, and so does a command whose operands need too many resolutions in all the
 directories. An `rm` is
@@ -753,8 +763,9 @@ than as `$HOME`, as `HOME=d` or `read HOME`, or that has a part that can set a v
 check does not see, as above, a leading `~`
 or `$HOME` of a glob word takes the value that the command assigns, else it stays a `$` that is
 left, and a `cd` to the home is a move that the check cannot place. A leading `~+` of a glob word
-is read as `$PWD` and a leading `~-` as `$OLDPWD`, as the shell reads them, and neither is
-resolved, so `cd <dir>; cat ~+/serv*` gets the full test. The check only lists directories,
+is read as `$PWD` and a leading `~-` as `$OLDPWD`, as the shell reads them, and an entry of the
+directory stack, `~N`, `~+N` or `~-N`, as `$OLDPWD`; none is resolved, so `cd <dir>; cat ~+/serv*`
+and `cd <dir>; cat ~0/serv*` get the full test. The check only lists directories,
 at most 5000 entries for one word, and reads no file but the startup files above. So beside a
 `server.key`, `cat *` and `cat serv*` are refused. A pattern that
 a program matches itself is also matched as that program matches it, each item of a brace

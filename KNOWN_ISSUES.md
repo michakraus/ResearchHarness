@@ -1394,31 +1394,6 @@
   to the move of `cd` by the fix of its `~` and `$HOME` words on the branch
   `guard/path-list-k244-k247-k249-k250`
 
-### K252 · The rm check reads no command substitution inside double quotes, so `echo "$(rm -rf ~/Research)"` passes.
-
-- location: `hooks/guard/rm_scope.py`, `check`
-- evidence: on a fixture home, the guard of Claude Code (`--from claude`) refuses
-  `rm -rf ~/Research` and `echo $(rm -rf ~/Research)` (exit 2), and passes
-  `echo "$(rm -rf ~/Research)"`, ``echo "`rm -rf ~/Research`"``, `x="$(rm -rf ~/Research)"` and
-  `trap 'x' "$(rm -rf ~/Research)" INT` (exit 0), on `origin/main` and on the branch
-  `guard/trap-scripts-k246`. The shell runs each substitution. `shell.commands` reads the body of
-  an unquoted `$( … )` or backtick as a command of its own; a quoted one stays inside its word.
-- kind: defect
-- found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
-
-### K253 · The path list reads a leading `~N`, `~+N` or `~-N` of a glob word as no directory, so `cd <dir>; cat ~0/serv*` passes beside a `server.key` in `<dir>`.
-
-- location: `hooks/guard/path_list.py`, `glob_word`
-- evidence: with the deny list `**/*.key` and a working directory with no denied name, the path
-  list passes `cd <dir>; cat ~0/serv*`, `cd <dir>; cat ~+0/serv*` and `cd <dir>; cat ~-0/serv*`,
-  where `<dir>` holds `server.key`, on `origin/main` and on the branch `guard/trap-scripts-k246`.
-  bash and zsh read each word as an entry of the directory stack and print `<dir>/server.key`;
-  after a `pushd`, `~1` and `~+1` name the directory before it. `TILDE_DIRECTORY` reads only `~+`
-  and `~-` with no number, and a `~` that `expanded` leaves gives `LOOSE` (`on_disk`), so a glob
-  with a literal character keeps the anchored test.
-- kind: defect
-- found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
-
 ### K254 · In some sessions, the rsync of `copy_command` cannot enter its new destination under `~/Research/.scratch`, so `mutate.jl`, `pins.jl` and `run-tests.jl` stop at their copy.
 
 - location: `scripts/run-tests.jl`, `copy_command`
@@ -1437,3 +1412,50 @@
   red test first: run the rsync from inside the destination (`dir = copy`, destination `./`).
 - kind: defect
 - found: 2026-12-02, a builder-critic loop
+
+### K258 · The rm check reads the body of a heredoc whose delimiter starts with a backslash as commands, so `cat <<\EOF` with the body line `$(rm -rf ~/Research)` is refused.
+
+- location: `hooks/guard/shell.py:87`
+- evidence: `HEREDOC` matches a delimiter in no quote or in `'` or `"`, and no `\EOF`, so
+  `cut_heredocs` keeps the body, and `readings` reads its line `$(rm -rf ~/Research)` as a
+  command. `rm_scope.check` answers `deny` to that command from a worktree on `origin/main` and on
+  the branch `guard/trap-scripts-k246`, and `pass` to the same body after `<<'EOF'` or `<<"EOF"`.
+  The shell expands no body whose delimiter holds a backslash. The scanner of `path_list.py`
+  (`unquoted`) reads `\EOF` as a quoted delimiter.
+- kind: defect
+- found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
+
+### K259 · The rm check takes a time quadratic in the number of relative `cd`s into distinct names, so a command of 190 KB passes the hook's time limit.
+
+- location: `hooks/guard/paths.py:162`
+- evidence: `rm_scope.check` from a worktree on `cd d0 ; echo a; cd d1 ; echo a; …` with 10,000
+  `cd`s and a final `rm -rf a` (188,898 bytes) takes 12.4 s on `origin/main` and 14.3 s on the
+  branch `guard/trap-scripts-k246`, and with 20,000 `cd`s 52 s on `origin/main`, at a load average
+  of 100 to 185; the settings template gives the guard hook a `timeout` of 5 s (K121). Under
+  `cProfile`, 65 s of 66.5 s go to `rm_scope.distinct` → `same_cwd` → `Place.same`, which builds
+  `Place.text` of a path up to 10,000 names deep for each comparison. The probe's 1 MiB cases
+  repeat one name (`cd a; `) or reset the depth with an absolute `cd`.
+- kind: defect
+- found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
+
+### K260 · The keyword pre-filters do not see an `rm` spelled as an ANSI-C quote inside a quoted script of `bash -c`, so `bash -c "\$'\\x72m' -rf ~/Research/x"` passes.
+
+- location: `hooks/guard/shell.py:283`, `joined`
+- evidence: `joined` decodes only the `$'…'` that `ANSI_C_QUOTE` finds in the raw text, not the
+  words of `lex`, which hold the script `$'\x72m' -rf ~/Research/x`. `claude.decide` from a
+  worktree gives `pass` for `bash -c "\$'\\x72m' -rf ~/Research/x"` and for
+  `bash -c '$'"'"'\x72m'"'"' -rf ~/Research/x'`, on `origin/main` and on the branch
+  `guard/rm-quoted-substitutions-k252`; bash runs that form, as the same spellings with `\x65cho`
+  show. Running the decoding loop over the joined `lex` words as well would close it.
+- kind: defect
+- found: 2026-12-04, the verification of the branch `guard/rm-quoted-substitutions-k252`
+
+### K261 · The keyword pre-filters decode nested ANSI-C quotes to three levels, so an `rm` behind four levels passes.
+
+- location: `hooks/guard/shell.py:284`, `joined`
+- evidence: `echo "$($'\x72m' -rf ~/Research/x)"` wrapped in `bash -c $'…'` gives `deny` at one to
+  three levels and `pass` at four, five and six levels on the branch
+  `guard/rm-quoted-substitutions-k252`; nested in `eval` it gives `deny` at depth 3 and `pass` at
+  depth 4. The bound is `shell.DEPTH`, which also bounds the splice of scripts.
+- kind: defect
+- found: 2026-12-04, the verification of the branch `guard/rm-quoted-substitutions-k252`
