@@ -20,7 +20,10 @@ fixed, in the present tense.
   found" when nobody checked.
 - **One entry per issue**, with a stable ID that is never reused. An existing ID (`A1`, `D7`, …)
   stays, because CHANGELOG entries cite it. A repository with no IDs numbers its entries `K1`,
-  `K2`, …. A new entry takes `K<n+1>` in every repository, after the highest `K<n>` in the file.
+  `K2`, …. A new entry takes `K<n+1>` in every repository, after the highest `K<n>` that the file
+  has ever held. A removed entry keeps its ID, so the highest ID in the file can be lower: take
+  the highest from the file's history,
+  `git log origin/main -p -- KNOWN_ISSUES.md | grep -oE '^[-+]### K[0-9]+' | grep -oE '[0-9]+' | sort -n | tail -1`.
 - **Two entries are one issue only when one fix closes both.** Both entries stay, and the later
   one names the earlier ID in its `found` field. A partial overlap is two issues, and neither entry
   names the other: a fix of one would leave the other pointing at an ID that is gone.
