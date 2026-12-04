@@ -85,6 +85,34 @@ the request (at most `LOCAL`, 60 s), runs the create or remove to its end or to 
 then looks at its parent and exits without taking another connection. SIGTERM and SIGHUP still end
 it at once.
 
+**The broker's TCP mode** (`listen`) serves the same requests over TCP, for a box whose seccomp
+filter refuses a new Unix socket, as srt's does on Linux:
+
+    worktree.py --listen <base> --parent <pid> --settings <file>
+
+It checks the parent, reads `<file>` and makes the staging directory and the profile as `--serve`
+does, and also refuses a `<file>` whose `network.allowedDomains` is no list of strings. It binds
+`127.0.0.1` at a port that the system picks, makes a token of 32 random bytes in hex, and writes
+two files with mode 600, each opened with O_CREAT, O_EXCL and O_NOFOLLOW after removing a stale
+regular file there, a link or any other file refused: `<base>-box.json`, `<file>` with
+`127.0.0.1:<port>` appended to `network.allowedDomains`, and last, in one write,
+`<base>.addr`, the line `127.0.0.1:<port> <token>`. A request holds the token as its key
+`broker_token`; the broker compares its UTF-8 bytes in constant time, answers a request whose
+token is missing, no string or another value with `{"error": "the request carries no valid
+token"}`, and passes the request on without the key. A request larger than 64 KiB gets the error
+of its size, as from `--serve`, and not the token's. It ends as `--serve` does and removes both
+files with the profile, with one line for a file that it cannot remove.
+
+The client reaches a TCP broker where AGENTBOX_BROKER is `127.0.0.1:<port>`, with a port from 1 to
+65535 (`tunnel`): it opens a `CONNECT` tunnel through the proxy that HTTP_PROXY, else http_proxy,
+names, srt's proxy, with `Proxy-Authorization: Basic` of the URL's percent-decoded user and
+password where the URL holds either, reads the proxy's answer up to its blank line, at most 8 KiB,
+refuses an answer other than 200 with a line that quotes its status line, and sends the payload
+with `broker_token` from AGENTBOX_BROKER_TOKEN. The newline ends the request, and the client does
+not end its writing side before the reply: srt's socat relays on Linux close a tunnel 0.5 s after
+one side ends. It reads no NO_PROXY: srt lets the box reach the broker only through its proxy. An
+AGENTBOX_BROKER that starts with `/` names a socket, as above; any other value is refused.
+
 **A boxed child runs every git inside srt**, as `SRT --settings <profile> -- git …`, the config
 check included: a program in the box can swap the `.git` that the check read for another before
 git reads it, so a git outside srt would run a config that the box chose with the host's rights.
@@ -110,19 +138,22 @@ accepts only the absolute paths that git writes by default.
 
 **It fails closed.** Every error exits 1 with the reason on stderr, and Claude Code then
 reports the hook as failed. No worktree is better than one in the wrong place or on the
-wrong base. Under `AGENTBOX`, no `AGENTBOX_BROKER`, a broker that does not answer and a reply
-with an `error` each fail so.
+wrong base. Under `AGENTBOX`, no `AGENTBOX_BROKER`, a TCP broker without its token or without a
+proxy variable, a broker that does not answer and a reply with an `error` each fail so.
 
 Test the parts that need no repository:
 
     echo '{"hook_event_name":"WorktreeCreate","cwd":"/","name":"x"}' | ./worktree.py ; echo "exit $?"
 """
 
+import base64
 import contextlib
+import hmac
 import json
 import math
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -131,6 +162,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -205,6 +237,14 @@ URL_KEYS = frozenset({"url", "pushurl"})
 BROKER = "AGENTBOX_BROKER"
 EVENTS = ("WorktreeCreate", "WorktreeRemove")
 LIMIT = 64 * 1024
+# The broker's TCP mode: the variable that holds its token, the form of its address in BROKER and
+# the largest port, the largest answer of the proxy to a CONNECT in bytes, and the error of a
+# request without the token.
+KEY_VARIABLE = "AGENTBOX_BROKER_TOKEN"
+TCP = re.compile(r"127\.0\.0\.1:([0-9]{1,5})")
+PORTS = 65535
+HEADER = 8 * 1024
+UNKEYED = "the request carries no valid token"
 # Seconds that the broker gives one create or remove, which may fetch, and that the client waits
 # for the reply; seconds between two looks of the broker at its parent.
 WORK = 400
@@ -1026,25 +1066,28 @@ def sweep(*, apply: bool) -> int:
 
 
 def ask(payload: dict[str, JsonValue], *, created: bool) -> None:
-    """Send `payload` to the broker at AGENTBOX_BROKER, write the reply's `stderr` to stderr, and
-    print its `path` where `created` says that the payload is a create; refused where the variable
-    is unset or empty, the broker does not answer within ANSWER seconds, or the reply is no `Reply`
-    (`read_reply`) or holds an `error`."""
+    """Send `payload` to the broker at AGENTBOX_BROKER, a socket path or `127.0.0.1:<port>`
+    (`tunnel`), write the reply's `stderr` to stderr, and print its `path` where `created` says
+    that the payload is a create; refused where the variable is unset or empty, the broker does not
+    answer within ANSWER seconds, or the reply is no `Reply` (`read_reply`) or holds an `error`."""
     address = os.environ.get(BROKER, "")
     if not address:
         raise Refusal(
             f"AGENTBOX is set and {BROKER} is not: agentbox started no worktree broker, "
             "and this hook runs no git inside the sandbox"
         )
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-            connection.settimeout(ANSWER)
-            connection.connect(address)
-            connection.sendall((json.dumps(payload) + "\n").encode())
-            connection.shutdown(socket.SHUT_WR)
-            data = receive(connection, None, time.monotonic() + ANSWER)
-    except OSError as err:
-        raise Refusal(f"the worktree broker at {address} does not answer: {err}") from None
+    if address.startswith("/"):
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                connection.settimeout(ANSWER)
+                connection.connect(address)
+                connection.sendall((json.dumps(payload) + "\n").encode())
+                connection.shutdown(socket.SHUT_WR)
+                data = receive(connection, None, time.monotonic() + ANSWER)
+        except OSError as err:
+            raise Refusal(f"the worktree broker at {address} does not answer: {err}") from None
+    else:
+        data = tunnel(address, payload)
     reply = read_reply(data, f"the reply of the worktree broker at {address}")
     sys.stderr.write(reply.stderr)
     if reply.error is not None:
@@ -1053,6 +1096,109 @@ def ask(payload: dict[str, JsonValue], *, created: bool) -> None:
         if not reply.path:
             raise Refusal(f"the worktree broker at {address} replied no path")
         print(reply.path)
+
+
+@dataclass(frozen=True)
+class Proxy:
+    """The proxy that the client's tunnel goes through: its host and port, the value of its
+    `Proxy-Authorization` header or None, and the variable that named it."""
+
+    host: str
+    port: int
+    credential: str | None
+    variable: str
+
+
+def tunnel(address: str, payload: dict[str, JsonValue]) -> bytes:
+    """The reply line of the TCP broker at `address`, `127.0.0.1:<port>`, to `payload` with the
+    token of AGENTBOX_BROKER_TOKEN as its `broker_token`, sent through a CONNECT tunnel of the proxy
+    that HTTP_PROXY, else http_proxy, names (`proxy_of`). NO_PROXY is not read: srt lets the box
+    reach the broker only through its proxy. Refused before any connection where `address`, the
+    token or the proxy variable is malformed or missing, and after it where the proxy answers
+    other than 200 (`proxy_status`), the line then quoting its status line, or where it does not
+    answer by the deadline of ANSWER seconds. The newline ends the request, and the client keeps
+    its writing side open until the reply: srt's socat relays on Linux close a tunnel 0.5 s after
+    one side ends, which would lose a reply that takes longer."""
+    match = TCP.fullmatch(address)
+    port = int(match[1]) if match else 0
+    if not 1 <= port <= PORTS:
+        raise Refusal(
+            f"{BROKER} is {address!r}, neither a socket path nor 127.0.0.1:<port> with a port from 1 "
+            f"to {PORTS}"
+        )
+    token = os.environ.get(KEY_VARIABLE, "")
+    if not token:
+        raise Refusal(f"{BROKER} is {address} and {KEY_VARIABLE} is unset or empty; the TCP mode needs both")
+    proxy = proxy_of()
+    target = f"127.0.0.1:{port}"
+    lines = [f"CONNECT {target} HTTP/1.1", f"Host: {target}"]
+    if proxy.credential is not None:
+        lines.append(f"Proxy-Authorization: Basic {proxy.credential}")
+    deadline = time.monotonic() + ANSWER
+    try:
+        with socket.create_connection((proxy.host, proxy.port), timeout=ANSWER) as connection:
+            connection.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+            status = proxy_status(connection, deadline)
+            if status.split(" ")[1:2] != ["200"]:
+                raise Refusal(
+                    f"the proxy of {proxy.variable} at {proxy.host}:{proxy.port} refuses the tunnel to "
+                    f"the worktree broker at {target}: {status!r}"
+                )
+            connection.sendall((json.dumps({**payload, "broker_token": token}) + "\n").encode())
+            return receive(connection, None, deadline)
+    except OSError as err:
+        raise Refusal(
+            f"the worktree broker at {target} does not answer through the proxy of {proxy.variable} at "
+            f"{proxy.host}:{proxy.port}: {err}"
+        ) from None
+
+
+def proxy_of() -> Proxy:
+    """The proxy of HTTP_PROXY, else of http_proxy: an `http://` URL with a host and a port, split by
+    `urllib.parse.urlsplit`, whose user and password stay percent-encoded there and are decoded
+    for the `Basic` credential, which is given where the URL holds a user or a password. A refusal
+    names the variable and never its value, which holds the proxy's token."""
+    variable = "HTTP_PROXY" if os.environ.get("HTTP_PROXY") else "http_proxy"
+    url = os.environ.get(variable, "")
+    if not url:
+        raise Refusal(
+            f"{BROKER} names a TCP broker and neither HTTP_PROXY nor http_proxy names the proxy of srt, "
+            "through which the hook reaches it"
+        )
+    parts = urllib.parse.urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if parts.scheme != "http" or not parts.hostname or port is None:
+        raise Refusal(f"{variable} is no URL http://[<user>:<password>@]<host>:<port>")
+    credential = None
+    if parts.username is not None or parts.password is not None:
+        user = urllib.parse.unquote(parts.username or "")
+        password = urllib.parse.unquote(parts.password or "")
+        credential = base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
+    return Proxy(parts.hostname, port, credential, variable)
+
+
+def proxy_status(
+    connection: socket.socket, deadline: float, clock: Callable[[], float] = time.monotonic
+) -> str:
+    """The status line of the proxy's answer on `connection`, read one byte at a time up to its
+    blank line, `\\r\\n\\r\\n`, so that no byte of the tunnel is read with it, by `deadline`, a time
+    of `clock`; refused where the answer is longer than HEADER bytes or ends before its blank line."""
+    data = b""
+    while not data.endswith(b"\r\n\r\n"):
+        if len(data) >= HEADER:
+            raise Refusal(f"the proxy's answer to the CONNECT is longer than {HEADER} bytes")
+        left = deadline - clock()
+        if left <= 0:
+            raise TimeoutError(f"the proxy's answer did not end by its deadline, {len(data)} bytes read")
+        connection.settimeout(left)
+        byte = connection.recv(1)
+        if not byte:
+            raise Refusal(f"the proxy closed the connection before the end of its answer: {data[:200]!r}")
+        data += byte
+    return data.split(b"\r\n", 1)[0].decode("latin-1")
 
 
 def read_reply(data: bytes, where: str) -> Reply:
@@ -1127,14 +1273,7 @@ def serve(path: Path, parent: int, settings: Path) -> None:
             try:
                 path.chmod(0o600)
                 listener.listen()
-                listener.settimeout(LOOK)
-                while os.getppid() == parent:
-                    try:
-                        connection, _ = listener.accept()
-                    except TimeoutError:
-                        continue
-                    with connection:
-                        answer(connection, profile)
+                connections(listener, parent, profile, None)
             finally:
                 path.unlink(missing_ok=True)
     finally:
@@ -1142,6 +1281,123 @@ def serve(path: Path, parent: int, settings: Path) -> None:
             remove_profile(profile)
         with contextlib.suppress(OSError):
             stage.rmdir()
+
+
+def connections(listener: socket.socket, parent: int, profile: Path, token: str | None) -> None:
+    """Answer each connection of `listener` in turn (`answer`, with `token` in the TCP mode) while
+    `parent` is this process's parent, looking at it every LOOK seconds."""
+    listener.settimeout(LOOK)
+    while os.getppid() == parent:
+        try:
+            connection, _ = listener.accept()
+        except TimeoutError:
+            continue
+        with connection:
+            answer(connection, profile, token)
+
+
+def listen(base: Path, parent: int, settings: Path) -> None:
+    """The broker's TCP mode: read the srt settings file `settings` (`allowed_writes`,
+    `allowed_domains`), make the staging directory and profile (`staged_profile`), bind a TCP
+    listener at 127.0.0.1 on a port that the system picks, and make a token of 32 random bytes.
+    Then write `<base>-box.json`, the settings with `127.0.0.1:<port>` appended to
+    `network.allowedDomains`, and last `<base>.addr`, one line `127.0.0.1:<port> <token>`, each
+    with mode 600 (`private_file`), so that a reader that finds a whole line in `.addr` finds a
+    broker that accepts and a settings file that srt can read. Answer each connection in turn
+    (`connections`) while `parent` is this process's parent; then remove the files that it wrote,
+    with one stderr line for each that it cannot remove, the profile and the staging directory,
+    the last only where it is empty. SIGTERM and SIGHUP end it the same way. A `base` with an
+    empty name, such as `.` or `/`, refuses before any file is made."""
+    if os.getppid() != parent:
+        raise Refusal(f"the parent of the broker is {os.getppid()}, not {parent}")
+    value = load(settings)
+    writes = allowed_writes(value, settings)
+    network, domains = allowed_domains(value, settings)
+    if not base.name:
+        raise Refusal(f"the base {base} of the broker names no file")
+    addr, box = base.with_name(f"{base.name}.addr"), base.with_name(f"{base.name}-box.json")
+    stage = STAGES / str(parent)
+    profile = stage.parent / f"{stage.name}.json"
+    written = False
+    made: list[Path] = []
+    try:
+        staged_profile(value, writes, stage, profile)
+        written = True
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(signum, ended)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            try:
+                listener.bind(("127.0.0.1", 0))
+                listener.listen()
+            except OSError as err:
+                raise Refusal(f"the broker cannot listen at 127.0.0.1: {err}") from None
+            port = listener.getsockname()[1]
+            token = secrets.token_hex(32)
+            box_value = {**value, "network": {**network, "allowedDomains": [*domains, f"127.0.0.1:{port}"]}}
+            private_file(box, json.dumps(box_value) + "\n")
+            made.append(box)
+            private_file(addr, f"127.0.0.1:{port} {token}\n")
+            made.append(addr)
+            connections(listener, parent, profile, token)
+    finally:
+        for path in made:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as err:
+                sys.stderr.write(f"worktree hook: the broker cannot remove {path}: {err}\n")
+        if written:
+            remove_profile(profile)
+        with contextlib.suppress(OSError):
+            stage.rmdir()
+
+
+def allowed_domains(value: dict[str, JsonValue], settings: Path) -> tuple[dict[str, JsonValue], list[str]]:
+    """The `network` object of the srt settings `value`, read from `settings`, and its
+    `allowedDomains` list; refused where `network` is no object or `allowedDomains` no list of
+    strings."""
+    network = value.get("network")
+    if isinstance(network, dict):
+        domains = network.get("allowedDomains")
+        if isinstance(domains, list) and all(isinstance(d, str) for d in domains):
+            return network, [d for d in domains if isinstance(d, str)]
+    raise Refusal(f"{settings} holds no network.allowedDomains that is a list of strings")
+
+
+def private_file(path: Path, text: str) -> None:
+    """Write `text` to the new file `path` with mode 600, set again after the open because a umask
+    such as 0o277 narrows the mode of the open, in one `write`, opened with O_CREAT,
+    O_EXCL and O_NOFOLLOW, after removing a stale regular file there; a link or any other file at
+    `path` refuses with a line that names `path`, and so do an `lstat` that fails other than for a
+    missing file, such as for a name too long or a parent that is no directory, and a failed write,
+    after which the file that this call made is removed."""
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        mode = None
+    except OSError as err:
+        raise Refusal(f"the broker cannot read {path}: {err}") from None
+    if mode is not None and not stat.S_ISREG(mode):
+        raise Refusal(f"{path} exists and is no regular file; the broker replaces only a stale regular file")
+    data = text.encode()
+    try:
+        if mode is not None:
+            path.unlink()
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except OSError as err:
+        raise Refusal(f"the broker cannot make {path}: {err}") from None
+    error = None
+    try:
+        os.fchmod(descriptor, 0o600)
+        count = os.write(descriptor, data)
+        if count != len(data):
+            error = f"one write wrote {count} of the {len(data)} bytes"
+    except OSError as err:
+        error = str(err)
+    finally:
+        os.close(descriptor)
+    if error is not None:
+        path.unlink(missing_ok=True)
+        raise Refusal(f"the broker cannot write {path}: {error}")
 
 
 def remove_profile(profile: Path) -> None:
@@ -1209,23 +1465,44 @@ def staged_profile(
 
 
 def ended(signum: int, frame: FrameType | None) -> None:
-    """The SIGTERM and SIGHUP handler of the broker: exit through the cleanup of `serve`."""
+    """The SIGTERM and SIGHUP handler of the broker: exit through the cleanup of `serve` or
+    `listen`."""
     del signum, frame
     sys.exit(0)
 
 
-def answer(connection: socket.socket, profile: Path) -> None:
+def answer(connection: socket.socket, profile: Path, token: str | None = None) -> None:
     """Read one request from `connection` and send `respond`'s answer with `profile` as one JSON
-    line. A client that leaves, or has not sent its request within LOCAL seconds, takes its reply
-    with it; the broker serves the next."""
+    line. With the `token` of the TCP mode, a request of at most LIMIT bytes is answered only
+    without its `broker_token` (`unlocked`), and with UNKEYED where that is not the token; a
+    larger one gets `respond`'s error of its size. A client that leaves, or has not sent its
+    request within LOCAL seconds, takes its reply with it; the broker serves the next."""
     try:
         data = receive(connection, LIMIT, time.monotonic() + LOCAL)
     except OSError:
         return
-    reply = respond(data, profile)
+    request = data if token is None or len(data) > LIMIT else unlocked(data, token)
+    reply = Reply(error=UNKEYED) if request is None else respond(request, profile)
     with contextlib.suppress(OSError):
         connection.settimeout(LOCAL)
         connection.sendall(reply.line())
+
+
+def unlocked(data: bytes, token: str) -> dict[str, JsonValue] | None:
+    """The JSON object of the request `data` without its key `broker_token`, where `data` is a JSON
+    object whose `broker_token` is a string with the UTF-8 bytes of `token`, compared in constant
+    time; else None. A lone surrogate, which JSON can carry, is encoded with `surrogatepass`, so
+    that it compares as bytes that no token holds."""
+    try:
+        value = loads(data.decode("utf-8"), where="the request")
+    except UnicodeDecodeError, HarnessError:
+        return None
+    given = value.pop("broker_token", None)
+    if not isinstance(given, str) or not hmac.compare_digest(
+        given.encode("utf-8", "surrogatepass"), token.encode("utf-8")
+    ):
+        return None
+    return value
 
 
 def read_request(data: bytes) -> Request:
@@ -1237,20 +1514,26 @@ def read_request(data: bytes) -> Request:
         text = data.decode("utf-8")
     except UnicodeDecodeError as err:
         raise Refusal(f"the request is no UTF-8: {err}") from None
-    payload = loads(text, where="the request")
+    return parsed_request(loads(text, where="the request"))
+
+
+def parsed_request(payload: dict[str, JsonValue]) -> Request:
+    """The `Request` of the JSON object `payload`; refused where its `hook_event_name` is not one of
+    EVENTS."""
     event = payload.get("hook_event_name")
     if not isinstance(event, str) or event not in EVENTS:
         raise Refusal(f"unexpected hook_event_name {event!r}")
     return Request(event, json.dumps(payload))
 
 
-def respond(data: bytes, profile: Path) -> Reply:
-    """The answer to the request `data` (`read_request`): the path and stderr of this script run on
-    it as `--boxed <profile>`, without AGENTBOX and AGENTBOX_BROKER, and with GIT_TERMINAL_PROMPT=0,
-    so that a fetch never prompts on the frontend's terminal; or an error, also where that process
+def respond(data: bytes | dict[str, JsonValue], profile: Path) -> Reply:
+    """The answer to the request `data`, its bytes (`read_request`) or its JSON object, whose size
+    the TCP mode has checked (`parsed_request`): the path and stderr of this script run on it as
+    `--boxed <profile>`, without AGENTBOX and AGENTBOX_BROKER, and with GIT_TERMINAL_PROMPT=0, so
+    that a fetch never prompts on the frontend's terminal; or an error, also where that process
     cannot start."""
     try:
-        request = read_request(data)
+        request = read_request(data) if isinstance(data, bytes) else parsed_request(data)
     except (Refusal, HarnessError) as err:
         return Reply(error=str(err))
     env = {k: v for k, v in os.environ.items() if k not in ("AGENTBOX", BROKER)} | {
@@ -1277,7 +1560,8 @@ def respond(data: bytes, profile: Path) -> Reply:
 
 USAGE = (
     "usage: worktree.py [add <name> | remove <path> | sweep [--apply] | "
-    "--serve <socket> --parent <pid> --settings <file> | --boxed <profile>]"
+    "--serve <socket> --parent <pid> --settings <file> | --listen <base> --parent <pid> --settings <file> | "
+    "--boxed <profile>]"
 )
 
 
@@ -1315,9 +1599,10 @@ def sweep_apply(args: Sequence[str]) -> bool:
 
 def serve_arguments(args: Sequence[str]) -> tuple[Path, int, Path]:
     """The socket, the parent's process ID and the settings file of `--serve <socket> --parent
-    <pid> --settings <file>`."""
+    <pid> --settings <file>`, or the base path, the parent's process ID and the settings file of
+    `--listen <base> --parent <pid> --settings <file>`."""
     match list(args):
-        case ["--serve", path, "--parent", parent, "--settings", settings] if (
+        case ["--serve" | "--listen", path, "--parent", parent, "--settings", settings] if (
             parent.isascii() and parent.isdigit()
         ):
             return Path(path), int(parent), Path(settings)
@@ -1394,6 +1679,9 @@ def handle(args: Sequence[str]) -> int:
     try:
         if args and args[0] == "--serve":
             serve(*serve_arguments(args))
+            return 0
+        if args and args[0] == "--listen":
+            listen(*serve_arguments(args))
             return 0
         if args and args[0] == "sweep":
             return sweep(apply=sweep_apply(args))

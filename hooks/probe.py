@@ -25,6 +25,7 @@ so that its launcher check passes there; only the cases of the launcher check ad
 """
 
 import ast
+import base64
 import contextlib
 import errno
 import getpass
@@ -37,6 +38,7 @@ import pathlib
 import pwd
 import re
 import runpy
+import select
 import shlex
 import shutil
 import signal
@@ -45,6 +47,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 from collections.abc import Callable
@@ -301,7 +304,7 @@ WALK_READS = 400
 WORKTREE = HOOKS + "worktree.py"
 # The variables that send `worktree.py` to its broker. Every case of the hook runs without them,
 # also where the caller runs under `agentbox`, unless the case sets them itself.
-AGENTBOX_VARS = ("AGENTBOX", "AGENTBOX_BROKER")
+AGENTBOX_VARS = ("AGENTBOX", "AGENTBOX_BROKER", "AGENTBOX_BROKER_TOKEN")
 WORKTREE_ENV = {k: v for k, v in ENV.items() if k not in AGENTBOX_VARS}
 
 # The guard package, run as the settings template runs it, on the differential corpus that holds
@@ -576,6 +579,23 @@ WT_EVIL_ENV = {
 BROKER_PARENT = (
     '"$0" "$1" --serve "$2" --parent $$ --settings "$4" > "$3" 2>&1 < /dev/null & echo "$!"; read -r line'
 )
+# The script of a TCP broker's parent: a shell that waits for one line on its stdin, so that the
+# probe can put stale files at the broker's paths first, then starts `worktree.py --listen
+# "$2/<its own process ID>"` as its child, prints the broker's process ID, and runs until its stdin
+# ends. WT_BASES is the directory of the TCP brokers' files, and TCP_ENV the environment of their
+# cases: WT_ENV without the proxy variables of a caller under `agentbox`.
+LISTEN_PARENT = (
+    'read -r go; "$0" "$1" --listen "$2/$$" --parent $$ --settings "$4" > "$3" 2>&1 < /dev/null & '
+    'echo "$!"; read -r line'
+)
+WT_BASES = FIXTURE.name + "/tcp"
+TCP_ENV = {k: v for k, v in WT_ENV.items() if k not in ("HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy")}
+# The answer of the probe's proxy that opens a tunnel, and the reply of the stub boxed child of a
+# TCP broker in this process.
+TUNNEL = b"HTTP/1.1 200 Connection established\r\n\r\n"
+TCP_PATH = WT_ROOT + "/Repo-tcp"
+# seconds: socat's default `-t`, how long a relay of srt on Linux passes bytes after one side ends.
+RELAY_GRACE = 0.5
 # The boxed git of `worktree.py`: the stub srt WT_SRT in the fixture home's `.local/bin` (STUB_SRT),
 # which appends its arguments to WT_SRT_LOG; the brokers' staging directories below WT_STAGES; the
 # staging directory WT_STAGE and its profile WT_PROFILE of the cases that run `--boxed` directly;
@@ -872,22 +892,29 @@ def bind_verdict(bind: Callable[[str], None], *, ci: bool) -> tuple[str, str]:
 
 def request(path: pathlib.Path, data: bytes) -> dict[str, Any] | None:
     """The JSON object of the first line that the broker at `path` replies to the line `data`, or
-    None where it gives none. A broker may close the connection before it has read the whole of a
-    large request, and Linux then resets it: the bytes read before the reset stay, and the reading
-    stops at the reply's newline."""
-    received = b""
+    None where it gives none (`reply_line`)."""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(TIMEOUT)
             s.connect(str(path))
-            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-                s.sendall(data + b"\n")
-                s.shutdown(socket.SHUT_WR)
-            with contextlib.suppress(ConnectionResetError):
-                while b"\n" not in received and (chunk := s.recv(65536)):
-                    received += chunk
+            return reply_line(s, data + b"\n")
     except OSError:
         return None
+
+
+def reply_line(connection: socket.socket, data: bytes) -> dict[str, Any] | None:
+    """Send `data` on `connection`, end its writing side, and give the JSON object of the first line
+    of the reply, or None where that is no JSON object. A broker may close the connection before it
+    has read the whole of a large request, and Linux then resets it: an error of the send or of the
+    end, such as ENOTCONN, is passed over, the bytes read before the reset stay, and the reading
+    stops at the reply's newline."""
+    received = b""
+    with contextlib.suppress(OSError):
+        connection.sendall(data)
+        connection.shutdown(socket.SHUT_WR)
+    with contextlib.suppress(ConnectionResetError):
+        while b"\n" not in received and (chunk := connection.recv(65536)):
+            received += chunk
     try:
         value = json_value(received.split(b"\n", 1)[0].decode("utf-8", "replace"), "the reply")
     except ValueError:
@@ -3139,6 +3166,996 @@ def broker_stale_cases(
     shutil.rmtree(stage)
 
 
+def broker_tcp_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
+    """The broker's TCP mode and the client's tunnel through a proxy, every listener on 127.0.0.1,
+    so that they run also where an AF_UNIX bind is refused: a start and an end (`tcp_start_cases`),
+    the settings that refuse (`tcp_settings_cases`), the bases that refuse (`tcp_base_cases`), a
+    link at `.addr` (`tcp_link_case`), the ends by SIGHUP and SIGTERM (`tcp_signal_cases`), files
+    that the end cannot remove (`tcp_kept_case`), the token and the tunnel in this process
+    (`tcp_session_cases`), the client's variables (`tcp_client_cases`), and the reading of the
+    proxy's answer and the broker's failures at its start (`tcp_unit_cases`)."""
+    pathlib.Path(WT_BASES).mkdir(exist_ok=True)
+    tcp_start_cases(report)
+    tcp_settings_cases(report)
+    tcp_base_cases(report)
+    tcp_link_case(hook, report)
+    tcp_signal_cases(report)
+    tcp_kept_case(hook, report)
+    tcp_session_cases(hook, report)
+    tcp_client_cases(report)
+    tcp_unit_cases(hook, report)
+
+
+def tcp_pair() -> tuple[socket.socket, socket.socket]:
+    """Two connected TCP sockets on 127.0.0.1, where a box may refuse a Unix socket pair."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        theirs = socket.create_connection(listener.getsockname(), timeout=TIMEOUT)
+        ours, _ = listener.accept()
+    return ours, theirs
+
+
+def proxy_answer(hook: types.ModuleType, data: bytes, deadline: float, clock: Callable[[], float]) -> str:
+    """`proxy_status` on a connection whose other end sends `data` and closes: the status line, or
+    the refusal or the error that it raised."""
+    ours, theirs = tcp_pair()
+    with ours, theirs:
+        theirs.sendall(data)
+        theirs.shutdown(socket.SHUT_WR)
+        try:
+            return str(hook.proxy_status(ours, deadline, clock))
+        except hook.Refusal as err:
+            return f"refused: {err}"
+        except TimeoutError as err:
+            return f"timeout: {err}"
+
+
+def tcp_unit_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
+    """`proxy_status` takes an answer of 8192 bytes and refuses one of 8193, one that ends before its
+    blank line, and one past its deadline; `tcp_request` reads the reply where the end of its
+    writing side fails with ENOTCONN; a TCP broker whose parent is another process, whose bind
+    is refused, or whose write of `-box.json` is short exits 1 with one line, and leaves neither
+    file nor its profile."""
+    prefix, suffix = b"HTTP/1.1 200 ok\r\nX-Pad: ", b"\r\n\r\n"
+    got = [
+        proxy_answer(
+            hook,
+            prefix + b"x" * (size - len(prefix) - len(suffix)) + suffix,
+            time.monotonic() + TIMEOUT,
+            time.monotonic,
+        )
+        for size in (8192, 8193)
+    ]
+    report(
+        got[0] == "HTTP/1.1 200 ok" and got[1].startswith("refused: ") and "8192" in got[1],
+        f"the client takes a proxy answer of 8192 bytes and refuses one of 8193: {[g[:80] for g in got]}",
+    )
+    got = [
+        proxy_answer(hook, b"HTTP/1.1 200 ok\r\n", time.monotonic() + 5, time.monotonic),
+        proxy_answer(hook, TUNNEL, 1.0, lambda: 1.0),
+    ]
+    report(
+        got[0].startswith("refused: ") and "closed" in got[0] and got[1].startswith("timeout: "),
+        "the client refuses a proxy answer that ends before its blank line, and one past its deadline: "
+        f"{got}",
+    )
+    reset = mock.MagicMock()
+    reset.__enter__.return_value = reset
+    reset.shutdown.side_effect = OSError(errno.ENOTCONN, "Transport endpoint is not connected")
+    reset.recv.side_effect = [b'{"error": "the probe"}\n', b""]
+    with mock.patch.object(socket, "create_connection", return_value=reset):
+        got_reply = tcp_request(1, b"{}")
+    report(
+        got_reply == {"error": "the probe"},
+        f"tcp_request reads the reply of a broker that reset the connection before the shutdown: {got_reply}",
+    )
+    base = pathlib.Path(WT_BASES, "orphan")
+    proc = listen_run(base, pathlib.Path(WT_SETTINGS), ended_pid())
+    report(
+        proc is not None
+        and proc.returncode == 1
+        and "parent" in proc.stderr
+        and not any(p.exists(follow_symlinks=False) for p in tcp_files(base)),
+        f"a TCP broker whose --parent is not its parent exits 1, names the parent and writes neither file: "
+        f"{'timeout' if proc is None else (proc.returncode, proc.stderr)}",
+    )
+    own = pathlib.Path(WT_STAGES, f"{os.getpid()}.json")
+    real = os.write
+
+    def unbound(family: int, kind: int) -> Listener:
+        del family, kind
+        return Listener(lambda: None)
+
+    def short(descriptor: int, data: bytes) -> int:
+        return real(descriptor, data[:1])
+
+    refused = types.SimpleNamespace(socket=unbound, AF_INET=socket.AF_INET, SOCK_STREAM=socket.SOCK_STREAM)
+    base = pathlib.Path(WT_BASES, "unbound")
+    code, said = listen_inprocess(hook, base, os.getpid, [mock.patch.object(hook, "socket", refused)])
+    report(
+        code == 1
+        and said.count("\n") == 1
+        and "cannot listen at 127.0.0.1" in said
+        and not any(p.exists(follow_symlinks=False) for p in (*tcp_files(base), own)),
+        f"a TCP broker whose bind is refused exits 1 with one line, and leaves neither file nor its profile: "
+        f"{code}, {said!r}",
+    )
+    base = pathlib.Path(WT_BASES, "short")
+    looks = iter([os.getpid(), os.getpid()])
+    code, said = listen_inprocess(
+        hook, base, lambda: next(looks, 1), [mock.patch.object(os, "write", side_effect=short)]
+    )
+    _, box = tcp_files(base)
+    report(
+        code == 1
+        and said.count("\n") == 1
+        and str(box) in said
+        and "1 of" in said
+        and not any(p.exists(follow_symlinks=False) for p in (*tcp_files(base), own)),
+        f"a TCP broker whose write of -box.json is short exits 1 with one line that names it, and leaves "
+        f"neither file nor its profile: {code}, {said!r}",
+    )
+    clear_broker_stage()
+
+
+def tcp_files(base: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+    """The files `<base>.addr` and `<base>-box.json` of the TCP broker `base`."""
+    return base.with_name(f"{base.name}.addr"), base.with_name(f"{base.name}-box.json")
+
+
+def tcp_address(addr: pathlib.Path) -> tuple[int, str] | None:
+    """The port and the token of the file `addr` where it holds one whole line
+    `127.0.0.1:<port> <64 hex digits>`; else None."""
+    try:
+        text = addr.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = re.fullmatch(r"127\.0\.0\.1:([0-9]+) ([0-9a-f]{64})\n", text)
+    return (int(match[1]), match[2]) if match else None
+
+
+def file_mode(path: pathlib.Path) -> int | None:
+    """The permission bits of `path`, links not followed, or None where it does not exist."""
+    try:
+        return stat.S_IMODE(path.lstat().st_mode)
+    except FileNotFoundError:
+        return None
+
+
+def tcp_start_cases(report: Callable[[object, str], None]) -> None:
+    """`worktree.py --listen <dir>/<pid> --parent <pid> --settings <file>` as the child of the
+    shell `<pid>` of LISTEN_PARENT, `<file>` WT_SETTINGS_VALUE with a second key in `network`, and
+    a stale regular file at `<dir>/<pid>.addr` and at `<dir>/<pid>-box.json`: the broker replaces
+    both, writes `.addr` as one line `127.0.0.1:<port> <64 hex digits>` and `-box.json` as the
+    settings with `127.0.0.1:<port>` last in `network.allowedDomains`, both with mode 600, accepts
+    a connection at the port, and removes both files within 10 s after the shell ends."""
+    settings = pathlib.Path(WT_BASES, "start-settings.json")
+    domains: list[str] = WT_SETTINGS_VALUE["network"]["allowedDomains"]
+    value: dict[str, Any] = {
+        **WT_SETTINGS_VALUE,
+        "network": {"allowedDomains": domains, "allowLocalBinding": False},
+    }
+    settings.write_text(json.dumps(value), encoding="utf-8")
+    parent = subprocess.Popen(  # no timeout: stop_broker ends it by closing its stdin
+        [
+            "/bin/sh",
+            "-c",
+            LISTEN_PARENT,
+            sys.executable,
+            WORKTREE,
+            WT_BASES,
+            str(pathlib.Path(WT_BASES, "start.log")),
+            str(settings),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=TCP_ENV,
+    )
+    base = pathlib.Path(WT_BASES, str(parent.pid))
+    addr, box = tcp_files(base)
+    for path in (addr, box):
+        path.write_text("stale\n", encoding="utf-8")
+        path.chmod(0o644)
+    if parent.stdin is not None:
+        parent.stdin.write("go\n")
+        parent.stdin.flush()
+    line = parent.stdout.readline() if parent.stdout is not None else ""
+    broker = Broker(parent, int(line), base)
+    try:
+        up = until(lambda: tcp_address(addr) is not None, 10)
+        port, _ = tcp_address(addr) or (0, "")
+        report(
+            up,
+            f"a TCP broker replaces a stale regular .addr by one line 127.0.0.1:<port> <64 hex digits>: {up}",
+        )
+        modes = (file_mode(addr), file_mode(box))
+        report(
+            up and modes == (0o600, 0o600), f"a TCP broker writes .addr and -box.json with mode 600: {modes}"
+        )
+        try:
+            written: object = json_object(box.read_text(encoding="utf-8"))
+        except OSError as err:
+            written = repr(err)
+        network = {"allowedDomains": [*domains, f"127.0.0.1:{port}"], "allowLocalBinding": False}
+        report(
+            up and written == {**value, "network": network},
+            f"a TCP broker writes -box.json as its settings with 127.0.0.1:<port> appended to "
+            f"network.allowedDomains, in place of a stale regular file: {written}",
+        )
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT):
+                accepted = True
+        except OSError:
+            accepted = False
+        report(up and accepted, f"a TCP broker accepts a connection at 127.0.0.1:{port}: {accepted}")
+        if parent.stdin is not None:
+            parent.stdin.close()
+        parent.wait(timeout=TIMEOUT)
+        gone = until(
+            lambda: not addr.exists(follow_symlinks=False) and not box.exists(follow_symlinks=False), 10
+        )
+        report(gone, "a TCP broker removes .addr and -box.json within 10 s after its parent ends")
+    finally:
+        stop_broker(broker)
+
+
+def listen_run(
+    base: pathlib.Path, settings: pathlib.Path, parent: int | None = None
+) -> subprocess.CompletedProcess[str] | None:
+    """`worktree.py --listen <base> --parent <parent> --settings <settings>` in TCP_ENV, the parent
+    by default the probe's process ID; None where it still runs after 10 s, as a broker that has
+    started does."""
+    try:
+        return subprocess.run(
+            [
+                sys.executable,
+                WORKTREE,
+                "--listen",
+                str(base),
+                "--parent",
+                str(os.getpid() if parent is None else parent),
+                "--settings",
+                str(settings),
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=TCP_ENV,
+            timeout=10,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def tcp_settings_cases(report: Callable[[object, str], None]) -> None:
+    """A TCP broker whose settings file holds no `network` object, or an `allowedDomains` that is
+    no list of strings, exits 1 with one `worktree hook:` line that names the file and writes
+    neither `.addr` nor `-box.json`."""
+    filesystem = WT_SETTINGS_VALUE["filesystem"]
+    for index, (label, value) in enumerate(
+        [
+            ("no network object", {"filesystem": filesystem}),
+            ("a network that is no object", {"filesystem": filesystem, "network": ["example.org"]}),
+            (
+                "an allowedDomains that is a string",
+                {"filesystem": filesystem, "network": {"allowedDomains": "x"}},
+            ),
+            (
+                "an allowedDomains that holds a number",
+                {"filesystem": filesystem, "network": {"allowedDomains": ["example.org", 1]}},
+            ),
+        ]
+    ):
+        settings = pathlib.Path(WT_BASES, f"net-{index}.json")
+        settings.write_text(json.dumps(value), encoding="utf-8")
+        base = pathlib.Path(WT_BASES, f"net-{index}")
+        proc = listen_run(base, settings)
+        lines = proc.stderr.splitlines() if proc is not None else []
+        written = [path.name for path in tcp_files(base) if path.exists(follow_symlinks=False)]
+        report(
+            proc is not None
+            and proc.returncode == 1
+            and len(lines) == 1
+            and lines[0].startswith("worktree hook: ")
+            and str(settings) in lines[0]
+            and not written,
+            f"a TCP broker whose settings hold {label} exits 1 with one line that names the file and "
+            f"writes neither file: {'timeout' if proc is None else (proc.returncode, proc.stderr)}, "
+            f"{written}",
+        )
+
+
+def tcp_base_cases(report: Callable[[object, str], None]) -> None:
+    """A TCP broker whose base names no file (`.`, `/`), or whose files cannot be read at their
+    paths (a name of 300 bytes, a parent that is a regular file), exits 1 with one `worktree hook:`
+    line that names the base or the path and writes neither `.addr` nor `-box.json`."""
+    plain = pathlib.Path(WT_BASES, "plain-file")
+    plain.write_text("kept\n", encoding="utf-8")
+    long_base = pathlib.Path(WT_BASES, "a" * 300)
+    file_base = plain / "x"
+    unread = r"the broker cannot read {}: \[Errno {}\] .+"
+    for label, base, pattern in [
+        ("`.`", pathlib.Path(), f"the base {re.escape('.')} of the broker names no file"),
+        ("`/`", pathlib.Path("/"), f"the base {re.escape('/')} of the broker names no file"),
+        (
+            "a name of 300 bytes",
+            long_base,
+            unread.format(re.escape(str(tcp_files(long_base)[1])), errno.ENAMETOOLONG),
+        ),
+        (
+            "a parent that is a regular file",
+            file_base,
+            unread.format(re.escape(str(tcp_files(file_base)[1])), errno.ENOTDIR),
+        ),
+    ]:
+        proc = listen_run(base, pathlib.Path(WT_SETTINGS))
+        lines = proc.stderr.splitlines() if proc is not None else []
+        files = tcp_files(base) if base.name else ()
+        written = [path.name for path in files if os.path.lexists(path)]
+        report(
+            proc is not None
+            and proc.returncode == 1
+            and len(lines) == 1
+            and re.fullmatch(f"worktree hook: {pattern}", lines[0]) is not None
+            and not written
+            and plain.read_text(encoding="utf-8") == "kept\n",
+            f"a TCP broker whose base is {label} exits 1 with one line that names it and writes "
+            f"neither file: {'timeout' if proc is None else (proc.returncode, proc.stderr)}, {written}",
+        )
+
+
+def listen_inprocess(
+    hook: types.ModuleType,
+    base: pathlib.Path,
+    ppid: Callable[[], int],
+    patches: list[contextlib.AbstractContextManager[object]],
+) -> tuple[object, str]:
+    """`main` with `--listen <base> --parent <the probe's process ID> --settings WT_SETTINGS` in this
+    process, with STAGES that of the fixture, `os.getppid` replaced by `ppid`, and each of
+    `patches` entered: the exit status, or the exception that left `main`, and the stderr. The
+    signal handlers that the broker installs are restored."""
+    args = ["--listen", str(base), "--parent", str(os.getpid()), "--settings", WT_SETTINGS]
+    handlers = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGHUP)}
+    err = io.StringIO()
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mock.patch.object(hook, "STAGES", pathlib.Path(WT_STAGES), create=True))
+        stack.enter_context(mock.patch.object(os, "getppid", side_effect=ppid))
+        for patch in patches:
+            stack.enter_context(patch)
+        stack.enter_context(contextlib.redirect_stderr(err))
+        try:
+            code: object = hook.main(args)
+        except (OSError, hook.Refusal, hook.HarnessError) as raised:
+            code = repr(raised)
+        finally:
+            for signum, handler in handlers.items():
+                signal.signal(signum, handler)
+    return code, err.getvalue()
+
+
+def tcp_link_case(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
+    """A TCP broker in this process whose `.addr` is a symbolic link exits 1 with one `worktree
+    hook:` line that names the path, leaves the link and its target's bytes, and removes the
+    `-box.json` that it wrote, which it opened with O_CREAT, O_EXCL and O_NOFOLLOW. The broker
+    refuses the link before it opens `.addr`, and O_EXCL alone would refuse it too, so no outcome
+    shows a missing O_NOFOLLOW: the case reads the flags of each open of the two files."""
+    base = pathlib.Path(WT_BASES, "link")
+    addr, box = tcp_files(base)
+    target = pathlib.Path(WT_BASES, "link-target")
+    target.write_text("target\n", encoding="utf-8")
+    addr.symlink_to(target)
+    opened: list[tuple[str, int]] = []
+    real = os.open
+
+    def recorded(path: str | os.PathLike[str], flags: int, mode: int = 0o777, **kwargs: Any) -> int:
+        opened.append((str(path), flags))
+        return real(path, flags, mode, **kwargs)
+
+    looks = iter([os.getpid(), os.getpid()])
+    code, said = listen_inprocess(
+        hook, base, lambda: next(looks, 1), [mock.patch.object(os, "open", side_effect=recorded)]
+    )
+    lines = said.splitlines()
+    report(
+        code == 1
+        and len(lines) == 1
+        and lines[0].startswith("worktree hook: ")
+        and str(addr) in lines[0]
+        and addr.is_symlink()
+        and addr.readlink() == target
+        and target.read_text(encoding="utf-8") == "target\n"
+        and not box.exists(follow_symlinks=False),
+        f"a TCP broker whose .addr is a link exits 1 with one line that names it, leaves the link and its "
+        f"target, and removes its -box.json: {code}, {said!r}",
+    )
+    flags = [f for path, f in opened if path in (str(addr), str(box))]
+    want = os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    report(
+        flags and all(f & want == want for f in flags),
+        f"a TCP broker opens its files with O_CREAT, O_EXCL and O_NOFOLLOW: {flags}",
+    )
+    addr.unlink()
+
+
+def tcp_signal_cases(report: Callable[[object, str], None]) -> None:
+    """A TCP broker, a child of the probe, that gets SIGHUP or SIGTERM once its `.addr` holds a
+    whole line exits 0 with no output, and removes `.addr`, `-box.json` and its profile."""
+    profile = pathlib.Path(WT_STAGES, f"{os.getpid()}.json")
+    for signum in (signal.SIGHUP, signal.SIGTERM):
+        base = pathlib.Path(WT_BASES, f"signal-{signum.name}")
+        addr, box = tcp_files(base)
+        args = ["--listen", str(base), "--parent", str(os.getpid()), "--settings", WT_SETTINGS]
+        broker = subprocess.Popen(  # no timeout: ended by the signal below, then waited for with one
+            [sys.executable, WORKTREE, *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=TCP_ENV,
+        )
+        up = until(lambda addr=addr: tcp_address(addr) is not None, 10)
+        broker.send_signal(signum)
+        try:
+            out, err = broker.communicate(timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            broker.kill()
+            out, err = broker.communicate()
+        left = [path.name for path in (addr, box, profile) if path.exists(follow_symlinks=False)]
+        report(
+            up and broker.returncode == 0 and out == err == "" and not left,
+            f"a TCP broker that gets {signum.name} exits 0 with no output and removes .addr, -box.json "
+            f"and its profile: {up}, exit {broker.returncode}, {err!r}, left {left}",
+        )
+
+
+def tcp_kept_case(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
+    """A TCP broker in this process that cannot remove `.addr` and `-box.json` at its end writes one
+    `worktree hook:` line for each that names it, and exits 0."""
+    base = pathlib.Path(WT_BASES, "kept")
+    addr, box = tcp_files(base)
+    real = pathlib.Path.unlink
+
+    def refused(path: pathlib.Path, *, missing_ok: bool = False) -> None:
+        if path in (addr, box):
+            raise PermissionError(errno.EACCES, "refused by the probe", str(path))
+        real(path, missing_ok=missing_ok)
+
+    looks = iter([os.getpid(), os.getpid()])
+    code, said = listen_inprocess(
+        hook,
+        base,
+        lambda: next(looks, 1),
+        [mock.patch.object(pathlib.Path, "unlink", autospec=True, side_effect=refused)],
+    )
+    lines = said.splitlines()
+    kept = [path.name for path in (addr, box) if path.exists(follow_symlinks=False)]
+    report(
+        code == 0
+        and len(lines) == len(kept) == 2
+        and all(line.startswith("worktree hook: ") for line in lines)
+        and str(addr) in said
+        and str(box) in said,
+        f"a TCP broker that cannot remove its files writes one line that names each and exits 0: "
+        f"{code}, {said!r}, kept {kept}",
+    )
+    for path in (addr, box):
+        path.unlink(missing_ok=True)
+    clear_broker_stage()
+
+
+def tcp_request(port: int, data: bytes, end: bytes = b"\n") -> dict[str, Any] | None:
+    """The JSON object of the first line that the broker at 127.0.0.1:`port` replies to `data` and
+    `end`, or None where it gives none (`reply_line`)."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT) as s:
+            return reply_line(s, data + end)
+    except OSError:
+        return None
+
+
+def tcp_session_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
+    """A TCP broker in this process, whose boxed child is a stub that records its stdin and replies
+    TCP_PATH, with the probe's process ID as its parent until the cases in a thread end: the
+    listener's address, the token's cases (`tcp_token_cases`) and the tunnel's
+    (`tcp_tunnel_cases`); after its parent ends, the broker exits 0 and both files are gone."""
+    base = pathlib.Path(WT_BASES, "session")
+    addr, box = tcp_files(base)
+    listeners: list[socket.socket] = []
+    inputs: list[str] = []
+    results: list[tuple[object, str]] = []
+    finished: list[bool] = []
+    done = threading.Event()
+
+    def made(family: int, kind: int) -> socket.socket:
+        listener = socket.socket(family, kind)
+        listeners.append(listener)
+        return listener
+
+    def stub(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        inputs.append(str(kwargs.get("input")))
+        return subprocess.CompletedProcess(args, 0, TCP_PATH + "\n", "stub\n")
+
+    def cases() -> None:
+        try:
+            if not until(lambda: tcp_address(addr) is not None, 10):
+                results.append((False, f"the TCP broker in this process writes no whole .addr: {addr}"))
+                return
+            port, token = tcp_address(addr) or (0, "")
+            names = [listener.getsockname() for listener in listeners]
+            results.append(
+                (
+                    names == [("127.0.0.1", port)],
+                    f"a TCP broker's listener is bound at 127.0.0.1:{port}: {names}",
+                )
+            )
+            tcp_token_cases(results.append, port, token, inputs)
+            tcp_tunnel_cases(results.append, port, token)
+            finished.append(True)
+        finally:
+            done.set()
+
+    fake_socket = types.SimpleNamespace(
+        socket=made, AF_INET=socket.AF_INET, AF_UNIX=socket.AF_UNIX, SOCK_STREAM=socket.SOCK_STREAM
+    )
+    fake_subprocess = types.SimpleNamespace(run=stub, TimeoutExpired=subprocess.TimeoutExpired)
+    worker = threading.Thread(target=cases, daemon=True)
+    worker.start()
+    code, said = listen_inprocess(
+        hook,
+        base,
+        lambda: 1 if done.is_set() else os.getpid(),
+        [
+            mock.patch.object(hook, "socket", fake_socket),
+            mock.patch.object(hook, "subprocess", fake_subprocess),
+        ],
+    )
+    done.set()
+    worker.join(TIMEOUT)
+    for ok, label in results:
+        report(ok, label)
+    report(finished, f"the cases of a TCP broker in this process run to their end: {code}, {said!r}")
+    report(
+        code == 0 and not addr.exists(follow_symlinks=False) and not box.exists(follow_symlinks=False),
+        f"a TCP broker whose parent ends exits 0 and removes .addr and -box.json: {code}, {said!r}",
+    )
+    for listener in listeners:
+        listener.close()
+
+
+def tcp_token_cases(
+    add: Callable[[tuple[object, str]], None], port: int, token: str, inputs: list[str]
+) -> None:
+    """The TCP broker at `port` with `token`, whose stub child records its stdin in `inputs`: a
+    request with the token of another broker, without `broker_token`, with one that is no string,
+    with a lone surrogate or with a character outside ASCII, and one that is no JSON or no UTF-8,
+    gets the token error and starts no child; one with the token gets the stub's path, and the
+    stub's stdin holds no `broker_token`, also for a request of exactly 64 KiB that holds characters
+    outside ASCII as UTF-8; one of 64 KiB and 1 byte with the token gets the error of the limit and
+    starts no child."""
+    payload = {"hook_event_name": "WorktreeCreate", "cwd": WT_REPO, "name": "tcp"}
+    refused = {"error": "the request carries no valid token", "stderr": ""}
+    for label, value in [
+        ("the token of another broker", {**payload, "broker_token": "0" * 64}),
+        ("no broker_token", payload),
+        ("a broker_token that is no string", {**payload, "broker_token": 7}),
+        ("a broker_token that is a lone surrogate", {**payload, "broker_token": "\ud800"}),
+        ("a broker_token with a character outside ASCII", {**payload, "broker_token": token[:-1] + "é"}),
+    ]:
+        before = len(inputs)
+        reply = tcp_request(port, json.dumps(value).encode())
+        add(
+            (
+                reply == refused and len(inputs) == before,
+                f"a TCP broker answers a request with {label} with the token error and starts no child: "
+                f"{reply}, {len(inputs) - before} children",
+            )
+        )
+    before = len(inputs)
+    reply = tcp_request(port, json.dumps({**payload, "broker_token": token}).encode())
+    add(
+        (
+            reply == {"path": TCP_PATH, "stderr": "stub\n"} and len(inputs) == before + 1,
+            f"a TCP broker answers a request with its token with the child's path: {reply}",
+        )
+    )
+    given = json_object(inputs[-1]) if len(inputs) > before else None
+    add(
+        (
+            given == payload,
+            f"a TCP broker passes the request to its child without broker_token: {inputs[before:]}",
+        )
+    )
+    for label, data in [("no JSON", b"not json"), ("no UTF-8", b'{"broker_token": "\xff"}')]:
+        before = len(inputs)
+        reply = tcp_request(port, data)
+        add(
+            (
+                reply == refused and len(inputs) == before,
+                f"a TCP broker answers a request that is {label} with the token error: {reply}",
+            )
+        )
+    # 64 KiB and 1 byte with no newline: the broker reads every byte, so its close resets nothing.
+    padded = {**payload, "pad": "", "broker_token": token}
+    padded["pad"] = "x" * (64 * 1024 + 1 - len(json.dumps(padded).encode()))
+    data = json.dumps(padded).encode()
+    before = len(inputs)
+    reply = tcp_request(port, data, b"")
+    add(
+        (
+            len(data) == 64 * 1024 + 1
+            and reply is not None
+            and f"larger than {64 * 1024} bytes" in str(reply.get("error"))
+            and len(inputs) == before,
+            f"a TCP broker answers a request of 64 KiB and 1 byte with its token with the error of the "
+            f"limit and starts no child: {len(data)} bytes, {reply}",
+        )
+    )
+    # Written as UTF-8, 'é' is 2 bytes; escaped as JSON writes it by default, 6.
+    padded = {**payload, "note": "é" * 100, "pad": "", "broker_token": token}
+    padded["pad"] = "x" * (64 * 1024 - len(json.dumps(padded, ensure_ascii=False).encode()))
+    data = json.dumps(padded, ensure_ascii=False).encode()
+    before = len(inputs)
+    reply = tcp_request(port, data)
+    given = json_object(inputs[-1]) if len(inputs) > before else None
+    add(
+        (
+            len(data) == 64 * 1024
+            and reply == {"path": TCP_PATH, "stderr": "stub\n"}
+            and given is not None
+            and given.get("note") == "é" * 100
+            and "broker_token" not in given,
+            f"a TCP broker passes a request of exactly 64 KiB with its token and 100 characters outside "
+            f"ASCII to its child without broker_token: {len(data)} bytes, {reply}, "
+            f"keys {sorted(given or {})}",
+        )
+    )
+
+
+def proxy_once(listener: socket.socket, head: bytes, credential: str | None, seen: dict[str, object]) -> None:
+    """Answer one connection at `listener` as srt's proxy answers a CONNECT: record its request line
+    in seen["request"] and its Proxy-Authorization value in seen["auth"]; send `head`, or a 407
+    where `credential` is given and differs from that value. After TUNNEL it relays bytes to
+    127.0.0.1 at the port of the request line as srt's relays on Linux do (`relay`); after any
+    other answer it records in seen["after"] the bytes that the client sends, up to its end."""
+    listener.settimeout(TIMEOUT)
+    try:
+        connection, _ = listener.accept()
+    except OSError:
+        return
+    with connection:
+        connection.settimeout(TIMEOUT)
+        data = b""
+        while not data.endswith(b"\r\n\r\n") and (byte := connection.recv(1)):
+            data += byte
+        if not data:  # the release of `proxied`, after a client that did not connect
+            return
+        lines = data.decode("latin-1").split("\r\n")
+        seen["request"] = lines[0]
+        prefix = "proxy-authorization:"
+        seen["auth"] = next(
+            (x[len(prefix) :].strip() for x in lines[1:] if x.lower().startswith(prefix)), None
+        )
+        if credential is not None and seen["auth"] != credential:
+            head = b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n"
+        connection.sendall(head)
+        if head != TUNNEL:
+            after = b""
+            with contextlib.suppress(OSError):
+                while chunk := connection.recv(65536):
+                    after += chunk
+            seen["after"] = after
+            return
+        port = int(lines[0].split(" ")[1].rpartition(":")[2])
+        with socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT) as upstream:
+            relay(connection, upstream)
+
+
+def relay(client: socket.socket, upstream: socket.socket) -> None:
+    """Pass bytes both ways between `client` and `upstream` as socat does without `-t`, as srt's
+    relays on Linux run: where one side ends, shut down the writing side of the other, pass bytes
+    for RELAY_GRACE more seconds, and return, after which the caller closes both."""
+    ends = {client: upstream, upstream: client}
+    deadline = math.inf
+    while ends:
+        left = min(TIMEOUT, deadline - time.monotonic())
+        if left <= 0:
+            return
+        readable, _, _ = select.select(list(ends), [], [], left)
+        if not readable:
+            return
+        for end in readable:
+            chunk = end.recv(65536)
+            if chunk:
+                ends[end].sendall(chunk)
+                continue
+            with contextlib.suppress(OSError):
+                ends[end].shutdown(socket.SHUT_WR)
+            del ends[end]
+            deadline = min(deadline, time.monotonic() + RELAY_GRACE)
+
+
+def reply_late(listener: socket.socket) -> None:
+    """Answer one connection at `listener` as a slow broker: read the request up to its first
+    newline, wait 1.5 s, then reply the path TCP_PATH."""
+    listener.settimeout(TIMEOUT)
+    try:
+        connection, _ = listener.accept()
+    except OSError:
+        return
+    with connection:
+        connection.settimeout(TIMEOUT)
+        data = b""
+        with contextlib.suppress(OSError):
+            while b"\n" not in data and (chunk := connection.recv(65536)):
+                data += chunk
+        time.sleep(1.5)
+        with contextlib.suppress(OSError):
+            connection.sendall((json.dumps({"path": TCP_PATH, "stderr": ""}) + "\n").encode())
+
+
+def proxied(
+    head: bytes, credential: str | None, env: dict[str, str], port: Callable[[int], dict[str, str]]
+) -> tuple[subprocess.CompletedProcess[str] | None, list[str], dict[str, object]]:
+    """A create of `worktree.py` in `env` and the variables that `port` gives for the port of a proxy
+    of the probe (`proxy_once`) that answers `head` and checks `credential`: the process, the git
+    that it started, and what the proxy saw. Where the create has ended and the proxy still waits
+    for a connection, an empty connection releases it."""
+    seen: dict[str, object] = {}
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        thread = threading.Thread(target=proxy_once, args=(listener, head, credential, seen), daemon=True)
+        thread.start()
+        payload = {"hook_event_name": "WorktreeCreate", "cwd": WT_REPO, "name": "tcp"}
+        proc, started = worktree_run(payload, {**env, **port(listener.getsockname()[1])})
+        thread.join(1)
+        if thread.is_alive() and "request" not in seen:
+            with contextlib.suppress(OSError), socket.create_connection(listener.getsockname(), timeout=1):
+                pass
+        thread.join(TIMEOUT)
+    return proc, started, seen
+
+
+def tcp_tunnel_cases(add: Callable[[tuple[object, str]], None], port: int, token: str) -> None:
+    """The hook under AGENTBOX with AGENTBOX_BROKER 127.0.0.1:`port` and the broker's `token`,
+    through a proxy of the probe: with an HTTP_PROXY whose user holds `%2B` and `%3D`, and an
+    http_proxy where nothing listens, it sends the CONNECT through HTTP_PROXY with the Basic
+    credential of the decoded user and password and prints the path; with only an http_proxy that
+    has no user, it sends no Proxy-Authorization; with a user and no password, it sends the
+    credential of the user and an empty password; a proxy that answers 403 gets no payload and the
+    hook's line quotes it; an answer longer than 8 KiB refuses; a broker of the probe that replies
+    1.5 s after the request's newline (`reply_late`) reaches the hook through a relay that closes
+    the tunnel RELAY_GRACE seconds after one side ends, as srt's socat relays on Linux do
+    (`linux-sandbox-utils.js:1204-1206` and `:1456-1457` of srt 0.0.81, no `-t`), so the hook
+    keeps its writing side open; and AGENTBOX_BROKER 127.0.0.1:1 and 127.0.0.1:65535 reach the
+    proxy's CONNECT."""
+    env = {
+        **TCP_ENV,
+        "AGENTBOX": "1",
+        "AGENTBOX_BROKER": f"127.0.0.1:{port}",
+        "AGENTBOX_BROKER_TOKEN": token,
+        "NO_PROXY": "localhost,127.0.0.1",
+        "no_proxy": "localhost,127.0.0.1",
+    }
+    credential = "Basic " + base64.b64encode(b"srt.YQ==+:p@ss").decode("ascii")
+
+    def upper(proxy: int) -> dict[str, str]:
+        # http_proxy names a port where nothing listens: HTTP_PROXY comes first.
+        return {
+            "HTTP_PROXY": f"http://srt.YQ%3D%3D%2B:p%40ss@localhost:{proxy}",
+            "http_proxy": "http://127.0.0.1:1",
+        }
+
+    def lower(proxy: int) -> dict[str, str]:
+        return {"http_proxy": f"http://127.0.0.1:{proxy}"}
+
+    def user(proxy: int) -> dict[str, str]:
+        return {"http_proxy": f"http://srt@127.0.0.1:{proxy}"}
+
+    def said(proc: subprocess.CompletedProcess[str] | None) -> str:
+        return "timeout" if proc is None else f"exit {proc.returncode}, {proc.stdout!r}, {proc.stderr!r}"
+
+    proc, started, seen = proxied(TUNNEL, credential, env, upper)
+    add(
+        (
+            proc is not None and proc.returncode == 0 and proc.stdout == TCP_PATH + "\n" and not started,
+            f"a create through the proxy of HTTP_PROXY prints the broker's path and exits 0: {said(proc)}",
+        )
+    )
+    add(
+        (
+            seen.get("request") == f"CONNECT 127.0.0.1:{port} HTTP/1.1" and seen.get("auth") == credential,
+            f"the hook sends CONNECT 127.0.0.1:{port} with the Basic credential of the decoded user and "
+            f"password: {seen}",
+        )
+    )
+    proc, _, seen = proxied(TUNNEL, None, env, lower)
+    add(
+        (
+            proc is not None
+            and proc.returncode == 0
+            and proc.stdout == TCP_PATH + "\n"
+            and "auth" in seen
+            and seen["auth"] is None,
+            f"a create through the proxy of http_proxy, a URL with no user, sends no Proxy-Authorization: "
+            f"{said(proc)}, {seen}",
+        )
+    )
+    alone = "Basic " + base64.b64encode(b"srt:").decode("ascii")
+    proc, _, seen = proxied(TUNNEL, alone, env, user)
+    add(
+        (
+            proc is not None and proc.returncode == 0 and seen.get("auth") == alone,
+            f"a create through a proxy URL with a user and no password sends the Basic credential of "
+            f"the user and an empty password: {said(proc)}, {seen}",
+        )
+    )
+    for label, head, word in [
+        (
+            "answers 403",
+            b"HTTP/1.1 403 host is not on the allow list\r\n\r\n",
+            "403 host is not on the allow list",
+        ),
+        (
+            "answers with more than 8 KiB",
+            b"HTTP/1.1 200 Connection established\r\nX-Pad: " + b"x" * 9000 + b"\r\n\r\n",
+            "8192",
+        ),
+    ]:
+        proc, _, seen = proxied(head, None, env, upper)
+        lines = proc.stderr.splitlines() if proc is not None else []
+        add(
+            (
+                proc is not None
+                and proc.returncode == 1
+                and proc.stdout == ""
+                and len(lines) == 1
+                and lines[0].startswith("worktree hook: ")
+                and word in lines[0]
+                and seen.get("after") == b"",
+                f"a proxy that {label}: the hook exits 1 with one line that holds {word!r} and sends no "
+                f"payload: {said(proc)}, {seen.get('after')!r}",
+            )
+        )
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as slow:
+        slow.bind(("127.0.0.1", 0))
+        slow.listen()
+        thread = threading.Thread(target=reply_late, args=(slow,), daemon=True)
+        thread.start()
+        target = f"127.0.0.1:{slow.getsockname()[1]}"
+        proc, _, _ = proxied(TUNNEL, None, env, lambda proxy: {**lower(proxy), "AGENTBOX_BROKER": target})
+        thread.join(TIMEOUT)
+    add(
+        (
+            proc is not None and proc.returncode == 0 and proc.stdout == TCP_PATH + "\n",
+            f"a broker that replies 1.5 s after the request's newline, behind a relay that closes the "
+            f"tunnel {RELAY_GRACE} s after one side ends, reaches the hook: {said(proc)}",
+        )
+    )
+    for edge in ("127.0.0.1:1", "127.0.0.1:65535"):
+        proc, _, seen = proxied(
+            b"HTTP/1.1 403 refused by the probe\r\n\r\n",
+            None,
+            env,
+            lambda proxy, edge=edge: {**upper(proxy), "AGENTBOX_BROKER": edge},
+        )
+        add(
+            (
+                seen.get("request") == f"CONNECT {edge} HTTP/1.1",
+                f"the hook takes AGENTBOX_BROKER {edge} and asks the proxy for it: {said(proc)}, {seen}",
+            )
+        )
+
+
+def tcp_client_cases(report: Callable[[object, str], None]) -> None:
+    """The hook under AGENTBOX with AGENTBOX_BROKER 127.0.0.1:<port>, with no HTTP_PROXY and no
+    http_proxy, with no or an empty AGENTBOX_BROKER_TOKEN, with an HTTP_PROXY that is no http URL
+    with a host and a port, or with an AGENTBOX_BROKER that is no `127.0.0.1:<port>` from 1 to
+    65535 nor a path: it exits 1 with one line that names the variable and not the proxy's
+    credential, and opens no connection to a listener of the probe at that port and in the proxy's
+    URL. An AGENTBOX_BROKER that is a path where no socket is takes the socket route, whose line
+    says that the broker does not answer."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sentinel:
+        sentinel.bind(("127.0.0.1", 0))
+        sentinel.listen()
+        sentinel.settimeout(0)
+        port = sentinel.getsockname()[1]
+        good = {
+            "AGENTBOX": "1",
+            "AGENTBOX_BROKER": f"127.0.0.1:{port}",
+            "AGENTBOX_BROKER_TOKEN": "t" * 64,
+            "HTTP_PROXY": f"http://srt:secret@127.0.0.1:{port}",
+        }
+        for label, change, words in [
+            ("no HTTP_PROXY and no http_proxy", {"HTTP_PROXY": None}, ("HTTP_PROXY",)),
+            ("no AGENTBOX_BROKER_TOKEN", {"AGENTBOX_BROKER_TOKEN": None}, ("AGENTBOX_BROKER_TOKEN",)),
+            ("an empty AGENTBOX_BROKER_TOKEN", {"AGENTBOX_BROKER_TOKEN": ""}, ("AGENTBOX_BROKER_TOKEN",)),
+            (
+                "an HTTP_PROXY of another scheme",
+                {"HTTP_PROXY": f"socks5://srt:secret@127.0.0.1:{port}"},
+                ("HTTP_PROXY", "no URL"),
+            ),
+            (
+                "an HTTP_PROXY with no port",
+                {"HTTP_PROXY": "http://srt:secret@127.0.0.1"},
+                ("HTTP_PROXY", "no URL"),
+            ),
+            (
+                "an HTTP_PROXY with no host",
+                {"HTTP_PROXY": f"http://srt:secret@:{port}"},
+                ("HTTP_PROXY", "no URL"),
+            ),
+            (
+                "an HTTP_PROXY whose port is out of range",
+                {"HTTP_PROXY": "http://srt:secret@127.0.0.1:99999"},
+                ("HTTP_PROXY", "no URL"),
+            ),
+            (
+                "an AGENTBOX_BROKER that is a socket path where nothing is",
+                {"AGENTBOX_BROKER": WT_SOCKETS + "/tcp-none.sock"},
+                ("does not answer", WT_SOCKETS + "/tcp-none.sock"),
+            ),
+            (
+                "AGENTBOX_BROKER 127.0.0.1:0",
+                {"AGENTBOX_BROKER": "127.0.0.1:0"},
+                ("AGENTBOX_BROKER", "127.0.0.1:0"),
+            ),
+            (
+                "AGENTBOX_BROKER 127.0.0.1:65536",
+                {"AGENTBOX_BROKER": "127.0.0.1:65536"},
+                ("AGENTBOX_BROKER", "127.0.0.1:65536"),
+            ),
+            (
+                "AGENTBOX_BROKER 127.0.0.1:123456",
+                {"AGENTBOX_BROKER": "127.0.0.1:123456"},
+                ("AGENTBOX_BROKER", "127.0.0.1:123456"),
+            ),
+            (
+                "AGENTBOX_BROKER 127.0.0.1:80 and a newline",
+                {"AGENTBOX_BROKER": "127.0.0.1:80\n"},
+                ("AGENTBOX_BROKER", "127.0.0.1:80\\n"),
+            ),
+            (
+                "AGENTBOX_BROKER localhost:8080",
+                {"AGENTBOX_BROKER": "localhost:8080"},
+                ("AGENTBOX_BROKER", "localhost:8080"),
+            ),
+            (
+                "AGENTBOX_BROKER tcp://127.0.0.1:1",
+                {"AGENTBOX_BROKER": "tcp://127.0.0.1:1"},
+                ("AGENTBOX_BROKER", "tcp://127.0.0.1:1"),
+            ),
+        ]:
+            variables = {k: v for k, v in {**good, **change}.items() if v is not None}
+            payload = {"hook_event_name": "WorktreeCreate", "cwd": WT_REPO, "name": "tcp"}
+            proc, started = worktree_run(payload, {**TCP_ENV, **variables})
+            try:
+                connection, _ = sentinel.accept()
+            except BlockingIOError:
+                connected = False
+            else:
+                connection.close()
+                connected = True
+            lines = proc.stderr.splitlines() if proc is not None else []
+            report(
+                proc is not None
+                and proc.returncode == 1
+                and proc.stdout == ""
+                and len(lines) == 1
+                and lines[0].startswith("worktree hook: ")
+                and all(word in lines[0] for word in words)
+                and "secret" not in proc.stderr
+                and not connected
+                and not started,
+                f"{label}: the hook exits 1 with one line that names {' and '.join(words)}, and opens no "
+                f"connection: {'timeout' if proc is None else (proc.returncode, proc.stderr)}, "
+                f"connected {connected}, {started}",
+            )
+
+
 def worktree_git_cases() -> tuple[int, int]:
     """`worktree.py`'s git work on the fixture of `worktree_fixture`: a create and a remove without
     `AGENTBOX` and through a broker, with no hook of the repository run; the refusals of the
@@ -3154,7 +4171,8 @@ def worktree_git_cases() -> tuple[int, int]:
     (`failure_unit_cases`); the branch of a boxed create (`boxed_branch_cases`, `boxed_base_case`,
     `boxed_racer_case`); names that end in a newline or begin with `-` (`name_cases`,
     `boxed_dash_case`) and parents of a digit that is not ASCII (`name_cases`); the broker's
-    profile at its end (`broker_profile_cases`); the life of a broker; and the options of every git
+    profile at its end (`broker_profile_cases`); the broker's TCP mode and the client's tunnel
+    through a proxy (`broker_tcp_cases`); the life of a broker; and the options of every git
     that the hook starts, recorded in this process: (number of cases, number wrong)."""
     verdict, why = bind_verdict(unix_bind, ci="CI" in os.environ)
     worktree_fixture()
@@ -3409,6 +4427,7 @@ def worktree_git_cases() -> tuple[int, int]:
     boxed_dash_case(report)
     name_cases(hook, report)
     broker_profile_cases(hook, report)
+    broker_tcp_cases(hook, report)
 
     if verdict == "skip":
         report(
@@ -3858,7 +4877,8 @@ def worktree_sweep_cases() -> tuple[int, int]:
 # The usage line of `worktree.py`.
 USAGE_LINE = (
     "usage: worktree.py [add <name> | remove <path> | sweep [--apply] | "
-    "--serve <socket> --parent <pid> --settings <file> | --boxed <profile>]"
+    "--serve <socket> --parent <pid> --settings <file> | --listen <base> --parent <pid> --settings <file> | "
+    "--boxed <profile>]"
 )
 
 # `context-handoff.py` reads the context size of the last two model calls of the main chain from a
