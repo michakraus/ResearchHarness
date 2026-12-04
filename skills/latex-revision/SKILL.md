@@ -26,7 +26,8 @@ A shared preamble defines them. The document adds only the dated comment of the 
 | `{\chgmath{who} …}` | changed or added mathematics inside a display |
 | `\begin{chgblock}{who} … \end{chgblock}` | a block of several paragraphs, an environment or a figure |
 
-`who` is the author: a human's initials, or **🤖 (U+1F916) for an agent**. Each author gets a
+`who` is the author: a human's initials, or **an emoji for an agent**, shown as its Twemoji
+image. Each author gets a
 colour and a circle in the outer margin. `\markauthor[colour]{who}{Name}` fixes an author's colour
 and name, and `\markauthorlegend` lists the authors. `\markchangesfalse` typesets the document
 clean: the new text stays, and the struck text, the comments and the circles go.
@@ -37,22 +38,21 @@ addendum that cites them, fills the empty hook `\chgmarkhook{who}` in its own pr
 
 ## An agent's markings
 
-- **Use 🤖 as the author of every marking an agent makes.** Never an agent's own initials, never
-  the user's.
-- **A further agent pass on a passage another agent already marked gets its own author:** 🤖
-  followed by a letter, such as `🤖R` for a review pass. It then shows in a colour of its own, and
-  the reader can still tell the two passes apart. Record the suffix and what it stands for in the
-  dated comment of the pass and in the changelog.
+- **Each agent marks with an emoji of its own: Claude with the crab 🦀 (U+1F980).** The robot 🤖
+  (U+1F916) is for an agent without an emoji of its own. Another agent takes another emoji, so
+  that each agent shows in a colour of its own. Never an agent's initials, never the user's.
+  Name the agent and its emoji in the dated comment of the pass and in the changelog.
 - **Never accept a change.** Accepting is stripping a marking and keeping its new text. Only a
   human accepts a change, and an agent strips a marking only on that human's explicit instruction,
   naming which markings.
-- **Leave a question for the author as `\cmt{🤖}{…}`**, not as a LaTeX `%` comment.
+- **Leave a question for the author as `\cmt{🦀}{…}`**, with the agent's own emoji, not as a
+  LaTeX `%` comment.
 
 ## Lifecycle
 
 | state | meaning |
 |:------|:--------|
-| marked with 🤖 or 🤖X | an agent's change, awaiting review |
+| marked with an emoji, such as 🦀 or 🤖 | an agent's change, awaiting review |
 | marked with a human's initials | a co-author's change, awaiting the other authors |
 | unmarked | **accepted** |
 

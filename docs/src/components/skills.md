@@ -230,9 +230,8 @@ not accepted yet.
 It loads on requests such as "revise this paper", "address the referee report", "mark the changes"
 or "strip the change markings". It describes the macros of a shared preamble: `\chg`, `\added`,
 `\cmt`, `\chgdisplay`, `\chgmath` and `chgblock`. Each takes its author as the first argument, a
-human's initials or 🤖 for an agent, and each author gets a colour and a circle in the margin. A
-second agent pass on a passage that an agent already marked takes an author of its own, such as
-`🤖R`. The markings carry no numbers; a document that needs them fills the hook `\chgmarkhook`.
+human's initials or, for an agent, an emoji of its own: 🦀 for Claude, 🤖 for an agent without
+one. Each author gets a colour and a circle in the margin. The markings carry no numbers; a document that needs them fills the hook `\chgmarkhook`.
 An unmarked passage is accepted, and only a human accepts a change: an agent strips a marking
 only on that human's explicit instruction. `\markchangesfalse` typesets the document clean.
 
