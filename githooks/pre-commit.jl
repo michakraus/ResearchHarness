@@ -234,11 +234,6 @@ silenced one at a time: `# fatou-ignore <rule>` on its own line, directly above 
 silences it. A trailing comment on the same line does nothing, and `fatou.toml` rejects
 `per-file-ignores`.
 
-`parse-error` is what keeps this stage advisory. It is severity `error`, it cannot be
-suppressed, and all 37 findings measured across 32 packages are false. Fatou rejects two
-constructs that Julia parses: a parenthesised macro call whose body is a `for` block, as in
-`(@allocated for ... end) ÷ n`, and a `const` whose assignment is on the next line.
-
 fatou writes its findings and its summary to stderr, not stdout, and exits 1 when it has any,
 so the verdict comes from the exit status and both streams are read. The exit status does not
 tell a finding from an error: fatou exits 1 for a path it cannot walk too, and 2 for an unknown
