@@ -1380,8 +1380,8 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   (P13 verify 2, *Rewrite the reduced basis packages*)
 - a new entry that copies the form of the file's older entries instead of the house rule: where a
   `KNOWN_ISSUES.md` uses `## KI-<n> · kind · problem` with prose, a new entry still takes
-  `### K<n> · <problem>` and the four bullets, and takes the next `K<n>` after the highest in the
-  file, never the older scheme (P10 and P29, *Rewrite the reduced basis packages*)
+  `### K<n> · <problem>` and the four bullets, and takes the next `K<n>` that the known-issues
+  rule gives, never the older scheme (P10 and P29, *Rewrite the reduced basis packages*)
 - a new `KNOWN_ISSUES.md` number that `main` or an open pull request takes while the branch is open:
   the file says IDs are never reused, so the branch's entry reuses an ID on merge and the two
   entries conflict. Read the highest `K<n>` of `origin/main` and of the open pull requests' changes
