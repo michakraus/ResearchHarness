@@ -258,10 +258,21 @@ function gtype(m::Method)
     return ps[1] === typeof(Core.kwcall) ? ps[3] : ps[1]
 end
 
-"The module that owns the generic of a function type: the type's own for `Type{T}`."
+"The type that the parameter `p` of `Type{p}` names: `p`, or its upper bound where `p` is a type variable."
+named_type(p) = p isa TypeVar ? p.ub : p
+
+"""
+The module that owns the generic of a function type: the type's own for `Type{T}`, also where the
+function type is a UnionAll, as `Type{P{T}} where T` of the field constructor of a parametric `P`,
+and the bound's own where `T` is a type variable, as `Type{<:A}`.
+"""
 function generic_module(ft)
+    ft = Base.unwrap_unionall(ft)
     ft isa DataType || return nothing
-    ft.name === Type.body.name && ft.parameters[1] isa Type && return parentmodule(ft.parameters[1])
+    if ft.name === Type.body.name
+        t = named_type(ft.parameters[1])
+        Base.unwrap_unionall(t) isa DataType && return parentmodule(t)
+    end
     return parentmodule(ft)
 end
 
@@ -313,7 +324,7 @@ function public_generic(ft, pub)
         x = getglobal(m, n)
         typeof(x).name === ft.name && return true
         if x isa Type && ft.name === Type.body.name
-            t, u = Base.unwrap_unionall(ft.parameters[1]), Base.unwrap_unionall(x)
+            t, u = Base.unwrap_unionall(named_type(ft.parameters[1])), Base.unwrap_unionall(x)
             t isa DataType && u isa DataType && t.name === u.name && return true
         end
     end
