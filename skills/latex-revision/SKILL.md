@@ -32,8 +32,8 @@ and name, and `\markauthorlegend` lists the authors. `\markchangesfalse` typeset
 clean: the new text stays, and the struck text, the comments and the circles go.
 
 The markings carry no numbers. A document that needs numbered changes, for a response letter or an
-addendum that cites them, fills the empty hook `\chgmarkhook{who}` in its own preamble; every
-marking calls it with its author.
+addendum that cites them, fills the empty hook `\chgmarkhook{who}` in its own preamble; `\chg`,
+`\added`, `\cmt` and `\chgdisplay` call it with their author, and `\chgmath` and `chgblock` do not.
 
 ## An agent's markings
 
@@ -67,8 +67,6 @@ marking calls it with its author.
   `{\chgmath{who} …}` and place `\chgdisplay{who}{old math}` directly after the display. A purely
   added display is `{\chgmath{who} …}` around its whole content. Place `\label{…}` outside the
   marking.
-- **Put `\chg` and `\added` in a section title only through `\texorpdfstring`**, so the PDF
-  bookmark gets the plain text.
 - `\markchangesfalse` typesets clean. Do **not** delete the macros to produce a clean build.
 
 ## Every claim gets a script
