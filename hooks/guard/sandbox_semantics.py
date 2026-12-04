@@ -227,11 +227,12 @@ def expanded(word: str) -> str:
 
 def part_head(tokens: list[str]) -> Head:
     """The leading program of a part, and its arguments."""
-    while tokens and "=" in tokens[0] and not tokens[0].startswith("-"):
-        tokens = tokens[1:]  # a leading VAR=value assignment
-    if not tokens:
+    at = 0
+    while at < len(tokens) and "=" in tokens[at] and not tokens[at].startswith("-"):
+        at += 1  # a leading VAR=value assignment
+    if at == len(tokens):
         return None, []
-    return tokens[0].rsplit("/", 1)[-1], tokens[1:]
+    return tokens[at].rsplit("/", 1)[-1], tokens[at + 1 :]
 
 
 def head_word(text: str) -> Head:

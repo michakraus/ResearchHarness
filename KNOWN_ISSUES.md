@@ -1450,17 +1450,3 @@
   and `pass` at four; bash runs the four-level forms, as the same forms with `\x65cho` show.
 - kind: defect
 - found: 2026-12-04, the verification of the branch `guard/rm-quoted-substitutions-k252`
-
-### K264 · The git checks take a time quadratic in the size of a part that starts with many assignments and holds many `git` calls with an unknown repository, so such a command of 1 MiB passes the hook's time limit.
-
-- location: `hooks/guard/git_writes.py:640`, `subcommand`
-- evidence: `subcommand` runs `shell.command_word(words)` over the whole part for each `git` call
-  whose repository is unknown and whose subcommand is no builtin, and `command_word` reads each
-  leading assignment. `"X=1 " * k` followed by `"git -C $x a: " * m` takes 0.76 s at 64 KiB and
-  3.15 s at 128 KiB in `git_writes`, and 3.06 s at 128 KiB in `git_push_delete`, in process, on
-  `origin/main` 793e2826 and on the branch `guard/push-delete-linear-k263`; the full guard on a
-  1 MiB command of that shape gives no answer in 45 s. Under `cProfile`, 2.085 s of 2.216 s at
-  64 KiB go to 4537 `command_word` calls. The same `git` calls without the leading assignments
-  take 0.04 s at 64 KiB. The settings template gives the guard hook a `timeout` of 5 s (K121).
-- kind: defect
-- found: 2026-12-04, the verification of the branch `guard/push-delete-linear-k263`

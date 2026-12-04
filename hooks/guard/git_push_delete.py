@@ -19,7 +19,16 @@ wildcard is a `:*` that is not at the end of the rule, which Claude Code reports
 """
 
 from .contract import PASS, Call, Verdict, strongest
-from .git_writes import configuring, is_git, located, may_be_unknown, subcommand, unread_write, valued
+from .git_writes import (
+    configuring,
+    head_of,
+    is_git,
+    located,
+    may_be_unknown,
+    subcommand,
+    unread_write,
+    valued,
+)
 from .shell import Tokens, joined, readings
 
 REASON = (
@@ -44,10 +53,11 @@ def pushed(words: list[str], directory: str | None = None, *, configured_before:
     end of the part, whose index stands for a call without arguments, as `git -c alias.p=push`."""
     found: list[int] = []
     configured = -1 if configured_before else configuring(words)
+    head = head_of(words)
     for index, word in enumerate(words):
         if not is_git(word):
             continue
-        at, unknown = subcommand(words, index, directory, configured, lookup=True)
+        at, unknown = subcommand(words, index, directory, configured, head=head)
         if unknown or words[at : at + 1] == ["push"]:
             found.append(min(at + 1, len(words)))
     return found
