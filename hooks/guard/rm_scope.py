@@ -348,8 +348,8 @@ def distinct(cwds: list[Cwd]) -> list[Cwd]:
 
 def same_cwd(one: Cwd, other: Cwd) -> bool:
     """True when both are one directory, or both the same unknown or missing one. The memo of
-    `paths.py` gives one `Place` for a walk, so most equal directories are one object, and the test
-    of identity spares `Place.same` the text of a deep path."""
+    `paths.py` gives one `Place` for a walk, so most equal directories are one object, and
+    `Place.same` reads the names of two others from the last one up."""
     if one is other:
         return True
     if isinstance(one, Place) and isinstance(other, Place):

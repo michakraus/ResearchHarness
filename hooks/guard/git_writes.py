@@ -707,12 +707,27 @@ def unnamed_target(arguments: list[str]) -> str | None:
 
 
 def located(tokens: Tokens, cwd: str | None) -> Iterator[tuple[list[str], str | None]]:
-    """(the words, the working directory) of each part of the command, the directory moved by each
-    `cd` and `pushd` before the part (`moved`)."""
+    """(the words, the working directory) of each part of the command: for a part that holds a
+    `git` word (`is_git`), the directory moved by each `cd` and `pushd` before the part (`moved`);
+    for any other part None, since no check reads its directory. The relative moves since the
+    last part with a `git` word join in one step, so that a long chain of `cd` with no `git` word
+    between them costs a time linear in its length; each part with a `git` word builds the text of
+    its directory again (K266)."""
     directory = cwd
+    pending: list[str] = []
     for words in parts(unredirected(tokens)):
         if words[0] in ("cd", "pushd"):
-            directory = moved(directory, words[1] if len(words) > 1 else "~")
+            path = words[1] if len(words) > 1 else "~"
+            found = expand(path)
+            if found is not None and not found.startswith("/") and directory is not None:
+                pending.append(found)
+            else:
+                directory, pending = moved(directory, path), []
+        if not any(is_git(word) for word in words):
+            yield words, None
+            continue
+        if pending:
+            directory, pending = str(PurePosixPath(directory or "/", *pending)), []
         yield words, directory
 
 

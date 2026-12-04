@@ -1198,7 +1198,9 @@ lacks, a guard that raises, the copy of `jsonio.py`, the file-system reads outsi
 the rendered `Bash` entry with a guard that cannot start. The group `mib` runs it on a command of
 1 MiB and one byte more, on commands of 1 MiB that the checks walk word by word, each with its
 seconds on its line and decided by its decision alone, and on the count of the file-system reads,
-walk steps and `git` processes of such commands, so that their run time is a part of its own.
+walk steps and `git` processes of such commands, so that their run time is a part of its own. It
+also compares `Place.same` of `paths.py` with a comparison of the text of each path, on pairs of
+two paths and on pairs of one path as one object or as two.
 The groups `omp` and `opencode` run each oh-my-pi or OpenCode record of the corpus through the extension or
 the plugin and the guard package, and the cases of the transport that a record cannot hold: an
 interpreter that is missing, a guard that exits 3, prints `{`, is killed or answers late, a path
