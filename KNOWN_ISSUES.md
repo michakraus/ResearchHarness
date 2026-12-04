@@ -1418,3 +1418,34 @@
   with a literal character keeps the anchored test.
 - kind: defect
 - found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
+
+### K254 · In some sessions, the rsync of `copy_command` cannot enter its new destination under `~/Research/.scratch`, so `mutate.jl`, `pins.jl` and `run-tests.jl` stop at their copy.
+
+- location: `scripts/run-tests.jl`, `copy_command`
+- evidence: from 2026-12-01 07:31 to 2026-12-02 15:38 UTC, 250 tool results of agents hold
+  `rsync: [Receiver] change_dir#1 "<destination>/" failed: Operation not permitted (1)`, for
+  destinations below `~/Research/.scratch/mutants/`, `.scratch/tests/copies/`, `.scratch/critic/`
+  and `.scratch/builder/`. Almost all came from terminal sessions of Claude Code rooted at
+  `~/Research` and their sub-agents; desktop sessions in the same hours copied without error.
+  Homebrew rsync 3.5.2 and `/usr/bin/rsync` failed alike, also for an empty source; `cd` and
+  `touch` in the same destination, `cp -R` into it, and rsync into the session scratchpad
+  worked. One agent found that `cd <destination> && rsync <source>/ .` worked where the absolute
+  destination failed. Since 2026-12-03 every run has copied, and on 2026-12-03 `rsync -a`,
+  `rsync -r`, both binaries and `cp -R` into `~/Research/.scratch/mutants/` worked from a desktop
+  session and from its isolated sub-agent, so no check reproduces the failure and its cause is
+  unknown. The fix to try once a terminal session reproduces it, with that reproduction as its
+  red test first: run the rsync from inside the destination (`dir = copy`, destination `./`).
+- kind: defect
+- found: 2026-12-02, a builder-critic loop
+
+### K255 · `dispatch-delta.jl --api` counts a constructor method on a type variable of an internal abstract type as API.
+
+- location: `scripts/dispatch-delta.jl`, `generic_module`
+- evidence: for `(::Type{<:A})(x)` or `(::Type{T})(x) where T<:A`, the function type of the generic
+  is `Type{T}` with `T` a `TypeVar`, so `generic_module` gives `Core`, not the module of `A`. The
+  method reads as one of an external generic, which is always API, and a change to it on an
+  internal abstract type gives a false `FAIL: removed method`. A probe of the branch
+  `fix/script-defects`: `Tuple{Type{<:Main.M.A}, Int64}` gives `Core`; on `origin/main` it gives
+  `nothing`, with the same verdict.
+- kind: defect
+- found: 2026-12-03, the verification of the branch `fix/script-defects`

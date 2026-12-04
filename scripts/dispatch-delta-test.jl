@@ -261,7 +261,7 @@ end
     @test show["file"] == "src/DDPass.jl" && show["line"] == 11 && show["module"] == "DDPass"
     @test show["generic_package"] == "Base"
     @test only(filter(m -> m["name"] == "brand_new", ms))["generic"] == "own"
-    # a constructor is a method of an own generic; a function type that is no DataType has none
+    # a constructor is a method of an own generic; a function type that is a Union has none
     @test only(filter(m -> m["name"] == "A", ms))["generic"] == "own"
     @test DD.generic_module(Union{typeof(sin), typeof(cos)}) === nothing
 end
@@ -1218,6 +1218,40 @@ end
     # the constructor of the internal type is no API
     @test !any(l -> occursin("Type{Old}", l), api_lines(AD.out))
     @test AD.code == 1
+end
+
+# The head adds a field to an internal and to an exported parametric struct. The field constructor
+# of such a struct has the signature `Tuple{Type{P{T, …}} where {T, …}, …}`: its generic's
+# function type is a UnionAll.
+const API_CTOR_BASE = mod("DDApiCtor", """
+export solve, Pub
+mutable struct Prep{T, R <: Real, V <: AbstractVector{T}}
+    const x::V
+    r::R
+end
+struct Pub{T}
+    a::T
+end
+solve(x::AbstractVector{T}) where {T} = Prep{T, Float64, typeof(x)}(x, 0.0).r""")
+const API_CTOR = fixture("DDApiCtor", ["src/DDApiCtor.jl" => API_CTOR_BASE],
+    ["src/DDApiCtor.jl" => replace(API_CTOR_BASE, "    r::R\n" => "    const y::V\n    r::R\n",
+        "(x, 0.0)" => "(x, copy(x), 0.0)", "    a::T\n" => "    a::T\n    b::T\n")])
+const AC = dd(API_CTOR, "HEAD~1", "--api")
+
+@testset "the field constructor of an internal parametric struct is no API" begin
+    @eval module PR
+    mutable struct Prep{T, R <: Real, V <: AbstractVector{T}}
+        const x::V
+        r::R
+    end
+    end
+    ctor = only(m for m in DD.own_methods(Set([PR])) if DD.gtype(m) isa UnionAll)
+    @test DD.generic_module(DD.gtype(ctor)) === PR
+    @test !any(l -> occursin("Prep", l), api_lines(AC.out))
+    # the field constructors of an exported parametric struct stay API
+    @test lines(AC.out, "FAIL: ") == ["FAIL: removed method: Tuple{Type{Pub{T}} where T, Any} at src/DDApiCtor.jl:8",
+        "FAIL: removed method: Tuple{Type{Pub}, _1} where _1 at src/DDApiCtor.jl:8"]
+    @test AC.code == 1
 end
 
 @testset "a key that does not evaluate gives no verdict" begin
