@@ -385,6 +385,10 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "echo \"$(date)\"; rm -rf ~/Research/.scratch/probe"}, "cwd": "@@PKG@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "sh -c 'echo \"$(rm -rf ~/Research/.scratch)\"'"}, "cwd": "@@PKG@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "eval 'x=\"`rm -rf ~/Research/.scratch`\"'"}, "cwd": "@@PKG@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "bash -c $'echo \"$($\\'\\\\x72m\\' -rf ~/Research/.scratch)\"'"}, "cwd": "@@PKG@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "bash -c $'eval $\\'echo \"$($\\\\\\'\\\\\\\\x72m\\\\\\' -rf ~/Research/.scratch)\"\\''"}, "cwd": "@@PKG@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "bash -c $'echo \"$($\\'\\\\162m\\' -rf ~/Research/.scratch)\"'"}, "cwd": "@@PKG@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "bash -c $'echo $\\'\\\\x72m\\' -rf ~/Research/.scratch'"}, "cwd": "@@PKG@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "trap 'echo \"$(rm -rf ~/Research/.scratch)\"' EXIT"}, "cwd": "@@PKG@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "sh -c \"sh -c 'echo \\\"\\$(rm -rf ~/Research/.scratch)\\\"'\""}, "cwd": "@@PKG@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "sh -c 'echo \"\\$(rm -rf ~/Research/.scratch)\"'"}, "cwd": "@@PKG@@"}, "decision": "pass"}
