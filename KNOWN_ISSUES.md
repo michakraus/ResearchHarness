@@ -1444,6 +1444,20 @@
 - evidence: `echo "$($'\x72m' -rf ~/Research/x)"` wrapped in `bash -c $'…'` gives `deny` at one to
   three levels and `pass` at four, five and six levels on the branch
   `guard/rm-quoted-substitutions-k252`; nested in `eval` it gives `deny` at depth 3 and `pass` at
-  depth 4. The bound is `shell.DEPTH`, which also bounds the splice of scripts.
+  depth 4. The bound is `shell.DEPTH`, which also bounds the splice of scripts. On the branch
+  `guard/joined-script-words-k262`, `$'\x72m' -rf ~/Research/Papers` inside `bash -c "…"`,
+  `bash -c '…'`, `bash -c $"…"`, `eval "…"` or `eval '…'` gives `deny` at two and three levels
+  and `pass` at four; bash runs the four-level forms, as the same forms with `\x65cho` show.
 - kind: defect
 - found: 2026-12-04, the verification of the branch `guard/rm-quoted-substitutions-k252`
+
+### K263 · The push-delete check takes a time quadratic in the number of `git` calls with an unknown subcommand in one part, so `"git $x a: "` repeated to 64 KiB passes the hook's time limit.
+
+- location: `hooks/guard/git_push_delete.py:58`, `deleting`
+- evidence: each `git` call whose subcommand `pushed` cannot read gets the rest of the part as
+  `words[at + 1 :]`, and `deleting` runs `git_writes.positional` over it. In-process
+  `git_push_delete.check` on `"git $x a: " * n` takes 2.6 s at 32 KiB and 10.3 s at 64 KiB on
+  `origin/main` e77e9902; the settings template gives the guard hook a `timeout` of 5 s (K121).
+  Under `cProfile`, 10.9 s of 11.0 s go to 3276 `deleting` calls on a 128 KiB command.
+- kind: defect
+- found: 2026-12-04, the verification of the branch `guard/joined-script-words-k262`
