@@ -662,6 +662,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   goes into a table, run it on a case where the value is known to be nonzero, such as a method
   that the projection must correct, and read the value from where the solver keeps it (R3 round
   1, *a Runge–Kutta diagnostics plan*)
+- **a source change whose old meaning a docs test asserts:** a branch changed what `rtol` of a
+  stability decision means, and a fixture in `docs/test/` that a page generator calls still
+  asserted the old meaning. The suite stayed green, the critic passed the head, and only CI's
+  Documenter run failed. Where the diff changes a function that a docs generator or a test under
+  `docs/` calls, run the docs build, its tests included, on the head before the critic, and count
+  a PASS without it as an open gate (R4 verify 2, *a Runge–Kutta diagnostics plan*)
 
 ## A type or an interface
 
