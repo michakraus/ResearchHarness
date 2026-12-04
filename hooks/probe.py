@@ -594,6 +594,8 @@ TCP_ENV = {k: v for k, v in WT_ENV.items() if k not in ("HTTP_PROXY", "http_prox
 # TCP broker in this process.
 TUNNEL = b"HTTP/1.1 200 Connection established\r\n\r\n"
 TCP_PATH = WT_ROOT + "/Repo-tcp"
+# seconds: socat's default `-t`, how long a relay of srt on Linux passes bytes after one side ends.
+RELAY_GRACE = 0.5
 # The boxed git of `worktree.py`: the stub srt WT_SRT in the fixture home's `.local/bin` (STUB_SRT),
 # which appends its arguments to WT_SRT_LOG; the brokers' staging directories below WT_STAGES; the
 # staging directory WT_STAGE and its profile WT_PROFILE of the cases that run `--boxed` directly;
@@ -3816,8 +3818,8 @@ def proxy_once(listener: socket.socket, head: bytes, credential: str | None, see
     """Answer one connection at `listener` as srt's proxy answers a CONNECT: record its request line
     in seen["request"] and its Proxy-Authorization value in seen["auth"]; send `head`, or a 407
     where `credential` is given and differs from that value. After TUNNEL it relays bytes to
-    127.0.0.1 at the port of the request line until that end closes; after any other answer it
-    records in seen["after"] the bytes that the client sends, up to its end."""
+    127.0.0.1 at the port of the request line as srt's relays on Linux do (`relay`); after any
+    other answer it records in seen["after"] the bytes that the client sends, up to its end."""
     listener.settimeout(TIMEOUT)
     try:
         connection, _ = listener.accept()
@@ -3852,11 +3854,16 @@ def proxy_once(listener: socket.socket, head: bytes, credential: str | None, see
 
 
 def relay(client: socket.socket, upstream: socket.socket) -> None:
-    """Pass bytes both ways between `client` and `upstream` until `upstream` ends; the end of either
-    side shuts down the writing side of the other."""
+    """Pass bytes both ways between `client` and `upstream` as socat does without `-t`, as srt's
+    relays on Linux run: where one side ends, shut down the writing side of the other, pass bytes
+    for RELAY_GRACE more seconds, and return, after which the caller closes both."""
     ends = {client: upstream, upstream: client}
-    while upstream in ends:
-        readable, _, _ = select.select(list(ends), [], [], TIMEOUT)
+    deadline = math.inf
+    while ends:
+        left = min(TIMEOUT, deadline - time.monotonic())
+        if left <= 0:
+            return
+        readable, _, _ = select.select(list(ends), [], [], left)
         if not readable:
             return
         for end in readable:
@@ -3867,26 +3874,26 @@ def relay(client: socket.socket, upstream: socket.socket) -> None:
             with contextlib.suppress(OSError):
                 ends[end].shutdown(socket.SHUT_WR)
             del ends[end]
+            deadline = min(deadline, time.monotonic() + RELAY_GRACE)
 
 
-def reply_at_end(listener: socket.socket) -> None:
-    """Answer one connection at `listener` as a broker that reads the request to its end: the path
-    TCP_PATH where the client ends its writing side within 5 s, else an error."""
+def reply_late(listener: socket.socket) -> None:
+    """Answer one connection at `listener` as a slow broker: read the request up to its first
+    newline, wait 1.5 s, then reply the path TCP_PATH."""
     listener.settimeout(TIMEOUT)
     try:
         connection, _ = listener.accept()
     except OSError:
         return
     with connection:
-        connection.settimeout(5)
-        reply: dict[str, str] = {"path": TCP_PATH, "stderr": ""}
-        try:
-            while connection.recv(65536):
-                pass
-        except TimeoutError:
-            reply = {"error": "the request did not end within 5 s"}
+        connection.settimeout(TIMEOUT)
+        data = b""
         with contextlib.suppress(OSError):
-            connection.sendall((json.dumps(reply) + "\n").encode())
+            while b"\n" not in data and (chunk := connection.recv(65536)):
+                data += chunk
+        time.sleep(1.5)
+        with contextlib.suppress(OSError):
+            connection.sendall((json.dumps({"path": TCP_PATH, "stderr": ""}) + "\n").encode())
 
 
 def proxied(
@@ -3919,9 +3926,12 @@ def tcp_tunnel_cases(add: Callable[[tuple[object, str]], None], port: int, token
     credential of the decoded user and password and prints the path; with only an http_proxy that
     has no user, it sends no Proxy-Authorization; with a user and no password, it sends the
     credential of the user and an empty password; a proxy that answers 403 gets no payload and the
-    hook's line quotes it; an answer longer than 8 KiB refuses; the hook ends its writing side, so
-    that a broker of the probe that reads the request to its end answers (`reply_at_end`); and
-    AGENTBOX_BROKER 127.0.0.1:1 and 127.0.0.1:65535 reach the proxy's CONNECT."""
+    hook's line quotes it; an answer longer than 8 KiB refuses; a broker of the probe that replies
+    1.5 s after the request's newline (`reply_late`) reaches the hook through a relay that closes
+    the tunnel RELAY_GRACE seconds after one side ends, as srt's socat relays on Linux do
+    (`linux-sandbox-utils.js:1204-1206` and `:1456-1457` of srt 0.0.81, no `-t`), so the hook
+    keeps its writing side open; and AGENTBOX_BROKER 127.0.0.1:1 and 127.0.0.1:65535 reach the
+    proxy's CONNECT."""
     env = {
         **TCP_ENV,
         "AGENTBOX": "1",
@@ -4010,19 +4020,19 @@ def tcp_tunnel_cases(add: Callable[[tuple[object, str]], None], port: int, token
                 f"payload: {said(proc)}, {seen.get('after')!r}",
             )
         )
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as waiting:
-        waiting.bind(("127.0.0.1", 0))
-        waiting.listen()
-        thread = threading.Thread(target=reply_at_end, args=(waiting,), daemon=True)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as slow:
+        slow.bind(("127.0.0.1", 0))
+        slow.listen()
+        thread = threading.Thread(target=reply_late, args=(slow,), daemon=True)
         thread.start()
-        target = f"127.0.0.1:{waiting.getsockname()[1]}"
+        target = f"127.0.0.1:{slow.getsockname()[1]}"
         proc, _, _ = proxied(TUNNEL, None, env, lambda proxy: {**lower(proxy), "AGENTBOX_BROKER": target})
         thread.join(TIMEOUT)
     add(
         (
             proc is not None and proc.returncode == 0 and proc.stdout == TCP_PATH + "\n",
-            f"the hook ends its request through the tunnel, so that a broker that reads to the end "
-            f"answers: {said(proc)}",
+            f"a broker that replies 1.5 s after the request's newline, behind a relay that closes the "
+            f"tunnel {RELAY_GRACE} s after one side ends, reaches the hook: {said(proc)}",
         )
     )
     for edge in ("127.0.0.1:1", "127.0.0.1:65535"):

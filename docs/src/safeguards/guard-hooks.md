@@ -900,9 +900,10 @@ gives both events 480 seconds, more than a fetch (300) and the broker's answer (
 **Three command-line forms stand beside the payload on standard input.** `worktree.py add <name>`
 is the `WorktreeCreate` of `name` with the working directory as `cwd`. `worktree.py remove <path>`
 is the `WorktreeRemove` of `path`, placed against the working directory where it is relative.
-`worktree.py sweep [--apply]` is the sweep. Any other arguments exit 1 with the usage line. The
-guard lifts the first two, under `/usr/bin/env -i` on the harness's interpreter with `-E -s` and
-by absolute paths, out of Antigravity's terminal sandbox ([the sandbox check](#the-sandbox-check)).
+`worktree.py sweep [--apply]` is the sweep. The broker's forms, `--serve`, `--listen` and
+`--boxed`, follow below. Any other arguments exit 1 with the usage line. The guard lifts the first
+two, under `/usr/bin/env -i` on the harness's interpreter with `-E -s` and by absolute paths, out
+of Antigravity's terminal sandbox ([the sandbox check](#the-sandbox-check)).
 
 **The sweep removes the worktrees that are finished.** It lists each directory directly below
 `~/Research/.worktrees`, hidden names left out, one line each, `<kind>  <path>  <why>`:
@@ -1011,9 +1012,12 @@ else from `http_proxy`, both of which `srt` sets. It connects to the proxy and s
 password, percent-decoded, where the URL holds either. It reads the proxy's answer up to the blank
 line, at most 8 KiB, and refuses any status other than 200 with one line that quotes the proxy's
 status line. Then it sends its payload with `broker_token` from `AGENTBOX_BROKER_TOKEN` through
-the tunnel, and reads the reply as from the socket. The hook does not read `NO_PROXY`, which
-names `127.0.0.1`: inside `srt`, the broker is reachable only through the proxy. An
-`AGENTBOX_BROKER` that starts with `/` names a socket, as above; any other value is refused.
+the tunnel, and reads the reply as from the socket. The newline ends the request, and the hook
+does not end its writing side before the reply: on Linux, `srt` joins the box to its proxy
+through `socat` relays, which close a tunnel 0.5 seconds after one side ends. The hook does not
+read `NO_PROXY`, which names `127.0.0.1`: inside `srt`, the broker is reachable only through the
+proxy. An `AGENTBOX_BROKER` that starts with `/` names a socket, as above; any other value is
+refused.
 
 **The broker's `git` runs inside `srt`.** A program in the box can rename a repository's `.git`
 away and put another in its place between the config check and the read of `git` itself, so the

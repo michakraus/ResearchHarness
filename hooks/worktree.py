@@ -99,7 +99,8 @@ regular file there, a link or any other file refused: `<base>-box.json`, `<file>
 `<base>.addr`, the line `127.0.0.1:<port> <token>`. A request holds the token as its key
 `broker_token`; the broker compares its UTF-8 bytes in constant time, answers a request whose
 token is missing, no string or another value with `{"error": "the request carries no valid
-token"}`, and passes the request on without the key. It ends as `--serve` does and removes both
+token"}`, and passes the request on without the key. A request larger than 64 KiB gets the error
+of its size, as from `--serve`, and not the token's. It ends as `--serve` does and removes both
 files with the profile, with one line for a file that it cannot remove.
 
 The client reaches a TCP broker where AGENTBOX_BROKER is `127.0.0.1:<port>`, with a port from 1 to
@@ -107,9 +108,10 @@ The client reaches a TCP broker where AGENTBOX_BROKER is `127.0.0.1:<port>`, wit
 names, srt's proxy, with `Proxy-Authorization: Basic` of the URL's percent-decoded user and
 password where the URL holds either, reads the proxy's answer up to its blank line, at most 8 KiB,
 refuses an answer other than 200 with a line that quotes its status line, and sends the payload
-with `broker_token` from AGENTBOX_BROKER_TOKEN. It reads no NO_PROXY: srt lets the box reach the
-broker only through its proxy. An AGENTBOX_BROKER that starts with `/` names a socket, as above;
-any other value is refused.
+with `broker_token` from AGENTBOX_BROKER_TOKEN. The newline ends the request, and the client does
+not end its writing side before the reply: srt's socat relays on Linux close a tunnel 0.5 s after
+one side ends. It reads no NO_PROXY: srt lets the box reach the broker only through its proxy. An
+AGENTBOX_BROKER that starts with `/` names a socket, as above; any other value is refused.
 
 **A boxed child runs every git inside srt**, as `SRT --settings <profile> -- git …`, the config
 check included: a program in the box can swap the `.git` that the check read for another before
@@ -1114,7 +1116,9 @@ def tunnel(address: str, payload: dict[str, JsonValue]) -> bytes:
     reach the broker only through its proxy. Refused before any connection where `address`, the
     token or the proxy variable is malformed or missing, and after it where the proxy answers
     other than 200 (`proxy_status`), the line then quoting its status line, or where it does not
-    answer by the deadline of ANSWER seconds."""
+    answer by the deadline of ANSWER seconds. The newline ends the request, and the client keeps
+    its writing side open until the reply: srt's socat relays on Linux close a tunnel 0.5 s after
+    one side ends, which would lose a reply that takes longer."""
     match = TCP.fullmatch(address)
     port = int(match[1]) if match else 0
     if not 1 <= port <= PORTS:
@@ -1141,7 +1145,6 @@ def tunnel(address: str, payload: dict[str, JsonValue]) -> bytes:
                     f"the worktree broker at {target}: {status!r}"
                 )
             connection.sendall((json.dumps({**payload, "broker_token": token}) + "\n").encode())
-            connection.shutdown(socket.SHUT_WR)
             return receive(connection, None, deadline)
     except OSError as err:
         raise Refusal(
