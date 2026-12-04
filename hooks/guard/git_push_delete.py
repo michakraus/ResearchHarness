@@ -41,7 +41,7 @@ def pushed(words: list[str], directory: str | None = None, *, configured_before:
     (`git_writes.subcommand`, which looks up an alias in `directory`, and which reads each call as
     unknown when `configured_before` says that a part before `words` assigns a variable of git
     configuration, as `export GIT_CONFIG_COUNT=1; git p` does); each call's arguments run to the
-    end of the part."""
+    end of the part, whose index stands for a call without arguments, as `git -c alias.p=push`."""
     found: list[int] = []
     configured = -1 if configured_before else configuring(words)
     for index, word in enumerate(words):
@@ -49,7 +49,7 @@ def pushed(words: list[str], directory: str | None = None, *, configured_before:
             continue
         at, unknown = subcommand(words, index, directory, configured, lookup=True)
         if unknown or words[at : at + 1] == ["push"]:
-            found.append(at + 1)
+            found.append(min(at + 1, len(words)))
     return found
 
 
