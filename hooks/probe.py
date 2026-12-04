@@ -12,9 +12,9 @@ builds its own fixture.
 A case gives a hook a payload and compares its answer: exit 2 refuses the call, exit 0
 lets it through or answers with a JSON decision. The group `commands` runs the guard
 package on each Claude Code record of `tests/guard/corpus.jsonl` and on its edges, the group
-`antigravity` on each Antigravity record, and the groups `omp` and `opencode` on each record
-of their frontend, through its plugin; the guard fails closed, so a payload it cannot read is
-refused.
+`mib` on commands of 1 MiB, the group `antigravity` on each Antigravity record, and the
+groups `omp` and `opencode` on each record of their frontend, through its plugin; the guard fails
+closed, so a payload it cannot read is refused.
 
 The hooks run against a fixture `HOME`, never the real one, so the cases mean the same on
 every machine and in CI. Each Python hook runs with this interpreter, `sys.executable`, not
@@ -6698,8 +6698,9 @@ def launcher_cases(report: Callable[..., None]) -> None:
         )
 
 
-def command_cases():
-    """The guard on each record of the corpus, and on the edges that a line of it cannot hold."""
+def mib_cases():
+    """The guard on commands of 1 MiB and on one byte more, a group of its own, so that its run time
+    is a part's own and not a share of the corpus's: (number of cases, number wrong)."""
     wrong = 0
     total = 0
 
@@ -6707,13 +6708,6 @@ def command_cases():
         nonlocal total, wrong
         total, wrong = total + 1, wrong + (not ok)
         print(f"{'ok ' if ok else 'BAD'} {line}")
-
-    for stdin, expected, profile in corpus_records():
-        got, _ = guard_run(stdin.encode("utf-8"), env={**ENV, **profile})
-        named = f" with {profile}" if profile else ""
-        report(ok=got == expected, line=f"exp {expected} got {got}  [guard    ]  {stdin[:200]!r}{named}")
-    launcher_cases(report)
-    quoted_reserved_cases(report)
 
     for size, expected in ((MIB, "pass"), (MIB + 1, "deny")):
         payload = {"tool_name": "Bash", "tool_input": {"command": "echo " + "a" * (size - 5)}, "cwd": CWD}
@@ -6761,6 +6755,9 @@ def command_cases():
         (WT, mib_command("sh -c 'echo \"$(rm -rf x{})\"'; ", "true"), "ask"),
         (CWD, mib_command("cd a; git status; ", "git init x"), "deny"),
         (CWD, mib_command(f"cd {LINK}; cd ..; ", "rm -rf ."), "deny"),
+        # The push-delete check reads the refspecs of every `git` call of one part in one pass.
+        (CWD, mib_command("git $x a: ", "true"), "ask"),
+        (CWD, mib_command("git $x a: ", "git push o :x"), "ask"),
         (CWD, mib_command("while git ", "x"), "pass"),
         (CWD, mib_command("for do ", "git status"), "pass"),
         (CWD, mib_command("echo x > __pycache__/a{}.log; ", "true"), "pass"),
@@ -6826,6 +6823,26 @@ def command_cases():
         ok=got == "pass" and 0 <= spawns <= 2,
         line=f"exp pass, at most 2 git spawns got {got}, {spawns}  [guard    ]  {shape}",
     )
+    return total, wrong
+
+
+def command_cases():
+    """The guard on each record of the corpus, and on the edges that a line of it cannot hold; the
+    commands of 1 MiB are the group `mib` (mib_cases)."""
+    wrong = 0
+    total = 0
+
+    def report(*, ok: bool, line: str) -> None:
+        nonlocal total, wrong
+        total, wrong = total + 1, wrong + (not ok)
+        print(f"{'ok ' if ok else 'BAD'} {line}")
+
+    for stdin, expected, profile in corpus_records():
+        got, _ = guard_run(stdin.encode("utf-8"), env={**ENV, **profile})
+        named = f" with {profile}" if profile else ""
+        report(ok=got == expected, line=f"exp {expected} got {got}  [guard    ]  {stdin[:200]!r}{named}")
+    launcher_cases(report)
+    quoted_reserved_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.
@@ -7664,6 +7681,7 @@ def registry_cases():
 # wrong). `harness test` runs each group as the part `probe:<group>`.
 GROUPS = {
     "commands": command_cases,
+    "mib": mib_cases,
     "payloads": payload_cases,
     "manifest": manifest_cases,
     "drift": drift_cases,

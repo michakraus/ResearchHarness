@@ -1451,13 +1451,16 @@
 - kind: defect
 - found: 2026-12-04, the verification of the branch `guard/rm-quoted-substitutions-k252`
 
-### K263 · The push-delete check takes a time quadratic in the number of `git` calls with an unknown subcommand in one part, so `"git $x a: "` repeated to 64 KiB passes the hook's time limit.
+### K264 · The git checks take a time quadratic in the size of a part that starts with many assignments and holds many `git` calls with an unknown repository, so such a command of 1 MiB passes the hook's time limit.
 
-- location: `hooks/guard/git_push_delete.py:58`, `deleting`
-- evidence: each `git` call whose subcommand `pushed` cannot read gets the rest of the part as
-  `words[at + 1 :]`, and `deleting` runs `git_writes.positional` over it. In-process
-  `git_push_delete.check` on `"git $x a: " * n` takes 2.6 s at 32 KiB and 10.3 s at 64 KiB on
-  `origin/main` e77e9902; the settings template gives the guard hook a `timeout` of 5 s (K121).
-  Under `cProfile`, 10.9 s of 11.0 s go to 3276 `deleting` calls on a 128 KiB command.
+- location: `hooks/guard/git_writes.py:640`, `subcommand`
+- evidence: `subcommand` runs `shell.command_word(words)` over the whole part for each `git` call
+  whose repository is unknown and whose subcommand is no builtin, and `command_word` reads each
+  leading assignment. `"X=1 " * k` followed by `"git -C $x a: " * m` takes 0.76 s at 64 KiB and
+  3.15 s at 128 KiB in `git_writes`, and 3.06 s at 128 KiB in `git_push_delete`, in process, on
+  `origin/main` 793e2826 and on the branch `guard/push-delete-linear-k263`; the full guard on a
+  1 MiB command of that shape gives no answer in 45 s. Under `cProfile`, 2.085 s of 2.216 s at
+  64 KiB go to 4537 `command_word` calls. The same `git` calls without the leading assignments
+  take 0.04 s at 64 KiB. The settings template gives the guard hook a `timeout` of 5 s (K121).
 - kind: defect
-- found: 2026-12-04, the verification of the branch `guard/joined-script-words-k262`
+- found: 2026-12-04, the verification of the branch `guard/push-delete-linear-k263`

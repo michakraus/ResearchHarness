@@ -19,7 +19,7 @@ wildcard is a `:*` that is not at the end of the rule, which Claude Code reports
 """
 
 from .contract import PASS, Call, Verdict, strongest
-from .git_writes import configuring, is_git, located, may_be_unknown, positional, subcommand, unread_write
+from .git_writes import configuring, is_git, located, may_be_unknown, subcommand, unread_write, valued
 from .shell import Tokens, joined, readings
 
 REASON = (
@@ -35,39 +35,56 @@ MATCHING = (
 UNREAD = "The check cannot read a command that may hold a `git push` with a deleting refspec."
 
 
-def pushed(
-    words: list[str], directory: str | None = None, *, configured_before: bool = False
-) -> list[list[str]]:
-    """The arguments after `push` of each `git push` call in the part `words`, and after the
-    subcommand of each `git` call whose subcommand the check cannot know
+def pushed(words: list[str], directory: str | None = None, *, configured_before: bool = False) -> list[int]:
+    """The index in the part `words` of the first argument after `push` of each `git push` call,
+    and after the subcommand of each `git` call whose subcommand the check cannot know
     (`git_writes.subcommand`, which looks up an alias in `directory`, and which reads each call as
     unknown when `configured_before` says that a part before `words` assigns a variable of git
     configuration, as `export GIT_CONFIG_COUNT=1; git p` does); each call's arguments run to the
-    end of the part."""
-    found: list[list[str]] = []
+    end of the part, whose index stands for a call without arguments, as `git -c alias.p=push`."""
+    found: list[int] = []
     configured = -1 if configured_before else configuring(words)
     for index, word in enumerate(words):
         if not is_git(word):
             continue
         at, unknown = subcommand(words, index, directory, configured, lookup=True)
         if unknown or words[at : at + 1] == ["push"]:
-            found.append(words[at + 1 :])
+            found.append(min(at + 1, len(words)))
     return found
 
 
-def deleting(arguments: list[str]) -> str | None:
-    """The first refspec after the remote of `git push <arguments>` whose source is empty, or None."""
-    return next(
-        (refspec for refspec in positional(arguments)[1:] if refspec.lstrip("+").startswith(":")), None
-    )
+def deletions(words: list[str]) -> list[str | None]:
+    """For each index `start` of the part `words`, and for its end, the first refspec after the
+    remote of `git push <words[start:]>` whose source is empty, or None. A word is the remote or a
+    refspec when it is no option and, unless it starts the arguments, the word before it takes no
+    value (`git_writes.positional`), so one pass from the end finds them for every start, in a time
+    linear in the part, however many `git` calls share its end."""
+    size = len(words)
+    inner = [
+        index > 0 and not word.startswith("-") and not valued(words[index - 1])
+        for index, word in enumerate(words)
+    ]
+    following: list[int | None] = [None] * (size + 2)
+    refspecs: list[str | None] = [None] * (size + 2)
+    for index in range(size - 1, -1, -1):
+        following[index] = index if inner[index] else following[index + 1]
+        deletes = inner[index] and words[index].lstrip("+").startswith(":")
+        refspecs[index] = words[index] if deletes else refspecs[index + 1]
+    found: list[str | None] = []
+    for start in range(size + 1):
+        remote = start if start < size and not words[start].startswith("-") else following[start + 1]
+        found.append(None if remote is None else refspecs[remote + 1])
+    return found
 
 
 def verdict_of(tokens: Tokens, cwd: str | None = None) -> Verdict:
     """The verdict on one reading of the command, whose working directory is `cwd`."""
     configured_before = False
     for words, directory in located(tokens, cwd):
-        for arguments in pushed(words, directory, configured_before=configured_before):
-            refspec = deleting(arguments)
+        starts = pushed(words, directory, configured_before=configured_before)
+        found = deletions(words) if starts else []
+        for start in starts:
+            refspec = found[start]
             if refspec is not None:
                 target = refspec.lstrip("+")[1:]
                 text = (

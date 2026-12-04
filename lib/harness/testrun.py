@@ -46,6 +46,7 @@ PROBE = REPO / "hooks" / "probe.py"
 # The groups of hooks/probe.py, its GROUPS; a case of `selftest` checks that the two agree.
 PROBE_GROUPS = (
     "commands",
+    "mib",
     "payloads",
     "manifest",
     "drift",

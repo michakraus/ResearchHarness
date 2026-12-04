@@ -11,7 +11,7 @@ usage error. `harness test --list` prints the part names. The parts are:
    `doctor` run as five groups, `doctor:minimum`, `doctor:linux`, `doctor:darwin`, `doctor:exit`
    and `doctor:process`.
 2. The hook probe, `hooks/probe.py`, which runs every Python hook with the same interpreter on a
-   fixture `HOME`. Its nine groups run as the parts `probe:commands`, `probe:payloads`,
+   fixture `HOME`. Its ten groups run as the parts `probe:commands`, `probe:mib`, `probe:payloads`,
    `probe:manifest`, `probe:drift`, `probe:omp`, `probe:opencode`, `probe:antigravity`,
    `probe:kaimon-note` and `probe:registry-copies`, each on a fixture of its own.
 3. The contract sweep, `sweep`, from `lib/harness/sweep.py`, which runs the dry run of every
