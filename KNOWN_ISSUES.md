@@ -1438,18 +1438,6 @@
 - kind: defect
 - found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
 
-### K260 · The keyword pre-filters do not see an `rm` spelled as an ANSI-C quote inside a quoted script of `bash -c`, so `bash -c "\$'\\x72m' -rf ~/Research/x"` passes.
-
-- location: `hooks/guard/shell.py:283`, `joined`
-- evidence: `joined` decodes only the `$'…'` that `ANSI_C_QUOTE` finds in the raw text, not the
-  words of `lex`, which hold the script `$'\x72m' -rf ~/Research/x`. `claude.decide` from a
-  worktree gives `pass` for `bash -c "\$'\\x72m' -rf ~/Research/x"` and for
-  `bash -c '$'"'"'\x72m'"'"' -rf ~/Research/x'`, on `origin/main` and on the branch
-  `guard/rm-quoted-substitutions-k252`; bash runs that form, as the same spellings with `\x65cho`
-  show. Running the decoding loop over the joined `lex` words as well would close it.
-- kind: defect
-- found: 2026-12-04, the verification of the branch `guard/rm-quoted-substitutions-k252`
-
 ### K261 · The keyword pre-filters decode nested ANSI-C quotes to three levels, so an `rm` behind four levels passes.
 
 - location: `hooks/guard/shell.py:284`, `joined`

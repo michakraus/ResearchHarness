@@ -263,31 +263,41 @@ def dialects(text: str) -> tuple[Dialect, ...]:
     return DIALECTS if "$'" in text or '$"' in text else ("bash",)
 
 
+def levels(text: str, dialect: Decoding) -> list[str]:
+    """The text with each ANSI-C quote decoded in `dialect`, and again at each of up to DEPTH levels
+    where a decoded quote holds another; empty when the text holds no ANSI-C quote."""
+
+    def decoded(found: re.Match[str]) -> str:
+        quote = ansi_c(found.group(), 1, dialect)
+        return found.group() if quote is None else quote[0]
+
+    found: list[str] = []
+    level = text
+    for _ in range(DEPTH):
+        deeper = ANSI_C_QUOTE.sub(decoded, level)
+        if deeper == level:
+            break
+        level = deeper
+        found.append(level)
+    return found
+
+
 @functools.lru_cache(maxsize=8)
 def joined(text: str) -> str:
     """The text in which a keyword pre-filter looks for the name of a command or an option: the text
-    without its quotes and backslashes, as written and with each ANSI-C quote decoded in each
-    dialect, and again at each of up to DEPTH levels where a decoded quote holds another, and the
-    words of `lex` in each dialect, joined by newlines. A `$'` inside a quote opens no ANSI-C quote,
-    and its decoding would turn the `\\r` of `echo '$';\\rm` into a carriage return, so the text as
-    written is kept as well; the words of `lex` read each quote where the shell does. Each check of
-    a call reads it, so it is kept for the next."""
+    without its quotes and backslashes, as written and with its `levels` in each dialect, and the
+    words of `lex` in each dialect, as they are and with their `levels`, joined by newlines. A `$'`
+    inside a quote opens no ANSI-C quote, and its decoding would turn the `\\r` of `echo '$';\\rm`
+    into a carriage return, so the text as written is kept as well; the words of `lex` read each
+    quote where the shell does, so that a `$'` that a quote or a backslash hides in the text, such
+    as the one of `bash -c "\\$'\\\\x72m' x"`, opens an ANSI-C quote in a word, which a shell that
+    runs the word decodes. Each check of a call reads it, so it is kept for the next."""
     texts = [JOINS.sub("", text)]
     for dialect in dialects(text):
+        words = " ".join(word for _, word in lex(text, dialect) or ())
+        texts.append(words)
         if dialect != "plain":
-
-            def decoded(found: re.Match[str], dialect: Decoding = dialect) -> str:
-                quote = ansi_c(found.group(), 1, dialect)
-                return found.group() if quote is None else quote[0]
-
-            level = text
-            for _ in range(DEPTH):
-                deeper = ANSI_C_QUOTE.sub(decoded, level)
-                if deeper == level:
-                    break
-                level = deeper
-                texts.append(JOINS.sub("", level))
-        texts.append(" ".join(word for _, word in lex(text, dialect) or ()))
+            texts.extend(JOINS.sub("", level) for level in (*levels(text, dialect), *levels(words, dialect)))
     return "\n".join(texts)
 
 
