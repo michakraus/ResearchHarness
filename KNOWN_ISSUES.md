@@ -1418,3 +1418,16 @@
   repeat one name (`cd a; `) or reset the depth with an absolute `cd`.
 - kind: defect
 - found: 2026-12-03, the verification of the branch `guard/trap-scripts-k246`
+
+### K257 · The rm check does not see an `rm` behind two levels of ANSI-C quoting, so `bash -c $'echo "$($\'\\x72m\' -rf ~/Research)"'` passes.
+
+- location: `hooks/guard/shell.py:267`, `joined`
+- evidence: `joined` decodes ANSI-C quoting one level deep, and `rm_scope.mentions` and `judged`
+  read the text that it gives, so a command or a script whose `rm` is spelled `$'\\x72m'` or
+  `\162` inside another `$'…'` gives no `rm` and is not read. `rm_scope.check` from a worktree
+  passes `bash -c $'echo "$($\'\\x72m\' -rf ~/Research)"'` on `origin/main` and on the branch
+  `guard/rm-quoted-substitutions-k252`, and the same text nested in `sh -c`, `bash -c`, `eval` or
+  `trap` and followed by `; rm x` on both. Decoding ANSI-C quotes again until nothing changes
+  would close it for the top level, the bodies and the scripts together.
+- kind: defect
+- found: 2026-12-04, the verification of the branch `guard/rm-quoted-substitutions-k252`

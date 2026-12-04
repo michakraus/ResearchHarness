@@ -11,7 +11,8 @@ after a `cd` to a directory that the check cannot know asks, and so does one who
 more than EXTRA further resolutions (TOO_MANY). The body of each command substitution, also one
 inside double quotes, in a heredoc whose delimiter holds no quote or in the script of `sh -c`,
 `eval` or `trap`, is read as a command of its own in every directory that a part of the command
-reaches (`judged`); past BODY_BYTES of such bodies, the check asks (TOO_MANY_BODIES).
+reaches (`judged`); past BODY_BYTES of such bodies and of the scripts that hold them, the check
+asks (TOO_MANY_BODIES).
 
   * **`rm`**: pass when every operand lies strictly below a worktree, `~/Research/.worktrees/<name>/`,
     or strictly below `~/Research/.scratch/`. Deny a **recursive** `rm` of any other path under the
@@ -60,6 +61,7 @@ EXTRA = 4096
 # The bytes of command substitution bodies that `judged` reads in one call, each body once for each
 # directory where it can run, so that a command of 1 MiB full of them costs it a bounded time. Each
 # body also costs BODY_COST bytes, the work of reading a text at all, so that many short bodies do too.
+# Each script that `bodies_of` reads costs its length and BODY_COST once.
 BODY_BYTES = 1 << 18
 BODY_COST = 256
 
