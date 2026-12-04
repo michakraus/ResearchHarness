@@ -6761,6 +6761,9 @@ def command_cases():
         (WT, mib_command("sh -c 'echo \"$(rm -rf x{})\"'; ", "true"), "ask"),
         (CWD, mib_command("cd a; git status; ", "git init x"), "deny"),
         (CWD, mib_command(f"cd {LINK}; cd ..; ", "rm -rf ."), "deny"),
+        # The push-delete check reads the refspecs of every `git` call of one part in one pass.
+        (CWD, mib_command("git $x a: ", "true"), "ask"),
+        (CWD, mib_command("git $x a: ", "git push o :x"), "ask"),
         (CWD, mib_command("while git ", "x"), "pass"),
         (CWD, mib_command("for do ", "git status"), "pass"),
         (CWD, mib_command("echo x > __pycache__/a{}.log; ", "true"), "pass"),
