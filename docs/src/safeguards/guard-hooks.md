@@ -117,7 +117,7 @@ takes the walk of a word from one memo; the write check asks git once per work t
 finds no file-system read elsewhere in the package but a few named ones, which read once per
 process or one path of a directory call. The probe counts the reads of ten commands of 1 MiB
 (a long `cd` word, many `rm` operands, many `git init` outside a work tree), each at most two or
-three reads per distinct name of the command plus a constant. Its group `commands` gives the
+three reads per distinct name of the command plus a constant. Its group `mib` gives the
 seconds of each timed command of 1 MiB, and no verdict depends on them. Test it from `hooks/`
 with the environment's interpreter, which is Python 3.14; the guard exits with status 2 on a
 `deny`:

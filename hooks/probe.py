@@ -12,9 +12,9 @@ builds its own fixture.
 A case gives a hook a payload and compares its answer: exit 2 refuses the call, exit 0
 lets it through or answers with a JSON decision. The group `commands` runs the guard
 package on each Claude Code record of `tests/guard/corpus.jsonl` and on its edges, the group
-`antigravity` on each Antigravity record, and the groups `omp` and `opencode` on each record
-of their frontend, through its plugin; the guard fails closed, so a payload it cannot read is
-refused.
+`mib` on commands of 1 MiB, the group `antigravity` on each Antigravity record, and the
+groups `omp` and `opencode` on each record of their frontend, through its plugin; the guard fails
+closed, so a payload it cannot read is refused.
 
 The hooks run against a fixture `HOME`, never the real one, so the cases mean the same on
 every machine and in CI. Each Python hook runs with this interpreter, `sys.executable`, not
