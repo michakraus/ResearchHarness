@@ -3696,6 +3696,8 @@ def proxy_once(listener: socket.socket, head: bytes, credential: str | None, see
         data = b""
         while not data.endswith(b"\r\n\r\n") and (byte := connection.recv(1)):
             data += byte
+        if not data:  # the release of `proxied`, after a client that did not connect
+            return
         lines = data.decode("latin-1").split("\r\n")
         seen["request"] = lines[0]
         prefix = "proxy-authorization:"
@@ -3740,7 +3742,8 @@ def proxied(
 ) -> tuple[subprocess.CompletedProcess[str] | None, list[str], dict[str, object]]:
     """A create of `worktree.py` in `env` and the variables that `port` gives for the port of a proxy
     of the probe (`proxy_once`) that answers `head` and checks `credential`: the process, the git
-    that it started, and what the proxy saw."""
+    that it started, and what the proxy saw. Where the create has ended and the proxy still waits
+    for a connection, an empty connection releases it."""
     seen: dict[str, object] = {}
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))
@@ -3749,6 +3752,10 @@ def proxied(
         thread.start()
         payload = {"hook_event_name": "WorktreeCreate", "cwd": WT_REPO, "name": "tcp"}
         proc, started = worktree_run(payload, {**env, **port(listener.getsockname()[1])})
+        thread.join(1)
+        if thread.is_alive() and "request" not in seen:
+            with contextlib.suppress(OSError), socket.create_connection(listener.getsockname(), timeout=1):
+                pass
         thread.join(TIMEOUT)
     return proc, started, seen
 
