@@ -1,13 +1,16 @@
 """`harness wiki-lint`: the structural lint of the Markdown that carries claims and cross
 references.
 
-    harness wiki-lint                    # the four trees
+    harness wiki-lint                    # those of the four trees that are cloned
     harness wiki-lint Knowledge          # one of them
     harness wiki-lint --strict           # warnings fail too
     harness wiki-lint --quiet            # the errors, the counts and the totals only
 
 The trees are the two vaults `Knowledge/` and `Environment/` and the two reference trees `Tasks/`
 and `Library/` below the research root, $RESEARCH_ROOT, else ~/Research: the `SCOPES` below.
+Without a tree named, the lint skips a tree that is not cloned on this machine and names it in the
+report; a path into it counts as a path into any other repository that is not cloned. A tree
+that is named must exist.
 
 A **vault** is a wiki: one claim per page and `[[wiki-links]]`. It gets every check. A **reference
 tree** is a work queue (`Tasks/`) or a catalogue of other people's papers (`Library/`), dense in
@@ -59,9 +62,11 @@ more cases for each check, each decision on the edges of YAML, and the hook
 
 import argparse
 import bisect
+import contextlib
 import dataclasses
 import datetime
 import functools
+import io
 import math
 import os
 import pathlib
@@ -1028,10 +1033,19 @@ def research_root() -> Root:
     )
 
 
+def absent(root: Root) -> list[str]:
+    """The trees of SCOPES that are no directory below the root: not cloned on this machine."""
+    return [name for name, _ in SCOPES if not is_dir(f"{root.path}/{name}")]
+
+
 def lint(root: Root, named: list[str]) -> tuple[list[Finding], list[str]]:
-    """The sorted findings over the trees `named`, every tree of SCOPES when there is none, and
-    the trees. A name that is no directory below the root raises."""
-    vaults = named or [name for name, _ in SCOPES]
+    """The sorted findings over the trees `named`, else every tree of SCOPES that is cloned, and
+    the trees. A name that is no directory below the root raises, and so does a root that holds no
+    tree of SCOPES."""
+    missing = absent(root)
+    vaults = named or [name for name, _ in SCOPES if name not in missing]
+    if not vaults:
+        raise HarnessError(f"no tree of {', '.join(name for name, _ in SCOPES)} below {root.path}")
     for v in vaults:
         if not is_dir(f"{root.path}/{v}"):
             raise HarnessError(f"no such vault: {v}")
@@ -1060,8 +1074,11 @@ def lint(root: Root, named: list[str]) -> tuple[list[Finding], list[str]]:
     return findings, vaults
 
 
-def report(findings: list[Finding], vaults: list[str], *, strict: bool, quiet: bool) -> tuple[str, int]:
-    """The text of the report, and the exit status."""
+def report(
+    findings: list[Finding], vaults: list[str], *, strict: bool, quiet: bool, skipped: list[str] | None = None
+) -> tuple[str, int]:
+    """The text of the report, and the exit status. The trees `skipped` are named in a line before
+    the totals."""
     errors = sum(f.severity == "error" for f in findings)
     out: list[str] = []
     if not quiet or errors > 0:
@@ -1080,14 +1097,21 @@ def report(findings: list[Finding], vaults: list[str], *, strict: bool, quiet: b
     # check has as many ERRORs as WARNs, the stable sort keeps the ERRORs first.
     for (severity, check), n in sorted(by_check.items(), key=lambda x: (-x[1], x[0][1])):
         out.append(f"  {check:<16} {severity:<6} {n}")
+    if skipped:
+        out.extend(["", f"not cloned, so not linted: {', '.join(skipped)}."])
     out.extend(["", f"{errors} error(s), {len(findings) - errors} warning(s) over {', '.join(vaults)}."])
     failing = len(findings) if strict else errors
     return "\n".join(out) + "\n", 0 if failing == 0 else 1
 
 
 def cmd_wiki_lint(args: argparse.Namespace, root: Root | None = None) -> int:
-    findings, vaults = lint(root or research_root(), cast("list[str]", args.trees))
-    text, code = report(findings, vaults, strict=cast("bool", args.strict), quiet=cast("bool", args.quiet))
+    root = root or research_root()
+    named = cast("list[str]", args.trees)
+    findings, vaults = lint(root, named)
+    skipped = [] if named else absent(root)
+    text, code = report(
+        findings, vaults, strict=cast("bool", args.strict), quiet=cast("bool", args.quiet), skipped=skipped
+    )
     sys.stdout.write(text)
     return code
 
@@ -1097,12 +1121,16 @@ def register(sub: fmt.Subcommands) -> None:
         "wiki-lint",
         help="lint the Markdown of the prose trees: links, paths, line citations, frontmatter",
         description="Check the vaults Knowledge and Environment and the reference trees Tasks and "
-        "Library below $RESEARCH_ROOT (else ~/Research), or the TREEs named. Prints one line per "
-        "finding, ERROR or WARN, then the counts by check and the totals. Exits 0 without an ERROR "
-        "(and, with --strict, without a WARN), 1 with one, 2 for a TREE that is no directory.",
+        "Library below $RESEARCH_ROOT (else ~/Research) that are cloned, or the TREEs named. Prints "
+        "one line per finding, ERROR or WARN, then the counts by check and the totals. Exits 0 "
+        "without an ERROR (and, with --strict, without a WARN), 1 with one, 2 for a TREE that is no "
+        "directory.",
     )
     p.add_argument(
-        "trees", nargs="*", metavar="TREE", help="a tree below the research root; all four without one"
+        "trees",
+        nargs="*",
+        metavar="TREE",
+        help="a tree below the research root; those of the four that are cloned without one",
     )
     p.add_argument("--strict", action="store_true", help="fail on a WARN too")
     p.add_argument(
@@ -1555,6 +1583,30 @@ def report_cases(check: Callable[[bool, str], None], tmp: pathlib.Path) -> None:
         p.returncode == 1 and p.stdout.startswith("ERROR  [link-wrapped]  Knowledge/Notes/C.md:1 — "),
         f"harness wiki-lint reads $RESEARCH_ROOT and exits 1 on an ERROR -> {p.returncode}, "
         f"{p.stdout[:80]!r}",
+    )
+    absent_cases(check, tmp)
+
+
+def absent_cases(check: Callable[[bool, str], None], tmp: pathlib.Path) -> None:
+    """A tree of SCOPES that is not cloned: skipped and named without a tree named, refused when
+    named; a root with no tree of SCOPES refused."""
+    root = write_tree(tmp, {k: v for k, v in CLEAN.items() if not k.startswith("Library/")})
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        code = cmd_wiki_lint(argparse.Namespace(trees=[], strict=False, quiet=True), Root(str(root)))
+    lines = out.getvalue().split("\n")[:-1]
+    check(
+        lines[-3:] == ["not cloned, so not linted: Library.", "", lines[-1]]
+        and lines[-1].endswith("over Knowledge, Environment, Tasks.")
+        and code == 0,
+        f"no Library: the other three, and Library named as not cloned, exit 0 -> {lines}, exit {code}",
+    )
+    message = raised(lambda: lint(Root(str(root)), ["Library"]))
+    check(message == "no such vault: Library", f"a named tree that is not cloned raises -> {message!r}")
+    empty = pathlib.Path(tempfile.mkdtemp(dir=tmp))
+    message = raised(lambda: lint(Root(str(empty)), []))
+    check(
+        message == f"no tree of Knowledge, Environment, Tasks, Library below {empty}",
+        f"a root with no tree of SCOPES raises -> {message!r}",
     )
 
 
