@@ -630,7 +630,11 @@ its `pid` runs; the key is a prefix of the session id. The cache is `$KAIMON_CAC
 file when the session shuts down or when it reaps a gone one, and a process that dies first leaves
 it behind. Kaimon finds a gate only through its file, so a key without one names no session that
 Kaimon routes. The socket files are no evidence, since Kaimon leaves them behind when a session
-ends. The check reads the files at each call and keeps nothing. It passes when it cannot tell: no
+ends. On Linux the file's `machine` ends in the session's PID namespace, `pid:[<inode>]`. When that
+is not the check's own namespace, as under `agentbox`, where the check runs in srt's namespace, the
+`pid` names no process that the check can see: there the session is live when its file changed
+within the last 60 seconds. Kaimon writes the file again at each pong, every 5 seconds. The check
+reads the files at each call and keeps nothing. It passes when it cannot tell: no
 directory, a file that cannot be read or holds no integer `pid`, a remote gate's key `tcp-…`.
 Under WSL, Kaimon also finds the gates of the Windows side, through files in a directory that the
 check does not read, so the check refuses their keys. `manage_repl` is not checked for a live

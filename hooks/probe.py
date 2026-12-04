@@ -149,6 +149,22 @@ for many in MANY_GATES:
     many_file = pathlib.Path(MANY_CACHE, "sock", f"{many_sid}.json")
     many_file.parent.mkdir(parents=True, exist_ok=True)
     many_file.write_text(json.dumps({"session_id": many_sid, "pid": os.getpid()}), encoding="utf-8")
+# A Kaimon cache of gates whose `machine` names a PID namespace, each with the `pid` of a process
+# that has ended: FRESH_GATE and AGED_GATE in a namespace that is not the probe's, as Kaimon leaves
+# them under `agentbox`, and, where `/proc` gives the probe's own namespace, OWN_NS_GATE in it,
+# which the `pid` test still decides. The cases give each file its age in NS_AGES just before the
+# guard runs.
+NS_CACHE = FIXTURE.name + "/kaimon-namespaces"
+FRESH_GATE, AGED_GATE, OWN_NS_GATE = "f0e1d2c3", "a9b8c7d6", "0e0e0e0e"
+OWN_NS = str(pathlib.Path("/proc/self/ns/pid").readlink()) if pathlib.Path("/proc/self/ns").is_dir() else None
+NS_AGES = {FRESH_GATE: 0, AGED_GATE: 120, **({OWN_NS_GATE: 0} if OWN_NS else {})}
+for ns_key in NS_AGES:
+    ns_sid = f"{ns_key}-0000-5000-8000-000000000000"
+    ns_file = pathlib.Path(NS_CACHE, "sock", f"{ns_sid}.json")
+    ns_file.parent.mkdir(parents=True, exist_ok=True)
+    namespace = OWN_NS if ns_key == OWN_NS_GATE else "pid:[1]"
+    ns_gate = {"session_id": ns_sid, "pid": ended_pid(), "machine": f"Linux:0123abcd:{namespace}"}
+    ns_file.write_text(json.dumps(ns_gate), encoding="utf-8")
 ENV = {**CLEAN, "HOME": HOME}
 # The `.ssh` of each fixture home in which a guard case of Claude Code, OpenCode or oh-my-pi runs: a
 # directory with mode 000, which the guard cannot list, as under `agentbox`, whose sandbox denies
@@ -6929,6 +6945,7 @@ def command_cases():
         ok=got == "pass",
         line=f"exp pass got {got}  [guard    ]  a key and no gate directory: {output[:70]!r}",
     )
+    namespace_cases(report)
     # The refusal of a dead key names the live sessions of the one listing that found the key
     # dead: a gate directory that cannot be listed after it does not turn into "No session is live.".
     sys.path.insert(0, HOOKS)
@@ -6997,6 +7014,27 @@ def command_cases():
             got = "timeout"
         report(ok=got == "2", line=f"exp 2 got {got}  [guard    ]  the guard cannot start, {what}: {command}")
     return total, wrong
+
+
+def namespace_cases(report: Callable[..., None]) -> None:
+    """The Kaimon check on the gates of NS_CACHE: a gate in another PID namespace is live while its
+    file is fresh, whatever its `pid`; one in the probe's own namespace keeps the `pid` test, so its
+    ended process refuses the key."""
+    for key, want, label in (
+        (FRESH_GATE, "pass", "a fresh gate in another PID namespace"),
+        (AGED_GATE, "deny", "an aged gate in another PID namespace"),
+        *(((OWN_NS_GATE, "deny", "an ended process in the own PID namespace"),) if OWN_NS else ()),
+    ):
+        now = time.time()
+        for gate_key, age in NS_AGES.items():
+            gate_file = pathlib.Path(NS_CACHE, "sock", f"{gate_key}-0000-5000-8000-000000000000.json")
+            os.utime(gate_file, (now - age, now - age))
+        payload = {"tool_name": "mcp__kaimon__ex", "tool_input": {"e": "1 + 1", "ses": key}, "cwd": CWD}
+        got, output = guard_run(
+            json.dumps(payload).encode("utf-8"), env={**ENV, "KAIMON_CACHE_DIR": NS_CACHE}
+        )
+        ok = got == want and (want == "pass" or f"`{FRESH_GATE}`" in output)
+        report(ok=ok, line=f"exp {want} got {got}  [guard    ]  {label}: {output[:70]!r}")
 
 
 def token_cases(report: Callable[..., None]) -> None:
