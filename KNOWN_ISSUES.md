@@ -1437,15 +1437,3 @@
   red test first: run the rsync from inside the destination (`dir = copy`, destination `./`).
 - kind: defect
 - found: 2026-12-02, a builder-critic loop
-
-### K255 · `dispatch-delta.jl --api` counts a constructor method on a type variable of an internal abstract type as API.
-
-- location: `scripts/dispatch-delta.jl`, `generic_module`
-- evidence: for `(::Type{<:A})(x)` or `(::Type{T})(x) where T<:A`, the function type of the generic
-  is `Type{T}` with `T` a `TypeVar`, so `generic_module` gives `Core`, not the module of `A`. The
-  method reads as one of an external generic, which is always API, and a change to it on an
-  internal abstract type gives a false `FAIL: removed method`. A probe of the branch
-  `fix/script-defects`: `Tuple{Type{<:Main.M.A}, Int64}` gives `Core`; on `origin/main` it gives
-  `nothing`, with the same verdict.
-- kind: defect
-- found: 2026-12-03, the verification of the branch `fix/script-defects`

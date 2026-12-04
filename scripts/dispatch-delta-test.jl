@@ -1254,6 +1254,42 @@ const AC = dd(API_CTOR, "HEAD~1", "--api")
     @test AC.code == 1
 end
 
+# The head narrows a constructor on a type variable of an internal and of an exported abstract
+# type: its generic's function type is `Type{T}`, with `T` a type variable bounded by the type.
+const API_TV_BASE = mod("DDApiTv", """
+export B
+abstract type A end
+abstract type B end
+(::Type{T})(x::Int) where {T <: A} = 1
+(::Type{<:B})(x::Int) = 2""")
+const API_TV = fixture("DDApiTv", ["src/DDApiTv.jl" => API_TV_BASE],
+    ["src/DDApiTv.jl" => replace(API_TV_BASE, "(x::Int) where" => "(x::Int8) where",
+        "(::Type{<:B})(x::Int)" => "(::Type{<:B})(x::Int8)")])
+const ATV = dd(API_TV, "HEAD~1", "--api")
+
+@testset "a constructor on a type variable belongs to the module of the variable's bound" begin
+    @eval module TV
+    export B
+    abstract type A end
+    abstract type B end
+    (::Type{T})(x::Int) where {T <: A} = 1
+    (::Type{<:B})(x::String) = 2
+    (::Type{T})(x::Float32) where {T} = 3
+    (::Type{T})(x::Int16) where {T <: Union{A, B}} = 4
+    end
+    tvpub = DD.public_bindings(TV)
+    ctor(t) = only(m for m in DD.own_methods(Set([TV])) if m.sig <: Tuple{Any, t})
+    @test DD.generic_module(DD.gtype(ctor(Int))) === TV && !DD.public_generic(DD.gtype(ctor(Int)), tvpub)
+    @test DD.generic_module(DD.gtype(ctor(String))) === TV && DD.public_generic(DD.gtype(ctor(String)), tvpub)
+    # a variable with no bound but Any names no own type
+    @test DD.generic_module(DD.gtype(ctor(Float32))) === Core
+    # a union bound names no one type, and gives a module, not an error
+    @test DD.generic_module(DD.gtype(ctor(Int16))) isa Module
+    # the constructor of the internal type is no API; that of the exported type stays API
+    @test lines(ATV.out, "FAIL: ") == ["FAIL: removed method: Tuple{Type{<:B}, Int64} at src/DDApiTv.jl:6"]
+    @test ATV.code == 1
+end
+
 @testset "a key that does not evaluate gives no verdict" begin
     @eval module CV
     module Sub
