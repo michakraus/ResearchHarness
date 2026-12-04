@@ -3167,14 +3167,15 @@ def broker_stale_cases(
 def broker_tcp_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """The broker's TCP mode and the client's tunnel through a proxy, every listener on 127.0.0.1,
     so that they run also where an AF_UNIX bind is refused: a start and an end (`tcp_start_cases`),
-    the settings that refuse (`tcp_settings_cases`), a link at `.addr` (`tcp_link_case`), the ends
-    by SIGHUP and SIGTERM (`tcp_signal_cases`), files that the end cannot remove (`tcp_kept_case`),
-    the token and the tunnel in this process (`tcp_session_cases`), the client's variables
-    (`tcp_client_cases`), and the reading of the proxy's answer and the broker's failures at its
-    start (`tcp_unit_cases`)."""
+    the settings that refuse (`tcp_settings_cases`), the bases that refuse (`tcp_base_cases`), a
+    link at `.addr` (`tcp_link_case`), the ends by SIGHUP and SIGTERM (`tcp_signal_cases`), files
+    that the end cannot remove (`tcp_kept_case`), the token and the tunnel in this process
+    (`tcp_session_cases`), the client's variables (`tcp_client_cases`), and the reading of the
+    proxy's answer and the broker's failures at its start (`tcp_unit_cases`)."""
     pathlib.Path(WT_BASES).mkdir(exist_ok=True)
     tcp_start_cases(report)
     tcp_settings_cases(report)
+    tcp_base_cases(report)
     tcp_link_case(hook, report)
     tcp_signal_cases(report)
     tcp_kept_case(hook, report)
@@ -3462,6 +3463,45 @@ def tcp_settings_cases(report: Callable[[object, str], None]) -> None:
             f"a TCP broker whose settings hold {label} exits 1 with one line that names the file and "
             f"writes neither file: {'timeout' if proc is None else (proc.returncode, proc.stderr)}, "
             f"{written}",
+        )
+
+
+def tcp_base_cases(report: Callable[[object, str], None]) -> None:
+    """A TCP broker whose base names no file (`.`, `/`), or whose files cannot be read at their
+    paths (a name of 300 bytes, a parent that is a regular file), exits 1 with one `worktree hook:`
+    line that names the base or the path and writes neither `.addr` nor `-box.json`."""
+    plain = pathlib.Path(WT_BASES, "plain-file")
+    plain.write_text("kept\n", encoding="utf-8")
+    long_base = pathlib.Path(WT_BASES, "a" * 300)
+    file_base = plain / "x"
+    unread = r"the broker cannot read {}: \[Errno {}\] .+"
+    for label, base, pattern in [
+        ("`.`", pathlib.Path(), f"the base {re.escape('.')} of the broker names no file"),
+        ("`/`", pathlib.Path("/"), f"the base {re.escape('/')} of the broker names no file"),
+        (
+            "a name of 300 bytes",
+            long_base,
+            unread.format(re.escape(str(tcp_files(long_base)[1])), errno.ENAMETOOLONG),
+        ),
+        (
+            "a parent that is a regular file",
+            file_base,
+            unread.format(re.escape(str(tcp_files(file_base)[1])), errno.ENOTDIR),
+        ),
+    ]:
+        proc = listen_run(base, pathlib.Path(WT_SETTINGS))
+        lines = proc.stderr.splitlines() if proc is not None else []
+        files = tcp_files(base) if base.name else ()
+        written = [path.name for path in files if os.path.lexists(path)]
+        report(
+            proc is not None
+            and proc.returncode == 1
+            and len(lines) == 1
+            and re.fullmatch(f"worktree hook: {pattern}", lines[0]) is not None
+            and not written
+            and plain.read_text(encoding="utf-8") == "kept\n",
+            f"a TCP broker whose base is {label} exits 1 with one line that names it and writes "
+            f"neither file: {'timeout' if proc is None else (proc.returncode, proc.stderr)}, {written}",
         )
 
 

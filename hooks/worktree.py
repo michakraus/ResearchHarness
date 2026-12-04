@@ -1303,12 +1303,15 @@ def listen(base: Path, parent: int, settings: Path) -> None:
     broker that accepts and a settings file that srt can read. Answer each connection in turn
     (`connections`) while `parent` is this process's parent; then remove the files that it wrote,
     with one stderr line for each that it cannot remove, the profile and the staging directory,
-    the last only where it is empty. SIGTERM and SIGHUP end it the same way."""
+    the last only where it is empty. SIGTERM and SIGHUP end it the same way. A `base` with an
+    empty name, such as `.` or `/`, refuses before any file is made."""
     if os.getppid() != parent:
         raise Refusal(f"the parent of the broker is {os.getppid()}, not {parent}")
     value = load(settings)
     writes = allowed_writes(value, settings)
     network, domains = allowed_domains(value, settings)
+    if not base.name:
+        raise Refusal(f"the base {base} of the broker names no file")
     addr, box = base.with_name(f"{base.name}.addr"), base.with_name(f"{base.name}-box.json")
     stage = STAGES / str(parent)
     profile = stage.parent / f"{stage.name}.json"
@@ -1361,12 +1364,15 @@ def private_file(path: Path, text: str) -> None:
     """Write `text` to the new file `path` with mode 600, set again after the open because a umask
     such as 0o277 narrows the mode of the open, in one `write`, opened with O_CREAT,
     O_EXCL and O_NOFOLLOW, after removing a stale regular file there; a link or any other file at
-    `path` refuses with a line that names `path`, and so does a failed write, after which the file
-    that this call made is removed."""
+    `path` refuses with a line that names `path`, and so do an `lstat` that fails other than for a
+    missing file, such as for a name too long or a parent that is no directory, and a failed write,
+    after which the file that this call made is removed."""
     try:
         mode = path.lstat().st_mode
     except FileNotFoundError:
         mode = None
+    except OSError as err:
+        raise Refusal(f"the broker cannot read {path}: {err}") from None
     if mode is not None and not stat.S_ISREG(mode):
         raise Refusal(f"{path} exists and is no regular file; the broker replaces only a stale regular file")
     data = text.encode()
