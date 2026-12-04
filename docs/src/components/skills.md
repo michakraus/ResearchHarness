@@ -223,18 +223,18 @@ manuscript, use the `latex-verifier` agent. For timings or allocations, use `jul
 
 ## `latex-revision`
 
-`latex-revision` runs a revision pass over a LaTeX manuscript with colour-marked changes and
+`latex-revision` runs a revision pass over a LaTeX manuscript with authored change markings and
 struck-out old text. The markings are a review queue: a marked passage is one that the author has
 not accepted yet.
 
 It loads on requests such as "revise this paper", "address the referee report", "mark the changes"
-or "strip the change markings". It gives a numbered strike-through preamble block (`\chg`,
-`\chgnote`, `\chgdisplay`, `\chgmath`, `\chgmathtag` and `chgblock`, with `ulem`'s `\sout`) so
-replaced text stays visible. It also gives a colour-only preamble block with `\fixed`, `\added`,
-`\rev` and their block and math-mode forms. A passage with this pass's markings waits for review,
-and one in an older colour is not accepted yet. An unmarked passage is accepted. The skill never
-strips a marker that it did not resolve, because to strip a marker is to accept it.
-`\markchangesfalse` typesets the document clean.
+or "strip the change markings". It describes the macros of a shared preamble: `\chg`, `\added`,
+`\cmt`, `\chgdisplay`, `\chgmath` and `chgblock`. Each takes its author as the first argument, a
+human's initials or 🤖 for an agent, and each author gets a colour and a circle in the margin. A
+second agent pass on a passage that an agent already marked takes an author of its own, such as
+`🤖R`. The markings carry no numbers; a document that needs them fills the hook `\chgmarkhook`.
+An unmarked passage is accepted, and only a human accepts a change: an agent strips a marking
+only on that human's explicit instruction. `\markchangesfalse` typesets the document clean.
 
 Every claim gets a script in `scripts/`, cited with `\script{}`, as in `math-verify`. The skill
 does not undo the author's reorganisation, and it does not change a frozen snapshot such as

@@ -1,102 +1,72 @@
 ---
 name: latex-revision
-description: "Run a revision pass over a LaTeX manuscript with colour-marked changes and struck-out old text. Triggers on: revise this paper, do a revision pass, mark the changes, \\chg, \\chgdisplay, \\fixed, \\added, \\rev, markchanges, address the referee report, respond to the reviewers, which changes are still unreviewed, strip the change markings, typeset it clean. Covers the strike-through and pass-colour marking macros, the review lifecycle, and the scripts/ verification convention."
+description: "Run a revision pass over a LaTeX manuscript with authored change markings: struck-out old text, coloured new text, comments and margin circles per author. Triggers on: revise this paper, do a revision pass, mark the changes, \\chg, \\added, \\cmt, \\chgdisplay, \\chgmath, chgblock, markchanges, address the referee report, respond to the reviewers, which changes are still unreviewed, accept the changes, strip the change markings, typeset it clean. Covers the marking macros, the author argument of an agent, the review lifecycle, and the scripts/ verification convention."
 ---
 
 # LaTeX revision passes
 
-Changes to a manuscript are **colour-marked**, and replaced text stays visible as **strike-through**
-instead of being deleted. The markings are a **review queue**: a marked passage is one the author
-has not yet accepted. Removing the markings asserts the change was reviewed. That is the whole
-point of the mechanism, and the reason a "tidy up the markup" pass is destructive.
+Every change to a manuscript is **marked with its author**, and replaced text stays visible as
+**strike-through** instead of being deleted. The markings are a **review queue**: a marked passage
+is one that the author has not yet accepted. Removing a marking asserts that a human reviewed and
+accepted the change. That is the whole point of the mechanism, and the reason a "tidy up the
+markup" pass is destructive.
 
-## The preamble block
+## The macros
 
-A shared preamble that the document inputs may define these macros already. Then the document adds
-only the dated comment of the pass, and a new colour where a pass needs one; a second definition
-stops LaTeX with `Command \fixed already defined`.
+A shared preamble defines them. The document adds only the dated comment of the pass.
 
-For a review pass that preserves replaced text as strike-through, numbered **C1**, **C2**, … in
-typesetting order:
+| macro | marks |
+|:--|:--|
+| `\chg[note]{who}{old}{new}` | a change: `old` struck out, `new` in the author's colour |
+| `\chg[note]{who}{old}{}` | a deletion |
+| `\added[note]{who}{new}` | an addition |
+| `\cmt{who}{text}` | a comment, in a framed block of its own that breaks across pages |
+| `\cmt*{who}{text}` | a short comment inside the line |
+| `\chgdisplay[note]{who}{old math}` | a removed or replaced display, struck out, placed directly after the new display |
+| `{\chgmath{who} …}` | changed or added mathematics inside a display |
+| `\begin{chgblock}{who} … \end{chgblock}` | a block of several paragraphs, an environment or a figure |
 
-```latex
-\newif\ifmarkchanges  \markchangestrue
-\definecolor{chgcolor}{HTML}{9558B2}          % numbered review changes
-\usepackage[normalem]{ulem}
-\let\xout\relax % only \sout of ulem is used; a document may define its own \xout
-\newcounter{chg}
-\makeatletter
-\newcommand{\chgtag}{%
-  \ifmeasuring@
-    \textsuperscript{\textbf{C\the\numexpr\value{chg}+1\relax}}%
-  \else
-    \refstepcounter{chg}\textsuperscript{\textbf{C\arabic{chg}}}%
-  \fi
-}
-\makeatother
-\newcommand{\chgcomment}[1]{\if\relax\detokenize{#1}\relax\else\,[\textit{#1}]\,\fi}
-\DeclareRobustCommand{\chg}[3][]{\ifmarkchanges{\color{chgcolor}\chgtag
-  \if\relax\detokenize{#2}\relax\else\sout{#2}\,\fi#3\chgcomment{#1}}\else#3\fi}
-\DeclareRobustCommand{\chgnote}[1]{\ifmarkchanges{\color{chgcolor}\chgtag\,[\textit{#1}]}\fi}
-\newcommand{\chgdisplay}[2][]{\ifmarkchanges\begin{equation*}\mbox{\color{chgcolor}\chgtag\footnotesize\sout{$\displaystyle #2$}\chgcomment{#1}}\end{equation*}\fi}
-\newcommand{\chgmath}{\ifmarkchanges\color{chgcolor}\fi}
-\newcommand{\chgmathtag}{\ifmarkchanges\mbox{\color{chgcolor}\chgtag}\,\color{chgcolor}\fi}
-\newenvironment{chgblock}{\ifmarkchanges\color{chgcolor}\fi}{}
-\AtBeginDocument{\ifmarkchanges\setlength{\emergencystretch}{3em}\fi}
-\makeatletter
-\AtBeginDocument{\ifmarkchanges\@ifpackageloaded{caption}{\captionsetup{singlelinecheck=false}}{}\fi}
-\makeatother
-```
+`who` is the author: a human's initials, or **🤖 (U+1F916) for an agent**. Each author gets a
+colour and a circle in the outer margin. `\markauthor[colour]{who}{Name}` fixes an author's colour
+and name, and `\markauthorlegend` lists the authors. `\markchangesfalse` typesets the document
+clean: the new text stays, and the struck text, the comments and the circles go.
 
-For colour-only pass highlights (`fixcolor`, `addcolor`, and a later pass in `revcolor`):
+The markings carry no numbers. A document that needs numbered changes, for a response letter or an
+addendum that cites them, fills the empty hook `\chgmarkhook{who}` in its own preamble; `\chg`,
+`\added`, `\cmt` and `\chgdisplay` call it with their author, and `\chgmath` and `chgblock` do not.
 
-```latex
-% Verification pass <date>: corrections and additions are colour-marked.
-% Set \markchangesfalse to typeset the document clean.
-\newif\ifmarkchanges  \markchangestrue
-\definecolor{fixcolor}{HTML}{CB3C33}          % corrected existing material
-\definecolor{addcolor}{HTML}{4063D8}          % newly added material
-\definecolor{revcolor}{HTML}{389826}          % a later pass
-\newcommand{\fixed}[1]{\ifmarkchanges\textcolor{fixcolor}{#1}\else#1\fi}
-\newcommand{\added}[1]{\ifmarkchanges\textcolor{addcolor}{#1}\else#1\fi}
-\newcommand{\rev}[1]{\ifmarkchanges\textcolor{revcolor}{#1}\else#1\fi}
-\newenvironment{fixedblock}{\ifmarkchanges\color{fixcolor}\fi}{}
-\newenvironment{addedblock}{\ifmarkchanges\color{addcolor}\fi}{}
-\newenvironment{revblock}{\ifmarkchanges\color{revcolor}\fi}{}
-\newcommand{\fixmath}{\ifmarkchanges\color{fixcolor}\fi}
-\newcommand{\addmath}{\ifmarkchanges\color{addcolor}\fi}
-\newcommand{\revmath}{\ifmarkchanges\color{revcolor}\fi}
-```
+## An agent's markings
 
-Note the environments are **not** called `newblock`: `\newblock` is a LaTeX bibliography command
-and `plainnat` uses it.
+- **Use 🤖 as the author of every marking an agent makes.** Never an agent's own initials, never
+  the user's.
+- **A further agent pass on a passage another agent already marked gets its own author:** 🤖
+  followed by a letter, such as `🤖R` for a review pass. It then shows in a colour of its own, and
+  the reader can still tell the two passes apart. Record the suffix and what it stands for in the
+  dated comment of the pass and in the changelog.
+- **Never accept a change.** Accepting is stripping a marking and keeping its new text. Only a
+  human accepts a change, and an agent strips a marking only on that human's explicit instruction,
+  naming which markings.
+- **Leave a question for the author as `\cmt{🤖}{…}`**, not as a LaTeX `%` comment.
 
 ## Lifecycle
 
 | state | meaning |
 |:------|:--------|
-| wrapped in this pass's markings (`\chg` / `\chgdisplay` or pass colour) | new, awaiting review |
-| wrapped in an older colour | from an earlier pass, still unaccepted |
-| unwrapped | **accepted** |
+| marked with 🤖 or 🤖X | an agent's change, awaiting review |
+| marked with a human's initials | a co-author's change, awaiting the other authors |
+| unmarked | **accepted** |
 
-Rules:
+## Rules
 
-- **Keep replaced text as strike-through.** Use `\chg[comment]{old}{new}` for prose changes,
-  `\chg{}{new}` for pure additions, `\chg{old}{}` for pure deletions, and `\chgnote{comment}` when
-  no text is struck. Never delete replaced text in a review pass.
+- **Keep replaced text as strike-through.** Never delete replaced text in a review pass.
 - **Protect fragile commands inside `{old}`.** `ulem`'s `\sout` fails on unboxed citations,
   cross-references, and complex inline mathematics. Wrap `\cite`, `\citet`, `\citep`, `\ref`,
   `\eqref`, `\Cref`, and complex `$…$` expressions in `\mbox{…}` inside the struck argument. Split
   multi-citation lists into separate `\mbox{\citet{…}}` calls so lines can break cleanly.
-- **Mark display equations with `\chgmath` and `\chgdisplay`.** Inside a modified display equation,
-  colour the changed portion with `{\chgmath …}` and place `\chgdisplay[comment]{old math}`
-  directly after the display. Use `\chgmathtag` for a purely added display equation, and `chgblock`
-  around a multi-line added block. Place `\label{…}` outside `\chg`.
-- **Never strip a marker you did not resolve.** Stripping is the accept action.
-- A new pass gets a **new colour**. Reusing the previous one destroys the distinction between
-  what has been reviewed and what has not.
-- Inside displayed maths without strike-through, use `\fixmath` / `\addmath` / `\revmath`;
-  `\textcolor` does not survive every maths context.
+- **Mark display equations with `\chgmath` and `\chgdisplay`.** Colour the changed portion with
+  `{\chgmath{who} …}` and place `\chgdisplay{who}{old math}` directly after the display. A purely
+  added display is `{\chgmath{who} …}` around its whole content. Place `\label{…}` outside the
+  marking.
 - `\markchangesfalse` typesets clean. Do **not** delete the macros to produce a clean build.
 
 ## Every claim gets a script
@@ -110,10 +80,10 @@ A derivation, identity, constant or convergence statement is checked by a script
 and cited with `\script{}`. Julia, per the global rule — `SymPyPythonCall.jl` only where Julia
 has no equivalent, harness in Julia.
 
-**A control that cannot fail proves nothing.** The recorded case: `so(3)` used as a Jacobi
-control satisfies the identity because it is Bianchi class A, a reason unrelated to the
-property under test. It passed for everything, including what it was meant to exclude, and an
-erratum followed. State what would make each check fail, and run that case too.
+**A control that cannot fail proves nothing.** `so(3)` used as a Jacobi control satisfies the
+identity because it is Bianchi class A, a reason unrelated to the property under test. It passes
+for everything, including what it must exclude. State what would make each check fail, and run
+that case too.
 
 ## The author reorganises deliberately
 
@@ -128,6 +98,5 @@ previous order and do not rewrite prose you were not asked about.
 
 ## Report
 
-List, per pass: what was marked and in which colour, what was stripped (i.e. accepted) and on
-whose instruction, which claims got a new `scripts/` check, and what was left marked for the
-author. Never strip on your own initiative.
+List, per pass: the author argument used and what it marked, what was accepted and on whose
+instruction, which claims got a new `scripts/` check, and what was left marked for the author.
