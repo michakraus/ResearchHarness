@@ -418,7 +418,7 @@ a review thread is unresolved. List the open CodeRabbit threads with their ids, 
 each call of its own:
 
 ```bash
-gh api graphql -f query='query { repository(owner: "<owner>", name: "<repo>") { pullRequest(number: <NN>) { reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { databaseId author { login } } } } } } } }' --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false and (.comments.nodes[0].author.login | startswith("coderabbitai"))) | {id, comment: .comments.nodes[0].databaseId}'
+gh api graphql -f query='query { repository(owner: "<owner>", name: "<repo>") { pullRequest(number: <NN>) { reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { databaseId author { login } } } } } } } }' --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false and (.comments.nodes[0].author.login // "" | startswith("coderabbitai"))) | {id, comment: .comments.nodes[0].databaseId}'
 gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "<id>"}) { thread { isResolved } } }'
 ```
 
