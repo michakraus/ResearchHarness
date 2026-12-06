@@ -12,3 +12,7 @@
   `part-builder` list both, in *Mutants* and in a new *Reproducers* table, and the dispatcher
   passes the reproducer directories of every earlier round. A fix that brings back an earlier
   defect fails in the builder's round, not in the next critic's.
+- **A ruling of the arbitrator or a decision of the advisor that prescribes a formula or a
+  scaling names a probe that runs it at the extremes of its domain.** It extends the rule that a
+  ruling which adds a branch names the test that catches the branch's removal. Three of the ten
+  fix regressions of the audit of 2026-12-06 came from fixes that an arbitrator prescribed.

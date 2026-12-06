@@ -51,6 +51,14 @@ input, the assertion, and the mutant that deletes the branch or merges it into a
 as a `**Tests catch:**` sentence in the decision. A branch that no test reaches lets that mutant
 survive, and the next critic fails the round on it.
 
+**A decision that prescribes a formula or a scaling names the probe that runs it at the
+extremes**: the inputs at both ends of its domain, each in every precision the part claims, and
+the result that each must give. The ends are the scale extremes (`1e±8` with a factor that is not
+a power of 2, near `floatmax` and `floatmin`), a zero, an empty and a one-element input, and `NaN`
+and `Inf` where the domain admits them. Write it as a `**Tests catch:**` sentence in the decision,
+as a test the builder keeps. A formula that is right at the scale of the question can overflow,
+underflow or divide by zero at an end that no one tried.
+
 **You do not decide**, and you say so in one line:
 
 - a `decision` part of the parts table — prepare a recommendation instead;

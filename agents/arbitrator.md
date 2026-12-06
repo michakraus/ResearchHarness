@@ -96,6 +96,14 @@ the assertion, and the mutant that deletes the branch or merges it into another.
 *Next round*, and add the mutant to the list that must be CAUGHT. A branch that no test reaches
 lets that mutant survive, and the round that runs on the ruling fails on it.
 
+**A ruling that prescribes a formula or a scaling names the probe that runs it at the
+extremes**: the inputs at both ends of its domain, each in every precision the part claims, and
+the result that each must give. The ends are the scale extremes (`1e±8` with a factor that is not
+a power of 2, near `floatmax` and `floatmin`), a zero, an empty and a one-element input, and `NaN`
+and `Inf` where the domain admits them. Put the probe in *Next round*, as a test the fix round
+keeps. A formula that is right at the reproducer's scale can overflow, underflow or divide by zero
+at an end that no reproducer reaches, and the round that runs on the ruling fails on it.
+
 ## How sure
 
 - **high** — the diffs and the reproducers show the cause, and the move removes it.
