@@ -73,11 +73,13 @@
          environment, and every Kaimon update deletes it; this variable overrides it and
          stays.
 
-         KAIMON_GATE_PROMOTE_AFTER=240 lets an `ex` call wait up to 240 s for its result before
+         KAIMON_GATE_PROMOTE_AFTER=150 lets an `ex` call wait up to 150 s for its result before
          Kaimon makes it a background job. An agent that gets a job id has no way to wait, so it
          calls check_eval until the job ends: in Antigravity, every 8 s (the median), each
-         call a model turn that reads the whole context. 240 s stays inside the 5-minute prompt
-         cache of a Claude Code sub-agent; oh-my-pi's request timeout for Kaimon is above it.
+         call a model turn that reads the whole context. 150 s stays below Antigravity's MCP
+         deadline of 180 s, after which Antigravity drops the call with no result and no job id,
+         and inside the 5-minute prompt cache of a Claude Code sub-agent; oh-my-pi's request
+         timeout for Kaimon is above it.
 
          POCL_CACHE_DIR gives the PoCL of a Julia session its own kernel cache, which the profile
          lets the job write: it denies PoCL's default ~/.cache/pocl, which a sandboxed command may
@@ -98,7 +100,7 @@
         <key>KAIMON_QDRANT_MANAGED</key>
         <string>off</string>
         <key>KAIMON_GATE_PROMOTE_AFTER</key>
-        <string>240</string>
+        <string>150</string>
         <key>POCL_CACHE_DIR</key>
         <string>{home}/.cache/kaimon/pocl</string>
         <key>JULIA_PKG_OFFLINE</key>

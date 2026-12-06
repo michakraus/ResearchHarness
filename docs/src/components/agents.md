@@ -39,7 +39,9 @@ that the diff makes false: comments, docstrings, messages, `CHANGELOG.md`, `KNOW
 the docs. It checks each claim and fixes the false ones. Its report lists the lines that it
 checked and fixed. Then it commits and returns `Verdict: ready for critic`. After each critic
 round, the caller starts a new builder on the same worktree. After a FAIL, the new builder fixes
-the blocking defects and records other defects in the repository's `KNOWN_ISSUES.md`. After a
+the blocking defects and records other defects in the repository's `KNOWN_ISSUES.md`. Before it
+returns, it runs the mutants of its fix diff and re-runs the reproducers of every earlier critic,
+and its report lists both. After a
 PASS, it rereads the text of the whole branch, runs `julia-branch-verifier` and opens the pull
 request.
 

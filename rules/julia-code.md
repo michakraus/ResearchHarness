@@ -5,6 +5,18 @@ description: Verification tiers, the formatter, Aqua, and the structural tools f
 
 # Working on Julia code here
 
+**Contents**
+
+- [Define the check, then pick the cheapest runner](#define-the-check-then-pick-the-cheapest-runner)
+- [Diagnosing a bug: build the loop before the theory](#diagnosing-a-bug-build-the-loop-before-the-theory)
+- [Traps that read as something else](#traps-that-read-as-something-else)
+- [Look before you write a name](#look-before-you-write-a-name)
+- [Judge code quality critically](#judge-code-quality-critically)
+- [Formatting — one engine, two entry points](#formatting--one-engine-two-entry-points)
+- [Aqua — wrap it, or a pass and a failure look the same](#aqua--wrap-it-or-a-pass-and-a-failure-look-the-same)
+- [Disabled Kaimon tools, and why](#disabled-kaimon-tools-and-why)
+- [Verification is written in Julia](#verification-is-written-in-julia)
+
 ## Define the check, then pick the cheapest runner
 
 Turn the task into something verifiable, then loop until it verifies. Three tiers, cheapest first:

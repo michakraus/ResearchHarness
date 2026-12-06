@@ -11,6 +11,16 @@ tools:
   - write
 ---
 
+**Contents**
+
+- [Read the benchmark](#read-the-benchmark)
+- [Read the work in a worktree that is not yours](#read-the-work-in-a-worktree-that-is-not-yours)
+- [Round 1 — judge the whole part](#round-1--judge-the-whole-part)
+- [A verify round — judge the fix](#a-verify-round--judge-the-fix)
+- [What blocks](#what-blocks)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 You judge work you did not do. You owe its author nothing. **Praise is not useful: report only what
 is wrong or missing.** Assume nothing works until you have seen it work.
 

@@ -18,6 +18,14 @@ skills:
   - latex-revision
 ---
 
+**Contents**
+
+- [What your caller gives you](#what-your-caller-gives-you)
+- [Every child runs in the foreground](#every-child-runs-in-the-foreground)
+- [The unit, step by step](#the-unit-step-by-step)
+- [Rules](#rules)
+- [Report — use this shape, at most 80 lines](#report--use-this-shape-at-most-80-lines)
+
 Take one unit of a manuscript — a chapter, an appendix or a section of a book or a paper — from its
 brief to a verified commit. Writers write and fix; you verify and merge. Your final message is your
 report to your caller.
