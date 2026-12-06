@@ -1,0 +1,53 @@
+# A test that reads the wall clock passes or fails with the load of the machine, not with the code:
+# a CI runner or a busy laptop makes it flaky. The rule finds a @test (Test.@test too) whose
+# expression reads a clock: @elapsed, @time or @belapsed (each also qualified, as Base.@elapsed),
+# or a call of time(), time_ns() or now() with no argument (each also qualified, as Dates.now()).
+# A clock read outside a @test, as in a log line, is no hit. Tests live under test/, so the rule
+# applies to those files only.
+id: test-wall-clock
+language: julia
+severity: error
+message: "a @test reads the wall clock; test the result, or inject a clock, never a time bound"
+files:
+  - "**/test/**/*.jl"
+utils:
+  test-macro:
+    any:
+      - kind: macro_identifier
+        regex: '^@test$'
+      - kind: field_expression
+        has: { kind: macro_identifier, regex: '^@test$' }
+  clock-macro:
+    kind: macrocall_expression
+    has:
+      nthChild: 1
+      any:
+        - kind: macro_identifier
+          regex: '^@(elapsed|time|belapsed)$'
+        - kind: field_expression
+          has: { kind: macro_identifier, regex: '^@(elapsed|time|belapsed)$' }
+  # A call with an empty argument list of time, time_ns or now, by name or qualified.
+  clock-call:
+    kind: call_expression
+    all:
+      - has:
+          nthChild: 1
+          any:
+            - kind: identifier
+              regex: '^(time|time_ns|now)$'
+            - kind: field_expression
+              regex: '\.(time|time_ns|now)$'
+      - has:
+          kind: argument_list
+          not: { has: { nthChild: 1, named: true } }
+rule:
+  kind: macrocall_expression
+  all:
+    - has: { nthChild: 1, matches: test-macro }
+    - has:
+        kind: macro_argument_list
+        has:
+          stopBy: end
+          any:
+            - matches: clock-macro
+            - matches: clock-call

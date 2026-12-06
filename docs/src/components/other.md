@@ -455,6 +455,32 @@ nor is a name that only holds the suffix, such as `MethodErrorFlag`, or a type n
 after `catch`. The rule has the `files:` globs `**/src/**/*.jl`, `**/ext/**/*.jl` and
 `**/test/**/*.jl`.
 
+## `rules/test-wall-clock.yml`
+
+The rule `test-wall-clock` finds a `@test`, `Test.@test` too, whose expression reads the wall
+clock: `@elapsed`, `@time` or `@belapsed`, each also qualified as `Base.@elapsed`, or a call of
+`time()`, `time_ns()` or `now()` with no argument, each also qualified as `Dates.now()`. Such a
+test passes or fails with the load of the machine. Test the result, or inject a clock.
+
+A clock read outside a `@test`, as in `t = @elapsed f()` for a log line, is no hit; nor is a
+call with an argument, such as `time(sol)`, or `@test_nowarn @time f()`. A time bound kept in a
+variable and tested later, as `t = @elapsed f(); @test t < 1`, is a limit of the rule: it is no
+hit. The rule has the `files:` glob `**/test/**/*.jl`.
+
+## `rules/abstract-field.yml`
+
+The rule `abstract-field` finds a field of a struct, mutable or not, whose declared type is never
+concrete: `Any`, `Function`, `Real` or `AbstractArray`; `Vector`, `Matrix` or `Array` with no
+parameters; or any type with a parameter `<:…`, such as `Vector{<:Real}` or
+`Dict{Symbol, <:Any}`. Each name counts also as `Base.<name>` or `Core.<name>`. A field with a
+default value of `Base.@kwdef` and a `const` field count too. Every read of such a field is a
+runtime dispatch. Parametrise the field, as `x::T` with `struct S{T}`.
+
+`Union{Nothing, X}` is no hit: the compiler splits a small union. A field with no type, a typed
+argument of an inner constructor and a typed local variable are not hits. Other abstract types,
+such as `Number` or `AbstractVector`, are no hit of this rule; `concrete-fields.jl` judges every
+field of a loaded package. The rule has the `files:` globs `**/src/**/*.jl` and `**/ext/**/*.jl`.
+
 ## The rules of severity warning
 
 The three rules in the sections below have the severity `warning`. The pre-commit stage of ast-grep
@@ -526,7 +552,10 @@ with `debug-probe` must hit exactly `src/probe.jl` and `ext/probe.jl`. A scan wi
 `test-throws-bare-type` must hit exactly `test/throws.jl`, with the severity `error`. A scan with
 `catch-binds-type-name` must hit exactly the three files `catch.jl` under `src/`, `ext/` and
 `test/`, with the severity `error`, and a scan with `catch-variable-unused` the same three files,
-with the severity `warning`.
+with the severity `warning`. The files `clock.jl`, with one `@test @elapsed(f()) < 1`, and
+`fields.jl`, with one field `a::Any`, are in the same four directories. A scan with
+`test-wall-clock` must hit exactly `test/clock.jl`, and a scan with `abstract-field` exactly
+`src/fields.jl` and `ext/fields.jl`, each with the severity `error`.
 
 ### The `ast-grep` job of CI
 
@@ -535,10 +564,10 @@ workflow names `ast-grep/**`, so a change of a rule or a rule test alone starts 
 installs the release 0.51.2 of ast-grep, with its SHA-256, and builds the parser with
 `build-julia.sh`. `research-sgconfig.yml` names its paths relative to `~/Research`, so the job
 writes a configuration with the checkout's absolute paths. Then it runs `ast-grep test` and the
-four scans of `rule-tests/scope/`. The job fails when a test fails, when a test names a rule that
+six scans of `rule-tests/scope/`. The job fails when a test fails, when a test names a rule that
 does not exist, when a scan does not hit exactly the files that the section above names, or when
-a hit of `test-throws-bare-type`, `catch-binds-type-name` or `catch-variable-unused` does not
-have the severity that the section above names.
+a hit of `test-throws-bare-type`, `catch-binds-type-name`, `catch-variable-unused`,
+`test-wall-clock` or `abstract-field` does not have the severity that the section above names.
 
 ## `.gitleaks.toml`
 

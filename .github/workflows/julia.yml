@@ -167,3 +167,18 @@ jobs:
             test "$hits" = "ext/catch.jl src/catch.jl test/catch.jl "
             if grep -v "\"severity\":\"$severity\"" "$RUNNER_TEMP/scope-$rule.json"; then exit 1; fi
           done
+      # test-wall-clock must hit exactly the file under test/, and abstract-field exactly the files
+      # under src/ and ext/; both block a commit, so every hit has the severity error.
+      - name: Scope of test-wall-clock and abstract-field
+        working-directory: ast-grep/rule-tests/scope
+        run: |
+          for pair in "test-wall-clock:test/clock.jl " "abstract-field:ext/fields.jl src/fields.jl "; do
+            rule=${pair%%:*}
+            expected=${pair#*:}
+            ast-grep scan -c "$RUNNER_TEMP/sgconfig.yml" --custom-languages allow --filter "^$rule\$" \
+              --json=stream . > "$RUNNER_TEMP/scope-$rule.json" || true
+            hits=$(sed -n 's/.*"file":"\([^"]*\)".*/\1/p' "$RUNNER_TEMP/scope-$rule.json" | sed 's|^\./||' | sort -u | tr '\n' ' ')
+            echo "$rule hits: $hits"
+            test "$hits" = "$expected"
+            if grep -v '"severity":"error"' "$RUNNER_TEMP/scope-$rule.json"; then exit 1; fi
+          done
