@@ -76,6 +76,7 @@ from . import REPO, fsutil, jsonio
 
 EVIDENCE = REPO / "skills" / "build-part" / "evidence.md"
 RUN_TESTS = REPO / "scripts" / "run-tests.jl"
+SETTINGS = REPO / "settings" / "settings.proposal.json"
 SPEC_GATE = REPO / "scripts" / "spec-gate.py"
 SPEC_BUNDLE = REPO / "scripts" / "spec-bundle.py"
 SPEC_VALIDATE = REPO / "scripts" / "spec-validate.py"
@@ -462,9 +463,23 @@ The answer SHALL be positive, as the book's is.
 """
 SPEC_OK = {"premise": "true", "domain": "- domain: the default call, with no argument\n", "check": "true"}
 
-# The fixture tree of the copies: what each copy holds, and what it leaves out.
-KEPT = ["src/A.jl", "test/runtests.jl", "env.jl", "env.ts", "src/env.ts"]
-LEFT_OUT = [".env", ".env.ts", "test/.env.local", ".git/HEAD", ".claude/scratch/x"]
+# The fixture tree of the copies: what each copy holds, and what it leaves out. `LEFT_OUT` holds a
+# file for each name of the `Read(**/…)` entries of the settings, `X.PEM` in upper case; `KEPT`
+# holds names that hold `env`, `key` or `pem` and match no denied name.
+KEPT = ["src/A.jl", "test/runtests.jl", "env.jl", "env.ts", "src/env.ts", "src/keys.jl", "docs/pem.md"]
+LEFT_OUT = [
+    ".env",
+    ".env.ts",
+    "test/.env.local",
+    ".git/HEAD",
+    ".claude/scratch/x",
+    "docs/.CondaPkg/env/ssl/cert.pem",
+    "docs/X.PEM",
+    "test/server.key",
+    "id_rsa",
+    "test/id_ed25519.pub",
+    "secrets/token",
+]
 
 # The files whose fix round runs only the mutants that the fix touches.
 FIX_ROUND_FILES = [
@@ -530,11 +545,11 @@ def run_tests_excludes(text: str) -> list[str] | None:
     return None if m is None else shlex.split(m.group(1))
 
 
-def copied(excludes: list[str], tmp: str, name: str) -> list[str]:
-    """The files that rsync with `excludes` copies from the fixture, relative to the copy."""
-    src, dst = pathlib.Path(tmp) / "pkg", pathlib.Path(tmp) / name
+def rsync_files(excludes: list[str], src: pathlib.Path, files: list[str], dst: pathlib.Path) -> list[str]:
+    """The files that rsync with `excludes` copies from a tree of `files` at `src`, made once, to
+    `dst`, relative to the copy."""
     if not src.exists():
-        for f in KEPT + LEFT_OUT:
+        for f in files:
             (src / f).parent.mkdir(parents=True, exist_ok=True)
             (src / f).write_text("x\n")
     rsync = shutil.which("rsync") or "rsync"
@@ -542,6 +557,67 @@ def copied(excludes: list[str], tmp: str, name: str) -> list[str]:
         [rsync, "-a", *excludes, f"{src}/", f"{dst}/"], check=True, capture_output=True, timeout=60
     )
     return sorted(str(p.relative_to(dst)) for p in dst.rglob("*") if p.is_file())
+
+
+def copied(excludes: list[str], tmp: str, name: str) -> list[str]:
+    """The files that rsync with `excludes` copies from the fixture, relative to the copy."""
+    return rsync_files(excludes, pathlib.Path(tmp) / "pkg", KEPT + LEFT_OUT, pathlib.Path(tmp) / name)
+
+
+def deny_names(settings: pathlib.Path) -> tuple[list[tuple[str, bool]], list[str]]:
+    """The names of the `Read(**/…)` entries of `permissions.deny` in `settings`, and each such
+    entry of another form. `**/X` gives `(X, False)`, and `**/X/**` gives `(X, True)`, a directory;
+    an `X` that is empty or holds a `/` or a glob character other than `*` is of another form."""
+    permissions = jsonio.load(settings).get("permissions")
+    deny = permissions.get("deny") if isinstance(permissions, dict) else None
+    names: list[tuple[str, bool]] = []
+    other: list[str] = []
+    for entry in deny if isinstance(deny, list) else []:
+        m = re.fullmatch(r"Read\(\*\*/(.*)\)", entry) if isinstance(entry, str) else None
+        if m is None:
+            continue
+        name = m.group(1).removesuffix("/**")
+        if not name or any(c in name for c in "/?[]{}\\"):
+            other.append(m.group(0))
+        else:
+            names.append((name, name != m.group(1)))
+    return names, other
+
+
+def deny_cases(check: Callable[[object, str], None]) -> None:
+    """Each name of a `Read(**/…)` entry of the settings is left out of both copies, in lower and
+    in upper case: the sandbox denies the read of the name in any case, and rsync, which cannot
+    read the file, exits 23."""
+    names, other = deny_names(SETTINGS)
+    check(not other, f"each Read(**/…) entry of the settings is **/X or **/X/** -> other {other}")
+    check(bool(names), f"the settings hold Read(**/…) entries -> {names}")
+    sources = [
+        ("the critic's copy in evidence.md", critic_excludes(EVIDENCE.read_text())),
+        ("copy_command in run-tests.jl", run_tests_excludes(RUN_TESTS.read_text())),
+    ]
+    # one file per name below its own directory, as a file or as a directory with a file in it,
+    # in a tree per case: a case-insensitive volume holds one of `x.pem` and `X.PEM`
+    trees = {
+        case: [
+            f"d{k}/{fill(name.replace('*', 'x'))}" + ("/x" if below else "")
+            for k, (name, below) in enumerate(names)
+        ]
+        for case, fill in (("lower", str.lower), ("upper", str.upper))
+    }
+    for label, excludes in sources:
+        check(excludes is not None, f"{label} holds an rsync command")
+        if excludes is None:
+            continue
+        with tempfile.TemporaryDirectory(prefix="harness-copies-deny-") as tmp:
+            held = {
+                case: rsync_files(
+                    excludes, pathlib.Path(tmp) / case, files, pathlib.Path(tmp) / f"copy-{case}"
+                )
+                for case, files in trees.items()
+            }
+        for j, (name, _) in enumerate(names):
+            copies = [f for files in held.values() for f in files if f.startswith(f"d{j}/")]
+            check(not copies, f"{label} leaves out {name} in lower and upper case -> copied {copies}")
 
 
 def spec_gate(tmp: str) -> tuple[dict[str, str], int, str]:
@@ -3057,8 +3133,8 @@ def probe_cases(check: Callable[[object, str], None]) -> None:
 
 
 def selftest() -> tuple[int, int]:
-    """The copies leave out `.env` and `.env.*`, and the spec gate refuses a part that spans
-    repositories: (number of cases, number wrong)."""
+    """The copies leave out each name that the sandbox denies to read, and the spec gate refuses a
+    part that spans repositories: (number of cases, number wrong)."""
     total = wrong = 0
 
     def check(ok: object, label: str) -> None:
@@ -3079,7 +3155,7 @@ def selftest() -> tuple[int, int]:
                 check(ok=False, label=f"{label}: no rsync command found")
                 continue
             files = copied(excludes, tmp, f"copy-{k}")
-            check(files == sorted(KEPT), f"{label} leaves out .git, .claude, .env and .env.* -> {files}")
+            check(files == sorted(KEPT), f"{label} holds exactly the kept files of the fixture -> {files}")
             # rsync writes the temporary copy of `env.ts` as `.env.ts.XXXXXX`, a name the sandbox
             # denies below a session's working directory; no test can set up that deny, so the
             # flag that writes each file under its own name is checked
@@ -3087,6 +3163,7 @@ def selftest() -> tuple[int, int]:
                 "--inplace" in excludes,
                 f"{label} copies env.ts in place, with no temporary .env.* name -> {excludes}",
             )
+    deny_cases(check)
     with tempfile.TemporaryDirectory(prefix="harness-spec-gate-") as tmp:
         verdicts, status, stderr = spec_gate(tmp)
         check(
