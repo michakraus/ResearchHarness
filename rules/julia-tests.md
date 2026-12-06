@@ -127,11 +127,6 @@ tagged with its rule, and exits 1 if there is any.
   docs-only dependency keeps its own bound.
 - **Every test file is self-contained.** It has its own `using`, and a fixed seed where it draws
   random numbers.
-- **A seeded draw is untyped, in the highest precision, and rounds on assignment**: `rand(rng)`,
-  `randn(rng)`, `randexp(rng)`, never `rand(rng, Float32)`. A typed or vectorised typed draw takes
-  another stream, so a Float32 and a Float64 run differ by sampling noise instead of by rounding.
-  This holds for seeded initialisers in `src/` too; a change or a review nit that types the draws
-  is a finding.
 - **No test passes or fails on wall-clock time.** Timing code takes a clock argument, and the test
   gives it a fake clock; a time bound is a finding, fixed by the clock, never by a wider bound.
 - **A test checks function, not a training outcome.** A test of a learning package checks values,
