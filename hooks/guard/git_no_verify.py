@@ -20,18 +20,23 @@ sets `core.hooksPath`, in any case. The value of an option that takes one, such 
   * **`git push`** that skips its hooks: read the commits that it pushes in the repository of the
     call (the working directory moved by each `cd` before the part and each `-C` or `--git-dir`
     of the call), and pass only when each of them changes paths below `.githooks/` and `.github/`
-    and the file `codecov.yml` at the top alone; deny otherwise. The pushed commits are those
-    that the sources of the refspecs reach and that no remote-tracking ref of the remote holds:
-    `git log --name-only --not --remotes=<remote>`. A merge counts with the paths that it
-    changes against every parent (`--diff-merges=dense-combined`), so a merge of the default
-    branch into a maintenance branch adds no path. A refspec's source is the part before `:`,
-    with a leading `+` removed; an empty source deletes and pushes nothing. With no refspec, the
-    source is `HEAD`, and with no remote, the remote is the one of `@{push}`.
+    and the file `codecov.yml` at the top alone; deny otherwise. The commits of a refspec are
+    those that its source reaches and the remote-tracking ref of its destination does not hold:
+    `git log --name-only <source> --not refs/remotes/<remote>/<branch>`. So a branch that the
+    remote already holds under another name still counts in full against `main`. A merge counts
+    with the paths that it changes against every parent (`--diff-merges=dense-combined`), so a
+    merge of the default branch into a maintenance branch adds no path. A refspec's source is the
+    part before `:`, with a leading `+` removed, and an empty source deletes and pushes nothing;
+    its destination is the part after `:`, without `refs/heads/`, or without a `:` the branch of
+    the source's name, the current branch for `HEAD`. With no refspec, the source is `HEAD` and
+    the destination is the one of `@{push}`.
   * **A push whose commits the check cannot tell**: deny, with the reason. That is a push with
-    `--all`, `--mirror`, `--tags` or `--branches`; a source with a glob, a brace, `$` or a
-    backtick, or one that starts with `-`; no refspec where `push.default` is `matching` or the remote has a
-    `remote.<name>.push` refspec; no remote where `@{push}` names none; a repository that the
-    check cannot place, as after `cd $X`; and a `git` that fails or times out.
+    `--all`, `--mirror`, `--tags` or `--branches`; a source or destination with a glob, a brace,
+    `$` or a backtick, or one that starts with `-`; a destination that is no branch, as a tag; a
+    destination with no remote-tracking ref, as a new branch; no refspec where `@{push}` names no
+    branch of the remote, `push.default` is `matching` or the remote has a `remote.<name>.push`
+    refspec; a repository that the check cannot place, as after `cd $X`; and a `git` that fails
+    or times out.
   * **A subcommand that the check cannot know**, such as `git pus{h,}` or an alias that can write
     (`git_writes.subcommand`), with `--no-verify` after it: deny.
 
@@ -180,22 +185,27 @@ def push_flag(arguments: list[str]) -> str | None:
     return None
 
 
-def remote_of_push(directory: str) -> str | None:
-    """The remote that `@{push}` of the current branch names in `directory`: the longest name of
-    `git remote` that its remote-tracking ref starts with; None when git names none."""
-    tracking = git(directory, "rev-parse", "--symbolic-full-name", "@{push}")
+def push_tracking(directory: str) -> str | None:
+    """The remote-tracking ref that `@{push}` of the current branch names in `directory`, such as
+    `refs/remotes/origin/main`; None when git names none."""
+    found = git(directory, "rev-parse", "--symbolic-full-name", "@{push}")
+    ref = found.strip() if found is not None else ""
+    return ref if ref.startswith("refs/remotes/") else None
+
+
+def remote_of(tracking: str, directory: str) -> str | None:
+    """The remote of the remote-tracking ref `tracking`: the longest name of `git remote` that it
+    starts with; None when no name does or git fails."""
     remotes = git(directory, "remote")
-    if tracking is None or remotes is None:
-        return None
-    ref = tracking.strip().removeprefix("refs/remotes/")
-    names = [name for name in remotes.split() if ref.startswith(f"{name}/")]
+    ref = tracking.removeprefix("refs/remotes/")
+    names = [name for name in (remotes or "").split() if ref.startswith(f"{name}/")]
     return max(names, key=len) if names else None
 
 
-def default_sources(remote: str, directory: str) -> list[str] | str:
-    """The sources of a `git push` to `remote` that names no refspec: `HEAD`, or the reason that
-    the check cannot tell them, where `push.default` is `matching` or the remote has a
-    `remote.<name>.push` refspec."""
+def pushes_more(remote: str, directory: str) -> str | None:
+    """Why a `git push` to `remote` that names no refspec can push more than the current branch:
+    `push.default` is `matching`, or the remote has a `remote.<name>.push` refspec; None when it
+    cannot."""
     listed = git(directory, "config", "--list", "-z")
     if listed is None:
         return "`git config` fails in the repository."
@@ -206,57 +216,84 @@ def default_sources(remote: str, directory: str) -> list[str] | str:
         for key, _, value in settings
     ):
         return "The push names no refspec, and the configuration can push more than `HEAD`."
-    return ["HEAD"]
+    return None
 
 
-def sources_of(arguments: list[str], directory: str) -> tuple[str, list[str]] | str:
-    """(the remote, the sources of the refspecs) of `git push <arguments>`, or the reason that
-    the check cannot tell them."""
+def destination(source: str, target: str | None, directory: str) -> str | None:
+    """The branch of the remote that a refspec with `source` and the destination `target` (None
+    without a `:`) updates; None when the check cannot tell, as for a tag or an expansion. Without
+    a destination, git pushes a branch to the branch of its own name, and `HEAD` to the current
+    branch."""
+    if target is None:
+        if source == "HEAD":
+            found = git(directory, "symbolic-ref", "--short", "-q", "HEAD")
+            return found.strip() or None if found is not None else None
+        target = source
+    if not EXPANSIONS.isdisjoint(target) or target.startswith("-"):
+        return None
+    if target.startswith("refs/heads/"):
+        return target.removeprefix("refs/heads/") or None
+    return None if target.startswith("refs/") else target
+
+
+def targets_of(arguments: list[str], directory: str) -> list[tuple[str, str]] | str:
+    """The (source, remote-tracking ref of its destination) of each refspec of `git push
+    <arguments>`, or the reason that the check cannot tell them. A refspec with an empty source
+    deletes and pushes nothing."""
     unnamed = next((argument for argument in arguments if argument in UNNAMED), None)
     if unnamed is not None:
         return f"`{unnamed}` pushes refs that no refspec names."
     named = positional(arguments)
-    remote = named[0] if named else remote_of_push(directory)
-    if remote is None:
-        return "The push names no remote, and `@{push}` names none."
-    refspecs = named[1:]
-    if not refspecs:
-        found = default_sources(remote, directory)
-        return found if isinstance(found, str) else (remote, found)
-    sources: list[str] = []
-    for refspec in refspecs:
-        source = refspec.removeprefix("+").split(":", 1)[0]
+    if not named[1:]:
+        tracking = push_tracking(directory)
+        remote = remote_of(tracking, directory) if tracking is not None else None
+        if tracking is None or remote is None or (named and named[0] != remote):
+            return "The push names no refspec, and `@{push}` names no branch of its remote."
+        more = pushes_more(remote, directory)
+        return more if more is not None else [("HEAD", tracking)]
+    remote = named[0]
+    targets: list[tuple[str, str]] = []
+    for refspec in named[1:]:
+        source, colon, target = refspec.removeprefix("+").partition(":")
         if not EXPANSIONS.isdisjoint(source) or source.startswith("-"):
             return f"The check cannot read the refspec `{refspec}`."
-        if source:
-            sources.append(source)
-    return remote, sources
+        if not source:
+            continue
+        branch = destination(source, target if colon else None, directory)
+        if branch is None:
+            return f"The check cannot tell which branch the refspec `{refspec}` updates."
+        targets.append((source, f"refs/remotes/{remote}/{branch}"))
+    return targets
 
 
 def pushed_paths(arguments: list[str], directory: str) -> list[str] | str:
-    """The paths that the commits of `git push <arguments>` change, in the order of `git log`, or
-    the reason that the check cannot tell them."""
-    found = sources_of(arguments, directory)
+    """The paths that the commits of `git push <arguments>` add to each destination change, in the
+    order of `git log`, or the reason that the check cannot tell them. The commits of a refspec
+    are those that its source reaches and the remote-tracking ref of its destination does not."""
+    found = targets_of(arguments, directory)
     if isinstance(found, str):
         return found
-    remote, sources = found
-    if not sources:
-        return []
-    out = git(
-        directory,
-        "log",
-        "--format=",
-        "--name-only",
-        "-z",
-        "--diff-merges=dense-combined",
-        *sources,
-        "--not",
-        f"--remotes={remote}",
-        "--",
-    )
-    if out is None:
-        return "`git log` of the pushed commits fails."
-    return list(dict.fromkeys(path.strip("\n") for path in out.split("\0") if path.strip("\n")))
+    paths: list[str] = []
+    for source, tracking in found:
+        if git(directory, "rev-parse", "--verify", "--quiet", f"{tracking}^{{commit}}") is None:
+            short = tracking.removeprefix("refs/remotes/")
+            return f"No remote-tracking ref `{short}` shows what the push adds to its destination."
+        out = git(
+            directory,
+            "log",
+            "--format=",
+            "--name-only",
+            "-z",
+            "--diff-merges=dense-combined",
+            source,
+            "--not",
+            tracking,
+            "--",
+        )
+        if out is None:
+            return "`git log` of the pushed commits fails."
+        paths += [path.strip("\n") for path in out.split("\0") if path.strip("\n")]
+    return list(dict.fromkeys(paths))
 
 
 def push_verdict(command: str, flag: str, arguments: list[str], directory: str | None) -> Verdict:

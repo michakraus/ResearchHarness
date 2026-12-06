@@ -2520,20 +2520,33 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git commit -m x -- -n"}, "cwd": "@@CWD@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git commit -S -m x"}, "cwd": "@@CWD@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git log -n 3"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin maint:main"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin maint:refs/heads/main"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin HEAD:main"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin maint"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin maint:refs/heads/maint"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PUSHED@@ push --no-verify origin maint"}, "cwd": "@@CWD@@"}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push origin code"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin code"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin code"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin :old"}, "cwd": "@@PUSHED@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PUSHED@@ push --no-verify origin maint:main"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push origin code:main"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin code:main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin origin/code:main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin refs/remotes/origin/code:refs/heads/main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin maint:main code:main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin code:maint"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PUSHED@@ push --no-verify origin code"}, "cwd": "@@CWD@@"}, "decision": "deny"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PUSHED@@ push --no-verify origin code:main"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin maint:fresh"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin maint:refs/tags/v1"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin 'maint:ma*'"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify other"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify --tags origin"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin 'ma*'"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -c core.hooksPath=/dev/null push origin code"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -c core.hooksPath=/dev/null push origin code:main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin main"}, "cwd": "@@CWD@@"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git commit -n -m x"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git -C @@PUSHED@@ push --no-verify origin code:main"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git -C @@PUSHED@@ push --no-verify origin maint:main"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git commit -m x"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git commit --no-verify -m x"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git commit -m x"}, "decision": "pass"}

@@ -148,9 +148,9 @@ as in CI, else the one of the research tree's `Harness/`. It checks the time lim
 stage and the load test, also for a child that holds the output and for a process that leaves
 the group, that the time box sends no SIGKILL after it returns, and that `pre-commit.jl`,
 `pre-push.jl` and `check.jl` are in SciML style. A tense hit in the staged diff warns and the
-commit passes, and so does a commit without `.githooks/check.jl`. For `pre-push` it checks each case of the gate and the suite,
-the interrupt with a group that outlives its SIGKILL, and the headline of an error. CI runs it on
-Linux.
+commit passes, and so does a commit without `.githooks/check.jl`. For `pre-push` it checks each
+case of the gate and the suite, the interrupt with a group that outlives its SIGKILL, and the
+headline of an error. CI runs it on Linux.
 
 ## `check.jl` and `check-test.jl`
 

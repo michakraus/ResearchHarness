@@ -1421,7 +1421,7 @@ end
             popfirst!(LOAD_PATH)
         end
         style = Base.invokelatest(() -> formatter.SciMLStyle())
-        for program in (PROGRAM, joinpath(@__DIR__, "pre-push.jl"))
+        for program in (PROGRAM, joinpath(@__DIR__, "pre-push.jl"), CHECKS)
             @test Base.invokelatest(formatter.format, program, style; overwrite = false)
         end
     end

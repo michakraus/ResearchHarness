@@ -331,10 +331,11 @@ OUTSIDE = str(pathlib.PurePosixPath(FIXTURE.name, "outside", *(f"o{i}" for i in 
 # A directory whose `.git` is a link to a name that does not exist.
 DANGLING = HOME + "/dangling"
 # The work tree of the `--no-verify` push cases, `@@PUSHED@@` in the corpus, with the bare remote
-# `origin` at PUSHED_REMOTE: `main` is pushed and holds `src/A.jl` and `src/B.jl`; the local
-# branch `maint` adds `.github/workflows/CI.yml`, `.githooks/pre-commit` and `codecov.yml` and then
-# merges a later `main`; `code` branches from `maint` and adds `src/C.jl`. The work tree is on `maint`, which has
-# no upstream.
+# `origin` at PUSHED_REMOTE: `main` holds `src/A.jl` and `src/B.jl`; `maint` adds
+# `.github/workflows/CI.yml`, `.githooks/pre-commit` and `codecov.yml` and then merges a later
+# `main`; `code` branches from `maint` and adds `src/C.jl`. All three are pushed, so `origin`
+# already holds the code commit on `code`. The work tree is on `maint`, whose upstream is
+# `origin/maint`.
 PUSHED = R + "/Packages/Pushed"
 PUSHED_REMOTE = FIXTURE.name + "/pushed.git"
 # The body files of the `gh pr create` cases, `@@BODIES@@/<name>` in the corpus, by name.
@@ -6868,8 +6869,10 @@ def pushed_repository(git: str, git_env: dict[str, str]) -> None:
     run("push", "-q", "origin", "main")
     run("switch", "-q", "maint")
     run("merge", "-q", "--no-edit", "main")
+    run("push", "-q", "-u", "origin", "maint")
     run("switch", "-q", "-c", "code")
     commit("code", {"src/C.jl": "c\n"})
+    run("push", "-q", "origin", "code")
     run("switch", "-q", "maint")
 
 

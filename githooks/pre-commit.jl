@@ -7,7 +7,7 @@
 #
 #   0. test layout              BLOCKS   on a commit that touches test/, any file type
 #   0.5 check.jl, staged        WARNS    the tense lint of the added lines; see `checks`
-#   1. JuliaFormatter          BLOCKS   formatting is mechanical and always fixable
+#   1. JuliaFormatter           BLOCKS   formatting is mechanical and always fixable
 #   2. fatou lint               WARNS    see `lint`
 #   2.5 unicode NFC             BLOCKS   the tree is NFC, so a non-NFC file is a regression
 #   2.7 ast-grep                BLOCKS   a hit on a line that the commit adds; see `ast_grep`

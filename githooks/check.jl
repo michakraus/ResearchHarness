@@ -54,7 +54,8 @@ textconv driver or pager runs, and the diff options of the environment are dropp
 repository's configuration does not change what a stage reads.
 """
 function git(args...)
-    cmd = addenv(`git -c core.quotePath=false --no-pager $args`, "GIT_DIFF_OPTS" => nothing,
+    cmd = addenv(
+        `git -c core.quotePath=false --no-pager $args`, "GIT_DIFF_OPTS" => nothing,
         "GIT_ICASE_PATHSPECS" => nothing, "GIT_GLOB_PATHSPECS" => nothing,
         "GIT_EXTERNAL_DIFF" => nothing)
     out = IOBuffer()
@@ -85,7 +86,8 @@ from the `+c,d` side of each hunk header of `git diff -U0 -M`. A pure rename add
 that git quotes, one with a control character or a quote, is no key. `nothing` when git fails.
 """
 function added_lines(d::Diff)
-    out = git("diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--text",
+    out = git(
+        "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--text",
         "--inter-hunk-context=0", d.args..., "--")
     out === nothing && return nothing
     added = Dict{String, Vector{UnitRange{Int}}}()
@@ -93,9 +95,11 @@ function added_lines(d::Diff)
     for line in eachline(IOBuffer(out))
         if startswith(line, "+++ ")
             path = startswith(line, "+++ b/") ? line[7:end] : nothing
-        elseif path !== nothing && (m = match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)) !== nothing
+        elseif path !== nothing &&
+               (m = match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)) !== nothing
             c = parse(Int, m[1])
-            push!(get!(added, path, UnitRange{Int}[]), c:(c + (m[2] === nothing ? 1 : parse(Int, m[2])) - 1))
+            push!(get!(added, path, UnitRange{Int}[]), c:(c + (m[2] === nothing ? 1 :
+                                                               parse(Int, m[2])) - 1))
         end
     end
     return added
@@ -132,7 +136,8 @@ The path that needs a CHANGELOG entry in the range `d`: the first changed path b
 function needs_entry(d::Diff, pairs)
     found = findfirst(((_, p),) -> any(c -> startswith(p, c), CODE), pairs)
     found === nothing || return pairs[found][2]
-    any(((_, p),) -> p == "Project.toml", pairs) && project_changed(d) && return "Project.toml"
+    any(((_, p),) -> p == "Project.toml", pairs) && project_changed(d) &&
+        return "Project.toml"
     return nothing
 end
 
@@ -144,8 +149,10 @@ commit of the range has the trailer `Changelog: none`. A line of the preamble ab
 `## ` heading, and an edit of a released section, records nothing.
 """
 function recorded(d::Diff, pairs, added)
-    any(((s, p),) -> s == "A" && occursin(r"^changelog\.d/[^/]+\.md$", p) &&
-                         p != "changelog.d/README.md", pairs) && return true
+    any(
+        ((s, p),) -> s == "A" && occursin(r"^changelog\.d/[^/]+\.md$", p) &&
+                     p != "changelog.d/README.md",
+        pairs) && return true
     ranges = get(added, "CHANGELOG.md", UnitRange{Int}[])
     if !isempty(ranges)
         text = show_new(d, "CHANGELOG.md")
@@ -159,6 +166,7 @@ function recorded(d::Diff, pairs, added)
             heading[i] = current
         end
         for r in ranges, i in r
+
             1 <= i <= length(lines) || continue
             h = heading[i]
             !isempty(strip(lines[i])) && h !== nothing && h ∉ done && return true
@@ -214,7 +222,8 @@ const WORDS = [
     "used to" => r"\bused to be\b|\b(?:it|this|that|which|they|there)\s+used to\b"i,
     "has been changed to" => r"\bha(?:s|ve) been changed to\b"i,
     "as of <version or date>" => Regex("\\bas of\\s+(?:v?\\d|$MONTH)", "i"),
-    "since <date>" => Regex("\\bsince (?:\\d{4}(?:-\\d{2}){0,2}\\b|$MONTH|\\d{1,2} $MONTH)", "i"),
+    "since <date>" =>
+        Regex("\\bsince (?:\\d{4}(?:-\\d{2}){0,2}\\b|$MONTH|\\d{1,2} $MONTH)", "i")
 ]
 
 "A line that holds this text is no hit: `# tense: ignore`, or `<!-- tense: ignore -->` in Markdown."
@@ -314,6 +323,7 @@ function tense_hits(d::Diff)
         lines = split(text, '\n')
         prose = kind === :julia ? julia_prose(lines) : markdown_prose(lines)
         for r in added[path], i in r
+
             1 <= i <= length(lines) || continue
             p = prose[i]
             (p === nothing || occursin(IGNORE, lines[i])) && continue
@@ -344,7 +354,8 @@ function tense(d::Diff; blocking)
         println("$(GREEN)tense: ok$(NC)")
         return true
     end
-    head = blocking ? "$(RED)tense: FAILED$(NC)" : "$(YELLOW)tense: $(length(hits)) hit(s) — advisory$(NC)"
+    head = blocking ? "$(RED)tense: FAILED$(NC)" :
+           "$(YELLOW)tense: $(length(hits)) hit(s) — advisory$(NC)"
     println(head, " — an added line dates the text or narrates its history; write the present state,")
     println("    and the history in the CHANGELOG. A line that must keep its word takes `tense: ignore`.")
     println(indent(["$p:$i: $w: $(first(l, 120))" for (p, i, w, l) in hits]))

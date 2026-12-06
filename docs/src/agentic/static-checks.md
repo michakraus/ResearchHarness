@@ -81,7 +81,7 @@ breaking one.
 ## Syntax rules
 
 Some defects have a fixed shape in the syntax tree, and ast-grep finds them with the Julia
-grammar. The harness has ten such rules, each with a test of positive and negative snippets:
+grammar. The harness has twelve such rules, each with a test of positive and negative snippets:
 
 | rule | severity | finds |
 |:--|:--|:--|

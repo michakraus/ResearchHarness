@@ -1,8 +1,9 @@
 - **The guard refuses a `git commit` that skips its hooks, on every frontend.** `--no-verify`,
   its prefixes from `--no-veri`, `-n` in a cluster such as `-an`, and a `-c core.hooksPath` before
-  the subcommand all count. A `git push --no-verify` passes only when every pushed commit changes
+  the subcommand all count. A `git push --no-verify` passes only when every commit that it adds
+  to a destination branch, counted against the remote-tracking ref of that branch, changes
   `.githooks/`, `.github/` and `codecov.yml` alone, so the suite that the pre-push hook skips
-  cannot miss a source change.
+  cannot miss a source change; a push to a branch with no remote-tracking ref is denied.
 - **The `gh pr create` check reads the body of the pull request.** It denies a body, from
   `--body` or the file of `--body-file`, that holds a local path or a closing keyword before an
   issue, unless a marker line of the body allows that kind; a body file that it cannot read is

@@ -589,19 +589,25 @@ arguments hold `--no-verify`, or a prefix of it that git takes, from `--no-veri`
 before the subcommand sets `core.hooksPath`, in any case. The value of an option, such as the
 message of `-m`, is no option, and nothing after `--` is one.
 
-For a push, the check reads the pushed commits in the repository of the call:
-`git log --name-only --diff-merges=dense-combined <sources> --not --remotes=<remote>`. A merge
-counts with the paths that it changes against every parent, so a merge of the default branch into
-a maintenance branch adds no path. With no refspec the source is `HEAD`, and with no remote the
-remote is the one of `@{push}`. The check denies a push whose commits it cannot tell: one with
-`--all`, `--mirror`, `--tags` or `--branches`, a source with a glob, a brace, `$` or a backtick,
-no refspec where `push.default` is `matching` or the remote has a push refspec, no remote where
-`@{push}` names none, a repository that it cannot place, and a `git` that fails. A subcommand that
+For a push, the check reads in the repository of the call the commits that each refspec adds to
+its destination: `git log --name-only --diff-merges=dense-combined <source> --not
+refs/remotes/<remote>/<branch>`. So a topic branch that the remote already holds still counts in
+full when it is pushed to `main`. A merge counts with the paths that it changes against every
+parent, so a merge of the default branch into a maintenance branch adds no path. The destination
+is the part of the refspec after `:`, without `refs/heads/`; without a `:`, it is the branch of
+the source's name, or the current branch for `HEAD`. With no refspec, the source is `HEAD` and the
+destination is the one of `@{push}`. A refspec with an empty source deletes and pushes nothing.
+The check denies a push whose commits it cannot tell: one with `--all`, `--mirror`, `--tags` or
+`--branches`; a source or destination with a glob, a brace, `$` or a backtick; a destination that
+is no branch, such as a tag; a destination with no remote-tracking ref, such as a new branch; no
+refspec where `@{push}` names no branch of the remote, `push.default` is `matching` or the remote
+has a push refspec; a repository that it cannot place; and a `git` that fails. A subcommand that
 it cannot know, such as `git pus{h,}`, with `--no-verify` is denied, and so is a command that it
 cannot read that holds `--no-veri` or `hookspath`. A permission rule cannot state this: it sees
 neither the cluster `-an` nor the commits that a push carries.
 
-`harness push --no-verify` runs `git` inside the `harness` process, so the check does not see it.
+`harness repos push --no-verify` runs `git` inside the `harness` process, so the check does not
+see it.
 
 ### The web check
 
