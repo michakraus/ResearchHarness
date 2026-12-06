@@ -17,6 +17,7 @@ const HOOK = joinpath(@__DIR__, "pre-commit")
 const PROGRAM = joinpath(@__DIR__, "pre-commit.jl")
 const PREPUSH = joinpath(@__DIR__, "pre-push")
 const LAYOUT = joinpath(dirname(@__DIR__), "scripts", "test-layout.jl")
+const CHECKS = joinpath(@__DIR__, "check.jl")
 
 const FORMATTED = """
     module Fixture
@@ -361,9 +362,26 @@ end
         code, out = run_hook(nothing; project = nothing,
                              extra = [".githooks/pre-commit.jl" => read(PROGRAM, String),
                                       ".githooks/pre-push.jl" => read(joinpath(@__DIR__, "pre-push.jl"), String),
-                                      ".githooks/test-layout.jl" => read(LAYOUT, String)])
+                                      ".githooks/test-layout.jl" => read(LAYOUT, String),
+                                      ".githooks/check.jl" => read(CHECKS, String)])
         @test occursin("formatting: ok", out)
         @test code == 0
+    end
+
+    # The stages of check.jl only warn on the staged diff: a hit is listed, and the commit passes.
+    @testset "a tense hit in the staged diff warns and passes" begin
+        code, out = run_hook(FORMATTED;
+                             extra = [".githooks/check.jl" => read(CHECKS, String),
+                                      "README.md" => "# Fixture\n\nPreviously a stub.\n"])
+        @test code == 0
+        @test occursin("tense: 1 hit(s) — advisory", out)
+        @test occursin("README.md:3: previously:", out)
+    end
+
+    @testset "without .githooks/check.jl, the hook warns and passes" begin
+        code, out = run_hook(FORMATTED)
+        @test code == 0
+        @test occursin("checks: .githooks/check.jl is missing", out)
     end
 
     @testset "a file that is not NFC is refused" begin
@@ -1403,7 +1421,7 @@ end
             popfirst!(LOAD_PATH)
         end
         style = Base.invokelatest(() -> formatter.SciMLStyle())
-        for program in (PROGRAM, joinpath(@__DIR__, "pre-push.jl"))
+        for program in (PROGRAM, joinpath(@__DIR__, "pre-push.jl"), CHECKS)
             @test Base.invokelatest(formatter.format, program, style; overwrite = false)
         end
     end

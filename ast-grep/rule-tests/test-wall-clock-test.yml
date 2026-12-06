@@ -1,0 +1,23 @@
+id: test-wall-clock
+valid:
+  - "@test f(1) == 2"
+  - "t = @elapsed f(1)\n@info \"took\" t"
+  - "@test time(sol) == 1.0"
+  - "@test now(clock) == 3"
+  - "@test_nowarn @time f(1)"
+  - "@testset \"x\" begin\n    @info @elapsed(f())\n    @test f() == 1\nend"
+  - "@test timeit(x) > 0"
+  - "@test elapsed == 2"
+invalid:
+  - "@test @elapsed(f()) < 1"
+  - "@test (@elapsed f()) < 1"
+  - "@test (time() - t0) < 2"
+  - "@test time_ns() - t0 < 10^9"
+  - "@test Dates.now() > t"
+  - "@test now() > t"
+  - "@test Base.time_ns() > t"
+  - "@test @belapsed(f()) < 1e-3"
+  - "@test (@time f()) == 1"
+  - "@test Base.@elapsed(f()) < 1"
+  - "Test.@test @elapsed(f()) < 1"
+  - "@testset \"x\" begin\n    @test @elapsed(f()) < 1\nend"

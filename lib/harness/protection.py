@@ -1143,14 +1143,19 @@ def workflow_cases() -> tuple[int, int]:
 # The term of CI.yml's job names that adds ` - <group>` for a group that is not empty.
 GROUP_TERM = "${{ matrix.group && format(' - {0}', matrix.group) || '' }}"
 
+# The checks of CI.yml that no ruleset requires: the `groups` job and the `static` job.
+UNREQUIRED = ["Static checks", "Test groups"]
+
 
 def template_cases() -> tuple[int, int]:
     """`workflow_checks` on the canonical CI.yml: refused as it is, because its matrices read the
     outputs of the `groups` job; and with the rows that the script of that job writes for one event
     filled in as the `include` of `test` and `test-other`, and the group term of a name read as the
-    group's suffix, the contexts that the event reports. A pull request reports `Test groups` and
-    REQUIRED_CHECKS, or GROUPED_CHECKS with the groups `core` and `long`, and for each group file
-    `Test groups` and the list of `required_checks`; the weekly run adds `min` on macOS and Windows."""
+    group's suffix, the contexts that the event reports. A pull request reports `Test groups`,
+    `Static checks` and REQUIRED_CHECKS, or GROUPED_CHECKS with the groups `core` and `long`, and
+    for each group file the two and the list of `required_checks`; the weekly run adds `min` on
+    macOS and Windows. `workflow_checks` lists a job whose `if:` names a pull request on every
+    event, so `Static checks` is in the weekly list too. Neither of the two is required."""
     ci = REPO / "githooks" / "workflows" / "CI.yml"
     text = ci.read_text()
     pr, weekly_run = ("pull_request", "refs/pull/1/merge"), ("schedule", "refs/heads/main")
@@ -1186,20 +1191,20 @@ def template_cases() -> tuple[int, int]:
         cases: list[tuple[str, str, list[str] | str]] = [
             ("CI.yml as it is is refused", text, "job test: the matrix is not a table of lists"),
             (
-                "CI.yml on a pull request reports Test groups and REQUIRED_CHECKS",
+                "CI.yml on a pull request reports UNREQUIRED and REQUIRED_CHECKS",
                 filled(scratch, None, pr)[0],
-                sorted([*REQUIRED_CHECKS, "Test groups"]),
+                sorted([*REQUIRED_CHECKS, *UNREQUIRED]),
             ),
             (
-                "CI.yml on a pull request with the groups core and long reports Test groups and "
+                "CI.yml on a pull request with the groups core and long reports UNREQUIRED and "
                 "GROUPED_CHECKS",
                 filled(scratch, two, pr)[0],
-                sorted([*GROUPED_CHECKS, "Test groups"]),
+                sorted([*GROUPED_CHECKS, *UNREQUIRED]),
             ),
             (
                 "CI.yml on a weekly run adds min on macOS and Windows",
                 filled(scratch, None, weekly_run)[0],
-                sorted([*REQUIRED_CHECKS, "Test groups", *weekly]),
+                sorted([*REQUIRED_CHECKS, *UNREQUIRED, *weekly]),
             ),
         ]
         for label, groups_file in (
@@ -1210,9 +1215,9 @@ def template_cases() -> tuple[int, int]:
             body, repo = filled(scratch, groups_file, pr)
             cases.append(
                 (
-                    f"CI.yml on a pull request with {label} reports Test groups and required_checks",
+                    f"CI.yml on a pull request with {label} reports UNREQUIRED and required_checks",
                     body,
-                    sorted([*required_checks(repo), "Test groups"]),
+                    sorted([*required_checks(repo), *UNREQUIRED]),
                 )
             )
         path = scratch / "CI.yml"

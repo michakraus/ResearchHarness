@@ -1,0 +1,43 @@
+# A struct field of an abstract type makes every read of it a runtime dispatch and boxes its
+# value. The rule finds a field of a struct, mutable or not, whose declared type is one that is
+# never concrete: Any, Function, Real or AbstractArray; Vector, Matrix or Array with no
+# parameters; or any parametrised type with a parameter `<:…`, as Vector{<:Real}. Each name also
+# qualified, as Base.Function. A field with a default value of Base.@kwdef and a const field count
+# too. Union{Nothing, X} is no hit: it is small and the compiler splits it. Parametrise the field,
+# as x::T with S{T}. The rule reads the package's code, under src/ and ext/.
+id: abstract-field
+language: julia
+severity: error
+message: "a struct field has an abstract type; parametrise it, as x::T with struct S{T}"
+files:
+  - "**/src/**/*.jl"
+  - "**/ext/**/*.jl"
+utils:
+  struct-body:
+    kind: block
+    inside: { kind: struct_definition }
+  abstract-type:
+    any:
+      - kind: identifier
+        regex: '^(Any|Function|Vector|Matrix|Array|Real|AbstractArray)$'
+      - kind: field_expression
+        regex: '^(Base|Core)\.(Any|Function|Vector|Matrix|Array|Real|AbstractArray)$'
+      # A parametrised type with a parameter `<:…`, as Vector{<:Real} or Dict{Symbol, <:Any}.
+      - kind: parametrized_type_expression
+        has:
+          kind: curly_expression
+          has:
+            kind: unary_expression
+            has: { nthChild: 1, kind: operator, regex: '^<:$' }
+rule:
+  kind: typed_expression
+  all:
+    - has: { nthChild: 1, kind: identifier }
+    - has:
+        nthChild: { position: 1, reverse: true }
+        matches: abstract-type
+    - any:
+        - inside: { matches: struct-body }
+        - inside:
+            any: [ { kind: const_statement }, { kind: assignment } ]
+            inside: { matches: struct-body }

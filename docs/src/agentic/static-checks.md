@@ -33,7 +33,7 @@ deleted, so that the instructions do not grow and nothing says the same thing tw
 | [public API diff](#the-public-api-before-a-release) | a public name or method that goes away | the `julia-release` skill, before a release | yes: the skill stops and asks you |
 | Aqua | piracy, ambiguities, stale dependencies and other package defects | the package's quality tests, `test/quality/aqua.jl` | yes, in the tests |
 | JET | type instabilities on chosen calls | the package's quality tests, where it has a hot path | yes, in the tests |
-| [ast-grep rules](#syntax-rules) | ten classes of defect from the reviews | pre-commit, on the staged files, as [stage 2.7](../components/githooks.md#pre-commit-pre-commit-jl-and-pre-commit-test-jl); the harness CI, on its own rule tests | a rule of severity `error`, on a line that the commit adds |
+| [ast-grep rules](#syntax-rules) | twelve classes of defect from the reviews | pre-commit, on the staged files, as [stage 2.7](../components/githooks.md#pre-commit-pre-commit-jl-and-pre-commit-test-jl); the harness CI, on its own rule tests | a rule of severity `error`, on a line that the commit adds |
 | ruff and basedpyright | style, lint and strict types of the harness's Python | the harness's own pre-commit and pre-push hooks, and its CI | yes |
 
 The pre-commit hook comes from the harness and is the same in every package: `harness githooks
@@ -81,7 +81,7 @@ breaking one.
 ## Syntax rules
 
 Some defects have a fixed shape in the syntax tree, and ast-grep finds them with the Julia
-grammar. The harness has ten such rules, each with a test of positive and negative snippets:
+grammar. The harness has twelve such rules, each with a test of positive and negative snippets:
 
 | rule | severity | finds |
 |:--|:--|:--|
@@ -92,6 +92,8 @@ grammar. The harness has ten such rules, each with a test of positive and negati
 | `debug-probe` | `error` | an `@show` or a debug print left in `src/` or `ext/` |
 | `test-throws-bare-type` | `error` | `@test_throws` with a bare type in `test/`, which passes on any exception of that type |
 | `catch-binds-type-name` | `error` | `catch MethodError`, which binds a variable of that name and catches every exception |
+| `test-wall-clock` | `error` | a `@test` in `test/` that reads the wall clock, as `@elapsed`, `@time`, `@belapsed`, `time()`, `time_ns()` or `now()`, so its verdict follows the load of the machine |
+| `abstract-field` | `error` | a struct field in `src/` or `ext/` of type `Any`, `Function`, `Real`, `AbstractArray`, a bare `Vector`, `Matrix` or `Array`, or a type with a parameter `<:…` |
 | `unspecialised-callable` | `warning` | a `::Function` or `::Base.Callable` argument that the method only passes on or stores, so Julia does not specialise on it |
 | `float-accumulator` | `warning` | an accumulator started from a `Float64` literal in generic code |
 | `catch-variable-unused` | `warning` | a `catch e` whose body neither uses `e` nor rethrows |
