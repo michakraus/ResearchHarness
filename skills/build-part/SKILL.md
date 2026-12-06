@@ -233,6 +233,23 @@ or the critic's context writes that context again in full after every 5 minutes 
 background, with its log in a file: the suite that the plan's §V names, such as
 `harness test --log <file>`. `julia-test-runner` runs the suite of the Julia pair only.
 
+**For a part of the Julia pair, run the gate beside them**, in the same message, as a Bash call
+with `run_in_background: true`:
+
+```bash
+julia --startup-file=no ~/Research/Harness/scripts/gate.jl <worktree> ~/Research/.scratch/gate/<worktree name>/round-<N> --named ~/Research/.scratch/builder/<worktree name>/named.toml --no-sweep
+```
+
+In a verify round, add `--named ~/Research/.scratch/builder/<worktree name>/fix-<N>-mutants.toml`,
+the list of the fix round's mutants. A part whose *Tests catch* names no mutant has no
+`named.toml`: leave out that `--named`. The gate runs the affected tests, each list with
+`mutate.jl --warm`, the dispatch delta and the format, and writes `gate.md` in its directory.
+**Its exit status is the verdict on the named mutants**, and on the other steps: 0 passes, 1
+fails, 2 is a wrong command that you correct and run again, and 3 gives no verdict. Read the
+verdict of a named mutant from the gate, not from the builder's *Mutants* table. Exit 3 is never
+a pass: read the step in `gate.md`, and repair the harness or run the gate again. `--no-sweep`
+leaves the generated sweep to §L, as above.
+
 **The gate of a spec-delta part.** For a part whose cell names `spec`, each round also runs the
 spec's checks and CI, so that a mechanical failure blocks the round whatever the critic finds:
 
@@ -258,9 +275,10 @@ spec's checks and CI, so that a mechanical failure blocks the round whatever the
 The force-push is denied, so a branch whose history the fix rewrites goes to a new branch,
 `<branch>-recut`, and the old one stays.
 
-**4 · Read both verdicts.** The round passes only when the critic says PASS and the suite is green,
-and, for a spec-delta part, every check passes and every CI job of the head passes.
-A failed check and a failed CI job go to the fix builder as blocking defects of the round, verbatim,
+**4 · Read the verdicts.** The round passes only when the critic says PASS and the suite is green,
+for a part of the Julia pair the gate exits 0, and, for a spec-delta part, every check passes and
+every CI job of the head passes. A failed gate step, with its row and detail from `gate.md`, a
+failed check and a failed CI job go to the fix builder as blocking defects of the round, verbatim,
 beside the critics' defects. Where the finish builder commits a change of code after the PASS, run
 the gate again on the pull request's head; a failure goes to the arbitrator with the trigger
 `stop after PASS`.

@@ -51,7 +51,9 @@ OpenCode and oh-my-pi.
    [mutants](mutants.md) of the spec and its own. It returns `ready for critic` with a table of its
    mutants and a table of the text lines it checked. A report with an open survivor is not ready.
 3. **Round 1.** Two critics judge the whole part at high effort, each blind to the other and to
-   the builder. Beside them, `julia-test-runner` runs the full suite. The round fails when either
+   the builder. Beside them, `julia-test-runner` runs the full suite, and for a Julia part the
+   skill runs [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl), whose exit status is the
+   verdict on the named mutants. The round fails when either
    critic fails, and its findings are the union of both reports. One draw of a critic misses defects
    that a second one finds, and round 1 is the one broad search of the loop.
 4. **A fix and a verify round.** After a FAIL, a new builder fixes each blocking defect and the

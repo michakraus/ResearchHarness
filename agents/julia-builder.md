@@ -131,7 +131,7 @@ that check passes.
    `run-tests.jl <worktree> <unit>`. A failure stops you at that clause.
 5. **Run `run-tests.jl <worktree> affected`** after the last code change. Then **run the named
    mutants**: write every mutant of the part's *Tests catch* into one list in your scratch
-   directory, `~/Research/.scratch/builder/<worktree name>/`, check it with
+   directory, `~/Research/.scratch/builder/<worktree name>/named.toml`, check it with
    `mutate.jl <worktree> --check <list>`, and run it once with
    `mutate.jl <worktree> --warm <list> <unit> ...`, with the test files that must catch
    them as the units. A SURVIVED named mutant fails its clause: add the test that catches it, and
