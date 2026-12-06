@@ -240,8 +240,10 @@ commit, not fixed with the reason, or disputed with the evidence. A PR that carr
 table contradicting its own code is worse than no review.
 
 **Answer each CodeRabbit comment in its thread** before you report, with the replies of step 7 of
-`build-part`: `fixed in <sha7>`, or `rejected: <reason>` for a finding you did not fix. A comment
-of a CodeRabbit review body has no thread; its answer goes into the comment above.
+`build-part`: `fixed in <sha7>`, or `rejected: <reason>` for a finding you did not fix. Then
+resolve each thread that you answered, with the GraphQL calls of the same step: the ruleset blocks
+the merge while a review thread is unresolved. A comment of a CodeRabbit review body has no
+thread; its answer goes into the comment above.
 
 Build a multi-line body with a file and `--body-file`, never `-F body=@file`, which mangles it.
 Write the file with the Write tool under `~/Research/.scratch/shepherd/<Repository>-pr<n>/`, and

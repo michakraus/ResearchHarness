@@ -413,9 +413,20 @@ gh api repos/<owner>/<repo>/pulls/<NN>/comments/<id>/replies -f body='fixed in <
 gh api repos/<owner>/<repo>/pulls/<NN>/comments/<id>/replies -f body='rejected: <reason>'
 ```
 
-The guard lets a review-thread reply through. A comment of a review body has no thread: answer
-those in one `gh pr comment <NN> -R <owner>/<repo> --body-file <file>`. Keep each reply free of
-backticks and `$(`. CodeRabbit reviews the fix too: answer its new comments the same way, and send
+Then resolve each thread that you answered: the ruleset of the repository blocks the merge while
+a review thread is unresolved. List the open CodeRabbit threads with their ids, then resolve each,
+each call of its own:
+
+```bash
+gh api graphql -f query='query { repository(owner: "<owner>", name: "<repo>") { pullRequest(number: <NN>) { reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { databaseId author { login } } } } } } } }' --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false and (.comments.nodes[0].author.login // "" | startswith("coderabbitai"))) | {id, comment: .comments.nodes[0].databaseId}'
+gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "<id>"}) { thread { isResolved } } }'
+```
+
+`comment` is the `id` of the first GET call above, so resolve only the threads that you answered.
+The guard lets a review-thread reply and a resolve through. A comment of a review body has no
+thread: answer those in one `gh pr comment <NN> -R <owner>/<repo> --body-file <file>`. Keep each
+reply free of backticks and `$(`. CodeRabbit reviews the fix too: answer and resolve its new
+comments the same way, and send
 a defect in them to the user as `waiting for the user — CodeRabbit: <defect>`, not to another fix
 round.
 
