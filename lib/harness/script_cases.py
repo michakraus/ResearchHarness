@@ -549,7 +549,7 @@ def call_limit_paragraph(text: str) -> str | None:
 def dispatcher_route(read: Callable[[str], str]) -> list[str]:
     """The problems of the route of a run that one Bash call does not end, with `read(relpath)`
     giving a file's text: each loop agent's call-limit paragraph names *Left for the dispatcher*
-    and "one call", each builder's template line names both cases, each critic's format holds the
+    and "one call does not end", each builder's template line names both cases, each critic's format holds the
     block once, and each skill has a paragraph on the critic's rows."""
     problems: list[str] = []
     for name in ROUTE_BUILDERS + ROUTE_CRITICS:
@@ -561,7 +561,7 @@ def dispatcher_route(read: Callable[[str], str]) -> list[str]:
         paragraph = call_limit_paragraph(text) or ""
         problems.extend(
             f"{path}: the call-limit paragraph lacks {phrase}"
-            for phrase in (LEFT, "one call")
+            for phrase in (LEFT, "one call does not end")
             if phrase not in paragraph
         )
     for name in ROUTE_BUILDERS:
@@ -607,7 +607,7 @@ def dispatcher_route_cases(check: Callable[[object, str], None]) -> None:
         ("agents/part-critic.md", LEFT, "the list"),
         ("agents/python-critic.md", LEFT_BLOCK, "\n"),
         ("agents/part-critic.md", LEFT_BLOCK, LEFT_BLOCK * 2),
-        ("agents/python-critic.md", "one call", "a call"),
+        ("agents/python-critic.md", "A run that one call does not end", "A long run"),
         ("agents/julia-critic.md", f"**{CALL_LIMIT}", f"**{CALL_LIMIT}.**\n\n**{CALL_LIMIT}"),
         ("agents/python-builder.md", f"under {LEFT} whole", "under the list whole"),
         ("agents/part-builder.md", "and each run that one call does not end", "and each long run"),
