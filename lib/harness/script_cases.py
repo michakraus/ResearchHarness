@@ -26,6 +26,8 @@ runs them.
   read the repository.
 - The fix round's mutants: skills/build-part/evidence.md defines them in one section, with its
   four rules, and both builders and both build skills point at it.
+- The builder's text: no Markdown file below agents/, skills/ and instructions/ names
+  `.scratch/builder/`, and none says that `changelog-scribe` owns `CHANGELOG.md`.
 - scripts/probe-agentbox.py in a scratch home, with a stub for `srt`, `agentbox` and every program
   that a probe or the script names, first on the PATH, and the platform that each case sets, so
   that the cases run on Linux too and start no real sandbox, frontend, app or launchd job: each
@@ -516,6 +518,67 @@ def fix_round_mutants(read: Callable[[str], str]) -> list[str]:
         if "*A fix round's mutants*" not in " ".join(read(path).split())
     )
     return problems
+
+
+# The directories of the instruction text that a builder reads, and the claim that the builder
+# may not edit CHANGELOG.md.
+BUILDER_TEXT_DIRS = ("agents", "skills", "instructions")
+SCRIBE_OWNS = re.compile(r"which `changelog-scribe` owns|`changelog-scribe`, which owns")
+
+
+def builder_text(root: pathlib.Path) -> list[str]:
+    """The problems of the builder's scratch directory and changelog in the Markdown files below
+    agents/, skills/ and instructions/ of `root`: a file that names `.scratch/builder/`, which the
+    Write tool of a worktree-isolated agent refuses, and a file that says that `changelog-scribe`
+    owns `CHANGELOG.md`, which the builder edits itself. Line breaks count as spaces."""
+    problems: list[str] = []
+    for top in BUILDER_TEXT_DIRS:
+        for path in sorted((root / top).rglob("*.md")):
+            text = " ".join(path.read_text().split())
+            name = path.relative_to(root).as_posix()
+            if ".scratch/builder/" in text:
+                problems.append(f"{name} names .scratch/builder/")
+            if SCRIBE_OWNS.search(text):
+                problems.append(f"{name} says that changelog-scribe owns CHANGELOG.md")
+    return problems
+
+
+def builder_text_cases(check: Callable[[object, str], None]) -> None:
+    """`builder_text` on the repository, and on a fixture tree with one problem of each kind in
+    each directory it reads, a wrapped line among them, and the same text outside those
+    directories."""
+    problems = builder_text(REPO)
+    check(
+        not problems,
+        f"no instruction file names .scratch/builder/ or a CHANGELOG owner -> {problems or 'holds'}",
+    )
+    with tempfile.TemporaryDirectory(prefix="harness-builder-text-") as name:
+        builder_text_fixture(check, pathlib.Path(name))
+
+
+def builder_text_fixture(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """`builder_text` on a fixture tree in `tmp`: the three problems, and none outside agents/,
+    skills/ and instructions/."""
+    bad = {
+        "agents/a.md": "under `~/Research/.scratch/builder/<worktree name>/`\n",
+        "skills/s/SKILL.md": "edit `CHANGELOG.md`, which\n`changelog-scribe` owns\n",
+        "instructions/i.md": "name `changelog-scribe`, which owns `CHANGELOG.md`\n",
+        "docs/d.md": "`~/Research/.scratch/builder/` and `changelog-scribe`, which owns it\n",
+        "agents/fine.md": "under `$TMPDIR/builder/<worktree name>/`; `changelog-scribe` drafts\n",
+    }
+    for rel, text in bad.items():
+        (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp / rel).write_text(text)
+    got = builder_text(tmp)
+    want = [
+        "agents/a.md names .scratch/builder/",
+        "skills/s/SKILL.md says that changelog-scribe owns CHANGELOG.md",
+        "instructions/i.md says that changelog-scribe owns CHANGELOG.md",
+    ]
+    check(
+        got == want,
+        f"the fixture's three problems, and none outside agents/, skills/, instructions/ -> {got}",
+    )
 
 
 def critic_excludes(text: str) -> list[str] | None:
@@ -3137,4 +3200,5 @@ def selftest() -> tuple[int, int]:
         len(builders) > 1 and not missing,
         f"each builder of agents/ is in FIX_ROUND_FILES: {builders} -> {missing or 'holds'}",
     )
+    builder_text_cases(check)
     return total, wrong

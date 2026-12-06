@@ -249,10 +249,10 @@ background, with its log in a file: the suite that the plan's §V names, such as
 with `run_in_background: true`:
 
 ```bash
-julia --startup-file=no ~/Research/Harness/scripts/gate.jl <worktree> ~/Research/.scratch/gate/<worktree name>/round-<N> --named ~/Research/.scratch/builder/<worktree name>/named.toml --no-sweep
+julia --startup-file=no ~/Research/Harness/scripts/gate.jl <worktree> ~/Research/.scratch/gate/<worktree name>/round-<N> --named $TMPDIR/builder/<worktree name>/named.toml --no-sweep
 ```
 
-In a verify round, add `--named ~/Research/.scratch/builder/<worktree name>/fix-<N>-mutants.toml`,
+In a verify round, add `--named $TMPDIR/builder/<worktree name>/fix-<N>-mutants.toml`,
 the list of the fix round that the verify round judges, where that builder wrote one. A part whose
 *Tests catch* names no mutant has no `named.toml`: leave out that `--named`. The gate runs the
 affected tests, each list with `mutate.jl --warm`, the dispatch delta and the format, and writes
