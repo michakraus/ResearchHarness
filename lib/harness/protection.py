@@ -1191,12 +1191,12 @@ def template_cases() -> tuple[int, int]:
         cases: list[tuple[str, str, list[str] | str]] = [
             ("CI.yml as it is is refused", text, "job test: the matrix is not a table of lists"),
             (
-                "CI.yml on a pull request reports Test groups and REQUIRED_CHECKS",
+                "CI.yml on a pull request reports UNREQUIRED and REQUIRED_CHECKS",
                 filled(scratch, None, pr)[0],
                 sorted([*REQUIRED_CHECKS, *UNREQUIRED]),
             ),
             (
-                "CI.yml on a pull request with the groups core and long reports Test groups and "
+                "CI.yml on a pull request with the groups core and long reports UNREQUIRED and "
                 "GROUPED_CHECKS",
                 filled(scratch, two, pr)[0],
                 sorted([*GROUPED_CHECKS, *UNREQUIRED]),
@@ -1215,7 +1215,7 @@ def template_cases() -> tuple[int, int]:
             body, repo = filled(scratch, groups_file, pr)
             cases.append(
                 (
-                    f"CI.yml on a pull request with {label} reports Test groups and required_checks",
+                    f"CI.yml on a pull request with {label} reports UNREQUIRED and required_checks",
                     body,
                     sorted([*required_checks(repo), *UNREQUIRED]),
                 )

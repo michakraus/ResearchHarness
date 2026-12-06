@@ -3,7 +3,8 @@
   the subcommand all count. A `git push --no-verify` passes only when every commit that it adds
   to a destination branch, counted against the remote-tracking ref of that branch, changes
   `.githooks/`, `.github/` and `codecov.yml` alone, so the suite that the pre-push hook skips
-  cannot miss a source change; a push to a branch with no remote-tracking ref is denied.
+  cannot miss a source change. A push to a branch with no remote-tracking ref is denied, and so is
+  one whose destination a `-c`, `GIT_DIR` or the push configuration can move, and the refspec `:`.
 - **The `gh pr create` check reads the body of the pull request.** It denies a body, from
   `--body` or the file of `--body-file`, that holds a local path or a closing keyword before an
   issue, unless a marker line of the body allows that kind; a body file that it cannot read is

@@ -26,17 +26,21 @@ sets `core.hooksPath`, in any case. The value of an option that takes one, such 
     remote already holds under another name still counts in full against `main`. A merge counts
     with the paths that it changes against every parent (`--diff-merges=dense-combined`), so a
     merge of the default branch into a maintenance branch adds no path. A refspec's source is the
-    part before `:`, with a leading `+` removed, and an empty source deletes and pushes nothing;
-    its destination is the part after `:`, without `refs/heads/`, or without a `:` the branch of
-    the source's name, the current branch for `HEAD`. With no refspec, the source is `HEAD` and
-    the destination is the one of `@{push}`.
+    part before `:`, with a leading `+` removed, and an empty source before a destination deletes
+    and pushes nothing; its destination is the part after `:`, without `refs/heads/`, or without
+    a `:` the branch of the source's name, the current branch for `HEAD`. With no refspec, the
+    source is `HEAD` and the destination is the one of `@{push}`.
   * **A push whose commits the check cannot tell**: deny, with the reason. That is a push with
-    `--all`, `--mirror`, `--tags` or `--branches`; a source or destination with a glob, a brace,
-    `$` or a backtick, or one that starts with `-`; a destination that is no branch, as a tag; a
-    destination with no remote-tracking ref, as a new branch; no refspec where `@{push}` names no
-    branch of the remote, `push.default` is `matching` or the remote has a `remote.<name>.push`
-    refspec; a repository that the check cannot place, as after `cd $X`; and a `git` that fails
-    or times out.
+    `--all`, `--mirror`, `--tags` or `--branches`; the matching refspec `:`; a source or
+    destination with a glob, a brace, `$` or a backtick, or one that starts with `-`; a
+    destination that is no branch, as a tag; a destination with no remote-tracking ref, as a new
+    branch; a refspec without `:` where `push.default` is `upstream` or `tracking` or the remote
+    has a `remote.<name>.push` refspec, which can push it to a branch of another name; no refspec
+    where `@{push}` names no branch of the remote, `push.default` is `matching` or the remote has
+    a `remote.<name>.push` refspec; a `-c` or `--config-env` before the subcommand that sets
+    anything but `core.hooksPath`, which the check's own `git` does not read; a repository that
+    the check cannot place, as after `cd $X` or after an assignment of `GIT_DIR`, `GIT_WORK_TREE`
+    or `GIT_COMMON_DIR`; and a `git` that fails or times out.
   * **A subcommand that the check cannot know**, such as `git pus{h,}` or an alias that can write
     (`git_writes.subcommand`), with `--no-verify` after it: deny.
 
@@ -49,6 +53,7 @@ import re
 
 from .contract import PASS, Call, Verdict, strongest
 from .git_writes import (
+    CONFIGURING,
     EXPANSIONS,
     command_index,
     configuring,
@@ -94,6 +99,8 @@ COMMIT_SHORT_VALUED = frozenset("mFCct")
 COMMIT_SHORT_ATTACHED = frozenset("Su")
 # A `-c` or `--config-env` value that sets the hooks' directory.
 HOOKS_PATH = re.compile(r"core\.hookspath=", re.IGNORECASE)
+# An assignment of a variable that moves the repository of `git`, also as the operand of `export`.
+PLACING = re.compile(r"GIT_(?:DIR|WORK_TREE|COMMON_DIR)=")
 # The paths of the pushed commits that a reason names.
 NAMED = 5
 
@@ -136,6 +143,21 @@ def hooks_path(words: list[str], index: int, at: int) -> bool:
             continue
         value = attached if equals else (options[position + 1] if position + 1 < len(options) else "")
         if HOOKS_PATH.match(value) is not None:
+            return True
+    return False
+
+
+def configures(words: list[str], index: int, at: int) -> bool:
+    """Whether a `-c` or `--config-env` among the global options `words[index + 1 : at]` of the
+    `git` at `index` sets a configuration value other than `core.hooksPath`: the `git` of the
+    check does not read it."""
+    options = words[index + 1 : at]
+    for position, word in enumerate(options):
+        name, equals, attached = word.partition("=")
+        if name not in CONFIGURING:
+            continue
+        value = attached if equals else (options[position + 1] if position + 1 < len(options) else "")
+        if HOOKS_PATH.match(value) is None:
             return True
     return False
 
@@ -219,6 +241,36 @@ def pushes_more(remote: str, directory: str) -> str | None:
     return None
 
 
+def unreadable(remote: str, refspecs: list[str], directory: str) -> str | None:
+    """Why the check cannot tell what the `refspecs` of a `git push` to `remote` update, or None: a
+    source with an expansion or a leading `-`, the matching refspec `:`, or a refspec without a `:`
+    that the configuration can push to a branch of another name (`remaps`)."""
+    for refspec in refspecs:
+        source = refspec.removeprefix("+").partition(":")[0]
+        if not EXPANSIONS.isdisjoint(source) or source.startswith("-"):
+            return f"The check cannot read the refspec `{refspec}`."
+        if refspec.removeprefix("+") == ":":
+            return f"The refspec `{refspec}` pushes every matching branch."
+    return remaps(remote, directory) if any(":" not in refspec for refspec in refspecs) else None
+
+
+def remaps(remote: str, directory: str) -> str | None:
+    """Why a refspec of a `git push` to `remote` without a `:` can update a branch of another name:
+    the remote has a `remote.<name>.push` refspec, which git applies to it, or `push.default` is
+    `upstream` or `tracking`, which pushes a branch to its upstream; None when neither holds."""
+    listed = git(directory, "config", "--list", "-z")
+    if listed is None:
+        return "`git config` fails in the repository."
+    settings = [entry.partition("\n") for entry in listed.split("\0")]
+    mapped = f"remote.{remote}.push".lower()
+    if any(
+        (key.lower() == "push.default" and value in ("upstream", "tracking")) or key.lower() == mapped
+        for key, _, value in settings
+    ):
+        return "A refspec names no destination, and the configuration can push it to another branch."
+    return None
+
+
 def destination(source: str, target: str | None, directory: str) -> str | None:
     """The branch of the remote that a refspec with `source` and the destination `target` (None
     without a `:`) updates; None when the check cannot tell, as for a tag or an expansion. Without
@@ -238,8 +290,8 @@ def destination(source: str, target: str | None, directory: str) -> str | None:
 
 def targets_of(arguments: list[str], directory: str) -> list[tuple[str, str]] | str:
     """The (source, remote-tracking ref of its destination) of each refspec of `git push
-    <arguments>`, or the reason that the check cannot tell them. A refspec with an empty source
-    deletes and pushes nothing."""
+    <arguments>`, or the reason that the check cannot tell them (`unreadable`). A refspec with an
+    empty source and a destination deletes and pushes nothing."""
     unnamed = next((argument for argument in arguments if argument in UNNAMED), None)
     if unnamed is not None:
         return f"`{unnamed}` pushes refs that no refspec names."
@@ -252,11 +304,12 @@ def targets_of(arguments: list[str], directory: str) -> list[tuple[str, str]] | 
         more = pushes_more(remote, directory)
         return more if more is not None else [("HEAD", tracking)]
     remote = named[0]
+    reason = unreadable(remote, named[1:], directory)
+    if reason is not None:
+        return reason
     targets: list[tuple[str, str]] = []
     for refspec in named[1:]:
         source, colon, target = refspec.removeprefix("+").partition(":")
-        if not EXPANSIONS.isdisjoint(source) or source.startswith("-"):
-            return f"The check cannot read the refspec `{refspec}`."
         if not source:
             continue
         branch = destination(source, target if colon else None, directory)
@@ -316,9 +369,14 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
     """The strongest verdict on the `git` calls of one reading of the command."""
     command = " ".join(text for _, text in tokens)
     verdicts: list[Verdict] = []
-    configured_before = False
+    configured_before = placed_before = False
     for words, directory in located(tokens, cwd):
         configured = -1 if configured_before else configuring(words)
+        placed = (
+            -1
+            if placed_before
+            else next((index for index, word in enumerate(words) if PLACING.match(word)), len(words))
+        )
         head = command_index(words)
         for index, word in enumerate(words):
             if not is_git(word):
@@ -337,10 +395,14 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
                     verdicts.append(Verdict("deny", COMMIT.format(command=command, flag=flag)))
             elif name == "push":
                 flag = "-c core.hooksPath" if hooks else push_flag(arguments)
-                if flag is not None:
-                    repository = repository_of(words[index:at], directory)
+                if flag is not None and configures(words, index, at):
+                    why = "A `-c` or `--config-env` sets configuration that the check does not read."
+                    verdicts.append(Verdict("deny", PUSH.format(command=command, flag=flag, why=why)))
+                elif flag is not None:
+                    repository = None if placed < index else repository_of(words[index:at], directory)
                     verdicts.append(push_verdict(command, flag, arguments, repository))
         configured_before = configured_before or configuring(words) < len(words)
+        placed_before = placed_before or placed < len(words)
     return strongest(verdicts)
 
 

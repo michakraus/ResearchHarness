@@ -596,12 +596,17 @@ full when it is pushed to `main`. A merge counts with the paths that it changes 
 parent, so a merge of the default branch into a maintenance branch adds no path. The destination
 is the part of the refspec after `:`, without `refs/heads/`; without a `:`, it is the branch of
 the source's name, or the current branch for `HEAD`. With no refspec, the source is `HEAD` and the
-destination is the one of `@{push}`. A refspec with an empty source deletes and pushes nothing.
-The check denies a push whose commits it cannot tell: one with `--all`, `--mirror`, `--tags` or
-`--branches`; a source or destination with a glob, a brace, `$` or a backtick; a destination that
-is no branch, such as a tag; a destination with no remote-tracking ref, such as a new branch; no
-refspec where `@{push}` names no branch of the remote, `push.default` is `matching` or the remote
-has a push refspec; a repository that it cannot place; and a `git` that fails. A subcommand that
+destination is the one of `@{push}`. A refspec with an empty source before a destination deletes
+and pushes nothing. The check denies a push whose commits it cannot tell: one with `--all`,
+`--mirror`, `--tags` or `--branches`; the matching refspec `:`; a source or destination with a
+glob, a brace, `$` or a backtick; a destination that is no branch, such as a tag; a destination
+with no remote-tracking ref, such as a new branch; a refspec without `:` where `push.default` is
+`upstream` or `tracking` or the remote has a push refspec, which can push it to a branch of
+another name; no refspec where `@{push}` names no branch of the remote, `push.default` is
+`matching` or the remote has a push refspec; a `-c` or `--config-env` before the subcommand that
+sets anything but `core.hooksPath`, which the check's own `git` does not read; a repository that it
+cannot place, such as after an assignment of `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR`; and a
+`git` that fails. A subcommand that
 it cannot know, such as `git pus{h,}`, with `--no-verify` is denied, and so is a command that it
 cannot read that holds `--no-veri` or `hookspath`. A permission rule cannot state this: it sees
 neither the cluster `-an` nor the commits that a push carries.
