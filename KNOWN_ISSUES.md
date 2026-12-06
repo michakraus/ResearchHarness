@@ -338,10 +338,10 @@
 
 ### K98 · `gh pr review` from an Antigravity subagent may need a permission prompt.
 
-- location: `agents/julia-pr-reviewer.md:79`
+- location: `agents/julia-pr-reviewer.md:78`
 - evidence: `julia-pr-reviewer` posts its review with `gh pr review <n> --comment --body-file <f>`.
   `julia-pr-shepherd` spawns it (`agents/julia-pr-shepherd.md:114`) and posts with
-  `gh pr comment` itself (line 230). In the app, a subagent's call of Kaimon's `ping` showed the
+  `gh pr comment` itself (line 235). In the app, a subagent's call of Kaimon's `ping` showed the
   app's dialog, as a call of the main agent does. No run of either agent under Antigravity has
   measured `gh pr review`, and no run has measured a subagent's prompt under `agy`.
 - kind: not verified
@@ -848,13 +848,13 @@
 
 - location: `agents/julia-branch-verifier.md:5`
 - evidence: the description (line 5) says "Runs the seven-point pass", and the output shape
-  (line 171) says "Scope: full seven points". The table of points (lines 92-97) has the rows
+  (line 179) says "Scope: full seven points". The table of points (lines 100-105) has the rows
   **1 · correctness, quality, concision**, **3 · type piracy and ambiguities**, **4 · type
   instability**, **5 · avoidable allocations**, **6 · stale comments, present tense** and
   **7 · history only in `CHANGELOG.md`**; no point 2 is defined anywhere in the file.
   `docs/src/components/agents.md:197` repeats "seven-point pass". A fix says six, or renumbers
   the points 1–6; a renumbering also changes "points 1,3,6,7 only" of the output shape
-  (line 171) and every "point 3" and "point 4" of the file.
+  (line 179) and every "point 3" and "point 4" of the file.
 - kind: docs
 - found: 2026-11-11, PR #241 (the docs restructure)
 
