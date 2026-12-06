@@ -248,8 +248,8 @@ AGENTS = "{home}/.gemini/config/agents/**"
 # The desktop app's settings, whose userSettings.globalPermissionGrants holds its grants, in the
 # lists of LISTS and in the rule form of the CLI.
 APP_CONFIG = "{home}/.gemini/config/config.json"
-# A Kaimon tool of the settings template, `mcp__kaimon__<tool>`.
-KAIMON_TOOL = re.compile(r"mcp__kaimon__(\w+)")
+# An MCP tool of a harness-managed server in the settings template, `mcp__<server>__<tool>`.
+MCP_TOOL = re.compile(r"mcp__(kaimon|lean-lsp)__(\w+)")
 
 
 def gemini_dir():
@@ -539,8 +539,8 @@ def render_permissions(
     for key in LISTS:
         for entry in cfg["permissions"].get(key, []):
             rule, reason = None, None
-            if m := KAIMON_TOOL.fullmatch(entry):
-                kaimon[key].append(f"mcp(kaimon/{m.group(1)})")
+            if m := MCP_TOOL.fullmatch(entry):
+                kaimon[key].append(f"mcp({m.group(1)}/{m.group(2)})")
                 continue
             if m := re.fullmatch(r"Bash\((.*)\)", entry, re.S):
                 rule = command_rule(m.group(1), key == "allow")
@@ -863,17 +863,34 @@ def render_agent(
     ).encode() + relocate(rest.encode(), root)
 
 
-def render_mcp(home: pathlib.Path, config: pathlib.Path) -> tuple[bytes, None] | tuple[None, tuple[str, ...]]:
-    """(the bytes of the MCP configuration at `config` with `mcpServers.kaimon` set to Kaimon at
-    KAIMON_URL, with the token of KAIMON_TOKEN below `home` as its bearer, None); or (None, a
-    warning) when `kaimon_token` gives none: the configuration is then neither read nor written.
-    The token is read first, and the configuration is merged as merge_mcp says."""
+def lean_lsp_entry(profile: profile_module.Profile) -> dict[str, JsonValue] | None:
+    """The Antigravity MCP entry of `lean-lsp` when `[setup]` chooses `lean` and `lean_project` is
+    set, else None."""
+    if "lean" not in profile.setup.components or not profile.lean_project:
+        return None
+    return {
+        "command": f"{profile.home}/.local/bin/lean-lsp-mcp",
+        "args": [],
+        "env": {"LEAN_PROJECT_PATH": profile.lean_project},
+    }
+
+
+def render_mcp(
+    home: pathlib.Path, config: pathlib.Path, profile: profile_module.Profile
+) -> tuple[bytes | None, tuple[str, ...] | None]:
+    """(the bytes of the MCP configuration at `config` with the harness-managed servers set, any
+    warning): `mcpServers.kaimon` when `kaimon_token` gives a token, and `mcpServers.lean-lsp` when
+    `lean_lsp_entry` gives an entry. With neither, the configuration is neither read nor written."""
     none = "; the install writes no Kaimon entry and leaves ~/.gemini/config/mcp_config.json as it is"
-    got = kaimon_token(home, none)
-    if got[0] is None:
-        return got
-    kaimon = {"url": KAIMON_URL, "headers": {"Authorization": f"Bearer {got[0]}"}}
-    return merge_mcp(config, kaimon), None
+    token, warning = kaimon_token(home, none)
+    servers: dict[str, JsonValue] = {}
+    if token is not None:
+        servers["kaimon"] = {"url": KAIMON_URL, "headers": {"Authorization": f"Bearer {token}"}}
+    if lean := lean_lsp_entry(profile):
+        servers["lean-lsp"] = lean
+    if not servers:
+        return None, warning
+    return merge_mcp(config, servers), warning
 
 
 def kaimon_token(home: pathlib.Path, none: str) -> tuple[str, None] | tuple[None, tuple[str, ...]]:
@@ -901,32 +918,31 @@ def kaimon_token(home: pathlib.Path, none: str) -> tuple[str, None] | tuple[None
     return token, None
 
 
-def merge_mcp(path, kaimon):
-    """The bytes of the MCP configuration at `path` with `mcpServers.kaimon` set to `kaimon`, and
-    every other byte of the file kept (`ownedjson.merged`). A missing file, an empty one, or one of
-    whitespace only holds no key. Exits 2, before anything is written and without the file's text,
-    on a file that is not a regular file, cannot be read, is not UTF-8, is not a JSON object that
-    `jsonio` reads (`json_object`: a key twice in one object, inside the Kaimon entry too, is
-    refused with its line and its name), or has a `mcpServers` that is not an object. No error
-    prints a value of the file."""
+def merge_mcp(path: pathlib.Path, servers: dict[str, JsonValue]) -> bytes:
+    """The bytes of the MCP configuration at `path` with each entry of `servers` set under
+    `mcpServers`, and every other byte of the file kept (`ownedjson.merged`). A missing file, an
+    empty one, or one of whitespace only holds no key. Exits 2, before anything is written and
+    without the file's text, on a file that is not a regular file, cannot be read, is not UTF-8, is
+    not a JSON object that `jsonio` reads (`json_object`: a key twice in one object is refused with
+    its line and its name), or has a `mcpServers` that is not an object. No error prints a value of
+    the file."""
     claude = frontends.adapter("claude")
     refused = (
         "; the install sets mcpServers.kaimon of a JSON object in a regular file there, and writes nothing"
     )
     text = read_regular(path, refused)
-    content, file = cast("str | None", text), cast("pathlib.Path", path)
-    if content is not None and content.strip():
-        cfg = claude.json_object(file, content)
+    if text is not None and text.strip():
+        cfg = claude.json_object(path, text)
         if not isinstance(cfg.get("mcpServers", {}), dict):
             raise HarnessError(f"{path}: its mcpServers is not a JSON object{refused}")
 
     def change(merged: dict[str, JsonValue]) -> dict[str, JsonValue]:
-        cast("dict[str, JsonValue]", merged.setdefault("mcpServers", {}))["kaimon"] = cast(
-            "JsonValue", kaimon
-        )
+        mcp_servers = cast("dict[str, JsonValue]", merged.setdefault("mcpServers", {}))
+        for name, entry in servers.items():
+            mcp_servers[name] = entry
         return merged
 
-    return ownedjson.merged(content or "", change, where=str(file)).encode()
+    return ownedjson.merged(text or "", change, where=str(path)).encode()
 
 
 def council_warnings(path: str | pathlib.Path) -> list[tuple[str]]:
@@ -1028,10 +1044,10 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     warnings = [*notes, *council_warnings(ctx.models)]
     # The file holds the token, so it is written with mode 600 and never backed up: a backup beside
     # it is outside the deny rules of MCP_CONFIG.
-    mcp, warning = render_mcp(pathlib.Path.home(), root / "config" / "mcp_config.json")
-    if mcp is None:
+    mcp, warning = render_mcp(pathlib.Path.home(), root / "config" / "mcp_config.json", ctx.profile)
+    if warning is not None:
         warnings.append(warning)
-    else:
+    if mcp is not None:
         files.append(("config/mcp_config.json", mcp, 0o600))
     settings, app = root / "antigravity-cli" / "settings.json", root / "config" / "config.json"
     # The CLI's and the app's settings hold the user's own keys, so a replaced file is backed up first.
@@ -1096,6 +1112,7 @@ def selftest():
         agent_cases(scratch)
         council_cases(scratch)
         kaimon_cases(scratch)
+        lean_mcp_cases(scratch)
     return total, wrong
 
 
@@ -1400,9 +1417,9 @@ def layer_cases(scratch):
     )
     kaimon = {
         key: [
-            "mcp(kaimon/" + e.removeprefix("mcp__kaimon__") + ")"
+            f"mcp({m.group(1)}/{m.group(2)})"
             for e in template[key]
-            if e.startswith("mcp__kaimon__")
+            if (m := MCP_TOOL.fullmatch(e)) is not None
         ]
         for key in LISTS
     }
@@ -1935,12 +1952,12 @@ def rule_cases(case):
         f"write_file({h}/.gemini/antigravity-cli/settings.json)",
         f"write_file({h}/.gemini/config/mcp_config.json)",
     ]
-    # Each Kaimon tool of the template, `mcp__kaimon__<tool>`, as the rule `mcp(kaimon/<tool>)`.
+    # Each harness-managed MCP tool of the template as `mcp(<server>/<tool>)`.
     kaimon = {
         key: [
-            "mcp(kaimon/" + e.removeprefix("mcp__kaimon__") + ")"
+            f"mcp({m.group(1)}/{m.group(2)})"
             for e in cfg["permissions"][key]
-            if e.startswith("mcp__kaimon__")
+            if (m := MCP_TOOL.fullmatch(e)) is not None
         ]
         for key in LISTS
     }
@@ -1955,7 +1972,7 @@ def rule_cases(case):
     for key in LISTS:
         out = iter(rules[key])
         for entry in cfg["permissions"][key]:
-            if (key, entry) in reasons or entry.startswith("mcp__kaimon__"):
+            if (key, entry) in reasons or MCP_TOOL.fullmatch(entry):
                 continue
             got = next(out, None)
             if m := re.fullmatch(r"Bash\((.*)\)", entry, re.S):
@@ -2034,11 +2051,11 @@ def rule_cases(case):
     )
     case(
         lambda: (
-            {key: len(kaimon[key]) for key in LISTS} == {"deny": 7, "ask": 5, "allow": 27}
-            and {"mcp(kaimon/ping)", "mcp(kaimon/ex)"} <= set(rules["allow"])
+            {key: len(kaimon[key]) for key in LISTS} == {"deny": 7, "ask": 5, "allow": 49}
+            and {"mcp(kaimon/ping)", "mcp(kaimon/ex)", "mcp(lean-lsp/lean_goal)"} <= set(rules["allow"])
             and not [r for key in LISTS for r in rules[key] if r.startswith("mcp(") and "*" in r]
         ),
-        f"the template's 27 Kaimon allows, 7 denies and 5 asks are rules, ping and ex among the allows, and no "
+        f"the template's 49 MCP allows (27 Kaimon, 22 lean-lsp), 7 denies and 5 asks are rules, and no "
         f"mcp rule is a wildcard: { {key: [r for r in rules[key] if r.startswith('mcp(')][:3] for key in LISTS} }",
     )
     bash = {key: [e for e in cfg["permissions"][key] if e.startswith("Bash(")] for key in LISTS}
@@ -3626,3 +3643,32 @@ def kaimon_cases(scratch):
             ),
             f"a token file that {label} writes no Kaimon entry and gives one warning: {code}, {warned}",
         )
+
+
+def lean_mcp_cases(scratch: Any) -> None:
+    """`lean-lsp` in mcp_config.json when `[setup]` chooses `lean` and `lean_project` is set."""
+    case, run = scratch.case, scratch.run
+    base, _, _ = scratch.fresh()
+    home = base / "home"
+    (home / ".gemini").mkdir()
+    profile_path = base / "profile.toml"
+    profile_path.write_text(
+        'lean_project = "~/Research/ExampleFormal"\n' + profile_path.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    code, _ = run(base, "--apply")
+    config = home / ".gemini" / "config" / "mcp_config.json"
+    got = json_value(config.read_text(), "mcp_config.json") if config.is_file() else None
+    want: dict[str, JsonValue] = {
+        "mcpServers": {
+            "lean-lsp": {
+                "command": "/home/example/.local/bin/lean-lsp-mcp",
+                "args": [],
+                "env": {"LEAN_PROJECT_PATH": "/home/example/Research/ExampleFormal"},
+            }
+        }
+    }
+    case(
+        lambda: code == 0 and got == want and scratch.mode(config) == 0o600,
+        f"with lean_project set and no Kaimon token, --apply writes lean-lsp alone, mode 600: {code}, {got}",
+    )

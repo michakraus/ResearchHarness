@@ -391,7 +391,28 @@ class Doctor:
 
     def tools(self):
         out = [self.tool(*t) for t in TOOLS]
-        return out + self.packages() + [self.python_environment()]
+        return out + self.packages() + self.lean() + [self.python_environment()]
+
+    def lean(self) -> list[Result]:
+        """`elan` and `lean-lsp-mcp`, when `[setup]` chooses the `lean` component; omitted when
+        another `[setup]` leaves `lean` out."""
+        if self.profile is not None and "lean" not in self.profile.setup.components:
+            return []
+        mcp = self.home / ".local" / "bin" / "lean-lsp-mcp"
+        found = mcp if (mcp.is_file() and os.access(mcp, os.X_OK)) else shutil.which("lean-lsp-mcp")
+        mcp_result = (
+            Result("PASS", "lean-lsp-mcp", str(found))
+            if found
+            else Result(
+                "WARN",
+                "lean-lsp-mcp",
+                f"{mcp} is not an executable file: the agents have no Lean language server",
+            )
+        )
+        return [
+            self.tool("elan", "elan", ["--version"], "Lean 4 toolchains are not managed"),
+            mcp_result,
+        ]
 
     def tool(self, name: str, command: str, flags: list[str], without: str | None) -> Result:
         """A tool of TOOLS: missing, or a version flag that exits non-zero, is a FAIL for a required
@@ -929,6 +950,7 @@ SYSTEMD_TIMERS = (
 )
 NO_BUS = "Failed to connect to user scope bus via local transport: No such file or directory\n"
 COMMON = {
+    "elan": [("--version", "elan 4.5.0\n", "", 0)],
     "fatou": [("--version", "fatou 0.24.0\n", "", 0)],
     "gitleaks": [("version", "8.30.1\n", "", 0)],
     "rtk": [("--version", "rtk 1.0.1\n", "", 0)],
@@ -1115,6 +1137,10 @@ class Fixture:
         self.kaimon.parent.mkdir(parents=True)
         self.kaimon.write_text("#!/bin/sh\n")
         self.kaimon.chmod(0o755)
+        self.lean_lsp_mcp = self.home / ".local" / "bin" / "lean-lsp-mcp"
+        self.lean_lsp_mcp.parent.mkdir(parents=True)
+        self.lean_lsp_mcp.write_text("#!/bin/sh\n")
+        self.lean_lsp_mcp.chmod(0o755)
         self.token = self.home / ".config" / "kaimon" / "auth-token"
         self.token.parent.mkdir(parents=True)
         fsutil.write_private(self.token, TOKEN.encode())
@@ -1207,7 +1233,11 @@ def minimum_cases(check):
         set(MINIMUMS) <= set(found),
         f"every tool of MINIMUMS is a row of dependencies.md: {sorted(set(MINIMUMS) - set(found))} are not",
     )
-    names = {name for name, *_ in TOOLS} | set(PACKAGES) | {"Kaimon", "chezmoi", "Antigravity", "srt"}
+    names = (
+        {name for name, *_ in TOOLS}
+        | set(PACKAGES)
+        | {"Kaimon", "chezmoi", "Antigravity", "srt", "elan", "lean-lsp-mcp"}
+    )
     check(
         set(found) == names,
         f"the checks cover each tool of dependencies.md: missing {sorted(set(found) - names)}, "

@@ -1129,18 +1129,32 @@ def kaimon_entry(token: str) -> dict[str, JsonValue]:
     return {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}
 
 
+def lean_lsp_entry(profile: render_profile.Profile) -> dict[str, JsonValue] | None:
+    """The user-scope MCP entry of `lean-lsp` when `[setup]` chooses `lean` and `lean_project` is
+    set, else None."""
+    if "lean" not in profile.setup.components or not profile.lean_project:
+        return None
+    return {
+        "type": "stdio",
+        "command": f"{profile.home}/.local/bin/lean-lsp-mcp",
+        "args": [],
+        "env": {"LEAN_PROJECT_PATH": profile.lean_project},
+    }
+
+
 def kaimon_files(
     home: pathlib.Path,
+    profile: render_profile.Profile | None = None,
 ) -> tuple[list[tuple[Any, ...]], list[tuple[str, ...]], list[tuple[str, list[str], str]]]:
     """(files, warnings, refused): the file of the plan for each .claude.json, Claude Code's own
-    and claudex's, with `mcpServers.kaimon` set to `kaimon_entry` and every other byte kept
-    (antigravity's `merge_mcp`), mode 0600, written through a temporary name and with no backup
-    beside it, outside the sandbox's read deny of the file. The token is that of the token file
-    below `home` (antigravity's `kaimon_token`). A missing .claude.json is a warning, not a file:
-    Claude Code writes it at its first start, and the install makes none. A token file that gives
-    no token is one warning, and no .claude.json is read or written. A file that `merge_mcp`
-    refuses is a refusal of the plan: the install leaves that file as it is, installs the others,
-    and exits 2 after its count line, so a dry run still prints its plan."""
+    and claudex's, with `mcpServers.kaimon` (when a token exists) and `mcpServers.lean-lsp` (when
+    `lean_lsp_entry` gives an entry) set and every other byte kept (antigravity's `merge_mcp`),
+    mode 0600, written through a temporary name and with no backup beside it, outside the sandbox's
+    read deny of the file. A missing .claude.json is a warning, not a file: Claude Code writes it
+    at its first start, and the install makes none. A token file that gives no token is one
+    warning. A file that `merge_mcp` refuses is a refusal of the plan: the install leaves that file
+    as it is, installs the others, and exits 2 after its count line, so a dry run still prints its
+    plan."""
     antigravity = frontends.adapter("antigravity")
     files: list[tuple[Any, ...]] = []
     warnings: list[tuple[str, ...]] = []
@@ -1167,12 +1181,18 @@ def kaimon_files(
         return files, warnings, refused
     none = "; the install writes no Kaimon entry into a .claude.json and leaves each as it is"
     token, warning = antigravity.kaimon_token(home, none)
-    if token is None:
+    servers: dict[str, JsonValue] = {}
+    if warning is not None:
         warnings.append(warning)
+    if token is not None:
+        servers["kaimon"] = kaimon_entry(token)
+    if profile is not None and (lean := lean_lsp_entry(profile)):
+        servers["lean-lsp"] = lean
+    if not servers:
         return files, warnings, refused
     for config, label in present:
         try:
-            files.append((config, antigravity.merge_mcp(config, kaimon_entry(token)), 0o600, label))
+            files.append((config, antigravity.merge_mcp(config, servers), 0o600, label))
         except HarnessError as e:
             refused.append((label, ["REFUSED — the Kaimon entry cannot be merged"], str(e)))
     return files, warnings, refused
@@ -1200,7 +1220,7 @@ def plan(ctx: types.SimpleNamespace):
     settings = [
         cast("tuple[Any, ...]", settings_file(r, ctx.profile, overlay)) for r in (root, home / CLAUDEX)
     ]
-    kaimon, kaimon_warnings, refused = kaimon_files(home)
+    kaimon, kaimon_warnings, refused = kaimon_files(home, ctx.profile)
     made = copies(ctx)
     layer_sources, layer, rules, shared = made.sources, made.layer, made.rules, made.shared
     files: list[tuple[Any, ...]] = [*settings, *kaimon, *made.files]
@@ -3413,4 +3433,31 @@ def kaimon_cases(scratch: Any) -> None:
         ),
         f"a ~/.claude.json that is a symbolic link is a REFUSED line, nothing is written through it, the "
         f"other files are installed, and the install exits 2: {code}, {tail(out)!r}",
+    )
+    # With lean_project set, lean-lsp is merged into .claude.json alongside kaimon.
+    base, _, _ = fresh()
+    with_token(base)
+    (base / "home" / ".claude.json").write_text("{}\n", encoding="utf-8")
+    profile_path = base / "profile.toml"
+    profile_path.write_text(
+        'lean_project = "~/Research/ExampleFormal"\n' + profile_path.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    code, out = run(base, "--apply")
+    got_lean = jsonio.load(base / "home" / ".claude.json")
+    want_lean: dict[str, JsonValue] = {
+        "type": "stdio",
+        "command": "/home/example/.local/bin/lean-lsp-mcp",
+        "args": [],
+        "env": {"LEAN_PROJECT_PATH": "/home/example/Research/ExampleFormal"},
+    }
+    lean_servers = got_lean.get("mcpServers")
+    case(
+        lambda: (
+            code == 0
+            and isinstance(lean_servers, dict)
+            and lean_servers.get("lean-lsp") == want_lean
+            and "kaimon" in lean_servers
+        ),
+        f"with lean_project set, --apply merges lean-lsp alongside kaimon in ~/.claude.json: {code}, {got_lean}",
     )

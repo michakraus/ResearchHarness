@@ -124,7 +124,7 @@ NUMBER_WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven"
 
 # MCP servers configured for OpenCode. A rule naming any other server is dropped: the tool
 # cannot be called, so a permission for it is dead weight in every prompt.
-OPENCODE_MCP_SERVERS = ["kaimon"]
+OPENCODE_MCP_SERVERS = ["kaimon", "lean-lsp"]
 
 # Kaimon tools already disabled server-side in ~/Research/.kaimon/tools.json. That file governs
 # the server, which serves BOTH harnesses, so these are unreachable here regardless of any
@@ -672,6 +672,29 @@ def interpreted(text: str) -> bytes:
     return (json.dumps(listed, indent=2, ensure_ascii=False) + "\n").encode()
 
 
+def with_lean_mcp(text: str, profile: profile_module.Profile) -> str:
+    """`text`, the rendered opencode.jsonc, with the local `lean-lsp` MCP entry added inside `mcp`
+    when `[setup]` chooses `lean` and `lean_project` is set, else `text` unchanged."""
+    if "lean" not in profile.setup.components or not profile.lean_project:
+        return text
+    anchor = '      "enabled": true\n    }\n  },\n'
+    if anchor not in text:
+        raise HarnessError("opencode.jsonc: cannot locate the end of the `mcp` block for `lean-lsp`")
+    entry = json.dumps(
+        {
+            "type": "local",
+            "command": [f"{profile.home}/.local/bin/lean-lsp-mcp"],
+            "environment": {"LEAN_PROJECT_PATH": profile.lean_project},
+            "enabled": True,
+        },
+        indent=2,
+    )
+    indented = "\n".join("    " + line for line in entry.splitlines())
+    return text.replace(
+        anchor, f'      "enabled": true\n    }},\n    "lean-lsp": {indented.lstrip()}\n  }},\n', 1
+    )
+
+
 def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     """OpenCode's part of `harness install`, as the docstring of this module says."""
     dest = destination()
@@ -709,8 +732,11 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
                 f"which {path} defines too; put the limit there, as the model's `context`"
             )
         # The rendered file names OpenCode's copies of the instructions, not Claude Code's.
-        text = profile_module.render_file(
-            SOURCE / "opencode.jsonc", profile_module.context(ctx.profile, providers=limits | own)
+        text = with_lean_mcp(
+            profile_module.render_file(
+                SOURCE / "opencode.jsonc", profile_module.context(ctx.profile, providers=limits | own)
+            ),
+            ctx.profile,
         ).encode()
         files.append((config, frontends.relocate(text, root), None, "opencode.jsonc", True))
     # OpenCode loads the first that exists of AGENTS.md in its configuration directory and
@@ -1557,6 +1583,38 @@ def install_cases(check, tmp):
     # The same bytes at mode 0600 are a mode change to 0644, so the install sets the mode itself.
     installed.chmod(0o600)  # not private: a mode that the install sets back to 0644
     code, text = run(base)
+    # with_lean_mcp adds lean-lsp as a local MCP server when lean_project is set, and keeps valid JSONC.
+    lean_prof = profile_module.Profile(
+        home="/h",
+        harness="/h/Harness",
+        memory_project="-h",
+        tree_agents="/t",
+        org=("example-org",),
+        repository_roots=("/r",),
+        leak=("example-user",),
+        autocommit_branch="main",
+        lean_project="/h/Research/ExampleFormal",
+    )
+    base_oc = profile_module.render_file(
+        SOURCE / "opencode.jsonc", profile_module.context(lean_prof, providers={})
+    )
+    with_lean_oc = with_lean_mcp(base_oc, lean_prof)
+    parsed_oc = cast(
+        "dict[str, Any]", jsonio.loads(re.sub(r"(?m)^\s*//.*$", "", with_lean_oc), where="opencode.jsonc")
+    )
+    case(
+        lambda: (
+            parsed_oc["mcp"]["lean-lsp"]
+            == {
+                "type": "local",
+                "command": ["/h/.local/bin/lean-lsp-mcp"],
+                "environment": {"LEAN_PROJECT_PATH": "/h/Research/ExampleFormal"},
+                "enabled": True,
+            }
+            and with_lean_mcp(base_oc, dataclasses.replace(lean_prof, lean_project="")) == base_oc
+        ),
+        "with_lean_mcp adds local lean-lsp entry when lean_project is set and leaves text unchanged without it",
+    )
     applied, text2 = run(base, "--apply")
     case(
         lambda: (
