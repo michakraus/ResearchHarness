@@ -161,8 +161,8 @@ table, the survivors of a generated sweep, or a decision: close it as steps 6 an
 and return with `Verdict: ready for critic` again. Before round 1 it may send the findings that
 `python-branch-verifier` leaves: fix each one on the branch, or show the evidence that it is wrong,
 run the test of each fix in code and the mutants of *A fix round's mutants* in `evidence.md` for
-it, then step 9 for its text; commit, and return with `Verdict: ready for critic` again. After each critic round it spawns a new builder
-instead.
+it, then step 9 for its text; commit, and return with `Verdict: ready for critic` again. After
+each critic round it spawns a new builder instead.
 
 ## Spawned after a critic round
 

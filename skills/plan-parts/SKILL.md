@@ -227,9 +227,9 @@ stays scannable, and a done-condition that fits in a cell is usually too weak.
    decides the two classes of *Every part whose code takes numbers* there: non-concrete element
    types, and non-finite, empty or extreme-scale inputs. One line per edge, with the answer.
    **An edge left open is found by a critic, one per round, as a new blocking defect**, and the
-   loop does not converge until someone decides it. An edge you cannot decide makes the part `decision`. A part
-   whose code predicts what another tool reads or does also takes the edges of that kind, and its
-   design first.
+   loop does not converge until someone decides it. An edge you cannot decide makes the part
+   `decision`. A part whose code predicts what another tool reads or does also takes the edges of
+   that kind, and its design first.
 3. **Tests catch** — for each clause that a test covers, the mutant that the test must catch:
    *"deleting the `η` update in `backtracking.jl` makes the Eisenstat–Walker test fail"*. The
    builder runs it, and the critic runs it again, with `mutate.jl`. Without a named mutant, a test

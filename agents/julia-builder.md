@@ -196,8 +196,8 @@ Do not push, do not run `julia-branch-verifier`, and do not open the pull reques
 
 **Your caller then sends you a message** by your agentId, with the survivors of a generated sweep,
 the findings that `julia-branch-verifier` leaves before round 1, a gap in your *Mutants* or *Text
-checked* table, or a decision. A gap you close as step 6 or step 9 says. After each critic round it spawns a new builder instead (*Spawned after a critic
-round*). Each input is handled so:
+checked* table, or a decision. A gap you close as step 6 or step 9 says. After each critic round
+it spawns a new builder instead (*Spawned after a critic round*). Each input is handled so:
 
 - **The survivors of a generated sweep**, before round 1, where the plan's §L asks for the sweep.
   For each SURVIVED mutant, add the test that catches it, or show in the evidence table that the

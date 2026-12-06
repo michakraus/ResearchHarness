@@ -253,8 +253,8 @@ julia --startup-file=no ~/Research/Harness/scripts/gate.jl <worktree> ~/Research
 ```
 
 In a verify round, add `--named ~/Research/.scratch/builder/<worktree name>/fix-<N>-mutants.toml`,
-the list of the fix round's mutants. A part whose *Tests catch* names no mutant has no
-`named.toml`: leave out that `--named`. The gate runs the affected tests, each list with
+the list of the fix round that the verify round judges, where that builder wrote one. A part whose
+*Tests catch* names no mutant has no `named.toml`: leave out that `--named`. The gate runs the affected tests, each list with
 `mutate.jl --warm`, the dispatch delta and the format, and writes `gate.md` in its directory.
 **Its exit status is the verdict on the named mutants**, and on the other steps: 0 passes, 1
 fails, 2 is a wrong command that you correct and run again, and 3 gives no verdict. Read the
