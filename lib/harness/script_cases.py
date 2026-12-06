@@ -518,8 +518,9 @@ def fix_round_mutants(read: Callable[[str], str]) -> list[str]:
     return problems
 
 
-# The loop agents, whose call-limit paragraph sends a run that one Bash call does not end to the
-# dispatcher; the builders and critics among them; and the skills that run the critics' rows.
+# The builders and critics of the loop, whose call-limit paragraph sends a run that one Bash call
+# does not end to the dispatcher, and the skills that run the critics' rows, each with the phrases
+# that its paragraph on those rows names.
 ROUTE_BUILDERS = ["julia-builder", "python-builder", "part-builder"]
 ROUTE_CRITICS = ["julia-critic", "python-critic", "part-critic"]
 CALL_LIMIT = "Each Bash call ends within 170 seconds"
@@ -532,8 +533,8 @@ ROUTE_SKILLS = {
 
 
 def call_limit_paragraph(text: str) -> str | None:
-    """The paragraph or list item that opens with CALL_LIMIT, on one line, or None: it ends at a
-    blank line or at the next list item."""
+    """The paragraph or list item from the line that holds CALL_LIMIT, on one line, or None: it
+    ends at a blank line or at the next list item."""
     lines = text.splitlines()
     start = next((i for i, line in enumerate(lines) if CALL_LIMIT in line), None)
     if start is None:
@@ -585,8 +586,8 @@ def dispatcher_route(read: Callable[[str], str]) -> list[str]:
 
 
 def dispatcher_route_cases(check: Callable[[object, str], None]) -> None:
-    """The route holds in the tree, and each control that loses one link of it is a problem that
-    names the file it changes."""
+    """The paragraph ends where it should, the route holds in the tree, and each control that
+    breaks one link of it is a problem that names the file it changes."""
     items = f"intro\n- **{CALL_LIMIT}.** a\n  b\n- c {LEFT}\n\n{LEFT}\n"
     paragraph = call_limit_paragraph(items)
     single = call_limit_paragraph(f"- **{CALL_LIMIT}.** a\n- c\n")
