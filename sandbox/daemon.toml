@@ -143,10 +143,14 @@ read = [
     "/dev",
     "/opt/homebrew",
 ]
-# The root directory `/` itself, as for kaimon.
+# The root directory `/` itself, as for kaimon. ~/.gitconfig includes forge.gitconfig, which holds
+# the credential helpers and no token; LibGit2 stops every git operation of Pkg, such as the update
+# of a package or an app from a git repository, when it cannot read an included file. The token
+# store ~/.config/research-harness/forge stays unread.
 read_files = [
     "/",
     "~/.gitconfig",
+    "~/.config/research-harness/forge.gitconfig",
     "~/.config/research-harness/profile.toml",
     "~/.local/bin/julia-update.jl",
 ]

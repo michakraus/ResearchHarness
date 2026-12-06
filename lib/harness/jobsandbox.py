@@ -892,6 +892,13 @@ def list_cases(case: Case, policy: DaemonPolicy) -> None:
             for p in ("~/.local/bin/julia-update.jl", "~/.config/research-harness/profile.toml")
         ),
     )
+    store = "~/.config/research-harness/forge"
+    case(
+        f"julia-update reads forge.gitconfig, which ~/.gitconfig includes, and nothing of the token store "
+        f"{store}: {u.read_files}",
+        ok="~/.config/research-harness/forge.gitconfig" in u.read_files
+        and not any(p == store or p.startswith(store + "/") for p in u.read + u.read_files),
+    )
     case(
         f"both deny the four escapes and the two Launch Services: "
         f"{policy.deny_operations} {policy.deny_services}",

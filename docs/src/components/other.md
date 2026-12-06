@@ -92,12 +92,12 @@ The working directory is `~/Research`. Do not remove it: Kaimon reads its tool p
 restart waits at least 60 s, so a second server that cannot use the port does not restart many
 times a second. `JULIA_APPS_JULIA_CMD` names the juliaup launcher, so the job does not depend on one
 Julia release. `KAIMON_QDRANT_MANAGED=off` stops the background index.
-`KAIMON_GATE_PROMOTE_AFTER=240` lets an `ex` call wait up to 240 s for its result before Kaimon
+`KAIMON_GATE_PROMOTE_AFTER=150` lets an `ex` call wait up to 150 s for its result before Kaimon
 makes it a background job; Kaimon's own default is 30 s. An agent that gets a job id has no way to
 wait, so it calls `check_eval` until the job ends, and each call is a model turn that reads the
-whole context again. 240 s is below the 5-minute prompt cache of a Claude Code sub-agent and below
-the request timeout that the install gives oh-my-pi. Claude Code, OpenCode and Antigravity keep a
-Kaimon call open for longer than that. `POCL_CACHE_DIR` gives PoCL, which runs the kernels of the
+whole context again. 150 s is below Antigravity's MCP deadline of 180 s: Antigravity drops a call
+that runs longer, with no result and no job id. It is also below the 5-minute prompt cache of a
+Claude Code sub-agent and below the request timeout that the install gives oh-my-pi. `POCL_CACHE_DIR` gives PoCL, which runs the kernels of the
 CPU backend of KernelAbstractions, the kernel cache `~/.cache/kaimon/pocl` in a Julia session.
 Kaimon's profile lets the job write below `~/.cache/kaimon` and not PoCL's default
 `~/.cache/pocl`, which a sandboxed command may write: so Kaimon has a cache of its own, and no
