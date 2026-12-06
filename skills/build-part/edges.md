@@ -668,6 +668,37 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   Documenter run failed. Where the diff changes a function that a docs generator or a test under
   `docs/` calls, run the docs build, its tests included, on the head before the critic, and count
   a PASS without it as an open gate (R4 verify 2, *a Runge–Kutta diagnostics plan*)
+- **a wrapper that widens coordinate or derivative-order arguments and forwards them unchanged:** an
+  evaluator on `(x::Real, y::Real)` or `d::NTuple{2, Integer}` throws `MethodError` on `(0, 0.5f0)`
+  or `(Int32(1), Int32(0))` when the inner routine needs one coordinate type or `Int` orders. Call
+  `promote(x, y)` and `Int.(d)` before the inner call. Test mixed coordinates and `Int32` order
+  tuples (PS1 round 1, *a spline-MHD plan*)
+- **a relative constraint or gauge check on a zero-mean-projected field:** after a projection
+  subtracts a nonzero constant `P0`, the field holds only `O(eps(T))` cancellation noise. The ratio
+  `abs(dot(iota, p)) / (norm(iota) * norm(p))` then reaches `O(1)`, while a nonzero field or
+  `P0 = 0` passes. Floor the denominator with the pre-projection or unit-state scale. Test a
+  projected nonzero constant and a pure-pressure state (M7 round 1 and verify 2, the same plan)
+- **an affine coordinate-map test on a square shifted domain or a one-coordinate component:** a
+  square domain (`Lx == Ly`) or a component `B(x)` independent of `y` hides axis-scale swaps
+  (`sx`, `sy`) and duplicate-axis scales (`sy = sx`). Test on a shifted domain with `Lx != Ly`.
+  Evaluate a component that depends on each coordinate separately (M8 round 1b, verify 2 and verify
+  3, the same plan)
+- **a sparse SPD operator assembled in `Float32` before a cast to `Float64` for CHOLMOD:** the sum
+  `M + c^2 * C' * M2 * C` in `Float32` rounds away `M` at large `c`, so the cast matrix loses
+  positive definiteness or rank in silence. Promote the sparse factors to `Float64` before the sum.
+  Check `issuccess` on `cholesky(Symmetric(S); check = false)`. Test large `c` in `Float32` (M8
+  round 1, the same plan)
+- **a widening helper that promotes an integer input with `float(V)` for a `BigFloat` output:**
+  `float(Int64)` returns `Float64`, so an `Int64` vector paired with a `Vector{BigFloat}` output
+  passes a precision guard (`256 >= 63`) while intermediate scratch runs in `Float64`. Promote with
+  `promote_type(T, eltype(out), float(V))`. Test an `Int64` input into a `BigFloat` output against
+  exact `BigFloat` arithmetic (M9a verify 2, the same plan)
+- **an unconstrained consistent `L²` B-spline projection of sharp positive features:** on a coarse
+  or high-degree mesh, Gibbs undershoot drives the projected spline negative even where the target
+  is positive everywhere. A width clamp hides the sample distribution and still fails on coarser
+  meshes or higher degrees. Split the target into a consistent `L²` background and a non-negative
+  lumped-mass `L²` excess, with a total-lumped fallback for negative excess. Test positivity across
+  coarse meshes and spline degrees (M9c round 1, the same plan)
 
 ## A type or an interface
 
