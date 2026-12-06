@@ -831,9 +831,9 @@ def timeout_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> No
 def unreadable_include_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
     """A home whose `.gitconfig` sets a smudge filter and includes a second file. While the process
     may read that file, spec-validate.py's export runs git with the user's configuration and
-    applies the filter, as Git LFS needs. When it may not, as in a Kaimon session, git itself stops
-    with status 128, and the export and status run git once more without the global configuration
-    and still read the repository."""
+    applies the filter, as Git LFS needs. When it may not, as in a Kaimon session whose profile does
+    not name that file, git itself stops with status 128, and the export and status run git once
+    more without the global configuration and still read the repository."""
     validate = script(SPEC_VALIDATE)
     git = shutil.which("git") or "git"
     plain = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull}
