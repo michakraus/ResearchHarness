@@ -58,7 +58,9 @@ The `deny` list holds the forms that are never right in a session:
 - **Sweeps**: `git add -A`, `git commit -a`, `git commit --amend`, and the `git stash` forms that
   act on everything that changed ([Git safety](git-safety.md#staging)).
 - **Ways around a gate**: `git config --global`, `git -c core.hooksPath=…`, the `-c` forms of
-  `credential`, `http`, `include` and `protocol`, and `git --exec-path`.
+  `credential`, `http`, `include` and `protocol`, `git --exec-path`, and `git commit --no-verify`.
+  The guard's [no-verify check](guard-hooks.md#the-no-verify-check) also refuses `git commit -n`
+  and a `git push --no-verify` whose commits change more than the generated hooks and workflows.
 - **The network outside the tools**: `curl`, `ssh` and `rtk curl`. A web read goes through the
   `WebFetch` tool, whose hosts `harness install` adds from `settings/network.toml` and the
   profile's overlay.

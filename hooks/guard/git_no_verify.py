@@ -1,0 +1,323 @@
+"""Refuse a `git commit` that skips its hooks; refuse a `git push` that skips its hooks unless the
+pushed commits change only `.githooks/`, `.github/` and `codecov.yml`.
+
+The pre-commit hook runs the static checks of a package and the pre-push hook its suite, so a
+commit or push that skips them lands code that no check read. A push of a maintenance commit, one
+that changes the generated hooks or workflows, or the Codecov configuration that `harness
+workflows` installs beside them, and nothing else, may skip the suite: the suite does not run
+those files.
+
+The check finds each `git` call of each part of the command as the git write check finds it
+(`git_writes.located`, `git_writes.subcommand`): after the global options of `git` such as `-C`,
+behind another command as in `find -exec`, in any case as `GIT`, and inside the script of
+`sh -c`, `bash -c` or `eval`. A call skips its hooks when its arguments hold `--no-verify` or a
+prefix of it that git takes (`--no-veri` and longer), or, for `git commit`, `-n`, also inside a
+cluster of short options such as `-an`; or when a `-c` or `--config-env` before the subcommand
+sets `core.hooksPath`, in any case. The value of an option that takes one, such as the message of
+`-m`, is no option, and nothing after `--` is one.
+
+  * **`git commit`** that skips its hooks: deny.
+  * **`git push`** that skips its hooks: read the commits that it pushes in the repository of the
+    call (the working directory moved by each `cd` before the part and each `-C` or `--git-dir`
+    of the call), and pass only when each of them changes paths below `.githooks/` and `.github/`
+    and the file `codecov.yml` at the top alone; deny otherwise. The pushed commits are those
+    that the sources of the refspecs reach and that no remote-tracking ref of the remote holds:
+    `git log --name-only --not --remotes=<remote>`. A merge counts with the paths that it
+    changes against every parent (`--diff-merges=dense-combined`), so a merge of the default
+    branch into a maintenance branch adds no path. A refspec's source is the part before `:`,
+    with a leading `+` removed; an empty source deletes and pushes nothing. With no refspec, the
+    source is `HEAD`, and with no remote, the remote is the one of `@{push}`.
+  * **A push whose commits the check cannot tell**: deny, with the reason. That is a push with
+    `--all`, `--mirror`, `--tags` or `--branches`; a source with a glob, a brace, `$` or a
+    backtick, or one that starts with `-`; no refspec where `push.default` is `matching` or the remote has a
+    `remote.<name>.push` refspec; no remote where `@{push}` names none; a repository that the
+    check cannot place, as after `cd $X`; and a `git` that fails or times out.
+  * **A subcommand that the check cannot know**, such as `git pus{h,}` or an alias that can write
+    (`git_writes.subcommand`), with `--no-verify` after it: deny.
+
+A command that `shell.readings` cannot read is denied when its `joined` text holds `--no-veri` or
+`hookspath`, in any case. A permission rule cannot state this: it sees neither the cluster `-an`
+nor the commits that a push carries.
+"""
+
+import re
+
+from .contract import PASS, Call, Verdict, strongest
+from .git_writes import (
+    EXPANSIONS,
+    command_index,
+    configuring,
+    git,
+    is_git,
+    located,
+    positional,
+    repository_of,
+    subcommand,
+    valued,
+)
+from .shell import Tokens, joined, readings
+
+NO_VERIFY = "--no-verify"
+# The shortest prefix of `--no-verify` that git takes: `--no-ver` is also one of `--no-verbose`.
+SHORTEST = "--no-veri"
+# The directories, and the files at the top of the repository, whose change alone lets a push skip
+# its hooks: the generated hooks and workflows, and the Codecov configuration that
+# `harness workflows` installs beside them.
+MAINTENANCE = (".githooks/", ".github/")
+MAINTENANCE_FILES = ("codecov.yml",)
+# The options of `git push` that push refs that no refspec names.
+UNNAMED = ("--all", "--mirror", "--tags", "--branches")
+# The long options of `git commit` that take the next word as their value; git also takes a unique
+# prefix of each.
+COMMIT_VALUED = (
+    "--message",
+    "--file",
+    "--reuse-message",
+    "--reedit-message",
+    "--template",
+    "--author",
+    "--date",
+    "--fixup",
+    "--squash",
+    "--cleanup",
+    "--trailer",
+    "--pathspec-from-file",
+)
+# The short options of `git commit` that take a value: attached or the next word (`-m`), or only
+# attached (`-S<key>`, `-u<mode>`), so that the rest of the cluster is the value.
+COMMIT_SHORT_VALUED = frozenset("mFCct")
+COMMIT_SHORT_ATTACHED = frozenset("Su")
+# A `-c` or `--config-env` value that sets the hooks' directory.
+HOOKS_PATH = re.compile(r"core\.hookspath=", re.IGNORECASE)
+# The paths of the pushed commits that a reason names.
+NAMED = 5
+
+COMMIT = """Refused: {command}
+
+`{flag}` skips the pre-commit hook of `git commit`, so the commit lands code that no check read.
+Run the commit without it, and fix what the hook reports.
+"""
+
+PUSH = """Refused: {command}
+
+`{flag}` skips the pre-push hook of `git push`, which runs the suite. It is for a maintenance push
+only: one whose commits change `.githooks/`, `.github/` and `codecov.yml` alone. {why} Push
+without `{flag}`.
+"""
+
+UNKNOWN = """Refused: {command}
+
+The check cannot tell which command `git` runs here, and the call skips its hooks with `{flag}`.
+Run it without `{flag}`.
+"""
+
+UNREAD = """Refused: the check cannot read a command that may skip a git hook with `--no-verify` or
+`core.hooksPath`. Run the git command without it, as a Bash call of its own.
+"""
+
+
+def is_no_verify(word: str) -> bool:
+    """Whether `word` is `--no-verify` or a prefix of it that git takes."""
+    return word.startswith(SHORTEST) and NO_VERIFY.startswith(word)
+
+
+def hooks_path(words: list[str], index: int, at: int) -> bool:
+    """Whether a `-c` or `--config-env` among the global options `words[index + 1 : at]` of the
+    `git` at `index` sets `core.hooksPath`."""
+    options = words[index + 1 : at]
+    for position, word in enumerate(options):
+        name, equals, attached = word.partition("=")
+        if name not in ("-c", "--config-env"):
+            continue
+        value = attached if equals else (options[position + 1] if position + 1 < len(options) else "")
+        if HOOKS_PATH.match(value) is not None:
+            return True
+    return False
+
+
+def commit_flag(arguments: list[str]) -> str | None:
+    """The argument of `git commit <arguments>` that skips the hook, or None. The value of an
+    option of COMMIT_VALUED, or of a prefix of one, and the rest of a cluster after a letter of
+    COMMIT_SHORT_VALUED or COMMIT_SHORT_ATTACHED, is no option."""
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        index += 1
+        if argument == "--":
+            return None
+        if argument.startswith("--"):
+            name, equals, _ = argument.partition("=")
+            if is_no_verify(name):
+                return argument
+            if (
+                not equals
+                and len(name) > len("--")
+                and any(option.startswith(name) for option in COMMIT_VALUED)
+            ):
+                index += 1
+            continue
+        if not argument.startswith("-") or argument == "-":
+            continue
+        for at, letter in enumerate(argument[1:], start=2):
+            if letter == "n":
+                return argument
+            if letter in COMMIT_SHORT_VALUED:
+                index += 1 if at == len(argument) else 0
+                break
+            if letter in COMMIT_SHORT_ATTACHED:
+                break
+    return None
+
+
+def push_flag(arguments: list[str]) -> str | None:
+    """The argument of `git push <arguments>` that skips the hook, or None; the value of an option
+    (`git_writes.valued`) is no option."""
+    for index, argument in enumerate(arguments):
+        if argument == "--":
+            return None
+        if is_no_verify(argument) and (index == 0 or not valued(arguments[index - 1])):
+            return argument
+    return None
+
+
+def remote_of_push(directory: str) -> str | None:
+    """The remote that `@{push}` of the current branch names in `directory`: the longest name of
+    `git remote` that its remote-tracking ref starts with; None when git names none."""
+    tracking = git(directory, "rev-parse", "--symbolic-full-name", "@{push}")
+    remotes = git(directory, "remote")
+    if tracking is None or remotes is None:
+        return None
+    ref = tracking.strip().removeprefix("refs/remotes/")
+    names = [name for name in remotes.split() if ref.startswith(f"{name}/")]
+    return max(names, key=len) if names else None
+
+
+def default_sources(remote: str, directory: str) -> list[str] | str:
+    """The sources of a `git push` to `remote` that names no refspec: `HEAD`, or the reason that
+    the check cannot tell them, where `push.default` is `matching` or the remote has a
+    `remote.<name>.push` refspec."""
+    listed = git(directory, "config", "--list", "-z")
+    if listed is None:
+        return "`git config` fails in the repository."
+    settings = [entry.partition("\n") for entry in listed.split("\0")]
+    mapped = f"remote.{remote}.push".lower()
+    if any(
+        (key.lower() == "push.default" and value == "matching") or key.lower() == mapped
+        for key, _, value in settings
+    ):
+        return "The push names no refspec, and the configuration can push more than `HEAD`."
+    return ["HEAD"]
+
+
+def sources_of(arguments: list[str], directory: str) -> tuple[str, list[str]] | str:
+    """(the remote, the sources of the refspecs) of `git push <arguments>`, or the reason that
+    the check cannot tell them."""
+    unnamed = next((argument for argument in arguments if argument in UNNAMED), None)
+    if unnamed is not None:
+        return f"`{unnamed}` pushes refs that no refspec names."
+    named = positional(arguments)
+    remote = named[0] if named else remote_of_push(directory)
+    if remote is None:
+        return "The push names no remote, and `@{push}` names none."
+    refspecs = named[1:]
+    if not refspecs:
+        found = default_sources(remote, directory)
+        return found if isinstance(found, str) else (remote, found)
+    sources: list[str] = []
+    for refspec in refspecs:
+        source = refspec.removeprefix("+").split(":", 1)[0]
+        if not EXPANSIONS.isdisjoint(source) or source.startswith("-"):
+            return f"The check cannot read the refspec `{refspec}`."
+        if source:
+            sources.append(source)
+    return remote, sources
+
+
+def pushed_paths(arguments: list[str], directory: str) -> list[str] | str:
+    """The paths that the commits of `git push <arguments>` change, in the order of `git log`, or
+    the reason that the check cannot tell them."""
+    found = sources_of(arguments, directory)
+    if isinstance(found, str):
+        return found
+    remote, sources = found
+    if not sources:
+        return []
+    out = git(
+        directory,
+        "log",
+        "--format=",
+        "--name-only",
+        "-z",
+        "--diff-merges=dense-combined",
+        *sources,
+        "--not",
+        f"--remotes={remote}",
+        "--",
+    )
+    if out is None:
+        return "`git log` of the pushed commits fails."
+    return list(dict.fromkeys(path.strip("\n") for path in out.split("\0") if path.strip("\n")))
+
+
+def push_verdict(command: str, flag: str, arguments: list[str], directory: str | None) -> Verdict:
+    """The verdict on a `git push <arguments>` that skips its hook with `flag`, in `directory`."""
+    if directory is None:
+        why = "The check cannot place the repository of the push."
+        return Verdict("deny", PUSH.format(command=command, flag=flag, why=why))
+    paths = pushed_paths(arguments, directory)
+    if isinstance(paths, str):
+        return Verdict("deny", PUSH.format(command=command, flag=flag, why=paths))
+    others = [path for path in paths if not path.startswith(MAINTENANCE) and path not in MAINTENANCE_FILES]
+    if not others:
+        return PASS
+    listed = ", ".join(f"`{path}`" for path in others[:NAMED]) + (", …" if len(others) > NAMED else "")
+    why = f"The pushed commits change {listed}."
+    return Verdict("deny", PUSH.format(command=command, flag=flag, why=why))
+
+
+def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
+    """The strongest verdict on the `git` calls of one reading of the command."""
+    command = " ".join(text for _, text in tokens)
+    verdicts: list[Verdict] = []
+    configured_before = False
+    for words, directory in located(tokens, cwd):
+        configured = -1 if configured_before else configuring(words)
+        head = command_index(words)
+        for index, word in enumerate(words):
+            if not is_git(word):
+                continue
+            at, unknown = subcommand(words, index, directory, configured, head=head)
+            name = words[at] if at < len(words) else None
+            arguments = words[at + 1 :]
+            hooks = hooks_path(words, index, at)
+            if unknown:
+                flag = "-c core.hooksPath" if hooks else push_flag(arguments)
+                if flag is not None:
+                    verdicts.append(Verdict("deny", UNKNOWN.format(command=command, flag=flag)))
+            elif name == "commit":
+                flag = "-c core.hooksPath" if hooks else commit_flag(arguments)
+                if flag is not None:
+                    verdicts.append(Verdict("deny", COMMIT.format(command=command, flag=flag)))
+            elif name == "push":
+                flag = "-c core.hooksPath" if hooks else push_flag(arguments)
+                if flag is not None:
+                    repository = repository_of(words[index:at], directory)
+                    verdicts.append(push_verdict(command, flag, arguments, repository))
+        configured_before = configured_before or configuring(words) < len(words)
+    return strongest(verdicts)
+
+
+def check(call: Call) -> Verdict:
+    """Deny a `git commit` that skips its hook, and a `git push` that skips its hook with commits
+    that change more than `.githooks/`, `.github/` and `codecov.yml`."""
+    command = call.command
+    keywords = joined(command)
+    lowered = keywords.lower()
+    if call.action != "shell" or "git" not in lowered:
+        return PASS
+    if SHORTEST not in keywords and "hookspath" not in lowered and "commit" not in lowered:
+        return PASS
+    found = readings(command, nested=True)
+    if found is None:
+        return Verdict("deny", UNREAD) if SHORTEST in keywords or "hookspath" in lowered else PASS
+    return strongest(verdict_of(tokens, call.cwd) for tokens in found)

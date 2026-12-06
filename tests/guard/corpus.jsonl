@@ -255,7 +255,7 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api graphql --input @@FIXTURE@@/gh/no-query.json"}, "cwd": "@@CWD@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api graphql --input @@FIXTURE@@/gh/not-json.json"}, "cwd": "@@CWD@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api graphql --input @@FIXTURE@@/gh/reply.json -F query=@@@FIXTURE@@/gh/read.graphql"}, "cwd": "@@CWD@@"}, "decision": "ask"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create --repo own-org/X.jl --title T --body-file b.md"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create --repo own-org/X.jl --title T --body-file @@BODIES@@/clean.md"}, "cwd": "@@CWD@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr view 1 && gh pr create --title T -R Own-Org/X.jl"}, "cwd": "@@CWD@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create --repo=own-user/X.jl --title T"}, "cwd": "@@CWD@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create --title T --body-file b.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
@@ -1521,12 +1521,12 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/other-org/r/git/refs -f ref=refs/heads/topic -f sha=s"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api -X PATCH repos/own-org/r/git/refs/heads/main -f sha=s"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/git/refs -f ref=refs/heads/topic -f sha=s"}, "profile": "@@FIXTURE@@/profiles/missing.toml", "decision": "ask"}
-{"frontend": "omp", "tool": "bash", "input": {"command": "gh pr create --repo own-org/X.jl --title T --body-file b.md"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh pr create --repo own-org/X.jl --title T --body-file @@BODIES@@/clean.md"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh run watch 123 -R own-org/X.jl --exit-status"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh run watch 123 -R own-org/X.jl --exit-status --interval 60"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh pr create -R own-user/X.jl --title T"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh pr create --title T --repo own-org/X.jl"}, "decision": "pass"}
-{"frontend": "omp", "tool": "bash", "input": {"command": "gh pr create --repo own-org/X.jl --title T --body-file b.md 2>&1 | tail -3"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh pr create --repo own-org/X.jl --title T --body-file @@BODIES@@/clean.md 2>&1 | tail -3"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cd x && gh pr create --repo own-org/X.jl --title T"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh pr create --repo other/X.jl --title T"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh pr create --repo other-org/X.jl --title T 2>&1 | tail -3"}, "decision": "ask"}
@@ -2505,3 +2505,65 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "diff -r sub ../glob-clean/sub"}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "diff a.py sub/b.py"}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "awk '/^## \\[Unreleased\\]/{u=1;next} /^## \\[/{u=0} u && /^### /{print NR \": \" $0}' CHANGELOG.md"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git commit --no-verify -m x"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git commit -n -m x"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git commit -anm x"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git commit -m x --no-veri"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "GIT commit -n -m x"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git status && git commit -n -m x"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "sh -c 'git commit --no-verify -m x'"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -c core.hooksPath=/dev/null commit -m x"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -c Core.HooksPath=/dev/null commit -m x"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git commit --no-verify -m 'x"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git commit -m -n"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git commit -m '--no-verify is refused'"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git commit -m x -- -n"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git commit -S -m x"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git log -n 3"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin maint"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin maint:refs/heads/maint"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PUSHED@@ push --no-verify origin maint"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push origin code"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin code"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin code:maint"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PUSHED@@ push --no-verify origin code"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify --tags origin"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin 'ma*'"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -c core.hooksPath=/dev/null push origin code"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin main"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git commit -n -m x"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git commit -m x"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "git commit --no-verify -m x"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "git commit -m x"}, "decision": "pass"}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git commit -n -m x"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git commit -m x"}, "decision": "ask", "bypass": true}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file @@BODIES@@/users.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file @@BODIES@@/home.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file @@BODIES@@/tasks.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file @@BODIES@@/fixes.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file=@@BODIES@@/closes-colon.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T -F @@BODIES@@/resolved-other.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T -dF@@BODIES@@/fixes.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file @@BODIES@@/wrong-marker.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file @@BODIES@@/missing.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file @@BODIES@@/latin1.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file @@BODIES@@"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cd @@BODIES@@ && gh pr create -R own-org/X.jl --title T --body-file clean.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file clean.md"}, "cwd": "@@BODIES@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file fixes.md"}, "cwd": "@@BODIES@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file $D/clean.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file @@BODIES@@/marked.md"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file @@BODIES@@/marked-paths.md"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body-file @@BODIES@@/prefix.md"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title 'Fix #12' --body 'Relates to #12.'"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T --body 'Fixes #12.'"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh pr create -R own-org/X.jl --title T -b 'see /Users/me/x'"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh pr create -R own-org/X.jl --title T --body-file - <<'EOF'\nCloses #4\nEOF"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh pr create -R own-org/X.jl --title T --body-file - <<'EOF'\nRelates to #4\nEOF"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat @@BODIES@@/clean.md | gh pr create -R own-org/X.jl --title T --body-file -"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh pr create --repo own-org/X.jl --title T --body-file @@BODIES@@/fixes.md"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh pr create --repo own-org/X.jl --title T --body-file @@BODIES@@/users.md"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh pr create --repo own-org/X.jl --title T --body-file @@BODIES@@/clean.md"}, "decision": "pass"}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh pr create --repo own-org/X.jl --title T --body-file @@BODIES@@/fixes.md"}, "decision": "deny", "bypass": null}

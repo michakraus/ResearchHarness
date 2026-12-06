@@ -65,7 +65,7 @@ frontend's `guard-paths.json`; Antigravity's table runs the lift check `sandbox_
 call that it does not deny, which lifts a command out of the sandbox only where the line matches a
 closed grammar and Claude Code's sandbox rule lifts it. One module per check reads that call: the
 staging, write, sandbox, `gh api`, `gh pr create`, `gh` watcher, agentbox worktree, GPU shell, rm, archive, git write, push
-deletion, web, token, Kaimon and directory checks below. Each check gives `deny`, `ask`, `allow` or `pass` with a reason. The
+deletion, no-verify, web, token, Kaimon and directory checks below. Each check gives `deny`, `ask`, `allow` or `pass` with a reason. The
 guard answers the first of `deny`, `ask`, `allow` and `pass` that a check gives, with that check's
 reason, in the form of the frontend: for Claude Code exit 2 with the reason on standard error for
 `deny`, a JSON decision for `ask` and `allow`, and no output for `pass`. On macOS,
@@ -286,6 +286,23 @@ own organisation. The check reads every value, not only the last one that `gh` t
 passes, so the `allow` rules let it run: `gh pr create -R <org>/*` and `--repo <org>/*`, first or
 after other arguments. No `allow` rule names the alias `gh pr new`, so Claude Code asks for it.
 The own organisations are those of the `gh api` check.
+
+The check also reads the body of the pull request, which a reader on GitHub sees: the value of
+each `-b` and `--body`, and the text of the file of each `-F` and `--body-file`, in the same forms
+as `--repo`. It denies a body that holds a local path, `/Users/`, `~/` or a path that starts with
+`Tasks/`, or a closing keyword before an issue: `close`, `fix` or `resolve` in any form and any
+case, an optional `:`, then `#<n>` or `<owner>/<repo>#<n>`. A closing keyword closes the issue at
+the merge, whatever the sentence says, so write "relates to #<n>". The reason names the first
+hits. A line of the body that is exactly `<!-- pr-text: allow local paths -->` or
+`<!-- pr-text: allow closing keyword -->` allows that kind; GitHub does not show the comment.
+
+The check denies a body file that it cannot read: a path that names no regular file or a file
+that is not UTF-8; a relative path where the call names no working directory, or where the
+command holds a `cd` or `pushd`, which can move the directory that `gh` reads it from; and a path
+that the shell expands, as `$D/b.md`. With `--body-file -`, `gh` reads the body from stdin: the
+check reads the whole command, a heredoc included, as the body, and denies a command that holds
+no heredoc, since a pipe can feed a text that the command does not show. `--fill`, a template and
+an editor give a body that the command does not show; the check reads none of them.
 
 Under oh-my-pi, no pattern of `harness.yml` prompts for `gh pr create`, so the call runs under
 `yolo` also inside a pipe or after `&&`, and the guard extension refuses it or blocks it with the
@@ -556,6 +573,35 @@ passes.
 A permission rule cannot state this in Claude Code without a warning at each start: the rule needs
 a literal `:` and then a wildcard, and Claude Code reports every `:*` that is not at the end of a
 rule. The `ask` rules of the settings keep `--delete`, `-d` and `--prune`.
+
+### The no-verify check
+
+`git_no_verify.py` refuses a `git commit` that skips its hooks, on each shell call of every
+frontend. The pre-commit hook runs the static checks of a package, so such a commit lands code
+that no check read. It refuses a `git push` that skips its hooks unless every pushed commit
+changes only paths below `.githooks/` and `.github/` and the file `codecov.yml` at the top: such a
+maintenance commit, of the generated hooks and workflows or of the Codecov configuration, may skip
+the suite of the pre-push hook, which does not run those files.
+
+The check finds each `git` call as the push deletion check does. A call skips its hooks when its
+arguments hold `--no-verify`, or a prefix of it that git takes, from `--no-veri` on; for
+`git commit` also `-n`, alone or in a cluster such as `-an`; or when a `-c` or `--config-env`
+before the subcommand sets `core.hooksPath`, in any case. The value of an option, such as the
+message of `-m`, is no option, and nothing after `--` is one.
+
+For a push, the check reads the pushed commits in the repository of the call:
+`git log --name-only --diff-merges=dense-combined <sources> --not --remotes=<remote>`. A merge
+counts with the paths that it changes against every parent, so a merge of the default branch into
+a maintenance branch adds no path. With no refspec the source is `HEAD`, and with no remote the
+remote is the one of `@{push}`. The check denies a push whose commits it cannot tell: one with
+`--all`, `--mirror`, `--tags` or `--branches`, a source with a glob, a brace, `$` or a backtick,
+no refspec where `push.default` is `matching` or the remote has a push refspec, no remote where
+`@{push}` names none, a repository that it cannot place, and a `git` that fails. A subcommand that
+it cannot know, such as `git pus{h,}`, with `--no-verify` is denied, and so is a command that it
+cannot read that holds `--no-veri` or `hookspath`. A permission rule cannot state this: it sees
+neither the cluster `-an` nor the commits that a push carries.
+
+`harness push --no-verify` runs `git` inside the `harness` process, so the check does not see it.
 
 ### The web check
 

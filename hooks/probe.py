@@ -330,6 +330,28 @@ DEEP = str(pathlib.PurePosixPath(LOGS, *(f"d{i}" for i in range(1, 41))))
 OUTSIDE = str(pathlib.PurePosixPath(FIXTURE.name, "outside", *(f"o{i}" for i in range(1, 13))))
 # A directory whose `.git` is a link to a name that does not exist.
 DANGLING = HOME + "/dangling"
+# The work tree of the `--no-verify` push cases, `@@PUSHED@@` in the corpus, with the bare remote
+# `origin` at PUSHED_REMOTE: `main` is pushed and holds `src/A.jl` and `src/B.jl`; the local
+# branch `maint` adds `.github/workflows/CI.yml`, `.githooks/pre-commit` and `codecov.yml` and then
+# merges a later `main`; `code` branches from `maint` and adds `src/C.jl`. The work tree is on `maint`, which has
+# no upstream.
+PUSHED = R + "/Packages/Pushed"
+PUSHED_REMOTE = FIXTURE.name + "/pushed.git"
+# The body files of the `gh pr create` cases, `@@BODIES@@/<name>` in the corpus, by name.
+BODIES = FIXTURE.name + "/bodies"
+BODY_FILES = {
+    "clean.md": "## Summary\n\nRelates to #12. See `docs/src/guard.md`.\n",
+    "users.md": "Run /Users/me/Research/x.jl first.\n",
+    "home.md": "The notes are in ~/Research/Tasks/notes.md.\n",
+    "tasks.md": "Plan: Tasks/checks.md, part 3.\n",
+    "fixes.md": "This PR fixes #12.\n",
+    "closes-colon.md": "Closes: #7\n",
+    "resolved-other.md": "Resolved owner/repo#3 too.\n",
+    "marked.md": "Closes #7\n\n<!-- pr-text: allow closing keyword -->\n",
+    "marked-paths.md": "Edit ~/.claude/settings.json.\n<!-- pr-text: allow local paths -->\n",
+    "wrong-marker.md": "Closes #7\n<!-- pr-text: allow local paths -->\n",
+    "prefix.md": "prefixes #3 and hotfix #4 are no keywords; MyTasks/x and a.~/b are no paths.\n",
+}
 
 # `worktree.py` is not a `PreToolUse` hook: it fails closed, so every case here expects 1. Its git
 # work runs in `worktree_git_cases`, on a fixture of its own below the fixture directory.
@@ -6008,6 +6030,8 @@ def corpus_lines(extra: dict[str, str]) -> list[str]:
         "CWD": CWD,
         "SCRATCH": SCRATCH,
         "LINK": LINK,
+        "PUSHED": PUSHED,
+        "BODIES": BODIES,
         "GLOBFULL": GLOB_FULL,
         "GLOBCLEAN": GLOB_CLEAN,
         "GLOBKEYS": GLOB_KEYS,
@@ -6806,6 +6830,47 @@ def fixture():
     for name, data in GH_QUERIES.items():
         (queries / name).write_bytes(data)
     git_write_repositories(git, git_env)
+    pushed_repository(git, git_env)
+    body_files()
+
+
+def body_files() -> None:
+    """The files of BODY_FILES below BODIES, and `latin1.md`, a body that is not UTF-8."""
+    pathlib.Path(BODIES).mkdir()
+    for name, text in BODY_FILES.items():
+        pathlib.Path(BODIES, name).write_text(text, encoding="utf-8")
+    pathlib.Path(BODIES, "latin1.md").write_bytes(b"caf\xe9\n")
+
+
+def pushed_repository(git: str, git_env: dict[str, str]) -> None:
+    """The work tree PUSHED and its bare remote PUSHED_REMOTE, as the comment of PUSHED describes."""
+
+    def run(*args: str, cwd: str = PUSHED) -> None:
+        subprocess.run([git, *args], cwd=cwd, env=git_env, check=True, capture_output=True, timeout=60)
+
+    def commit(message: str, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            pathlib.Path(PUSHED, name).parent.mkdir(parents=True, exist_ok=True)
+            pathlib.Path(PUSHED, name).write_text(text, encoding="utf-8")
+        run("add", "--", *files)
+        run("commit", "-q", "-m", message)
+
+    run("init", "-q", "--bare", PUSHED_REMOTE, cwd=FIXTURE.name)
+    pathlib.Path(PUSHED).mkdir(parents=True)
+    run("init", "-q", "-b", "main")
+    run("remote", "add", "origin", PUSHED_REMOTE)
+    commit("base", {"src/A.jl": "a\n"})
+    run("push", "-q", "origin", "main")
+    run("switch", "-q", "-c", "maint")
+    commit("hooks", {".github/workflows/CI.yml": "w\n", ".githooks/pre-commit": "h\n", "codecov.yml": "c\n"})
+    run("switch", "-q", "main")
+    commit("main", {"src/B.jl": "b\n"})
+    run("push", "-q", "origin", "main")
+    run("switch", "-q", "maint")
+    run("merge", "-q", "--no-edit", "main")
+    run("switch", "-q", "-c", "code")
+    commit("code", {"src/C.jl": "c\n"})
+    run("switch", "-q", "maint")
 
 
 def git_write_repositories(git: str, git_env: dict[str, str]) -> None:

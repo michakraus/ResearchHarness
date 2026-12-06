@@ -34,6 +34,7 @@ from guard import (
     gh_pr_create,
     gh_watch_interval,
     git_archive_output,
+    git_no_verify,
     git_push_delete,
     git_writes,
     kaimon_session,
@@ -69,6 +70,7 @@ SHELL: tuple[Check, ...] = (
     git_archive_output.check,
     git_writes.check,
     git_push_delete.check,
+    git_no_verify.check,
     web_identity.check,
 )
 
