@@ -12,6 +12,7 @@ pull request to the harness, as step 6 of the build-part skill says; after the m
 
 **Contents**
 
+- [Every part whose code takes numbers](#every-part-whose-code-takes-numbers)
 - [A part that predicts what another tool reads or does](#a-part-that-predicts-what-another-tool-reads-or-does)
 - [A numerical method](#a-numerical-method)
 - [A type or an interface](#a-type-or-an-interface)
@@ -19,6 +20,27 @@ pull request to the harness, as step 6 of the build-part skill says; after the m
 - [A step that runs a user's script](#a-step-that-runs-a-users-script)
 - [A lint cleanup](#a-lint-cleanup)
 - [A migration of tests or of text](#a-migration-of-tests-or-of-text)
+
+## Every part whose code takes numbers
+
+Two classes recur in every kind of part, and a critic finds them one input per round, each fix
+meeting the next input of the same class. **`plan-parts` decides both at plan time**, in
+*Decided at the edges* of every part whose code takes a number, an array or an element type,
+whatever its kind: one line per input below, with the answer and the test that holds it.
+
+- **an element type that is not a concrete floating-point type:** an abstract `T` (`Any`, `Real`,
+  `Number`), an `Integer` and a `Bool` input. Decide for each the result type, or the
+  `ArgumentError` that refuses it, and test each with an empty and a non-empty input. A result
+  type predicted from `T`, such as `typeof(one(T) / 1)` or storage of type `Matrix{T}`, fails for
+  an abstract `T` where the base promoted (T, *a Runge–Kutta diagnostics plan*; the entry in *A
+  type or an interface*)
+- **a non-finite, an empty or an extreme-scale input:** `NaN` and `Inf`, an empty and a
+  one-element array, and a scale of `1e±8` and near `floatmax` and `floatmin`, by a factor that
+  is not a power of 2, in each precision the part claims. Decide for each whether the code returns
+  a value, a status or an error. Form each product, square and norm so that it overflows only
+  where its result does: scale before the product, or call `hypot` or `LinearAlgebra.norm`, not a
+  hand-written sum of squares. Test each one at both ends of the scale (SK, DK and CO, *the
+  extensions of the solver package*; VC, the solver package; M2, *a particle remapping plan*)
 
 ## A part that predicts what another tool reads or does
 
