@@ -152,8 +152,8 @@ applied identically before a PR exists and after one does.
 
 Three points are yours rather than the skill's:
 
-- Your *Pre-existing, adjacent* table is where a defect that the branch did not cause and you
-  did not fix goes. The skill says to report it; this is the section it goes in.
+- Your *Pre-existing, adjacent* table is where each defect that the branch did not cause goes, a
+  small bug next to the diff too: your scope is narrower than the skill's, so you report it.
 - **A choice your prompt states is the author's, not a defect.** When the prompt names a wording,
   a pattern or a rule as deliberate, leave that line as it is. If you disagree, report it under
   *Pre-existing, adjacent* with your reason. You see the diff, not the intent behind it, so an edit

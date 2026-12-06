@@ -29,6 +29,7 @@ functions that *your* change orphaned; pre-existing dead code gets **mentioned**
 > its own test, when the change relies on it or advertises it. Report it as pre-existing and say
 > why it was in scope. A larger change of public behaviour, or a defect out of the change's reach,
 > goes to the repository's `KNOWN_ISSUES.md` or to its own PR. A user's request widens the scope too.
+> An agent whose definition sets a narrower scope keeps it.
 
 **Define the check before you start.** "Add validation" → "write the invalid-input cases, then make
 them pass". "Fix the bug" → "write the check that reproduces it". "Refactor X" → "the same checks

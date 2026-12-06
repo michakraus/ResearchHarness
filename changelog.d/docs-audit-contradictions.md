@@ -8,7 +8,10 @@
   as no defect.
 - **Contradictions between instruction layers are settled.** `instructions/core.md` fixes a small
   pre-existing bug next to the diff in the same change, and sends a larger one to
-  `KNOWN_ISSUES.md` or its own PR. `rules/instruction-files.md` asks for precise, professional
+  `KNOWN_ISSUES.md` or its own PR; an agent whose definition sets a narrower scope keeps it, so a
+  loop builder records each pre-existing defect and a branch verifier reports it. The
+  `julia-surgical-fix` skill, its docs page and
+  `julia-pr-reviewer` state the same exception. `rules/instruction-files.md` asks for precise, professional
   English with the discipline of ASD-STE100. `rules/generated-hooks-and-workflows.md` sends a hook
   or workflow change through a `changelog.d/` fragment and a pull request.
 - **The Antigravity budget case counts what Antigravity loads always**: the global file and the
