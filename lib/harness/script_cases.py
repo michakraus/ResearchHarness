@@ -566,8 +566,9 @@ def copied(excludes: list[str], tmp: str, name: str) -> list[str]:
 
 def deny_names(settings: pathlib.Path) -> tuple[list[tuple[str, bool]], list[str]]:
     """The names of the `Read(**/…)` entries of `permissions.deny` in `settings`, and each such
-    entry of another form. `**/X` gives `(X, False)`, and `**/X/**` gives `(X, True)`, a directory;
-    an `X` that is empty or holds a `/` or a glob character other than `*` is of another form."""
+    entry of another form. `**/X` gives `(X, False)`, and `**/X/**` gives `(X, True)`, a name that
+    the sandbox denies as a file and as a directory; an `X` that is empty or holds a `/` or a glob
+    character other than `*` is of another form."""
     permissions = jsonio.load(settings).get("permissions")
     deny = permissions.get("deny") if isinstance(permissions, dict) else None
     names: list[tuple[str, bool]] = []
@@ -595,12 +596,14 @@ def deny_cases(check: Callable[[object, str], None]) -> None:
         ("the critic's copy in evidence.md", critic_excludes(EVIDENCE.read_text())),
         ("copy_command in run-tests.jl", run_tests_excludes(RUN_TESTS.read_text())),
     ]
-    # one file per name below its own directory, as a file or as a directory with a file in it,
-    # in a tree per case: a case-insensitive volume holds one of `x.pem` and `X.PEM`
+    # a file of each name below its own directory, and for `**/X/**` also a directory of the name
+    # with a file in it, in a tree per case: a case-insensitive volume holds one of `x.pem` and `X.PEM`
     trees = {
         case: [
-            f"d{k}/{fill(name.replace('*', 'x'))}" + ("/x" if below else "")
+            f
             for k, (name, below) in enumerate(names)
+            for f in [f"d{k}/{fill(name.replace('*', 'x'))}"]
+            + ([f"d{k}/dir/{fill(name.replace('*', 'x'))}/x"] if below else [])
         ]
         for case, fill in (("lower", str.lower), ("upper", str.upper))
     }
