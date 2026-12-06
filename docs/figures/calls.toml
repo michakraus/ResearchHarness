@@ -18,6 +18,8 @@
 # editor's of changelog-scribe. With that entry, the
 # figure of every edge puts editor between julia-pr-shepherd and julia-builder in one column, and
 # all three spawn changelog-scribe and other agents, so two of their edges must cross.
+# build-part's spawns of julia-branch-verifier and python-branch-verifier before round 1 have no
+# entry either: the figure draws each verifier from the builder that spawns it at the finish.
 
 [[call]]
 caller = "build-part"
@@ -28,7 +30,7 @@ label = "build, fix, finish"
 [[call]]
 caller = "build-part"
 callee = "julia-critic"
-at = "skills/build-part/SKILL.md:210"
+at = "skills/build-part/SKILL.md:222"
 effort = "high"
 label = "round 1"
 
@@ -46,7 +48,7 @@ at = "skills/build-part/SKILL.md:167"
 [[call]]
 caller = "build-part"
 callee = "python-critic"
-at = "skills/build-part/SKILL.md:210"
+at = "skills/build-part/SKILL.md:222"
 effort = "high"
 
 [[call]]
@@ -57,19 +59,19 @@ at = "skills/build-part/SKILL.md:118"
 [[call]]
 caller = "build-part"
 callee = "julia-test-runner"
-at = "skills/build-part/SKILL.md:228"
+at = "skills/build-part/SKILL.md:240"
 label = "full suite"
 
 [[call]]
 caller = "build-part"
 callee = "advisor"
-at = "skills/build-part/SKILL.md:405"
+at = "skills/build-part/SKILL.md:439"
 label = "a question"
 
 [[call]]
 caller = "build-part"
 callee = "arbitrator"
-at = "skills/build-part/SKILL.md:297"
+at = "skills/build-part/SKILL.md:331"
 label = "no convergence"
 
 [[call]]
@@ -93,30 +95,30 @@ label = "a long run"
 [[call]]
 caller = "julia-builder"
 callee = "julia-branch-verifier"
-at = "agents/julia-builder.md:275"
+at = "agents/julia-builder.md:285"
 label = "before the pull request"
 
 [[call]]
 caller = "julia-builder"
 callee = "changelog-scribe"
-at = "agents/julia-builder.md:288"
+at = "agents/julia-builder.md:298"
 label = "a CHANGELOG fix"
 
 [[call]]
 caller = "part-builder"
 callee = "julia-branch-verifier"
-at = "agents/part-builder.md:151"
+at = "agents/part-builder.md:161"
 label = "before the pull request"
 
 [[call]]
 caller = "part-builder"
 callee = "python-branch-verifier"
-at = "agents/part-builder.md:151"
+at = "agents/part-builder.md:161"
 
 [[call]]
 caller = "python-builder"
 callee = "python-branch-verifier"
-at = "agents/python-builder.md:207"
+at = "agents/python-builder.md:216"
 
 [[call]]
 caller = "julia-pr-shepherd"
@@ -139,7 +141,7 @@ label = "red CI"
 [[call]]
 caller = "plan-parts"
 callee = "reader"
-at = "skills/plan-parts/SKILL.md:251"
+at = "skills/plan-parts/SKILL.md:253"
 label = "premise check, one per part"
 
 [[call]]
