@@ -832,9 +832,10 @@ def list_cases(case: Case, policy: DaemonPolicy) -> None:
     system = ("/System", "/usr", "/bin", "/Library", "/private/etc", "/dev", "/opt/homebrew")
     tokens = ("$DARWIN_USER_TEMP_DIR", "$DARWIN_USER_CACHE_DIR")
     case(
-        f"kaimon reads the decided paths and both tokens, and the files / and ~/.gitconfig: {k.read} "
-        f"{k.read_files}",
-        ok=all(p in k.read for p in (*reads, *system, *tokens)) and k.read_files == ("/", "~/.gitconfig"),
+        f"kaimon reads the decided paths and both tokens, and the files /, ~/.gitconfig and forge.gitconfig: "
+        f"{k.read} {k.read_files}",
+        ok=all(p in k.read for p in (*reads, *system, *tokens))
+        and k.read_files == ("/", "~/.gitconfig", "~/.config/research-harness/forge.gitconfig"),
     )
     case(
         f"both jobs read the root directory / as a file and as no subtree: {k.read_files} {u.read_files}",
@@ -890,6 +891,16 @@ def list_cases(case: Case, policy: DaemonPolicy) -> None:
         ok=all(
             p in u.read_files
             for p in ("~/.local/bin/julia-update.jl", "~/.config/research-harness/profile.toml")
+        ),
+    )
+    store = "~/.config/research-harness/forge"
+    case(
+        f"both jobs read forge.gitconfig, which ~/.gitconfig includes, and nothing of the token store "
+        f"{store}: {k.read_files} {u.read_files}",
+        ok=all(
+            "~/.config/research-harness/forge.gitconfig" in j.read_files
+            and not any(p == store or p.startswith(store + "/") for p in j.read + j.read_files)
+            for j in (k, u)
         ),
     )
     case(
@@ -1038,7 +1049,11 @@ def bad_cases(case: Case, root: pathlib.Path) -> None:
         ),
         (
             "a list with a number",
-            text.replace('read_files = ["/", "~/.gitconfig"]', "read_files = [1]", 1),
+            text.replace(
+                'read_files = ["/", "~/.gitconfig", "~/.config/research-harness/forge.gitconfig"]',
+                "read_files = [1]",
+                1,
+            ),
             "read_files",
         ),
         (
@@ -2068,11 +2083,15 @@ def profile_cases(case: Case, policy: DaemonPolicy) -> None:
         and '(subpath "/private/var/folders/xy/C")' in r
         and "/private/var/folders/xy/T" not in r,
     )
-    case("~/.gitconfig is a literal of the read block", ok='(literal "/h/a.b/.gitconfig")' in reads)
+    case(
+        "~/.gitconfig and forge.gitconfig are literals of the read block",
+        ok='(literal "/h/a.b/.gitconfig")' in reads
+        and '(literal "/h/a.b/.config/research-harness/forge.gitconfig")' in reads,
+    )
     case(
         "the shim directory is a subpath of kaimon's read block and in no other rule of its profile",
         ok='(subpath "/h/a.b/.config/research-harness/sandbox/shims")' in reads
-        and text.count("/h/a.b/.config/research-harness/") == 1,
+        and text.count("/h/a.b/.config/research-harness/sandbox") == 1,
     )
     case(
         "julia-update's profile does not name the shim directory",

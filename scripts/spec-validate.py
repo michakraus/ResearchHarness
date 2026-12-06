@@ -278,10 +278,11 @@ GIT_FATAL = 128  # the exit status of git's `die`
 def git(args: list[str], cwd: str) -> subprocess.CompletedProcess[bytes]:
     """Run git with the user's configuration, whose filters (Git LFS) `git archive` applies. A
     process that may not read a file that the global configuration includes (a Kaimon session,
-    where a check that needs Metal runs) stops git with exit status 128 and `unable to access`;
-    then git runs once more without the global configuration. Both runs set `LC_ALL=C`, because a
-    git built with translations words that message in the user's language. A run longer than 60 s
-    raises `TimeoutExpired`, so the two runs together take at most 120 s."""
+    where a check that needs Metal runs, whose profile does not name the file) stops git
+    with exit status 128 and `unable to access`; then git runs once more without the global
+    configuration. Both runs set `LC_ALL=C`, because a git built with translations words that
+    message in the user's language. A run longer than 60 s raises `TimeoutExpired`, so the two
+    runs together take at most 120 s."""
     command = [shutil.which("git") or "git", *args]
     env = {**os.environ, "LC_ALL": "C"}
     p = subprocess.run(command, cwd=cwd, env=env, capture_output=True, check=False, timeout=60)
