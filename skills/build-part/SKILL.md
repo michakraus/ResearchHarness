@@ -207,6 +207,18 @@ the totals line and every line that is not CAUGHT, verbatim. `SendMessage` the b
 and nothing else. When it returns `ready for critic` again, go to 3. The sweep runs once per part;
 a verify round runs no sweep.
 
+**The verifier runs before round 1**, once the builder's report is ready as above and the sweep's
+survivors are answered. Spawn the verifier of the repository on the worktree:
+`julia-branch-verifier` for the Julia pair, `python-branch-verifier` for the Python pair, and for
+`part-builder` the verifier that its finish names; a repository that has none skips this step.
+First `cd <worktree>` as a Bash call of its own, then the `Agent` call, without isolation, with
+the worktree, the branch and the base. It fixes what the branch causes and returns the paths to
+stage: commit them in the worktree, staged by name, and pass the new head to the critics.
+`SendMessage` the builder each diff-attributable finding that the verifier leaves, verbatim, and
+nothing else; when it returns `ready for critic` again, go to 3. A defect of the first design that
+the verifier finds after the PASS reopens the loop through the arbitrator; found here, it costs no
+critic round. The verifier runs again at the finish, on the whole branch.
+
 **3 · Spawn a new critic and a suite run, in one message.** Spawn `python-critic`, `julia-critic`
 or `part-critic`, the critic of the part's pair, without isolation: with `effort: "high"` on the
 `Agent` call in round 1, and with no `effort` in a verify round, so that its frontmatter's

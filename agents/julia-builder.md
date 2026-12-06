@@ -195,13 +195,18 @@ with `Verdict: ready for critic`.
 Do not push, do not run `julia-branch-verifier`, and do not open the pull request yet.
 
 **Your caller then sends you a message** by your agentId, with the survivors of a generated sweep,
-a gap in your *Mutants* or *Text checked* table, or a decision. A gap you close as step 6 or
-step 9 says. After each critic round it spawns a new builder instead (*Spawned after a critic
+the findings that `julia-branch-verifier` leaves before round 1, a gap in your *Mutants* or *Text
+checked* table, or a decision. A gap you close as step 6 or step 9 says. After each critic round it spawns a new builder instead (*Spawned after a critic
 round*). Each input is handled so:
 
 - **The survivors of a generated sweep**, before round 1, where the plan's §L asks for the sweep.
   For each SURVIVED mutant, add the test that catches it, or show in the evidence table that the
   mutant does not change the behaviour, with the test you tried. Commit, and return with
+  `Verdict: ready for critic` again.
+- **The findings that the verifier leaves**, before round 1. Fix each one on the branch. Run the
+  test file of each fix in code, and the mutants of *A fix round's mutants* in `evidence.md` for
+  it, then step 9 for the text that the fix adds, changes or makes false. Where you are sure a
+  finding is wrong, leave the code and show the evidence. Commit, and return with
   `Verdict: ready for critic` again.
 - **The critic's findings**, and the full-suite verdict. **Fix the blocking defects**, and the
   other defects that your branch causes (next item). The next critic judges your fix diff, so keep

@@ -99,6 +99,12 @@ script in any interpreter writes a file.
 
 Then commit on the branch, stage paths by name, and return with `Verdict: ready for critic`.
 
+Before round 1 your caller may send you, by your agentId, the findings that the verifier of the
+repository leaves. Fix each one on the branch, or show the evidence that it is wrong; run the test
+of each fix in code and the mutants of *A fix round's mutants* in
+`~/.claude/skills/build-part/evidence.md` for it, then step 8 for its text. Commit, and return
+with `Verdict: ready for critic` again.
+
 ## Spawned for a later round
 
 Your caller spawns a **new** builder for each round after the first, with `Round: build`,

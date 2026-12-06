@@ -50,6 +50,8 @@ OpenCode and oh-my-pi.
    [worktree](#one-worktree-for-each-part). It writes the tests first, then the code, then runs the
    [mutants](mutants.md) of the spec and its own. It returns `ready for critic` with a table of its
    mutants and a table of the text lines it checked. A report with an open survivor is not ready.
+   Then the skill runs [the verifier of its language](review.md#before-the-pull-request) on the
+   branch, commits its fixes, and sends the builder each finding that it leaves.
 3. **Round 1.** Two critics judge the whole part at high effort, each blind to the other and to
    the builder. Beside them, `julia-test-runner` runs the full suite, and for a Julia part the
    skill runs [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl), whose exit status is the

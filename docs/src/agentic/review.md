@@ -9,7 +9,8 @@ agents of each step, and the rule of who merges.
 
 A builder that has a PASS does not open the pull request at once. It first runs
 [`julia-branch-verifier`](../components/agents.md#julia-branch-verifier) on the branch of a Julia
-repository. The verifier finds the diff against the merge base and runs a pass of numbered points
+repository. The dispatcher of `build-part` runs the same verifier once before the round-1 critics
+too, so that a defect of the first design costs no round after the PASS. The verifier finds the diff against the merge base and runs a pass of numbered points
 on the diff only, for example correctness, type piracy and ambiguities with the
 [dispatch delta](static-checks.md#what-a-change-adds-to-the-method-table), type instability,
 avoidable allocations, stale comments, and history outside the `CHANGELOG.md`. In a Python
