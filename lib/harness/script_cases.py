@@ -589,6 +589,14 @@ def deny_cases(check: Callable[[object, str], None]) -> None:
     """Each name of a `Read(**/…)` entry of the settings is left out of both copies, in lower and
     in upper case: the sandbox denies the read of the name in any case, and rsync, which cannot
     read the file, exits 23."""
+    with tempfile.TemporaryDirectory(prefix="harness-deny-names-") as tmp:
+        fixture = pathlib.Path(tmp) / "settings.json"
+        entries = ["Read(/{home}/.ssh/**)", "Read(**/secrets/**)", "Bash(rm *)", "Read(**/.env)"]
+        entries += ["Read(**/a/b)", "Read(**/x?)", "Read(**/)"]
+        fixture.write_text(json.dumps({"permissions": {"deny": entries}}))
+        got = deny_names(fixture)
+    want = ([("secrets", True), (".env", False)], ["Read(**/a/b)", "Read(**/x?)", "Read(**/)"])
+    check(got == want, f"deny_names maps **/X and **/X/**, skips the rest, and names another form -> {got}")
     names, other = deny_names(SETTINGS)
     check(not other, f"each Read(**/…) entry of the settings is **/X or **/X/** -> other {other}")
     check(bool(names), f"the settings hold Read(**/…) entries -> {names}")
