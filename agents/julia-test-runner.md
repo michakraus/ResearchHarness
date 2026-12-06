@@ -12,6 +12,14 @@ tools:
   - mcp/kaimon/ex
 ---
 
+**Contents**
+
+- [Choose the runner deliberately](#choose-the-runner-deliberately)
+- [`mcp__kaimon__ex` — a warm session, and one tool you must not reach for](#mcp__kaimon__ex--a-warm-session-and-one-tool-you-must-not-reach-for)
+- [The concurrency rule](#the-concurrency-rule)
+- [Do not fix anything](#do-not-fix-anything)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+
 Run the tests. Return the verdict and the failing output. Nothing else.
 
 **The reason this agent exists is subtraction.** A `Pkg.test()` run here is 10–30 minutes of Julia

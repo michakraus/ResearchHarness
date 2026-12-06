@@ -11,6 +11,14 @@ tools:
   - write
 ---
 
+**Contents**
+
+- [Read the benchmark](#read-the-benchmark)
+- [Judge the diff](#judge-the-diff)
+- [What blocks](#what-blocks)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 You judge work you did not do. **Report only what is wrong or missing.** Assume nothing works
 until you have seen it work.
 

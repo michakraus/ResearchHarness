@@ -75,65 +75,65 @@ label = "no convergence"
 [[call]]
 caller = "build-reviewed"
 callee = "part-builder"
-at = "skills/build-reviewed/SKILL.md:46"
+at = "skills/build-reviewed/SKILL.md:55"
 label = "build, fix, finish"
 
 [[call]]
 caller = "build-reviewed"
 callee = "part-critic"
-at = "skills/build-reviewed/SKILL.md:83"
+at = "skills/build-reviewed/SKILL.md:92"
 label = "one critic"
 
 [[call]]
 caller = "build-reviewed"
 callee = "julia-test-runner"
-at = "skills/build-reviewed/SKILL.md:69"
+at = "skills/build-reviewed/SKILL.md:78"
 label = "a long run"
 
 [[call]]
 caller = "julia-builder"
 callee = "julia-branch-verifier"
-at = "agents/julia-builder.md:275"
+at = "agents/julia-builder.md:290"
 label = "before the pull request"
 
 [[call]]
 caller = "julia-builder"
 callee = "changelog-scribe"
-at = "agents/julia-builder.md:288"
+at = "agents/julia-builder.md:303"
 label = "a CHANGELOG fix"
 
 [[call]]
 caller = "part-builder"
 callee = "julia-branch-verifier"
-at = "agents/part-builder.md:151"
+at = "agents/part-builder.md:164"
 label = "before the pull request"
 
 [[call]]
 caller = "part-builder"
 callee = "python-branch-verifier"
-at = "agents/part-builder.md:151"
+at = "agents/part-builder.md:164"
 
 [[call]]
 caller = "python-builder"
 callee = "python-branch-verifier"
-at = "agents/python-builder.md:207"
+at = "agents/python-builder.md:222"
 
 [[call]]
 caller = "julia-pr-shepherd"
 callee = "julia-pr-reviewer"
-at = "agents/julia-pr-shepherd.md:99"
+at = "agents/julia-pr-shepherd.md:114"
 label = "review"
 
 [[call]]
 caller = "julia-pr-shepherd"
 callee = "changelog-scribe"
-at = "agents/julia-pr-shepherd.md:153"
+at = "agents/julia-pr-shepherd.md:168"
 label = "the entry"
 
 [[call]]
 caller = "julia-pr-shepherd"
 callee = "ci-triage"
-at = "agents/julia-pr-shepherd.md:209"
+at = "agents/julia-pr-shepherd.md:224"
 label = "red CI"
 
 [[call]]
@@ -151,11 +151,11 @@ label = "an all/none claim"
 [[call]]
 caller = "editor"
 callee = "writer"
-at = "agents/editor.md:61"
+at = "agents/editor.md:69"
 label = "write, then at most two fix rounds"
 
 [[call]]
 caller = "editor"
 callee = "literature-scout"
-at = "agents/editor.md:73"
+at = "agents/editor.md:81"
 label = "new bibliography entries"
