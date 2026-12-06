@@ -237,6 +237,9 @@ TOOLS = {
     "web_fetch": ("read_url_content",),
 }
 KAIMON_URL = "http://127.0.0.1:2828/"
+# Antigravity ends an MCP tool call after 180 s (`timed out after 3m0s`), with no result and no job
+# id, so Kaimon's KAIMON_GATE_PROMOTE_AFTER must make a slow `ex` call a job before that.
+MCP_DEADLINE_S = 180
 # Kaimon's bearer token, below the home directory. Antigravity expands no shell form in a header,
 # so mcp_config.json holds the token itself.
 KAIMON_TOKEN = pathlib.Path(".config", "kaimon", "auth-token")
@@ -1510,19 +1513,24 @@ def instruction_cases(scratch):
         return
     rules = sorted((config / "rules").glob("*.md"))
     sizes = {p.name: len(p.read_bytes()) for p in [config / "GEMINI.md", *rules]}
+    # A glob rule loads only for a matching file, so the budget counts the global file and the
+    # always-on rules alone, as check_sizes does.
+    budget_files: list[pathlib.Path] = [config / "GEMINI.md", *rules]
+    contents: list[bytes] = [p.read_bytes() for p in budget_files]
+    always_on = sum(len(data) for data in contents if not data.startswith(GLOB_RULE))
     case(
         lambda: (
             len(sizes) == 5 + len(rule_names(REPO / "rules"))
             and max(sizes.values()) < 24000
-            and sum(sizes.values()) < 20000 * 4
+            and always_on < BUDGET
             and not [
                 n
                 for n in sizes
                 if b"@[" in (config / "rules" / n if n != "GEMINI.md" else config / n).read_bytes()
             ]
         ),
-        f"each installed instruction file and rule is below 24,000 bytes, holds no include, and their sum is below "
-        f"20,000 tokens at 4 bytes a token: {sum(sizes.values())} bytes, {sizes}",
+        f"each installed instruction file and rule is below 24,000 bytes and holds no include, and the global file "
+        f"and the always-on rules are below 20,000 tokens at 4 bytes a token: {always_on} bytes, {sizes}",
     )
 
     # Each text but the global file names Antigravity's copies; a ~/.claude/ path that is left names
@@ -1576,6 +1584,16 @@ def instruction_cases(scratch):
     case(
         lambda: not unlisted and "| `meta-repository.md` |" in delta and "~/.gemini/config/rules/" in delta,
         f"ANTIGRAVITY-DELTA.md lists each rule of rules/ and meta-repository.md with its scope: {unlisted}",
+    )
+    promote = re.findall(
+        r"<key>KAIMON_GATE_PROMOTE_AFTER</key>\s*<string>(\d+)",
+        (REPO / "launchagents" / "kaimon.plist").read_text(),
+    )
+    stated = re.findall(r"An `ex` call waits up to (\d+) s for its result", delta)
+    case(
+        lambda: len(promote) == 1 and int(promote[0]) < MCP_DEADLINE_S and stated == promote,
+        f"the KAIMON_GATE_PROMOTE_AFTER of kaimon.plist, {promote}, is below Antigravity's MCP deadline of "
+        f"{MCP_DEADLINE_S} s, and ANTIGRAVITY-DELTA.md states it: {stated}",
     )
     core = (config / "rules" / "core.md").read_bytes()
     case(

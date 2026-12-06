@@ -207,6 +207,18 @@ the totals line and every line that is not CAUGHT, verbatim. `SendMessage` the b
 and nothing else. When it returns `ready for critic` again, go to 3. The sweep runs once per part;
 a verify round runs no sweep.
 
+**The verifier runs before round 1**, once the builder's report is ready as above and the sweep's
+survivors are answered. Spawn the verifier of the repository on the worktree:
+`julia-branch-verifier` for the Julia pair, `python-branch-verifier` for the Python pair, and for
+`part-builder` the verifier that its finish names; a repository that has none skips this step.
+First `cd <worktree>` as a Bash call of its own, then the `Agent` call, without isolation, with
+the worktree, the branch and the base. It fixes what the branch causes and returns the paths to
+stage: commit them in the worktree, staged by name, and pass the new head to the critics.
+`SendMessage` the builder each diff-attributable finding that the verifier leaves, verbatim, and
+nothing else; when it returns `ready for critic` again, go to 3. A defect of the first design that
+the verifier finds after the PASS reopens the loop through the arbitrator; found here, it costs no
+critic round. The verifier runs again at the finish, on the whole branch.
+
 **3 · Spawn a new critic and a suite run, in one message.** Spawn `python-critic`, `julia-critic`
 or `part-critic`, the critic of the part's pair, without isolation: with `effort: "high"` on the
 `Agent` call in round 1, and with no `effort` in a verify round, so that its frontmatter's
@@ -233,6 +245,24 @@ or the critic's context writes that context again in full after every 5 minutes 
 background, with its log in a file: the suite that the plan's §V names, such as
 `harness test --log <file>`. `julia-test-runner` runs the suite of the Julia pair only.
 
+**For a part of the Julia pair, run the gate beside them**, in the same message, as a Bash call
+with `run_in_background: true`:
+
+```bash
+julia --startup-file=no ~/Research/Harness/scripts/gate.jl <worktree> ~/Research/.scratch/gate/<worktree name>/round-<N> --named ~/Research/.scratch/builder/<worktree name>/named.toml --no-sweep
+```
+
+In a verify round, add `--named ~/Research/.scratch/builder/<worktree name>/fix-<N>-mutants.toml`,
+the list of the fix round that the verify round judges, where that builder wrote one. A part whose
+*Tests catch* names no mutant has no `named.toml`: leave out that `--named`. The gate runs the
+affected tests, each list with `mutate.jl --warm`, the dispatch delta and the format, and writes
+`gate.md` in its directory.
+**Its exit status is the verdict on the named mutants**, and on the other steps: 0 passes, 1
+fails, 2 is a wrong command that you correct and run again, and 3 gives no verdict. Read the
+verdict of a named mutant from the gate, not from the builder's *Mutants* table. Exit 3 is never
+a pass: read the step in `gate.md`, and repair the harness or run the gate again. `--no-sweep`
+leaves the generated sweep to §L, as above.
+
 **The gate of a spec-delta part.** For a part whose cell names `spec`, each round also runs the
 spec's checks and CI, so that a mechanical failure blocks the round whatever the critic finds:
 
@@ -258,9 +288,10 @@ spec's checks and CI, so that a mechanical failure blocks the round whatever the
 The force-push is denied, so a branch whose history the fix rewrites goes to a new branch,
 `<branch>-recut`, and the old one stays.
 
-**4 · Read both verdicts.** The round passes only when the critic says PASS and the suite is green,
-and, for a spec-delta part, every check passes and every CI job of the head passes.
-A failed check and a failed CI job go to the fix builder as blocking defects of the round, verbatim,
+**4 · Read the verdicts.** The round passes only when the critic says PASS and the suite is green,
+for a part of the Julia pair the gate exits 0, and, for a spec-delta part, every check passes and
+every CI job of the head passes. A failed gate step, with its row and detail from `gate.md`, a
+failed check and a failed CI job go to the fix builder as blocking defects of the round, verbatim,
 beside the critics' defects. Where the finish builder commits a change of code after the PASS, run
 the gate again on the pull request's head; a failure goes to the arbitrator with the trigger
 `stop after PASS`.
@@ -275,10 +306,13 @@ last builder's report as the handoff note. From here on, *the builder* is the on
 
 - **FAIL** — spawn it with `Round: fix <N>`, and add the critic's *Blocking defects*, *Other
   defects* and *Fix first*, verbatim — both critics' in round 1 — every failing testset of the
-  suite run with its output, and the critics' reproducer directories. The builder fixes the
-  blocking defects and the other defects that its branch causes, records the rest
-  (`~/.claude/rules/known-issues.md`; the builder's agent), and rereads the text that its fix adds,
-  changes or makes false. **Add no instruction of your own.** A
+  suite run with its output, and the reproducer directories of every critic of every earlier
+  round, not only the last. The builder fixes the blocking defects and the other defects that its
+  branch causes, records the rest (`~/.claude/rules/known-issues.md`; the builder's agent), runs
+  the mutants of its fix diff, re-runs every earlier reproducer, and rereads the text that its fix
+  adds, changes or makes false. **A fix report is not ready** without a *Mutants* table of the fix
+  diff and a *Reproducers* table with one row per earlier reproducer, each `passes` or `wrong`:
+  `SendMessage` the builder the gap, as for round 1. **Add no instruction of your own.** A
   decision goes into the task file first, by the advisor's route, then into the bundle you write
   again, and your prompt names its line.
   Where the builder returns `Paths to stage:`, commit them in the worktree. When it returns

@@ -11,6 +11,14 @@ tools:
   - write
 ---
 
+**Contents**
+
+- [Read the benchmark](#read-the-benchmark)
+- [Judge the diff](#judge-the-diff)
+- [What blocks](#what-blocks)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 You judge work you did not do. **Report only what is wrong or missing.** Assume nothing works
 until you have seen it work.
 
@@ -78,7 +86,7 @@ A **blocking defect** is one of these, and nothing else:
 input of another class, a missing test that no clause asks for, a style remark. It never blocks.
 An entry of `KNOWN_ISSUES.md` blocks only when the part claims to fix it. A floating-point
 difference of one or a few ULPs (at least up to `8 ulp`, `8 * eps(real(T))`) is acceptable and
-never blocks.
+never blocks, and a removed exact pin is not a defect.
 
 **PASS only when no clause is unmet and no blocking defect exists.** Every blocking defect has a
 reproducer that fails now and passes when the defect is fixed: a probe file or a command.

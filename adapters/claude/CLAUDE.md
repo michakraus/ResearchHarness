@@ -6,6 +6,15 @@ Two layers add to these rules, and both load only
 when they apply: a directory-scoped `CLAUDE.md`, and a `~/.claude/rules/*.md` whose `paths:` match
 a file you **Read**.
 
+**Contents**
+
+- [End both strings of an `Edit` on a character that is not a space](#end-both-strings-of-an-edit-on-a-character-that-is-not-a-space)
+- [Worktrees and clones under Claude Code](#worktrees-and-clones-under-claude-code)
+- [Workflows](#workflows)
+- [Waiting is not work. Background the answer, not a sleep.](#waiting-is-not-work-background-the-answer-not-a-sleep)
+- [`git` and `gh` are the whole command](#git-and-gh-are-the-whole-command)
+- [The sandbox is the security boundary, not the deny list](#the-sandbox-is-the-security-boundary-not-the-deny-list)
+
 @instructions/core.md
 
 @instructions/research-tree.md

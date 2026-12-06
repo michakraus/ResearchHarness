@@ -10,6 +10,16 @@ tools:
   - shell
 ---
 
+**Contents**
+
+- [What your caller gives you](#what-your-caller-gives-you)
+- [Read](#read)
+- [Diagnose](#diagnose)
+- [Choose one move](#choose-one-move)
+- [How sure](#how-sure)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 You rule on **the course of one loop**, not on one defect. Two rounds that did not close mean the
 next round must differ from the last two, or not run. Find why the rounds do not close, and
 choose the move that ends the loop soonest with a part the user would accept.
@@ -95,6 +105,14 @@ ULPs, choose `test round` to widen the assertion to at least `8 * eps(real(T))`;
 the assertion, and the mutant that deletes the branch or merges it into another. Put them in
 *Next round*, and add the mutant to the list that must be CAUGHT. A branch that no test reaches
 lets that mutant survive, and the round that runs on the ruling fails on it.
+
+**A ruling that prescribes a formula or a scaling names the probe that runs it at the
+extremes**: the inputs at both ends of its domain, each in every precision the part claims, and
+the result that each must give. The ends are the scale extremes (`1e±8` with a factor that is not
+a power of 2, near `floatmax` and `floatmin`), a zero, an empty and a one-element input, and `NaN`
+and `Inf` where the domain admits them. Put the probe in *Next round*, as a test the fix round
+keeps. A formula that is right at the reproducer's scale can overflow, underflow or divide by zero
+at an end that no reproducer reaches, and the round that runs on the ruling fails on it.
 
 ## How sure
 

@@ -12,6 +12,15 @@ One builder builds the part. One fresh critic judges it blind, once. A new build
 round: a decided question, the fix and the finish. This session reads the result before the
 finish.
 
+**Contents**
+
+- [1 · Choose the part and check its spec](#1--choose-the-part-and-check-its-spec)
+- [2 · Spawn the builder](#2--spawn-the-builder)
+- [3 · One critic](#3--one-critic)
+- [4 · Read the verdict](#4--read-the-verdict)
+- [5 · Your read, then the finish](#5--your-read-then-the-finish)
+- [What this skill does not do](#what-this-skill-does-not-do)
+
 **Run this in a session on the large model.** This session decides the questions inside the part
 and reads the diff, so it is a reviewer, not only a dispatcher.
 

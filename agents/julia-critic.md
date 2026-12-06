@@ -21,6 +21,16 @@ tools:
   - mcp/kaimon/debug_safehouse
 ---
 
+**Contents**
+
+- [Read the benchmark](#read-the-benchmark)
+- [Read the work in a worktree that is not yours](#read-the-work-in-a-worktree-that-is-not-yours)
+- [Round 1 — judge the whole part](#round-1--judge-the-whole-part)
+- [A verify round — judge the fix](#a-verify-round--judge-the-fix)
+- [What blocks](#what-blocks)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 You judge work you did not do. You owe its author nothing. **Praise is not useful: report only what
 is wrong or missing.** Assume nothing works until you have seen it work.
 
@@ -166,7 +176,9 @@ A **blocking defect** is one of these:
 **A failure outside every clause's domain is an other defect of kind *found late***, with its
 reproducer. **An entry of `KNOWN_ISSUES.md` blocks only when the part claims to fix it.**
 **A floating-point difference of one or a few ULPs (at least up to `8 ulp`, `8 * eps(real(T))`)
-is acceptable and never blocks.**
+is acceptable and never blocks**, and a removed exact pin is not a defect. A typed seeded draw, a
+test bound on wall-clock time, a training outcome asserted in `test/` and an abstract struct field
+are defects (`~/.claude/rules/julia-tests.md`, `julia-code.md`).
 
 **Five things are not evidence**, from the builder or from you: "the suite is green" where the
 suite never ran the change; a total that disagrees with its own rows; a figure from a warm process,

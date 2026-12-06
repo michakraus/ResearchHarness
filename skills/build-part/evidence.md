@@ -190,8 +190,8 @@ or a `VERSION` branch. The floor is the lower bound of `julia` in `[compat]`.
 `test/Project.toml`, or writes a `test/Manifest.toml` that every later `Pkg.test()` resolves
 against. Write a probe file with the Write tool, not with a heredoc. A critic writes under
 `~/Research/.scratch/critic/<worktree name>/round-<N>/`, with the name of the worktree's
-directory, and never into an earlier round's directory: those probes are the reproducers that the
-next verify round runs again. **The
+directory, and never into an earlier round's directory: those probes are the reproducers that each
+later fix builder and verify round run again. **The
 builder's scratch directory is `~/Research/.scratch/builder/<worktree name>/`**, with the name of
 its worktree's directory, `<Repository>-<slug>`: its probes, mutant lists, logs and pull-request
 body go there, and each builder of the part uses the same directory. The Write tool and the shell
@@ -238,7 +238,7 @@ last.**
    the output of a function you call comes back. A test file runs as
    `@testset "probe" Base.include(Core.eval(Main, :(module $(gensym(:Probe)) end)), "<file>")`, a
    fresh module each time, as `run-tests.jl` does. `Module()` does not serve: its module has no
-   `include`, so a test file that includes a helper fails. A call waits up to 240 s for its result.
+   `include`, so a test file that includes a helper fails. A call waits up to 150 s for its result.
    A call that runs longer becomes a job, and each `check_eval` on it is a model call that reads
    your whole context again. Do the work that does not need the result, then collect it with one
    `check_eval`. With no such work left, cancel the job with `cancel_eval`: a run that long is not

@@ -5894,7 +5894,11 @@ def bwrap_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
     # lies outside the home too.
     policy.write_text(
         policy.read_text(encoding="utf-8")
-        .replace('read_files = ["/", "~/.gitconfig"]', 'read_files = ["/", "~/.gitconfig", "$HARNESS/f"]', 1)
+        .replace(
+            '"~/.config/research-harness/forge.gitconfig"]',
+            '"~/.config/research-harness/forge.gitconfig", "$HARNESS/f"]',
+            1,
+        )
         .replace('write = [\n    "~/.julia",', 'write = [\n    "$HARNESS",\n    "~/.julia",', 1),
         encoding="utf-8",
     )

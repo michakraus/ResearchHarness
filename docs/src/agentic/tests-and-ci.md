@@ -73,7 +73,7 @@ push to the pull request.
    runs the [dispatch delta](static-checks.md#what-a-change-adds-to-the-method-table). For a part
    with a spec-delta spec, each round also runs the spec's checks on the head and pushes the branch
    for CI. [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl) runs these checks of a Julia
-   package as one command, when you or an agent call it.
+   package as one command; the dispatcher runs it beside each critic round of a Julia part.
 3. **CI**, on every push to an open pull request, on a push to `main` or `master`, and weekly:
    the workflow `CI.yml` below.
 

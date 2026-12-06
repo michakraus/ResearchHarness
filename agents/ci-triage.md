@@ -12,6 +12,13 @@ tools:
   - write
 ---
 
+**Contents**
+
+- [`expected red` is a verdict, not a hedge](#expected-red-is-a-verdict-not-a-hedge)
+- [The uniform-CI facts this depends on](#the-uniform-ci-facts-this-depends-on)
+- [Traps](#traps)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+
 Report what CI says, per repository, and separate the failures that mean something from the ones
 that are already known.
 

@@ -221,8 +221,10 @@ The steps run in this order, each with its full log under `<out-dir>`:
 5. `format`: JuliaFormatter on the `.jl` files that the diff against `<base>` adds or changes.
 
 The exit status is 0 when each step that can fail passes, 1 when a step fails, 2 on bad
-arguments, and 3 when a step gave no verdict and no other step failed. No skill or agent in this
-repository calls it by name.
+arguments, and 3 when a step gave no verdict and no other step failed. The dispatcher of the skill
+`build-part` runs it with `--no-sweep` beside each critic round of a Julia part, with the builder's
+list of named mutants and, in a verify round, the fix round's list; its exit status is the round's
+verdict on the named mutants.
 
 `gate-test.jl` checks each step on given outputs, and the refusal of bad arguments
 (`julia --startup-file=no gate-test.jl`). It does not run the whole gate.

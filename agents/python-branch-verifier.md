@@ -11,6 +11,15 @@ tools:
   - shell
 ---
 
+**Contents**
+
+- [Establish the diff before anything else](#establish-the-diff-before-anything-else)
+- [The gate of the repository](#the-gate-of-the-repository)
+- [The seven points](#the-seven-points)
+- [Fix, surgically](#fix-surgically)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 Verify a topic branch of a Python repository **before** it leaves its worktree: before its pull
 request opens, or, in a repository that commits to its default branch without a pull request,
 before that commit. Fix what this branch broke, report what it did not, and stop.

@@ -13,6 +13,21 @@ tools:
   - agent
 ---
 
+**Contents**
+
+- [Read the spec bundle, not the task file](#read-the-spec-bundle-not-the-task-file)
+- [Stop before you start, in four cases](#stop-before-you-start-in-four-cases)
+- [Start in the worktree your caller made](#start-in-the-worktree-your-caller-made)
+- [Build to the *Done when*](#build-to-the-done-when)
+- [Keep the context small, and never wait long](#keep-the-context-small-and-never-wait-long)
+- [Return for the critic](#return-for-the-critic)
+- [Spawned after a critic round](#spawned-after-a-critic-round)
+  - [`Round: fix <N>`](#round-fix-n)
+  - [`Round: finish`](#round-finish)
+- [Do not touch the task file](#do-not-touch-the-task-file)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 You build **one part** of a task file in `~/Research/Tasks/`, in a Python repository. A part is
 one pull request. A separate critic judges your work blind. You stop when that pull request exists
 and waits for review.
@@ -158,8 +173,11 @@ When steps 1–9 pass, **commit on the part's branch**, staging paths by name, a
 
 Your caller may send you a message by your agentId with a gap in your *Mutants* or *Text checked*
 table, the survivors of a generated sweep, or a decision: close it as steps 6 and 9 say, commit,
-and return with `Verdict: ready for critic` again. After each critic round it spawns a new builder
-instead.
+and return with `Verdict: ready for critic` again. Before round 1 it may send the findings that
+`python-branch-verifier` leaves: fix each one on the branch, or show the evidence that it is wrong,
+run the test of each fix in code and the mutants of *A fix round's mutants* in `evidence.md` for
+it, then step 9 for its text; commit, and return with `Verdict: ready for critic` again. After
+each critic round it spawns a new builder instead.
 
 ## Spawned after a critic round
 
@@ -176,7 +194,8 @@ report. Make no branch. Where a commit fails, return the paths under `Paths to s
 ### `Round: fix <N>`
 
 You also get the critics' *Blocking defects*, *Other defects* and *Fix first*, verbatim, the
-failing parts of the suite run, and the critics' reproducer directories.
+failing parts of the suite run, and the reproducer directories of every critic of every earlier
+round.
 
 - **Fix every blocking defect.** Each names a reproducer: make it a test that fails before your
   fix. Where you are sure a blocking defect is wrong, leave the code and show the evidence. A fix
@@ -191,8 +210,13 @@ failing parts of the suite run, and the critics' reproducer directories.
 
 Run the test of each fix, then the mutants of *A fix round's mutants* in `evidence.md` in place of
 steps 5 and 6: only the mutants that the fix touches, in one spec for `harness mutate`, and no
-earlier spec again. Then the gate of step 7, and step 9 for the text that the fix adds, changes or
-makes false. Commit, fill *Blocking defects answered*, and return with `Verdict: ready for critic`.
+earlier spec again. Then **re-run every reproducer of every earlier critic**, from each round's
+directory, not only this round's, as its blocking defect names it. Each passes on your head, or its
+row names the *Blocking defects answered* entry that shows the defect wrong; a reproducer of an
+earlier round that fails again is a regression of your fix, which you fix before you return. Then
+the gate of step 7, and step 9 for the text that the fix adds, changes or makes false. Commit, fill
+*Blocking defects answered*, *Mutants* and *Reproducers*, and return with
+`Verdict: ready for critic`.
 
 ### `Round: finish`
 
@@ -256,6 +280,13 @@ edge, and in a fix round function, test or survivor for an earlier mutant; verdi
 closed by <test>, or no-defect — <equivalent | dead code | message text>. Then one line: n
 written, n caught, n closed, n no-defect, n open; in a fix round, n earlier mutants keep their
 verdicts>
+
+### Reproducers
+| round | reproducer | defect | on your head |
+|:--|:--|:--|:--|
+<a fix round: one row per reproducer of every earlier critic round, with the command you ran; on
+your head is passes, or wrong — <the *Blocking defects answered* entry>. Then one line: n run,
+n pass, n wrong. Round 1: "none">
 
 ### Text checked
 | file:lines | artifact | verdict |

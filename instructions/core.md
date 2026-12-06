@@ -25,9 +25,11 @@ formatting. Do not refactor what is not broken. Match the surrounding style even
 do it differently. Every changed line should trace to the request. Remove imports, variables and
 functions that *your* change orphaned; pre-existing dead code gets **mentioned**, not deleted.
 
-> **The one exception: when the user asks for an adjacent defect to be fixed in the same change,
-> fix it.** Their request overrides the scope rule. Say in the report that you did it, and why it
-> was in scope. Absent that request, the rule stands — mention the defect and move on.
+> **The one exception: a small pre-existing bug next to the diff is fixed in the same change**, with
+> its own test, when the change relies on it or advertises it. Report it as pre-existing and say
+> why it was in scope. A larger change of public behaviour, or a defect out of the change's reach,
+> goes to the repository's `KNOWN_ISSUES.md` or to its own PR. A user's request widens the scope too.
+> An agent whose definition sets a narrower scope keeps it.
 
 **Define the check before you start.** "Add validation" → "write the invalid-input cases, then make
 them pass". "Fix the bug" → "write the check that reproduces it". "Refactor X" → "the same checks

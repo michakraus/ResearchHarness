@@ -56,7 +56,8 @@ in: the always-on files, a directory-scoped `CLAUDE.md`, or a rule in `~/.claude
 whatever its frontmatter says. Before a rule is written, it asks whether a deterministic check
 can do the job instead: a settings glob, a guard hook or a git hook. It also gives the tests for
 each line: does the line change the behaviour of the model, and is each fact in one place only.
-The style of every instruction file is ASD-STE100 Simplified Technical English.
+The style of every instruction file is precise, professional English with the discipline of
+ASD-STE100 Simplified Technical English.
 
 ## `changelog`
 

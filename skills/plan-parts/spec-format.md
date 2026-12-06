@@ -3,6 +3,16 @@
 The spec of a part of tier `build` or `reviewed` in a new plan. A plan whose parts already have
 their spec sections keeps them.
 
+**Contents**
+
+- [Where it lives](#where-it-lives)
+- [The header](#the-header)
+- [The four sections](#the-four-sections)
+- [What each block must do](#what-each-block-must-do)
+- [A device check runs from a Kaimon session](#a-device-check-runs-from-a-kaimon-session)
+- [The decisions and the loop](#the-decisions-and-the-loop)
+- [The validator](#the-validator)
+
 ## Where it lives
 
 `Tasks/Evidence/<task file's name>/<part>/spec.md`, with its check scripts in `checks/` beside it.
