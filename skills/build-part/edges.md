@@ -12,6 +12,7 @@ pull request to the harness, as step 6 of the build-part skill says; after the m
 
 **Contents**
 
+- [Every part whose code takes numbers](#every-part-whose-code-takes-numbers)
 - [A part that predicts what another tool reads or does](#a-part-that-predicts-what-another-tool-reads-or-does)
 - [A numerical method](#a-numerical-method)
 - [A type or an interface](#a-type-or-an-interface)
@@ -19,6 +20,27 @@ pull request to the harness, as step 6 of the build-part skill says; after the m
 - [A step that runs a user's script](#a-step-that-runs-a-users-script)
 - [A lint cleanup](#a-lint-cleanup)
 - [A migration of tests or of text](#a-migration-of-tests-or-of-text)
+
+## Every part whose code takes numbers
+
+Two classes recur in every kind of part, and a critic finds them one input per round, each fix
+meeting the next input of the same class. **`plan-parts` decides both at plan time**, in
+*Decided at the edges* of every part whose code takes a number, an array or an element type,
+whatever its kind: one line per input below, with the answer and the test that holds it.
+
+- **an element type that is not a concrete floating-point type:** an abstract `T` (`Any`, `Real`,
+  `Number`), an `Integer` and a `Bool` input. Decide for each the result type, or the
+  `ArgumentError` that refuses it, and test each with an empty and a non-empty input. A result
+  type predicted from `T`, such as `typeof(one(T) / 1)` or storage of type `Matrix{T}`, fails for
+  an abstract `T` where the base promoted (T, *a Runge–Kutta diagnostics plan*; the entry in *A
+  type or an interface*)
+- **a non-finite, an empty or an extreme-scale input:** `NaN` and `Inf`, an empty and a
+  one-element array, and a scale of `1e±8` and near `floatmax` and `floatmin`, by a factor that
+  is not a power of 2, in each precision the part claims. Decide for each whether the code returns
+  a value, a status or an error. Form each product, square and norm so that it overflows only
+  where its result does: scale before the product, or call `hypot` or `LinearAlgebra.norm`, not a
+  hand-written sum of squares. Test each one at both ends of the scale (SK, DK and CO, *the
+  extensions of the solver package*; VC, the solver package; M2, *a particle remapping plan*)
 
 ## A part that predicts what another tool reads or does
 
@@ -655,7 +677,7 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   Newton wrapper clamped a negative iteration cap to 0, and its test started at the root, where 0
   steps and 1 step return the same iterate. A mutant that clamps to one step survived the whole
   testset. Start such a test where one step changes the result, off the root, and keep the case at
-  the root beside it (NI1 verify 2, *a port of the solver consumers to the solver package*)
+  the root beside it (NI1 verify 2, *Port the solver consumers to the solver package*)
 - **a measurement column that reads a field the code under test never fills:** a script printed the
   maximum multiplier of a projection from the solution's `λ`, which the projection never writes,
   so the column read zero for every method, and the report built a finding on it. Before a column
@@ -668,6 +690,37 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   Documenter run failed. Where the diff changes a function that a docs generator or a test under
   `docs/` calls, run the docs build, its tests included, on the head before the critic, and count
   a PASS without it as an open gate (R4 verify 2, *a Runge–Kutta diagnostics plan*)
+- **a wrapper that widens coordinate or derivative-order arguments and forwards them unchanged:** an
+  evaluator on `(x::Real, y::Real)` or `d::NTuple{2, Integer}` throws `MethodError` on `(0, 0.5f0)`
+  or `(Int32(1), Int32(0))` when the inner routine needs one coordinate type or `Int` orders. Call
+  `promote(x, y)` and `Int.(d)` before the inner call. Test mixed coordinates and `Int32` order
+  tuples (PS1 round 1, *a spline-MHD plan*)
+- **a relative constraint or gauge check on a zero-mean-projected field:** after a projection
+  subtracts a nonzero constant `P0`, the field holds only `O(eps(T))` cancellation noise. The ratio
+  `abs(dot(iota, p)) / (norm(iota) * norm(p))` then reaches `O(1)`, while a nonzero field or
+  `P0 = 0` passes. Floor the denominator with the pre-projection or unit-state scale. Test a
+  projected nonzero constant and a pure-pressure state (M7 round 1 and verify 2, the same plan)
+- **an affine coordinate-map test on a square shifted domain or a one-coordinate component:** a
+  square domain (`Lx == Ly`) or a component `B(x)` independent of `y` hides axis-scale swaps
+  (`sx`, `sy`) and duplicate-axis scales (`sy = sx`). Test on a shifted domain with `Lx != Ly`.
+  Evaluate a component that depends on each coordinate separately (M8 round 1b, verify 2 and verify
+  3, the same plan)
+- **a sparse SPD operator assembled in `Float32` before a cast to `Float64` for CHOLMOD:** the sum
+  `M + c^2 * C' * M2 * C` in `Float32` rounds away `M` at large `c`, so the cast matrix loses
+  positive definiteness or rank in silence. Promote the sparse factors to `Float64` before the sum.
+  Check `issuccess` on `cholesky(Symmetric(S); check = false)`. Test large `c` in `Float32` (M8
+  round 1, the same plan)
+- **a widening helper that promotes an integer input with `float(V)` for a `BigFloat` output:**
+  `float(Int64)` returns `Float64`, so an `Int64` vector paired with a `Vector{BigFloat}` output
+  passes a precision guard (`256 >= 63`) while intermediate scratch runs in `Float64`. Promote with
+  `promote_type(T, eltype(out), float(V))`. Test an `Int64` input into a `BigFloat` output against
+  exact `BigFloat` arithmetic (M9a verify 2, the same plan)
+- **an unconstrained consistent `L²` B-spline projection of sharp positive features:** on a coarse
+  or high-degree mesh, Gibbs undershoot drives the projected spline negative even where the target
+  is positive everywhere. A width clamp hides the sample distribution and still fails on coarser
+  meshes or higher degrees. Split the target into a consistent `L²` background and a non-negative
+  lumped-mass `L²` excess, with a total-lumped fallback for negative excess. Test positivity across
+  coarse meshes and spline degrees (M9c round 1, the same plan)
 - **an outcome class outside the decided set, with no record:** a benchmark's *Done when* listed
   the outcome classes that its sweep may give, and the sweep gave 84 `DomainError` cases, a
   `cos(Inf)` in an extrapolation. No `KNOWN_ISSUES.md` entry named the class, and neither the
@@ -1278,8 +1331,8 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   every other job passed, because they resolve the newest version. Read each floor of the root,
   `test/` and `docs/` environments against the registry's `julia` range of that floor version
   (`tar -xOf <tarball> <L>/<Pkg>/Compat.toml`), and raise each excluded floor to the first series
-  the registry admits (NI1, the gate after the finish, *a port of the solver consumers to the
-  solver package*)
+  the registry admits (NI1, the gate after the finish, *Port the solver consumers to the solver
+  package*)
 - a test cut to bring CI jobs under their time limit, judged by one testset's share: the local
   share differs from the share on the slowest runner, so a local bound on the whole file misses,
   and with the dominant testset cut the rest of the suite still fills the job. Read the whole

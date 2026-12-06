@@ -106,8 +106,10 @@ code. It spawns a builder to build the part, and then new critics to judge the r
 Python part, and `part-builder` and `part-critic` in a repository with neither a `Project.toml`
 nor a `pyproject.toml`. Beside each critic, `julia-test-runner` runs the full test suite of a
 Julia part; for any other part the skill's session runs the repository's own suite in the
-background. A question inside the loop goes to the `advisor`, and a loop that does not converge
-goes to the `arbitrator`. Before the pull request of a Julia part, `julia-builder` spawns
+background. Before the round-1 critics, the skill spawns `julia-branch-verifier` on the branch of
+a Julia part and `python-branch-verifier` on the branch of a Python part; the figure does not
+draw these two arrows. A question inside the loop goes to the `advisor`, and a loop that does not
+converge goes to the `arbitrator`. Before the pull request of a Julia part, `julia-builder` spawns
 `julia-branch-verifier`, and it can spawn `changelog-scribe` for a fix of the CHANGELOG. Before
 the pull request of a Python part, `python-builder` spawns `python-branch-verifier`.
 [The builder-critic loop](loop.md#the-full-loop-build-part) follows one part through it.

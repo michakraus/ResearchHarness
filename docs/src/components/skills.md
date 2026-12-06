@@ -71,7 +71,9 @@ The part's language picks the builder and the critic: the `**Language:**` line o
 first, then the repository's manifests. A Python part gets `python-builder` and `python-critic`, a
 Julia part `julia-builder` and `julia-critic`, and a repository with both a `pyproject.toml` and a
 `Project.toml` the Julia pair. A repository with neither gets `part-builder` and `part-critic`.
-In round 1, the first critic round, two critics judge the part beside a full-suite run. After each
+Before round 1, the verifier of the repository checks and fixes the branch. In round 1, the first
+critic round, two critics judge the part beside a full-suite run and, for a Julia part,
+`scripts/gate.jl`, whose exit status is the verdict on the named mutants. After each
 round, a fresh builder fixes the blocking defects. A question inside the
 loop goes to the `advisor` agent, not to the user. A loop that does not converge goes to the
 `arbitrator` agent. For a part whose spec is in the spec-delta format, each round also pushes the
