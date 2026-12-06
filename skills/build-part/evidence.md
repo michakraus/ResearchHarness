@@ -190,8 +190,8 @@ or a `VERSION` branch. The floor is the lower bound of `julia` in `[compat]`.
 `test/Project.toml`, or writes a `test/Manifest.toml` that every later `Pkg.test()` resolves
 against. Write a probe file with the Write tool, not with a heredoc. A critic writes under
 `~/Research/.scratch/critic/<worktree name>/round-<N>/`, with the name of the worktree's
-directory, and never into an earlier round's directory: those probes are the reproducers that the
-next verify round runs again. **The
+directory, and never into an earlier round's directory: those probes are the reproducers that each
+later fix builder and verify round run again. **The
 builder's scratch directory is `~/Research/.scratch/builder/<worktree name>/`**, with the name of
 its worktree's directory, `<Repository>-<slug>`: its probes, mutant lists, logs and pull-request
 body go there, and each builder of the part uses the same directory. The Write tool and the shell

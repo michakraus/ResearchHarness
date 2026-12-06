@@ -215,8 +215,12 @@ round*). Each input is handled so:
   sure a blocking defect is wrong, leave the code and show the evidence. Run the test file of each
   fix, then `run-tests.jl <worktree> affected`, then the mutants of *A fix round's mutants* in
   `evidence.md` in place of steps 5 and 6: only the mutants that the fix touches, in one list, and
-  no earlier list again. Then step 9 for the text that the fix adds, changes or makes false.
-  Commit, and return with `Verdict: ready for critic` again.
+  no earlier list again. Then **re-run every reproducer of every earlier critic**, from each round's
+  directory that your caller names, not only this round's, as its blocking defect names it. Each
+  passes on your head, or its row names the *Blocking defects answered* entry that shows the defect
+  wrong. A reproducer of an earlier round that fails again is a regression of your fix: fix it
+  before you return. List each run in *Reproducers*. Then step 9 for the text that the fix adds,
+  changes or makes false. Commit, and return with `Verdict: ready for critic` again.
   **A critic's *Fix* is a suggestion, not the fix.** A fix that adds an exit, a stop, a guard or a
   status changes the result on inputs that no reproducer names. Before you commit one, read the
   section of `~/.claude/skills/build-part/edges.md` for the part's kind, and test the new rule on
@@ -265,9 +269,10 @@ stop and report. Make no branch. Where your commit fails, leave the change uncom
 its paths under `Paths to stage:`; your caller commits them.
 
 - **`Round: fix <N>`.** You also get the critics' *Blocking defects*, *Other defects* and *Fix
-  first*, verbatim, the failing testsets of the suite run, and the critics' reproducer directories.
-  Do what *The critic's findings* and the two items after it say. Commit, fill *Blocking defects
-  answered* for this round, and return with `Verdict: ready for critic`.
+  first*, verbatim, the failing testsets of the suite run, the failed steps of the gate, and the
+  reproducer directories of every critic of every earlier round. Do what *The critic's findings*
+  and the two items after it say. Commit, fill *Blocking defects answered*, *Mutants* and
+  *Reproducers* for this round, and return with `Verdict: ready for critic`.
 - **`Round: finish`.** You also get the passing critic's verdict, evidence table and *Other
   defects*, and the suite's counts. Do what *The critic's PASS* says, then step 9 over the whole
   branch; commit those text changes, then *Verify before the pull request* and *Open the pull
@@ -377,6 +382,13 @@ edge, and in a fix round function, test or survivor for an earlier mutant; verdi
 closed by <test>, or no-defect — <equivalent | dead code | message text>. Then one line: n
 written, n caught, n closed, n no-defect, n open; in a fix round, n earlier mutants keep their
 verdicts>
+
+### Reproducers
+| round | reproducer | defect | on your head |
+|:--|:--|:--|:--|
+<a fix round: one row per reproducer of every earlier critic round, with the command you ran; on
+your head is passes, or wrong — <the *Blocking defects answered* entry>. Then one line: n run,
+n pass, n wrong. Round 1: "none">
 
 ### Text checked
 | file:lines | artifact | verdict |

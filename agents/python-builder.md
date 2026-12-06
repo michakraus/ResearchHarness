@@ -179,7 +179,8 @@ report. Make no branch. Where a commit fails, return the paths under `Paths to s
 ### `Round: fix <N>`
 
 You also get the critics' *Blocking defects*, *Other defects* and *Fix first*, verbatim, the
-failing parts of the suite run, and the critics' reproducer directories.
+failing parts of the suite run, and the reproducer directories of every critic of every earlier
+round.
 
 - **Fix every blocking defect.** Each names a reproducer: make it a test that fails before your
   fix. Where you are sure a blocking defect is wrong, leave the code and show the evidence. A fix
@@ -194,8 +195,13 @@ failing parts of the suite run, and the critics' reproducer directories.
 
 Run the test of each fix, then the mutants of *A fix round's mutants* in `evidence.md` in place of
 steps 5 and 6: only the mutants that the fix touches, in one spec for `harness mutate`, and no
-earlier spec again. Then the gate of step 7, and step 9 for the text that the fix adds, changes or
-makes false. Commit, fill *Blocking defects answered*, and return with `Verdict: ready for critic`.
+earlier spec again. Then **re-run every reproducer of every earlier critic**, from each round's
+directory, not only this round's, as its blocking defect names it. Each passes on your head, or its
+row names the *Blocking defects answered* entry that shows the defect wrong; a reproducer of an
+earlier round that fails again is a regression of your fix, which you fix before you return. Then
+the gate of step 7, and step 9 for the text that the fix adds, changes or makes false. Commit, fill
+*Blocking defects answered*, *Mutants* and *Reproducers*, and return with
+`Verdict: ready for critic`.
 
 ### `Round: finish`
 
@@ -259,6 +265,13 @@ edge, and in a fix round function, test or survivor for an earlier mutant; verdi
 closed by <test>, or no-defect — <equivalent | dead code | message text>. Then one line: n
 written, n caught, n closed, n no-defect, n open; in a fix round, n earlier mutants keep their
 verdicts>
+
+### Reproducers
+| round | reproducer | defect | on your head |
+|:--|:--|:--|:--|
+<a fix round: one row per reproducer of every earlier critic round, with the command you ran; on
+your head is passes, or wrong — <the *Blocking defects answered* entry>. Then one line: n run,
+n pass, n wrong. Round 1: "none">
 
 ### Text checked
 | file:lines | artifact | verdict |

@@ -60,7 +60,9 @@ OpenCode and oh-my-pi.
    that a second one finds, and round 1 is the one broad search of the loop.
 4. **A fix and a verify round.** After a FAIL, a new builder fixes each blocking defect and the
    other defects that its branch causes, and records the rest in the repository's
-   `KNOWN_ISSUES.md`. One new critic then judges only the fix: it gets the earlier blocking defects
+   `KNOWN_ISSUES.md`. Before it returns, it runs the mutants of its fix diff and re-runs the
+   reproducers of every earlier round, and its report lists both. One new critic then judges only
+   the fix: it gets the earlier blocking defects
    and their reproducers, never the builder's report.
 5. **The arbitrator.** The second FAIL goes to the `arbitrator`, not to a third round. Two fix
    attempts that did not close mean that the approach must change. The arbitrator reads the whole

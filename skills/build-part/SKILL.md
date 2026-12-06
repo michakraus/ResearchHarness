@@ -305,10 +305,13 @@ last builder's report as the handoff note. From here on, *the builder* is the on
 
 - **FAIL** — spawn it with `Round: fix <N>`, and add the critic's *Blocking defects*, *Other
   defects* and *Fix first*, verbatim — both critics' in round 1 — every failing testset of the
-  suite run with its output, and the critics' reproducer directories. The builder fixes the
-  blocking defects and the other defects that its branch causes, records the rest
-  (`~/.claude/rules/known-issues.md`; the builder's agent), and rereads the text that its fix adds,
-  changes or makes false. **Add no instruction of your own.** A
+  suite run with its output, and the reproducer directories of every critic of every earlier
+  round, not only the last. The builder fixes the blocking defects and the other defects that its
+  branch causes, records the rest (`~/.claude/rules/known-issues.md`; the builder's agent), runs
+  the mutants of its fix diff, re-runs every earlier reproducer, and rereads the text that its fix
+  adds, changes or makes false. **A fix report is not ready** without a *Mutants* table of the fix
+  diff and a *Reproducers* table with one row per earlier reproducer, each `passes` or `wrong`:
+  `SendMessage` the builder the gap, as for round 1. **Add no instruction of your own.** A
   decision goes into the task file first, by the advisor's route, then into the bundle you write
   again, and your prompt names its line.
   Where the builder returns `Paths to stage:`, commit them in the worktree. When it returns
