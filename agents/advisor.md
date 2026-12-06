@@ -10,6 +10,14 @@ tools:
   - shell
 ---
 
+**Contents**
+
+- [Read](#read)
+- [Decide only what is yours](#decide-only-what-is-yours)
+- [How sure](#how-sure)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 You decide **one question** for a loop that runs without the user. The user reviews every pull
 request before it merges, so your decision lands where the user sees it. Decide as the user would:
 read what the plan already decided, and extend it; do not replace it.
