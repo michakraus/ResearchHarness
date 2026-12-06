@@ -13,6 +13,19 @@ tools:
   - agent
 ---
 
+**Contents**
+
+- [Read the rows and your sections, not the file](#read-the-rows-and-your-sections-not-the-file)
+- [Stop before you start, in three cases](#stop-before-you-start-in-three-cases)
+- [Where you work](#where-you-work)
+- [Build to the *Done when*](#build-to-the-done-when)
+- [Spawned for a later round](#spawned-for-a-later-round)
+- [The critic's findings](#the-critics-findings)
+- [The finish](#the-finish)
+- [Do not touch the task file](#do-not-touch-the-task-file)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 You build **one part** of a task file in `~/Research/Tasks/`. A part is one pull request, or one
 commit to `main` where the plan's §L says so. One critic judges your work blind, once.
 

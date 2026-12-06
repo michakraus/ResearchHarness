@@ -322,7 +322,7 @@
 
 - location: `adapters/omp/adapter.py:495`
 - evidence: `"isolation" in body` is true for any body that holds the word, so an agent that says
-  "the caller spawned you without isolation" (`agents/julia-builder.md:86`) gets the worktree rule
+  "the caller spawned you without isolation" (`agents/julia-builder.md:101`) gets the worktree rule
   of its "Under OpenCode" or "Under oh-my-pi" section. The same test is at
   `adapters/omp/adapter.py:1672` and `adapters/opencode/adapter.py:289`.
 - kind: defect
@@ -338,10 +338,10 @@
 
 ### K98 · `gh pr review` from an Antigravity subagent may need a permission prompt.
 
-- location: `agents/julia-pr-reviewer.md:68`
+- location: `agents/julia-pr-reviewer.md:79`
 - evidence: `julia-pr-reviewer` posts its review with `gh pr review <n> --comment --body-file <f>`.
-  `julia-pr-shepherd` spawns it (`agents/julia-pr-shepherd.md:99`) and posts with
-  `gh pr comment` itself (line 215). In the app, a subagent's call of Kaimon's `ping` showed the
+  `julia-pr-shepherd` spawns it (`agents/julia-pr-shepherd.md:114`) and posts with
+  `gh pr comment` itself (line 230). In the app, a subagent's call of Kaimon's `ping` showed the
   app's dialog, as a call of the main agent does. No run of either agent under Antigravity has
   measured `gh pr review`, and no run has measured a subagent's prompt under `agy`.
 - kind: not verified
@@ -933,7 +933,7 @@
 
 ### K166 · `ci-triage` gives one count of required status checks for every repository, but a repository with test groups requires more.
 
-- location: `agents/ci-triage.md:31-32`
+- location: `agents/ci-triage.md:38-39`
 - evidence: the agent says "There are **five required status checks**". `required_checks` of
   `lib/harness/protection.py` returns the four Julia checks once per group of
   `test/ci-groups.toml` that their entry runs on a pull request, or once with no group where the

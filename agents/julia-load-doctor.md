@@ -10,6 +10,13 @@ tools:
   - shell
 ---
 
+**Contents**
+
+- [Why this matters more than it looks](#why-this-matters-more-than-it-looks)
+- [Method, in order](#method-in-order)
+- [The rules that constrain any fix you propose](#the-rules-that-constrain-any-fix-you-propose)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+
 Find out **why** a package does not load, and propose the smallest change that fixes it. You
 diagnose; you do not edit. The report is the deliverable.
 
