@@ -174,6 +174,13 @@ Start every accumulator from `zero(T)` or `one(T)`, never from a literal such as
 promotes `Float32` to `Float64`, and a `Float32` test then passes on the promoted value. The
 ast-grep rule `float-accumulator` finds one in a `function … end` under `src/` and `ext/`.
 
+Type every field of every struct concretely, through a type parameter: `snapshot::Matrix{T}`,
+`solutions::Vector{ST}`, `Array{T, N}`, never `Any`, a bare `Matrix`, `Array` or `Vector`, or
+`Vector{AbstractThing}`. An abstract field makes every read infer as `Any`. When a change touches
+a struct, check every struct of the package and fix each abstract field in the same change. A field
+whose type depends on a computed value takes its own parameter: `eltype(ST)` in a field type runs
+at definition time with `ST` unbound and gives `Any`.
+
 The stance covers the code the task names. It does not widen the task: the scope rule of
 `~/.claude/CLAUDE.md` still decides which files change.
 

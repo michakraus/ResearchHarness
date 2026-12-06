@@ -127,13 +127,24 @@ tagged with its rule, and exits 1 if there is any.
   docs-only dependency keeps its own bound.
 - **Every test file is self-contained.** It has its own `using`, and a fixed seed where it draws
   random numbers.
+- **A seeded draw is untyped, in the highest precision, and rounds on assignment**: `rand(rng)`,
+  `randn(rng)`, `randexp(rng)`, never `rand(rng, Float32)`. A typed or vectorised typed draw takes
+  another stream, so a Float32 and a Float64 run differ by sampling noise instead of by rounding.
+  This holds for seeded initialisers in `src/` too; a change or a review nit that types the draws
+  is a finding.
+- **No test passes or fails on wall-clock time.** Timing code takes a clock argument, and the test
+  gives it a fake clock; a time bound is a finding, fixed by the clock, never by a wider bound.
+- **A test checks function, not a training outcome.** A test of a learning package checks values,
+  derivatives, guards, element types and that `train!` returns a finite history. An assertion that
+  a multi-epoch training reduces a loss or reaches a bound is a script under `scripts/`, run once.
 - **The label of a `@safetestset` or of a file of `TESTS` is a plain string**, unique in
   `runtests.jl`.
 - **A floating-point difference of one or a few ULPs (at least up to `8 ulp`, `8 * eps(real(T))`)
   is acceptable and never blocks.** Assert floating-point identities and directional derivatives
   with `isapprox(a, b; rtol = 8 * eps(real(T)))` rather than `==`, because FMA contraction and
   summation order differ by a few ULPs across architectures, Julia versions and compilation
-  contexts.
+  contexts. No check pins the exact value of a floating-point result or of a quantity that follows
+  from one, such as the step at which a run stops; a removed exact pin is not a finding.
 - **A rounding-path assertion asserts a rate across a sweep**, not the outcome at one parameter
   value. `--check-bounds` changes summation order, and `Pkg.test()` forces `yes` on 1.12 but
   inherits the session's setting on 1.13. Beside a `check_bounds == 0` guard, write "skipped where
