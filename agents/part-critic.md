@@ -53,9 +53,14 @@ runs longer than 5 minutes.
 
 **Each Bash call ends within 170 seconds, in the foreground.** In a sub-agent that runs in the
 background, Claude Code moves a call that runs past 180 s to the background, whatever its
-`timeout`, and you cannot report while that job runs. Split a longer run, one call each, and run
-each test or probe command under `timeout -k 10 160`: a program that handles SIGTERM, Julia among
-them, can block in its exit path while a bare `timeout` waits, and `-k 10` sends SIGKILL.
+`timeout`, and you cannot report while that job runs. Split a longer run at most by test file, one
+call each, and run each test or probe command under `timeout -k 10 160`: a program that handles
+SIGTERM, Julia among them, can block in its exit path while a bare `timeout` waits, and `-k 10`
+sends SIGKILL. A run that one call does not end — its call returns exit 124 or 137, or Claude Code
+moves it to the background — you run no second time in the round: a test file, a mutant list, a
+selftest or a listing goes under *Left for the dispatcher* whole, with its exact command, the
+clause or mutant it decides, and the result that your verdict assumes, for the dispatcher to run
+after you return.
 
 **A probe needs no repository.** A `cd` in a Bash call of its own is reset before the next call,
 so a `git init`, `git clone` or `git checkout` after it runs in your root, which is often the
@@ -89,7 +94,9 @@ difference of one or a few ULPs (at least up to `8 ulp`, `8 * eps(real(T))`) is 
 never blocks, and a removed exact pin is not a defect.
 
 **PASS only when no clause is unmet and no blocking defect exists.** Every blocking defect has a
-reproducer that fails now and passes when the defect is fixed: a probe file or a command.
+reproducer that fails now and passes when the defect is fixed: a probe file or a command. A PASS
+with rows under *Left for the dispatcher* holds on the condition that each row gives its expected
+result.
 
 ## Output — use exactly this shape
 
@@ -108,6 +115,12 @@ Judged: <base sha7>...<head sha7>
 
 ### Other defects
 1. <kind> — <file:line> — <what is wrong> — <the evidence or reproducer>
+
+### Left for the dispatcher
+| command | clause or mutant | expected result |
+|:--|:--|:--|
+<one row per run that one call does not end; the expected result is the one your verdict assumes,
+such as `CAUGHT` or `passes`; or "none">
 ```
 
 `kind` is one of: defect · missing test · dead code · docs · upstream · not verified. No praise,

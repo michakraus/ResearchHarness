@@ -65,13 +65,13 @@ label = "full suite"
 [[call]]
 caller = "build-part"
 callee = "advisor"
-at = "skills/build-part/SKILL.md:450"
+at = "skills/build-part/SKILL.md:465"
 label = "a question"
 
 [[call]]
 caller = "build-part"
 callee = "arbitrator"
-at = "skills/build-part/SKILL.md:331"
+at = "skills/build-part/SKILL.md:346"
 label = "no convergence"
 
 [[call]]
@@ -95,13 +95,13 @@ label = "a long run"
 [[call]]
 caller = "julia-builder"
 callee = "julia-branch-verifier"
-at = "agents/julia-builder.md:300"
+at = "agents/julia-builder.md:302"
 label = "before the pull request"
 
 [[call]]
 caller = "julia-builder"
 callee = "changelog-scribe"
-at = "agents/julia-builder.md:313"
+at = "agents/julia-builder.md:315"
 label = "a CHANGELOG fix"
 
 [[call]]
@@ -118,7 +118,7 @@ at = "agents/part-builder.md:174"
 [[call]]
 caller = "python-builder"
 callee = "python-branch-verifier"
-at = "agents/python-builder.md:231"
+at = "agents/python-builder.md:234"
 
 [[call]]
 caller = "julia-pr-shepherd"

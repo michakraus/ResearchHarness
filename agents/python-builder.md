@@ -162,9 +162,12 @@ never end your turn to wait, because your caller reads the turn you end as your 
 
 **Each Bash call ends within 170 seconds.** In a sub-agent that runs in the background, Claude Code
 moves a call that runs past 180 s to the background, whatever its `timeout`, and you cannot report
-while that job runs. Split a longer run, one call each, and run each test or probe command under
-`timeout -k 10 160`: a program that handles SIGTERM, Julia among them, can block in its exit path
-while a bare `timeout` waits, and `-k 10` sends SIGKILL.
+while that job runs. Split a longer run at most by test file or part, one call each, and run each
+test or probe command under `timeout -k 10 160`: a program that handles SIGTERM, Julia among them,
+can block in its exit path while a bare `timeout` waits, and `-k 10` sends SIGKILL. A run that one
+call does not end — its call returns exit 124 or 137, or Claude Code moves it to the background —
+you run no second time in the round: a test part, a mutant spec, a selftest or a listing goes
+under *Left for the dispatcher* whole, with its exact command.
 
 ## Return for the critic
 
@@ -297,7 +300,8 @@ fixed in <sha7> — <false | stale | history | known-issues | form>. Then one li
 checked, n fixed>
 
 ### Left for the dispatcher
-<each run longer than 5 minutes, with its exact command, or "none">
+<each run longer than 5 minutes in all, and each run that one call does not end, with its exact
+command, or "none">
 
 ### What changed
 | file | what | why this part needs it |
