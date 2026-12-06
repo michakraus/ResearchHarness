@@ -677,7 +677,7 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   Newton wrapper clamped a negative iteration cap to 0, and its test started at the root, where 0
   steps and 1 step return the same iterate. A mutant that clamps to one step survived the whole
   testset. Start such a test where one step changes the result, off the root, and keep the case at
-  the root beside it (NI1 verify 2, *a port of the solver consumers to the solver package*)
+  the root beside it (NI1 verify 2, *Port the solver consumers to the solver package*)
 - **a measurement column that reads a field the code under test never fills:** a script printed the
   maximum multiplier of a projection from the solution's `λ`, which the projection never writes,
   so the column read zero for every method, and the report built a finding on it. Before a column
@@ -721,6 +721,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   meshes or higher degrees. Split the target into a consistent `L²` background and a non-negative
   lumped-mass `L²` excess, with a total-lumped fallback for negative excess. Test positivity across
   coarse meshes and spline degrees (M9c round 1, the same plan)
+- **an outcome class outside the decided set, with no record:** a benchmark's *Done when* listed
+  the outcome classes that its sweep may give, and the sweep gave 84 `DomainError` cases, a
+  `cos(Inf)` in an extrapolation. No `KNOWN_ISSUES.md` entry named the class, and neither the
+  builder nor the critic saw it; the dispatcher found it. The builder counts every outcome class of
+  the run, compares the counts with the decided set, and records each class outside the set before
+  round 1 (NI2d, *Port the solver consumers to the solver package*)
 
 ## A type or an interface
 
@@ -1325,8 +1331,8 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   every other job passed, because they resolve the newest version. Read each floor of the root,
   `test/` and `docs/` environments against the registry's `julia` range of that floor version
   (`tar -xOf <tarball> <L>/<Pkg>/Compat.toml`), and raise each excluded floor to the first series
-  the registry admits (NI1, the gate after the finish, *a port of the solver consumers to the
-  solver package*)
+  the registry admits (NI1, the gate after the finish, *Port the solver consumers to the solver
+  package*)
 - a test cut to bring CI jobs under their time limit, judged by one testset's share: the local
   share differs from the share on the slowest runner, so a local bound on the whole file misses,
   and with the dominant testset cut the rest of the suite still fills the job. Read the whole
@@ -1637,3 +1643,8 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   function 0.1 s, no docstring 0.0 s), so a file looked as if it needed a split to meet a 60 s
   limit. Measure the load of each `include` before a split, and write the documentation of such a
   helper as a `#` comment (P, the build's stale premise, *a Runge–Kutta diagnostics plan*)
+- **a branch verifier that rewrites decided wording:** at the finish, the verifier "corrected" a
+  phrase that the spec decides verbatim, and a *Done when* clause greps for that phrase, so the
+  clause failed; a restore commit and a second verifier pass followed. Pass the decided phrases to
+  the verifier as fixed text, and run the clause's grep again after the verifier (NI2d finish,
+  *Port the solver consumers to the solver package*)
