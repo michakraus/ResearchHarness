@@ -727,6 +727,13 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   builder nor the critic saw it; the dispatcher found it. The builder counts every outcome class of
   the run, compares the counts with the decided set, and records each class outside the set before
   round 1 (NI2d, *Port the solver consumers to the solver package*)
+- **a measurement that reads a solver's iterate or parameters after a driver returns:** a driver
+  such as `integrate` advances the solver's state past the step that the measurement means, so the
+  read sees another state. The residual read there was 5.40 against a final `fnorm` of 7.06e-15,
+  and the Jacobian rank was that of another system, 12 of 13 in place of 5 of 13. Record the
+  quantity inside the solve, through a callback, such as a `jacobian` callback that keeps the last
+  Jacobian, and check that the recorded residual equals the solver's reported `fnorm` (NI2c,
+  *Port the solver consumers to the solver package*)
 
 ## A type or an interface
 
@@ -1360,6 +1367,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
 - a floor raise under an `[Unreleased]` heading that holds an earlier bullet naming the old floor
   value: the new bullet makes the old one false. Read the whole unreleased section, not only the
   added bullet (W3 of the integrators' base package, *Make the base package's stubs public*)
+- **a floor raise that makes a `KNOWN_ISSUES.md` entry false:** an entry of kind `upstream`
+  describes the behaviour of the old floor version. The integrators' base package 0.7.5 asserts the
+  concrete `SolverStatus{R}` of a step, so an entry that says the step "infers the abstract
+  `SolverStatus`", measured on 0.7.4, became false when the floor became 0.7.5. For each `upstream`
+  entry that names the raised package, read the entry against the new floor's source, or measure
+  it again (NI2c, *Port the solver consumers to the solver package*)
 - a shrunk exception list whose members are still described away from the list: a printed
   message that gives one reason for every member, or a template header that counts or names
   them. Grep the tool's output strings and the installed templates, not only the comments beside
@@ -1648,3 +1661,8 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   clause failed; a restore commit and a second verifier pass followed. Pass the decided phrases to
   the verifier as fixed text, and run the clause's grep again after the verifier (NI2d finish,
   *Port the solver consumers to the solver package*)
+- **a docstring or comment edit that changes a file's line count:** every `file:line` that
+  `KNOWN_ISSUES.md` or another document cites below the edit moves. A one-line growth of a
+  docstring made four citations of one file stale, and a later rewrap moved them again. After the
+  last edit to a cited file, print each cited line with `sed -n '<line>p' <file>` and compare it
+  with the entry's claim (NI2c, *Port the solver consumers to the solver package*)
