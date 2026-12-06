@@ -16,3 +16,8 @@
   scaling names a probe that runs it at the extremes of its domain.** It extends the rule that a
   ruling which adds a branch names the test that catches the branch's removal. Three of the ten
   fix regressions of the audit of 2026-12-06 came from fixes that an arbitrator prescribed.
+- **`edges.md` opens with two classes that every part whose code takes numbers decides at plan
+  time**: element types that are not concrete (an abstract `T`, `Integer`, `Bool`), and
+  non-finite, empty or extreme-scale inputs, with overflow in products and norms. `plan-parts`
+  names them for *Decided at the edges*. Six loops of the audit came from edges decided late, most
+  of them in these two classes.

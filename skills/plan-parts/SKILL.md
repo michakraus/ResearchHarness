@@ -223,9 +223,11 @@ stays scannable, and a done-condition that fits in a cell is usually too weak.
 2. **Decided at the edges** — what the code does at each edge the part reaches, from the list for
    its kind in `~/.claude/skills/build-part/edges.md`: for a numerical method `NaN` and `Inf`, a
    subnormal or zero input, an empty or one-element case, a zero-width interval, the scale
-   extremes, the other precision, a device array. One line per edge, with the answer. **An edge
-   left open is found by a critic, one per round, as a new blocking defect**, and the loop does not
-   converge until someone decides it. An edge you cannot decide makes the part `decision`. A part
+   extremes, the other precision, a device array. Every part whose code takes numbers also
+   decides the two classes of *Every part whose code takes numbers* there: non-concrete element
+   types, and non-finite, empty or extreme-scale inputs. One line per edge, with the answer.
+   **An edge left open is found by a critic, one per round, as a new blocking defect**, and the
+   loop does not converge until someone decides it. An edge you cannot decide makes the part `decision`. A part
    whose code predicts what another tool reads or does also takes the edges of that kind, and its
    design first.
 3. **Tests catch** — for each clause that a test covers, the mutant that the test must catch:

@@ -10,7 +10,9 @@ decides each one before the build. This page describes the catalogue and how it 
 ## The edge catalogue
 
 The catalogue is one file of the harness, `skills/build-part/edges.md`. It has about 350 entries,
-one bullet each, in seven sections, one for each kind of part:
+one bullet each, in seven sections, one for each kind of part. A first section holds two classes
+that every part whose code takes numbers decides at plan time, whatever its kind: element types
+that are not concrete, and non-finite, empty or extreme-scale inputs.
 
 | kind of part | entries |
 |:--|--:|
