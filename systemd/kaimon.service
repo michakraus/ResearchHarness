@@ -27,10 +27,9 @@ RestartSec=60
 # release. PATH is for the programs Kaimon starts, and holds no directory a session can write.
 # KAIMON_QDRANT_MANAGED=off stops the background index. KAIMON_GATE_PROMOTE_AFTER=150 lets an `ex`
 # call wait up to 150 s, below Antigravity's MCP deadline of 180 s, before it becomes a background
-# job, which an agent polls. POCL_CACHE_DIR
-# gives the PoCL of a Julia session a kernel cache of its own, apart from PoCL's default
-# ~/.cache/pocl, which a sandboxed command may write; `harness setup` creates the directory before
-# it starts the job. The same values as the plist, whose PATH starts with the directory of a `ps`
+# job, which an agent polls. POCL_CACHE_DIR gives the PoCL of a Julia session a kernel cache of its
+# own, apart from PoCL's default ~/.cache/pocl, which a sandboxed command may write; `harness setup`
+# creates the directory before it starts the job. The same values as the plist, whose PATH starts with the directory of a `ps`
 # shim for its Seatbelt profile on macOS.
 Environment=JULIA_APPS_JULIA_CMD={home}/.juliaup/bin/julia
 Environment=PATH={home}/.juliaup/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin

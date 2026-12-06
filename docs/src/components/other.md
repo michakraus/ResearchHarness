@@ -97,8 +97,9 @@ makes it a background job; Kaimon's own default is 30 s. An agent that gets a jo
 wait, so it calls `check_eval` until the job ends, and each call is a model turn that reads the
 whole context again. 150 s is below Antigravity's MCP deadline of 180 s: Antigravity drops a call
 that runs longer, with no result and no job id. It is also below the 5-minute prompt cache of a
-Claude Code sub-agent and below the request timeout that the install gives oh-my-pi. `POCL_CACHE_DIR` gives PoCL, which runs the kernels of the
-CPU backend of KernelAbstractions, the kernel cache `~/.cache/kaimon/pocl` in a Julia session.
+Claude Code sub-agent and below the request timeout that the install gives oh-my-pi.
+`POCL_CACHE_DIR` gives PoCL, which runs the kernels of the CPU backend of KernelAbstractions, the
+kernel cache `~/.cache/kaimon/pocl` in a Julia session.
 Kaimon's profile lets the job write below `~/.cache/kaimon` and not PoCL's default
 `~/.cache/pocl`, which a sandboxed command may write: so Kaimon has a cache of its own, and no
 command can put a compiled kernel where Kaimon loads and runs it. `harness setup` creates the
