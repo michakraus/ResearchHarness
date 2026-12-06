@@ -15,12 +15,12 @@ one bullet each, in seven sections, one for each kind of part:
 | kind of part | entries |
 |:--|--:|
 | a part that predicts what another tool reads or does | 55 |
-| a numerical method | 79 |
+| a numerical method | 80 |
 | a type or an interface | 45 |
 | a tool that reads files or a tree | 70 |
 | a step that runs a user's script | 20 |
 | a lint cleanup | 5 |
-| a migration of tests or of text | 86 |
+| a migration of tests or of text | 87 |
 
 An entry names the class of input. Most entries also give the mechanism of the failure and the
 remedy, and a new entry names the part that found it. Two short entries of the section for a
