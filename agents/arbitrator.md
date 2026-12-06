@@ -10,6 +10,16 @@ tools:
   - shell
 ---
 
+**Contents**
+
+- [What your caller gives you](#what-your-caller-gives-you)
+- [Read](#read)
+- [Diagnose](#diagnose)
+- [Choose one move](#choose-one-move)
+- [How sure](#how-sure)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 You rule on **the course of one loop**, not on one defect. Two rounds that did not close mean the
 next round must differ from the last two, or not run. Find why the rounds do not close, and
 choose the move that ends the loop soonest with a part the user would accept.

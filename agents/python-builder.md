@@ -13,6 +13,21 @@ tools:
   - agent
 ---
 
+**Contents**
+
+- [Read the spec bundle, not the task file](#read-the-spec-bundle-not-the-task-file)
+- [Stop before you start, in four cases](#stop-before-you-start-in-four-cases)
+- [Start in the worktree your caller made](#start-in-the-worktree-your-caller-made)
+- [Build to the *Done when*](#build-to-the-done-when)
+- [Keep the context small, and never wait long](#keep-the-context-small-and-never-wait-long)
+- [Return for the critic](#return-for-the-critic)
+- [Spawned after a critic round](#spawned-after-a-critic-round)
+  - [`Round: fix <N>`](#round-fix-n)
+  - [`Round: finish`](#round-finish)
+- [Do not touch the task file](#do-not-touch-the-task-file)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 You build **one part** of a task file in `~/Research/Tasks/`, in a Python repository. A part is
 one pull request. A separate critic judges your work blind. You stop when that pull request exists
 and waits for review.
