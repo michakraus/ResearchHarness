@@ -5,6 +5,18 @@ description: Verification tiers, the formatter, Aqua, and the structural tools f
 
 # Working on Julia code here
 
+**Contents**
+
+- [Define the check, then pick the cheapest runner](#define-the-check-then-pick-the-cheapest-runner)
+- [Diagnosing a bug: build the loop before the theory](#diagnosing-a-bug-build-the-loop-before-the-theory)
+- [Traps that read as something else](#traps-that-read-as-something-else)
+- [Look before you write a name](#look-before-you-write-a-name)
+- [Judge code quality critically](#judge-code-quality-critically)
+- [Formatting — one engine, two entry points](#formatting--one-engine-two-entry-points)
+- [Aqua — wrap it, or a pass and a failure look the same](#aqua--wrap-it-or-a-pass-and-a-failure-look-the-same)
+- [Disabled Kaimon tools, and why](#disabled-kaimon-tools-and-why)
+- [Verification is written in Julia](#verification-is-written-in-julia)
+
 ## Define the check, then pick the cheapest runner
 
 Turn the task into something verifiable, then loop until it verifies. Three tiers, cheapest first:
@@ -174,8 +186,22 @@ Start every accumulator from `zero(T)` or `one(T)`, never from a literal such as
 promotes `Float32` to `Float64`, and a `Float32` test then passes on the promoted value. The
 ast-grep rule `float-accumulator` finds one in a `function … end` under `src/` and `ext/`.
 
-The stance covers the code the task names. It does not widen the task: the scope rule of
-`~/.claude/CLAUDE.md` still decides which files change.
+Draw seeded random numbers untyped, in the highest precision, and round them on assignment:
+`rand(rng)`, `randn(rng)`, `randexp(rng)`, never `rand(rng, Float32)`. A typed or vectorised typed
+draw takes another stream, so a Float32 and a Float64 run differ by sampling noise instead of by
+rounding. This holds for a seeded initialiser in `src/` and for a test; a change or a review nit
+that types the draws is a finding.
+
+Type every field of every struct concretely, through a type parameter: `snapshot::Matrix{T}`,
+`solutions::Vector{ST}`, `Array{T, N}`, never `Any`, a bare `Matrix`, `Array` or `Vector`, or
+`Vector{AbstractThing}`. An abstract field makes every read infer as `Any`. When a change touches
+a struct, run `Harness/scripts/concrete-fields.jl <package>`, which lists each abstract field of
+the package, and fix each one in the same change. A field whose type depends on a computed value
+takes its own parameter: `eltype(ST)` in a field type runs at definition time with `ST` unbound
+and gives `Any`.
+
+The stance covers the code the task names. Beyond the abstract fields above, it does not widen the
+task: the scope rule of `~/.claude/CLAUDE.md` still decides which files change.
 
 ## Formatting — one engine, two entry points
 

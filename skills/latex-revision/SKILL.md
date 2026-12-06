@@ -11,6 +11,17 @@ is one that the author has not yet accepted. Removing a marking asserts that a h
 accepted the change. That is the whole point of the mechanism, and the reason a "tidy up the
 markup" pass is destructive.
 
+**Contents**
+
+- [The macros](#the-macros)
+- [An agent's markings](#an-agents-markings)
+- [Lifecycle](#lifecycle)
+- [Rules](#rules)
+- [Every claim gets a script](#every-claim-gets-a-script)
+- [The author reorganises deliberately](#the-author-reorganises-deliberately)
+- [Frozen snapshots](#frozen-snapshots)
+- [Report](#report)
+
 ## The macros
 
 A shared preamble defines them. The document adds only the dated comment of the pass.

@@ -13,6 +13,19 @@ tools:
   - agent
 ---
 
+**Contents**
+
+- [Read the rows and your sections, not the file](#read-the-rows-and-your-sections-not-the-file)
+- [Stop before you start, in three cases](#stop-before-you-start-in-three-cases)
+- [Where you work](#where-you-work)
+- [Build to the *Done when*](#build-to-the-done-when)
+- [Spawned for a later round](#spawned-for-a-later-round)
+- [The critic's findings](#the-critics-findings)
+- [The finish](#the-finish)
+- [Do not touch the task file](#do-not-touch-the-task-file)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 You build **one part** of a task file in `~/Research/Tasks/`. A part is one pull request, or one
 commit to `main` where the plan's §L says so. One critic judges your work blind, once.
 
@@ -99,6 +112,12 @@ script in any interpreter writes a file.
 
 Then commit on the branch, stage paths by name, and return with `Verdict: ready for critic`.
 
+Before round 1 your caller may send you, by your agentId, the findings that the verifier of the
+repository leaves. Fix each one on the branch, or show the evidence that it is wrong; run the test
+of each fix in code and the mutants of *A fix round's mutants* in
+`~/.claude/skills/build-part/evidence.md` for it, then step 8 for its text. Commit, and return
+with `Verdict: ready for critic` again.
+
 ## Spawned for a later round
 
 Your caller spawns a **new** builder for each round after the first, with `Round: build`,
@@ -135,9 +154,13 @@ on the part's branch. Otherwise stop and report. Make no branch.
 
 Run the test of each fix, then the mutants of *A fix round's mutants* in
 `~/.claude/skills/build-part/evidence.md` in place of steps 4 and 5: only the mutants that the fix
-touches, and no earlier mutant again. Then run the gate again, and step 8 for the text that the
-fix adds, changes or makes false. Commit, fill *Blocking defects answered*, and return with
-`Verdict: ready for review`.
+touches, and no earlier mutant again. Then **re-run every reproducer of every earlier critic**,
+from each round's directory, not only this round's, as its blocking defect names it. Each passes
+on your head, or its row names the *Blocking defects answered* entry that shows the defect wrong;
+a reproducer of an earlier round that fails again is a regression of your fix, which you fix
+before you return. Then run the gate again, and step 8 for the text that the fix adds, changes or
+makes false. Commit, fill *Blocking defects answered*, *Mutants* and *Reproducers*, and return
+with `Verdict: ready for review`.
 
 ## The finish
 
@@ -206,6 +229,13 @@ edge, and in a fix round function, test or survivor for an earlier mutant; verdi
 closed by <test>, or no-defect — <equivalent | dead code | message text>. Then one line: n
 written, n caught, n closed, n no-defect, n open; in a fix round, n earlier mutants keep their
 verdicts>
+
+### Reproducers
+| round | reproducer | defect | on your head |
+|:--|:--|:--|:--|
+<a fix round: one row per reproducer of every earlier critic round, with the command you ran; on
+your head is passes, or wrong — <the *Blocking defects answered* entry>. Then one line: n run,
+n pass, n wrong. Round 1: "none">
 
 ### Text checked
 | file:lines | artifact | verdict |

@@ -8,6 +8,16 @@ description: An instruction file is written in the present tense and carries no 
 A `CLAUDE.md`, a `SKILL.md`, an agent definition and a rule file are all the same kind of document:
 **instructions for now**. They tell a session what to do today.
 
+**Contents**
+
+- [Present tense. No history. No exceptions.](#present-tense-no-history-no-exceptions)
+- [Where the history goes instead](#where-the-history-goes-instead)
+- [Which file a rule belongs in](#which-file-a-rule-belongs-in)
+- [Before you write the rule, ask whether it should be a check](#before-you-write-the-rule-ask-whether-it-should-be-a-check)
+- [Every line earns its place](#every-line-earns-its-place)
+- [A step ends on a criterion the agent can check](#a-step-ends-on-a-criterion-the-agent-can-check)
+- [Style](#style)
+
 ## Present tense. No history. No exceptions.
 
 **Write every rule as a present-tense statement or an imperative.** A rule narrated in the past
@@ -137,8 +147,9 @@ applied" is what makes an all-reference document exhaustive.
 
 ## Style
 
-Prose for the user, and every instruction file, is **ASD-STE100 Simplified Technical English**:
-short sentences, active voice, simple tenses, one word for one meaning. This does not govern code,
+Prose for the user, and every instruction file, is precise, professional English with the
+discipline of **ASD-STE100 Simplified Technical English**: short sentences, active voice, simple
+tenses, one word for one meaning, and the field's own vocabulary. This does not govern code,
 identifiers, commit messages or quoted output.
 
 Keep each fact in exactly one place. Two copies disagree eventually, and the reader cannot tell

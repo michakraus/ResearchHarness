@@ -162,7 +162,7 @@ KAIMON_URL = "http://127.0.0.1:2828/"
 KAIMON_TOKEN = "~/.config/kaimon/auth-token"
 # oh-my-pi cuts an MCP request after its server's `timeout` in milliseconds, 30 s when none is
 # set (`mcp/timeout.ts`; `OMP_MCP_TIMEOUT_MS` holds over both). Kaimon moves an eval that takes
-# longer than KAIMON_GATE_PROMOTE_AFTER, 240 s in launchagents/kaimon.plist, to the background and
+# longer than KAIMON_GATE_PROMOTE_AFTER, 150 s in launchagents/kaimon.plist, to the background and
 # answers with its id, so a call ends inside this timeout.
 KAIMON_TIMEOUT_MS = 300_000
 # The tiers, the keys of `models` in models.toml; the model of DEFAULT_TIER is also the

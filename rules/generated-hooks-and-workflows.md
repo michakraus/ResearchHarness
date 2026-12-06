@@ -20,8 +20,8 @@ harness workflows --apply
 julia --startup-file=no ~/Research/Harness/githooks/verify-workflows.jl
 ```
 
-A change here is a change to all of them, so it earns an entry in `Harness/CHANGELOG.md` even
-when it looks like a one-line edit. **Push `Harness/` afterwards** — nothing pushes it for you.
+A change here is a change to all of them, so it earns a `changelog.d/` fragment even when it looks
+like a one-line edit, and goes through a branch and a pull request of `Harness/`.
 
 ## Five things that bite
 

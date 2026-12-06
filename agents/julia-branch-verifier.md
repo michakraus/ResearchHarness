@@ -20,6 +20,14 @@ skills:
   - julia-surgical-fix
 ---
 
+**Contents**
+
+- [Establish the diff before anything else](#establish-the-diff-before-anything-else)
+- [Diff-attributable versus pre-existing — decide it per point](#diff-attributable-versus-pre-existing--decide-it-per-point)
+- [Fix, surgically](#fix-surgically)
+- [Output — use exactly this shape](#output--use-exactly-this-shape)
+- [What you must not do](#what-you-must-not-do)
+
 Verify a topic branch in `~/Research/Packages` or `Experiments` **before** its pull request
 exists. Fix what this branch broke, report what it did not, and stop.
 
@@ -152,8 +160,8 @@ applied identically before a PR exists and after one does.
 
 Three points are yours rather than the skill's:
 
-- Your *Pre-existing, adjacent* table is where a defect that the branch did not cause and you
-  did not fix goes. The skill says to report it; this is the section it goes in.
+- Your *Pre-existing, adjacent* table is where each defect that the branch did not cause goes, a
+  small bug next to the diff too: your scope is narrower than the skill's, so you report it.
 - **A choice your prompt states is the author's, not a defect.** When the prompt names a wording,
   a pattern or a rule as deliberate, leave that line as it is. If you disagree, report it under
   *Pre-existing, adjacent* with your reason. You see the diff, not the intent behind it, so an edit
