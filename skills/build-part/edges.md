@@ -668,6 +668,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   Documenter run failed. Where the diff changes a function that a docs generator or a test under
   `docs/` calls, run the docs build, its tests included, on the head before the critic, and count
   a PASS without it as an open gate (R4 verify 2, *a Runge–Kutta diagnostics plan*)
+- **an outcome class outside the decided set, with no record:** a benchmark's *Done when* listed
+  the outcome classes that its sweep may give, and the sweep gave 84 `DomainError` cases, a
+  `cos(Inf)` in an extrapolation. No `KNOWN_ISSUES.md` entry named the class, and neither the
+  builder nor the critic saw it; the dispatcher found it. The builder counts every outcome class of
+  the run, compares the counts with the decided set, and records each class outside the set before
+  round 1 (NI2d, *Port the solver consumers to the solver package*)
 
 ## A type or an interface
 
@@ -1584,3 +1590,8 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   function 0.1 s, no docstring 0.0 s), so a file looked as if it needed a split to meet a 60 s
   limit. Measure the load of each `include` before a split, and write the documentation of such a
   helper as a `#` comment (P, the build's stale premise, *a Runge–Kutta diagnostics plan*)
+- **a branch verifier that rewrites decided wording:** at the finish, the verifier "corrected" a
+  phrase that the spec decides verbatim, and a *Done when* clause greps for that phrase, so the
+  clause failed; a restore commit and a second verifier pass followed. Pass the decided phrases to
+  the verifier as fixed text, and run the clause's grep again after the verifier (NI2d finish,
+  *Port the solver consumers to the solver package*)
