@@ -269,7 +269,7 @@ same lines; `changelog.d/README.md` gives the form. The job fails when the branc
 below `lib/`, `hooks/`, `adapters/`, `bin/`, `scripts/`, `githooks/`, `agents/`, `skills/` or
 `rules/` and adds no fragment. At a release, `harness changelog --apply` joins the fragments into
 `## Unreleased`.
-`.github/workflows/julia.yml` runs the twelve Julia test files on Julia 1.13, and the rule tests
+`.github/workflows/julia.yml` runs the thirteen Julia test files on Julia 1.13, and the rule tests
 of ast-grep in its job `ast-grep`, when a `.jl` file, `Project.toml`, `githooks/pre-commit`,
 `githooks/pre-push`, a file below `ast-grep/` or the workflow itself changes, on a push to `main`
 or a pull request, and on a manual dispatch. A push to a topic branch runs neither workflow: its

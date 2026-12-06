@@ -292,7 +292,7 @@ each `-b` and `--body`, and the text of the file of each `-F` and `--body-file`,
 as `--repo`. It denies a body that holds a local path, `/Users/`, `~/` or a path that starts with
 `Tasks/`, or a closing keyword before an issue: `close`, `fix` or `resolve` in any form and any
 case, an optional `:`, then `#<n>` or `<owner>/<repo>#<n>`. A closing keyword closes the issue at
-the merge, whatever the sentence says, so write "relates to #<n>". The reason names the first
+the merge, whatever the sentence says, so write `relates to #<n>`. The reason names the first
 hits. A line of the body that is exactly `<!-- pr-text: allow local paths -->` or
 `<!-- pr-text: allow closing keyword -->` allows that kind; GitHub does not show the comment.
 
