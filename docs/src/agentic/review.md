@@ -72,6 +72,11 @@ its answer in its thread, `fixed in <sha>` or `rejected: <reason>`; the comments
 get one comment on the pull request. A defect that CodeRabbit finds in its review of the fix goes
 to you, not to another fix round.
 
+After its answer, `build-part` resolves the thread. The ruleset that
+[`harness ci-protection`](../harness-command.md#ci-protection) writes blocks the merge while a
+review thread is unresolved, on GitHub too. So a pull request with a thread that no agent has
+answered does not merge until you answer or resolve it.
+
 ## Who merges
 
 **No agent merges a pull request that its own session opened or pushed to.** A session that

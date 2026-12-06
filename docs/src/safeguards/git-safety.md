@@ -105,10 +105,10 @@ A push is the step where a local mistake becomes public. The checks:
   `git clone --shared` of the pushed commit, so it tests what it pushes. A branch other than `main`
   gets only `harness leaks --commits`.
 - **The ruleset of a repository.** [`harness ci-protection`](../harness-command.md#ci-protection)
-  sets a ruleset on the default branch: no deletion, no non-fast-forward push, and the required
-  checks, strict. You, as the admin, can bypass it. It has no review rule, because a required
-  review by the only author is a review by oneself. It refuses to run while `verify-workflows.jl`
-  fails.
+  sets a ruleset on the default branch: no deletion, no non-fast-forward push, the required
+  checks, strict, and no merge while a review thread is unresolved. You, as the admin, can bypass
+  it. It requires no approving review, because a required review by the only author is a review
+  by oneself. It refuses to run while `verify-workflows.jl` fails.
 
 ## Merges
 

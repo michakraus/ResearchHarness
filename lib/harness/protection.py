@@ -56,8 +56,11 @@ rulesets need the Team plan, which a free organisation does not have.
 
 Admin bypass. The admin bypass is load-bearing. `bypass_actors` gives the repository-admin role
 (actor_id 5) the `always` mode, so the owner can push the narrow direct-to-main commits: a release
-commit, a typo fix, a sync of the shared git hooks. No review rule: in a single-author tree a
-required review is self-review.
+commit, a typo fix, a sync of the shared git hooks. No required review: in a single-author tree a
+required review is self-review. The rule `pull_request` requires no approving review; it blocks a
+merge while a review thread is unresolved, so that a pull request does not merge with a comment of
+a review bot that nobody has answered. An agent resolves a thread after its reply; the user
+resolves the others on GitHub.
 
 Classic protection and rulesets. The two have separate endpoints, and each hides the other.
 `repos/<slug>/branches/<branch>/protection` answers 404 `Branch not protected` when only a ruleset
@@ -150,6 +153,17 @@ def ruleset_for(checks: list[str]) -> dict[str, Any]:
                     "strict_required_status_checks_policy": True,
                     "do_not_enforce_on_create": False,
                     "required_status_checks": [{"context": c} for c in checks],
+                },
+            },
+            {
+                "type": "pull_request",
+                "parameters": {
+                    "required_approving_review_count": 0,
+                    "dismiss_stale_reviews_on_push": False,
+                    "require_code_owner_review": False,
+                    "require_last_push_approval": False,
+                    "required_review_thread_resolution": True,
+                    "allowed_merge_methods": ["merge", "squash", "rebase"],
                 },
             },
         ],
@@ -271,19 +285,35 @@ def ruleset_problem(ruleset: dict[str, Any], contexts: list[str]) -> str | None:
     rules = ruleset.get("rules", [])
     types = [r.get("type") for r in rules]
     checks = [r.get("parameters", {}) for r in rules if r.get("type") == "required_status_checks"]
+    pulls = [r.get("parameters", {}) for r in rules if r.get("type") == "pull_request"]
+    # The one rule of each kind, or {} where there is none or more than one, which fails its checks.
+    check: dict[str, Any] = checks[0] if len(checks) == 1 else {}
+    pull: dict[str, Any] = pulls[0] if len(pulls) == 1 else {}
     include = ruleset.get("conditions", {}).get("ref_name", {}).get("include")
-    if ruleset.get("enforcement") != "active":
-        return f"enforcement is {ruleset.get('enforcement')}"
-    if include != ["~DEFAULT_BRANCH"]:
-        return f"branch list is {include}"
-    if ruleset.get("current_user_can_bypass") != "always":
-        return f"admin bypass is {ruleset.get('current_user_can_bypass')}"
-    if "deletion" not in types or "non_fast_forward" not in types:
-        return "deletion or force-push is not blocked"
-    if [c.get("strict_required_status_checks_policy") for c in checks] != [True]:
-        return "required checks missing or not strict"
-    required = sorted(c.get("context") for c in checks[0].get("required_status_checks", []))
-    return None if required == sorted(contexts) else "required checks differ"
+    required = sorted(c.get("context") for c in check.get("required_status_checks", []))
+    problems: list[tuple[bool, str]] = [
+        (ruleset.get("enforcement") != "active", f"enforcement is {ruleset.get('enforcement')}"),
+        (include != ["~DEFAULT_BRANCH"], f"branch list is {include}"),
+        (
+            ruleset.get("current_user_can_bypass") != "always",
+            f"admin bypass is {ruleset.get('current_user_can_bypass')}",
+        ),
+        (
+            "deletion" not in types or "non_fast_forward" not in types,
+            "deletion or force-push is not blocked",
+        ),
+        (
+            pull.get("required_review_thread_resolution") is not True,
+            "an unresolved review thread does not block the merge",
+        ),
+        (pull.get("required_approving_review_count") != 0, "a merge needs an approving review"),
+        (
+            check.get("strict_required_status_checks_policy") is not True,
+            "required checks missing or not strict",
+        ),
+        (required != sorted(contexts), "required checks differ"),
+    ]
+    return next((message for failed, message in problems if failed), None)
 
 
 def verify_workflows():
@@ -764,6 +794,26 @@ def ruleset_cases() -> tuple[int, int]:
             "admin bypass is never",
         ),
         (broken(lambda r: r["rules"].pop(1)), REQUIRED_CHECKS, "deletion or force-push is not blocked"),
+        (
+            broken(lambda r: r["rules"].pop(3)),
+            REQUIRED_CHECKS,
+            "an unresolved review thread does not block the merge",
+        ),
+        (
+            broken(lambda r: r["rules"][3]["parameters"].update(required_review_thread_resolution=False)),
+            REQUIRED_CHECKS,
+            "an unresolved review thread does not block the merge",
+        ),
+        (
+            broken(lambda r: r["rules"].append(r["rules"][3])),
+            REQUIRED_CHECKS,
+            "an unresolved review thread does not block the merge",
+        ),
+        (
+            broken(lambda r: r["rules"][3]["parameters"].update(required_approving_review_count=1)),
+            REQUIRED_CHECKS,
+            "a merge needs an approving review",
+        ),
         (
             broken(lambda r: r["rules"][2]["parameters"].update(strict_required_status_checks_policy=False)),
             REQUIRED_CHECKS,
