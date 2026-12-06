@@ -152,8 +152,9 @@ reader skims past.
   and never run GPU code in another agent's session, because a Metal cell can crash the process.
 - A `close #NN` in a PR body **auto-closes that issue on merge**, even when the surrounding
   sentence says the issue is not being closed. Flag it.
-- Pre-existing defects adjacent to the diff belong in the same change — say so rather than
-  opening a follow-up nobody will do.
+- A small pre-existing bug next to the diff that the change relies on or advertises belongs in the
+  same change, with its own test: say so. Mark every other pre-existing defect as pre-existing,
+  for the repository's `KNOWN_ISSUES.md` or its own PR.
 
 ## Review as a critic
 
@@ -165,7 +166,9 @@ evidence. Where the account and the diff differ, the difference is a finding.
 `request changes`. Each finding then goes through a fix and a re-verification, and that costs
 less than a defect that merges. A floating-point difference of one or a few ULPs (at least up to
 `8 ulp`, `8 * eps(real(T))`) across platforms, architectures, Julia versions or compilation
-contexts is acceptable and is not a finding.
+contexts is acceptable and is not a finding, and neither is a removed exact pin. A typed seeded
+draw, a test bound on wall-clock time, a training outcome asserted in `test/` and an abstract
+struct field are findings (`~/.claude/rules/julia-tests.md`, `julia-code.md`).
 
 **Give no praise.** The review is findings and what was verified. *Verified and fine* names what
 was checked and held; it does not grade it.

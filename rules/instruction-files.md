@@ -147,8 +147,9 @@ applied" is what makes an all-reference document exhaustive.
 
 ## Style
 
-Prose for the user, and every instruction file, is **ASD-STE100 Simplified Technical English**:
-short sentences, active voice, simple tenses, one word for one meaning. This does not govern code,
+Prose for the user, and every instruction file, is precise, professional English with the
+discipline of **ASD-STE100 Simplified Technical English**: short sentences, active voice, simple
+tenses, one word for one meaning, and the field's own vocabulary. This does not govern code,
 identifiers, commit messages or quoted output.
 
 Keep each fact in exactly one place. Two copies disagree eventually, and the reader cannot tell

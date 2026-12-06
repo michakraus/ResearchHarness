@@ -1513,19 +1513,24 @@ def instruction_cases(scratch):
         return
     rules = sorted((config / "rules").glob("*.md"))
     sizes = {p.name: len(p.read_bytes()) for p in [config / "GEMINI.md", *rules]}
+    # A glob rule loads only for a matching file, so the budget counts the global file and the
+    # always-on rules alone, as check_sizes does.
+    budget_files: list[pathlib.Path] = [config / "GEMINI.md", *rules]
+    contents: list[bytes] = [p.read_bytes() for p in budget_files]
+    always_on = sum(len(data) for data in contents if not data.startswith(GLOB_RULE))
     case(
         lambda: (
             len(sizes) == 5 + len(rule_names(REPO / "rules"))
             and max(sizes.values()) < 24000
-            and sum(sizes.values()) < 20000 * 4
+            and always_on < BUDGET
             and not [
                 n
                 for n in sizes
                 if b"@[" in (config / "rules" / n if n != "GEMINI.md" else config / n).read_bytes()
             ]
         ),
-        f"each installed instruction file and rule is below 24,000 bytes, holds no include, and their sum is below "
-        f"20,000 tokens at 4 bytes a token: {sum(sizes.values())} bytes, {sizes}",
+        f"each installed instruction file and rule is below 24,000 bytes and holds no include, and the global file "
+        f"and the always-on rules are below 20,000 tokens at 4 bytes a token: {always_on} bytes, {sizes}",
     )
 
     # Each text but the global file names Antigravity's copies; a ~/.claude/ path that is left names

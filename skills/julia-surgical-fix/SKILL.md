@@ -26,9 +26,12 @@ supplies the discipline that keeps a fix from becoming a second change.
 
 - Do not improve adjacent code, comments or formatting. Do not refactor what is not broken. Match
   the surrounding style. Every changed line traces to a finding you listed.
-- **Pre-existing defects adjacent to the diff are reported, not fixed.** They may well belong in
-  this change — but that is the user's call. State the one-line fix in your report's
-  *Pre-existing, adjacent* section and let the main session ask.
+- **The one exception: a small pre-existing bug next to the diff is fixed in the same change**,
+  with its own test, when the change relies on it or advertises it. List it in your report's
+  *Pre-existing, adjacent* section as fixed, and say why it was in scope. Every other pre-existing
+  defect is reported, not fixed: state its one-line fix there and let the main session ask. An
+  agent whose definition sets a narrower scope keeps it: a builder of the builder-critic loop
+  records each pre-existing defect and fixes none, and a branch verifier reports each one.
 - **Never remove a symptom.** No widened tolerance, no `try` that swallows, no deleted testset, no
   `@inbounds` applied to make a number look better.
 - After the last edit, run **JuliaFormatter on the files you wrote and no others** — through `ex`
