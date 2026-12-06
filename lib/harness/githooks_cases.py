@@ -29,8 +29,9 @@ a temporary directory. No subcommand of its own; `githooks.selftest` runs them.
   other templates, Downgrade.yml among them, and names neither file.
 - githooks/workflows/CI.yml: which job waits for which, so that test-other starts only after test
   and prerelease waits for nothing; that test-other runs after no failure; the matrix, the name and
-  the continue-on-error of each job; the coverage of test alone; the triggers with the weekly cron,
-  and the concurrency group with the event. The script of its `groups` job, run for each event
+  the continue-on-error of each job; that static runs check.jl range on a pull request alone; the
+  coverage of test alone; the triggers with the weekly cron, and the concurrency group with the
+  event. The script of its `groups` job, run for each event
   without a group file and with groups, `split` and `once`: the groups of the downgrade job, and the
   rows of `test` and `test-other`, with macOS and Windows on `1` for a pull request and a push to a
   branch and on `min` and `1` for a tag, the schedule, a run by hand and `merge_group`; one row per
@@ -858,7 +859,7 @@ def ci_cases(check: Check) -> None:
     data, jobs = template(CI_YML)
     needs = {name: job.get("needs") for name, job in jobs.items()}
     check(
-        sorted(jobs) == ["doctest", "groups", "prerelease", "test", "test-other"]
+        sorted(jobs) == ["doctest", "groups", "prerelease", "static", "test", "test-other"]
         and needs
         == {
             "groups": None,
@@ -866,8 +867,16 @@ def ci_cases(check: Check) -> None:
             "test-other": ["groups", "test"],
             "prerelease": None,
             "doctest": None,
+            "static": None,
         },
-        f"CI.yml: test-other waits for test, and prerelease and doctest wait for no job -> {needs}",
+        f"CI.yml: test-other waits for test, and prerelease, doctest and static wait for no job -> {needs}",
+    )
+    static = jobs.get("static", {})
+    runs = [str(s.get("run", "")) for s in job_steps(static)]
+    check(
+        static.get("if") == "github.event_name == 'pull_request'"
+        and any('.githooks/check.jl range "$BASE" "$HEAD"' in r for r in runs),
+        f"CI.yml: static runs check.jl range on the base and the head of a pull request alone -> {static}",
     )
     other = jobs.get("test-other", {})
     conditions = [str(other.get("if", "")), *(str(s.get("if", "")) for s in job_steps(other))]
@@ -882,6 +891,7 @@ def ci_cases(check: Check) -> None:
             "test-other": {"include": GROUPS_OTHER},
             "prerelease": {"version": ["pre", "nightly"], "os": ["ubuntu-latest"], "arch": ["default"]},
             "doctest": {"os": ["ubuntu-latest"]},
+            "static": None,
         },
         f"CI.yml: test and test-other read the rows test and other of the groups job, pre and "
         f"nightly on Ubuntu, the doctests on Ubuntu -> {matrices}",
@@ -895,6 +905,7 @@ def ci_cases(check: Check) -> None:
             "test-other": (TEST_NAME, None),
             "prerelease": (PRERELEASE_NAME, True),
             "doctest": ("Doctests - ${{ matrix.os }}", None),
+            "static": ("Static checks", None),
         },
         f"CI.yml: test and test-other have the names of the required checks, and prerelease alone "
         f"continues on error -> {names}",

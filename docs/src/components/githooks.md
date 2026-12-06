@@ -11,9 +11,9 @@ subcommands of the `harness` command install the templates into every repository
 `Packages/` and `Experiments/` (see
 [Clone, sync and trust](../research-tree.md#clone-sync-and-trust)):
 
-- `harness githooks --apply` copies `pre-commit`, `pre-commit.jl`, `pre-push`, `pre-push.jl`
-  and `scripts/test-layout.jl` into `.githooks/` of each repository, and sets `core.hooksPath`
-  there.
+- `harness githooks --apply` copies `pre-commit`, `pre-commit.jl`, `check.jl`, `pre-push`,
+  `pre-push.jl` and `scripts/test-layout.jl` into `.githooks/` of each repository, and sets
+  `core.hooksPath` there.
 - `harness workflows --apply` copies the files of `githooks/workflows/` into each repository that
   has a `Project.toml`. `Dependents.yml` and `dependents.jl` go only into the bases that the
   profile key `dependents_bases` names.
@@ -38,6 +38,7 @@ Without `julia` on the `PATH`, any other commit is refused with
 | stage | what it checks | on a failure |
 |:--|:--|:--|
 | 0 | the `violations` of `test-layout.jl`, on a commit that touches `test/` | blocks |
+| 0.5 | the stages of [`check.jl`](#check-jl-and-check-test-jl) on the staged diff: the tense lint of the added lines | warns only |
 | 1 | JuliaFormatter 2.14 or later, with the `.JuliaFormatter.toml` of the repository | blocks |
 | 2 | `fatou lint`, with a limit of 60 s | warns only |
 | 2.5 | each file is in Unicode NFC | blocks |
@@ -145,9 +146,52 @@ one line. Each fixture of the stage holds an `sgconfig.yml` that names the rules
 under test and the parser by absolute path: `ast-grep/julia.dylib` of the tree where it exists,
 as in CI, else the one of the research tree's `Harness/`. It checks the time limits of the lint
 stage and the load test, also for a child that holds the output and for a process that leaves
-the group, that the time box sends no SIGKILL after it returns, and that `pre-commit.jl` and
-`pre-push.jl` are in SciML style. For `pre-push` it checks each case of the gate and the suite,
+the group, that the time box sends no SIGKILL after it returns, and that `pre-commit.jl`,
+`pre-push.jl` and `check.jl` are in SciML style. A tense hit in the staged diff warns and the
+commit passes, and so does a commit without `.githooks/check.jl`. For `pre-push` it checks each case of the gate and the suite,
 the interrupt with a group that outlives its SIGKILL, and the headline of an error. CI runs it on
+Linux.
+
+## `check.jl` and `check-test.jl`
+
+`check.jl` holds the checks that read a diff. The `pre-commit` hook runs them on the staged diff,
+and the `static` job of `CI.yml` runs them on the diff of a pull request:
+
+```bash
+julia --startup-file=no .githooks/check.jl staged             # the staged diff against HEAD
+julia --startup-file=no .githooks/check.jl range BASE HEAD    # the diff of BASE...HEAD
+```
+
+| stage | what it checks | `staged` | `range` |
+|:--|:--|:--|:--|
+| `changelog` | a change below `src/` or `ext/`, or of `Project.toml` outside `[compat]`, adds a CHANGELOG entry | — | blocks |
+| `tense` | no added line dates its text or narrates its history | warns | blocks |
+
+The `changelog` stage runs on a range only, because a pull request can add its entry in a later
+commit. `Project.toml` changes when its tables differ once `[compat]` is dropped, or when it does
+not parse; a bump of a bound alone, as Dependabot opens it, needs no entry. The range records its
+change when it adds a fragment `changelog.d/<name>.md` other than `README.md`, when it adds a line
+that is not blank to `CHANGELOG.md` below a heading that is no released heading of the merge base,
+such as `## [Unreleased]` or the heading of a release that the range adds, or when a commit of the
+range has the trailer `Changelog: none`. A line of the preamble and an edit of a released section
+record nothing. A change of the tests, the docs or the CI alone needs no entry.
+
+The `tense` stage reads the lines that the diff adds, from the hunks of `git diff -U0 -M`: the
+comments and the triple-quoted strings of a `.jl` file below `src/` or `ext/`, and `README.md`,
+`KNOWN_ISSUES.md`, the pages below `docs/src/` and each `CLAUDE.md` and `AGENTS.md`. It skips the
+fenced blocks, the code spans and the quotations, and a line that holds `tense: ignore`. It does
+not read `test/`, whose comments name the regression that a test guards against, nor
+`CHANGELOG.md` and `changelog.d/`, which hold the history. It finds `from now on`,
+`going forward`, `previously`, `used to be` or `used to` after `it`, `this`, `that`, `which`,
+`they` or `there`, `has been changed to`, `as of` before a version or a month, and `since` before
+a year or a month. It does not find `now`, `currently`, `recently`, `no longer`, `originally` or a
+bare `used to`: in comments and docs they describe a state, or are a participle, as often as they
+narrate a history. Both stages read the files of the commit, or of the index for `staged`, never
+the working tree.
+
+The exit status is 1 when a stage that blocks fails, 2 for a call that names no diff, and 0
+otherwise. `check-test.jl` builds a repository per case and runs both modes on it
+(`julia --startup-file=no check-test.jl`); a case fails when the script throws. CI runs it on
 Linux.
 
 ## `pre-push` and `pre-push.jl`
@@ -299,6 +343,7 @@ on a pull request, by hand, and weekly on Monday at 03:17 UTC. It reads the pack
 | `test-other` | the tests on macOS and Windows, one job per row of `groups`; it starts only after every job of `test` passes |
 | `prerelease` | the tests on Julia `pre` and `nightly` on Ubuntu, the whole suite, on every event; information only |
 | `doctest` | `doctest` of the package on Julia `1` on Ubuntu, where `docs/Project.toml` exists |
+| `static` | `check.jl range` on the base and the head of a pull request, on Julia `1` on Ubuntu; a pull request only. Its check is `Static checks` |
 
 So a pull request runs Ubuntu on `min` and `1`, and macOS and Windows on `1` once Ubuntu is green.
 The weekly run and a tag run the full matrix. One concurrency group holds one ref and one event, so

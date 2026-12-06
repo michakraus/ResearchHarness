@@ -30,6 +30,7 @@ jobs:
           - githooks/release-notes-test.jl
           - scripts/julia-update-test.jl
           - githooks/pre-commit-test.jl
+          - githooks/check-test.jl
           - scripts/fatou-lsp-test.jl
           - scripts/base-tree-test.jl
           - scripts/dispatch-delta-test.jl
