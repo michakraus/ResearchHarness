@@ -69,9 +69,10 @@ agentbox claude
 agentbox opencode
 ```
 
-`agentbox` runs
-`~/.local/bin/srt --settings ~/.config/research-harness/sandbox/<policy name>.json -- <program>`,
-or `srt` with the worktree broker's copy of that file (see below),
+`agentbox` runs `~/.local/bin/srt --settings "$AGENTBOX_SETTINGS" -- <program>`, where
+`AGENTBOX_SETTINGS` is the settings file of the session that the worktree broker writes (see
+below), or, where the broker gives no address,
+`~/.config/research-harness/sandbox/<policy name>.json`,
 where the policy name is the frontend's name, and `antigravity` for `agy`; on Linux a relay to
 Kaimon goes before `<program>` (see below). `harness install` writes one settings file for each CLI frontend, from the
 `sandbox` section of the template and the policy file `sandbox/policy.toml`, so every frontend
@@ -105,7 +106,9 @@ with the token, and the broker runs the `git` work
 process in the sandbox can read the arguments of `srt`. That `git` runs under `srt`
 too, with the frontend's settings plus one staging directory of the broker,
 `~/.local/state/research-harness/worktree-stage/<pid>`, where the broker makes a new worktree
-before it renames it into `~/Research/.worktrees`. The broker ends with `srt`, which
+before it renames it into `~/Research/.worktrees`. Each settings file of a frontend, and so
+`<pid>-box.json`, allows no write to the broker's directory, so a command in the sandbox cannot
+replace `<pid>.addr` or `<pid>-box.json`. The broker ends with `srt`, which
 keeps the launcher's process ID, and its output goes to `broker.log` in the run's directory.
 Where the broker cannot start, or its address file holds no line of that form within 5 seconds,
 the launcher exports neither broker variable, sets `AGENTBOX_SETTINGS` to the frontend's own

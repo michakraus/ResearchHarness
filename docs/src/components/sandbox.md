@@ -124,7 +124,7 @@ and no other:
 | `network.deniedDomains` | the template's, or `[]` where it has none; `srt` refuses a file without the key |
 | `network.allowLocalBinding` | the template's |
 | `network.allowMachLookup` | the frontend's `mach_lookup`, in order, each name once; no such key where it is empty |
-| `network.allowUnixSockets` | the one directory `~/.local/state/research-harness/broker`, for every frontend: a process in the sandbox can connect to the worktree broker's socket there ([The launcher agentbox](#the-launcher-agentbox)) |
+| `network.allowUnixSockets` | the one directory `~/.local/state/research-harness/broker`, for every frontend: a process in the sandbox can connect to a socket of the worktree broker's `--serve` form there ([`worktree.py`](../safeguards/guard-hooks.md#worktree-py)); `agentbox` starts the broker's TCP form, which has no socket ([The launcher agentbox](#the-launcher-agentbox)) |
 | `filesystem.allowWrite` | the template's, without each entry at or below another frontend's `state` path; then the frontend's `state`; then the real path of `$TMPDIR`, where it is set and not empty |
 | `filesystem.denyWrite` | the template's, without the frontend's `own` and without each literal entry other than the home directory that lies strictly above a path of the frontend's `state`; then its `deny_write` |
 | `filesystem.denyRead` | the home directory; then the template's; then each path of `credentials.files`; without the frontend's `own`; each literal entry other than the home directory that lies strictly above a path of the frontend's `read_files` written as the entry followed by `/*`, in its place |
@@ -299,7 +299,8 @@ line within 5 seconds, or its line has another form, `agentbox` exports neither
 `AGENTBOX_BROKER` nor `AGENTBOX_BROKER_TOKEN`, not even the caller's, sets `AGENTBOX_SETTINGS` to
 `~/.config/research-harness/sandbox/<policy name>.json`, with which `srt` then runs, prints one
 line on stderr that names the cause, and starts the frontend all the same; the worktree hook then
-fails closed.
+fails closed. Every frontend's settings file, and so `<pid>-box.json`, allows no write to the
+broker's directory, so a process in the sandbox cannot replace `<pid>.addr` or `<pid>-box.json`.
 
 **The relay to Kaimon on Linux.** On Linux, `srt` runs the frontend in a network namespace of its
 own, where only its proxy reaches the host and nothing listens on `127.0.0.1:2828`. Where

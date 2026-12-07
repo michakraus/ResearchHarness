@@ -22,7 +22,8 @@ profile adds the user's hosts to a frontend's `network` in a `[frontend.<name>]`
   network.allowLocalBinding  the template's
   network.allowMachLookup    the frontend's `mach_lookup`; no such key where it is empty
   network.allowUnixSockets   the worktree broker's directory BROKER_DIR in the home directory,
-                             for every frontend: the box connects to the broker's socket there
+                             for every frontend: the box can connect to a socket of the broker's
+                             `--serve` form there; sandbox/agentbox starts its TCP form instead
   filesystem.allowWrite     the template's, without each entry at or below another frontend's
                              `state` path; then the frontend's `state`; then `tmpdir`, when given
   filesystem.denyWrite       the template's, without the frontend's `own` and without each
