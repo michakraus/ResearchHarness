@@ -82,12 +82,16 @@ function foreign_manifests(pkg)
 end
 
 # `.claude/` holds the harness-made `.cc-writes`, whose `mkdir` the sandbox refuses in a copy. The
-# sandbox denies `.env` and `.env.*` too, so a copy of one leaves a temporary file that it cannot
-# remove. `--inplace` writes each file under its own name: `env.ts` has no temporary
+# sandbox denies the read of each name of its `Read(**/…)` entries, at any depth and in any case of
+# its letters: `.env`, `.env.*`, `secrets`, `*.pem`, `*.key`, `id_rsa*` and `id_ed25519*`, such as
+# the `.pem` certificates below `docs/.CondaPkg/`. rsync cannot read such a file and exits 23, and
+# a copy of a `.env` file leaves a temporary file that it cannot remove, so the unanchored excludes
+# leave out each of these names. An rsync exclude is case-sensitive, so each spells each letter as a
+# bracket class. `--inplace` writes each file under its own name: `env.ts` has no temporary
 # `.env.ts.XXXXXX`. The sandbox denies every `.githooks` under ~/Research, and no run needs a hook,
 # so the unanchored exclude leaves out each directory and file of that name, at any depth.
 copy_command(pkg, copy, leave_out = String[]) =
-    `rsync -a --inplace --exclude=.git --exclude=.claude --exclude=.env '--exclude=.env.*' --exclude=.githooks $(["--exclude=/$f" for f in leave_out]) $(pkg)/ $(copy)/`
+    `rsync -a --inplace --exclude=.git --exclude=.claude --exclude=.githooks '--exclude=.[eE][nN][vV]' '--exclude=.[eE][nN][vV].*' '--exclude=[sS][eE][cC][rR][eE][tT][sS]' '--exclude=*.[pP][eE][mM]' '--exclude=*.[kK][eE][yY]' '--exclude=[iI][dD]_[rR][sS][aA]*' '--exclude=[iI][dD]_[eE][dD]25519*' $(["--exclude=/$f" for f in leave_out]) $(pkg)/ $(copy)/`
 
 "The test files that `runtests.jl` lists, as `Entry` values of `test-layout.jl`."
 units(pkg) = layout(pkg).entries
