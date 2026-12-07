@@ -231,7 +231,7 @@ last.**
    - Kaimon not connected.
 
    A timeout of `start_session` does not stop the start, so a second call adds a second start on
-   a server that is already slow. A call that becomes a job is none of these answers: step 3 says
+   a server that is already slow. A call that becomes a job is none of these answers: item 3 says
    how to collect it. A session is a speed-up, not a precondition. **A GPU probe is the
    exception**: a sandboxed shell has no GPU, so a fresh process measures nothing on the device.
    Report the failure, and leave the device run to the caller.

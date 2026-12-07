@@ -698,7 +698,9 @@ check does not read, so the check refuses their keys. `manage_repl` is not check
 session, because its `shutdown` removes a session whose process has gone. A tool that no table of
 the check names passes. The refusal of a missing key, like that of a dead key, names the
 live sessions, sorted and each once, or says that none is live; when the directory cannot be
-listed, it names none. The messages name the rule of `skills/build-part/evidence.md`.
+listed, it names none. The messages name the rule of `skills/build-part/evidence.md`, and the
+refusal of a dead key also names that of `instructions/core.md`, for a session outside the
+builder-critic loop.
 
 ### The launcher check
 
