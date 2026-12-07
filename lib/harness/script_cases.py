@@ -3210,38 +3210,9 @@ def probe_cases(check: Callable[[object, str], None]) -> None:
             case(check, tmp)
 
 
-def selftest() -> tuple[int, int]:
-    """The copies leave out each name that the sandbox denies to read, and the spec gate refuses a
-    part that spans repositories: (number of cases, number wrong)."""
-    total = wrong = 0
-
-    def check(ok: object, label: str) -> None:
-        nonlocal total, wrong
-        total, wrong = total + 1, wrong + (not ok)
-        print(f"{'ok ' if ok else 'BAD'}  scripts: {label}")
-
-    sources = [
-        ("the critic's copy in evidence.md", critic_excludes(EVIDENCE.read_text())),
-        ("copy_command in run-tests.jl", run_tests_excludes(RUN_TESTS.read_text())),
-    ]
-    with tempfile.TemporaryDirectory(prefix="harness-copies-") as tmp:
-        # the control: without the flags, the fixture's `.env` files are copied
-        control = copied([], tmp, "control")
-        check(".env.ts" in control, f"a copy with no flag holds .env.ts -> {control}")
-        for k, (label, excludes) in enumerate(sources):
-            if excludes is None:
-                check(ok=False, label=f"{label}: no rsync command found")
-                continue
-            files = copied(excludes, tmp, f"copy-{k}")
-            check(files == sorted(KEPT), f"{label} holds exactly the kept files of the fixture -> {files}")
-            # rsync writes the temporary copy of `env.ts` as `.env.ts.XXXXXX`, a name the sandbox
-            # denies below a session's working directory; no test can set up that deny, so the
-            # flag that writes each file under its own name is checked
-            check(
-                "--inplace" in excludes,
-                f"{label} copies env.ts in place, with no temporary .env.* name -> {excludes}",
-            )
-    deny_cases(check)
+def spec_gate_cases(check: Callable[[object, str], None]) -> None:
+    """The spec gate refuses a part that spans repositories, the spec bundle holds the part's
+    sections and leaves out the rest, and `spec_format` runs the cases of the spec-delta format."""
     with tempfile.TemporaryDirectory(prefix="harness-spec-gate-") as tmp:
         verdicts, status, stderr = spec_gate(tmp)
         check(
@@ -3274,6 +3245,41 @@ def selftest() -> tuple[int, int]:
             f"a name that matches nothing is unresolved, exit 1 -> {status} {stderr.strip()}",
         )
     spec_format(check)
+
+
+def selftest() -> tuple[int, int]:
+    """The copies leave out each name that the sandbox denies to read, and the spec gate refuses a
+    part that spans repositories: (number of cases, number wrong)."""
+    total = wrong = 0
+
+    def check(ok: object, label: str) -> None:
+        nonlocal total, wrong
+        total, wrong = total + 1, wrong + (not ok)
+        print(f"{'ok ' if ok else 'BAD'}  scripts: {label}")
+
+    sources = [
+        ("the critic's copy in evidence.md", critic_excludes(EVIDENCE.read_text())),
+        ("copy_command in run-tests.jl", run_tests_excludes(RUN_TESTS.read_text())),
+    ]
+    with tempfile.TemporaryDirectory(prefix="harness-copies-") as tmp:
+        # the control: without the flags, the fixture's `.env` files are copied
+        control = copied([], tmp, "control")
+        check(".env.ts" in control, f"a copy with no flag holds .env.ts -> {control}")
+        for k, (label, excludes) in enumerate(sources):
+            if excludes is None:
+                check(ok=False, label=f"{label}: no rsync command found")
+                continue
+            files = copied(excludes, tmp, f"copy-{k}")
+            check(files == sorted(KEPT), f"{label} holds exactly the kept files of the fixture -> {files}")
+            # rsync writes the temporary copy of `env.ts` as `.env.ts.XXXXXX`, a name the sandbox
+            # denies below a session's working directory; no test can set up that deny, so the
+            # flag that writes each file under its own name is checked
+            check(
+                "--inplace" in excludes,
+                f"{label} copies env.ts in place, with no temporary .env.* name -> {excludes}",
+            )
+    deny_cases(check)
+    spec_gate_cases(check)
     probe_cases(check)
     gh_token_cases(check)
     sealed_cases(check)
