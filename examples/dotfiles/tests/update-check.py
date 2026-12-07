@@ -55,7 +55,11 @@ Checks:
       machines.toml lacks the line), it stops before the fetch with one line that names
       signing_key; a signing_key under ~ signs; an empty or absent sk_provider leaves
       SSH_SK_PROVIDER unset for the signature, and a non-empty one sets it; a quote, a $ or a
-      backtick in either value stays text in the script.
+      backtick in either value stays text in the script. With sk_provider set to
+      /usr/lib/ssh-keychain.dylib, a LocalAuthentication refusal stops before the fetch with the
+      reason; ok and non-LocalAuthentication errors proceed to sign; a failed signature check
+      notes that /usr/lib/ssh-keychain.dylib writes an empty signature when Touch ID is
+      unavailable or cancelled; another provider never runs osascript and prints no such note.
   14. .chezmoitemplates/gitconfig-signing gives the template host gpg.format ssh, the applied
       allowed_signers and user.signingkey from the host data, and another host no signing key.
   15. .chezmoiignore keeps kit.toml and tests/ from every machine and dotfiles-merge from every
@@ -986,6 +990,89 @@ def clause_13():
     )
 
 
+def merge_touchid():
+    print("\n== dotfiles-merge: Touch ID check for /usr/lib/ssh-keychain.dylib")
+    keychain = "/usr/lib/ssh-keychain.dylib"
+
+    def stub_osascript(world, output, log_path=None):
+        stub = world.bindir / "osascript"
+        log_line = f'echo called >> "{log_path}"\n' if log_path is not None else ""
+        stub.write_text(f"#!/bin/sh\n{log_line}printf '%s\\n' '{output}'\n")
+        stub.chmod(0o755)
+
+    # LocalAuthentication refusal (e.g. closed clamshell mode) stops before git fetch.
+    w, _ = merge_world("touchid-clamshell", sk_provider=keychain)
+    stub_osascript(
+        w,
+        "com.apple.LocalAuthentication:-4:Touch ID is not available in closed clamshell mode.",
+    )
+    head, main, origin = w.head(), w.remote_main(), w.origin_main()
+    code, out = w.run("dotfiles-merge", "topic", answers="y\ny\n")
+    merge_kept(w, "Touch ID unavailable (clamshell)", code, (head, main))
+    check(
+        "Touch ID is not available (Touch ID is not available in closed clamshell mode.)" in out
+        and "Nothing is merged." in out,
+        f"Touch ID unavailable: output names the LocalAuthentication reason ({out.strip()!r})",
+    )
+    fetched = (
+        subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/topic"],  # noqa: S607 -- git runs from PATH
+            capture_output=True,
+            env=w.env,
+            cwd=w.source,
+            check=False,
+            timeout=60,
+        ).returncode
+        == 0
+    )
+    check(w.origin_main() == origin and not fetched, "Touch ID unavailable: it stops before the fetch")
+
+    # Both ok and non-LocalAuthentication errors (e.g. sandboxed XPC) proceed to sign.
+    for label, reply in (
+        ("Touch ID available", "ok"),
+        ("non-LocalAuthentication osascript error", "NSCocoaErrorDomain:4099:Connection invalid"),
+    ):
+        w, _ = merge_world("touchid-pass", sk_provider=keychain)
+        stub_osascript(w, reply)
+        code, _ = w.run("dotfiles-merge", "topic", answers="y\nn\n")
+        check(
+            code == 0 and w.signature(w.head()) == f"G {PRINCIPAL}" and w.sk_providers() == [keychain],
+            f"{label}: the merge is signed with {keychain} (exit {code}, {w.sk_providers()})",
+        )
+
+    # A failed signature check with /usr/lib/ssh-keychain.dylib explains the empty-signature cause.
+    w, _ = merge_world("touchid-bad-sig", signingkey="other", sk_provider=keychain)
+    stub_osascript(w, "ok")
+    head, main = w.head(), w.remote_main()
+    code, out = w.run("dotfiles-merge", "topic", answers="y\ny\n")
+    merge_kept(w, "bad signature with ssh-keychain.dylib", code, (head, main))
+    check(
+        "/usr/lib/ssh-keychain.dylib writes an empty signature" in out,
+        f"bad signature with ssh-keychain.dylib: explains empty signature ({out.strip()!r})",
+    )
+
+    # Another provider never runs osascript and prints no ssh-keychain.dylib hint on failure.
+    w, _ = merge_world(
+        "touchid-other-provider",
+        signingkey="other",
+        sk_provider=str(RUN["root"] / "no-such-provider.so"),
+    )
+    called = w.root / "osascript.log"
+    stub_osascript(
+        w,
+        "com.apple.LocalAuthentication:-4:Touch ID is not available in closed clamshell mode.",
+        log_path=called,
+    )
+    head, main = w.head(), w.remote_main()
+    code, out = w.run("dotfiles-merge", "topic", answers="y\ny\n")
+    merge_kept(w, "bad signature with another provider", code, (head, main))
+    check(not called.exists(), "another sk_provider: osascript is not called")
+    check(
+        "/usr/lib/ssh-keychain.dylib writes an empty signature" not in out,
+        "another sk_provider: no ssh-keychain.dylib hint on signature failure",
+    )
+
+
 def clause_14():
     print("\n== 14: the signing settings of git, .chezmoitemplates/gitconfig-signing")
     key = "~/.ssh/the-signing-key"
@@ -1911,6 +1998,7 @@ def main():
             merge_edges,
             clause_12,
             clause_13,
+            merge_touchid,
             clause_14,
             clause_15,
             clause_16,
