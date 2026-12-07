@@ -549,8 +549,8 @@ def call_limit_paragraph(text: str) -> str | None:
 def dispatcher_route(read: Callable[[str], str]) -> list[str]:
     """The problems of the route of a run that one Bash call does not end, with `read(relpath)`
     giving a file's text: each loop agent's call-limit paragraph names *Left for the dispatcher*
-    and "one call does not end", each builder's template line names both cases, each critic's format holds the
-    block once, and each skill has a paragraph on the critic's rows."""
+    and "one call does not end", each builder's template line names both cases, each critic's
+    format holds the block once, and each skill has a paragraph on the critic's rows."""
     problems: list[str] = []
     for name in ROUTE_BUILDERS + ROUTE_CRITICS:
         path = f"agents/{name}.md"

@@ -46,9 +46,9 @@ PASS, it rereads the text of the whole branch, runs `julia-branch-verifier` and 
 request.
 
 It runs no command longer than 5 minutes, and no run that one Bash call does not end. Such a run
-goes to its caller under *Left for the dispatcher*. The dispatcher is the session that runs the `build-part` or `build-reviewed` skill.
-The builder never merges, and it does not edit the task file. Use `julia-pr-shepherd` to take the
-pull request to green CI.
+goes to its caller under *Left for the dispatcher*. The dispatcher is the session that runs the
+`build-part` or `build-reviewed` skill. The builder never merges, and it does not edit the task
+file. Use `julia-pr-shepherd` to take the pull request to green CI.
 
 ## `julia-critic`
 
@@ -60,9 +60,9 @@ In round 1, the first critic round, two critics judge the whole part independent
 sees the builder's report. A critic writes its own evidence table and runs every check itself. It
 runs the new tests on the base, runs each named mutant, and probes the edges of each clause. A
 run that one Bash call does not end goes under the critic's own *Left for the dispatcher*, which
-the dispatcher runs after the critic returns. It writes its probes only to a scratch directory for its round. A verify round is a later critic
-round that checks only the fix: it judges only the fix diff, against the earlier blocking defects
-and their reproducers.
+the dispatcher runs after the critic returns. It writes its probes only to a scratch directory for
+its round. A verify round is a later critic round that checks only the fix: it judges only the fix
+diff, against the earlier blocking defects and their reproducers.
 
 Each blocking defect has a reproducer and one cause, for example `wrong result`, `spec` or
 `fix regression`. The dispatcher uses the cause to decide whether the loop continues. The critic
