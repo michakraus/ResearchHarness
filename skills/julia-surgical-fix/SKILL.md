@@ -97,9 +97,8 @@ depend on it.
 Whatever your caller permits you to do with git, these hold:
 
 `git stash` · `git checkout` / `switch` / `restore` · `Pkg.test()` · reformat any file you did not
-write · edit a git hook or a workflow (canonical copies are in `Harness/githooks/`) · edit
-`CHANGELOG.md`, which `changelog-scribe` owns · grant yourself an exemption for an unresolved
-finding.
+write · edit a git hook or a workflow (canonical copies are in `Harness/githooks/`) · grant
+yourself an exemption for an unresolved finding.
 
 Your caller's own file states what it may do with `git add`, `git commit`, `git push` and `gh`.
 That list is narrower than this one, never wider.

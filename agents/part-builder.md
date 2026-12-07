@@ -179,7 +179,7 @@ commits. Otherwise stage by name the verifier's returned paths and those of your
 commit them, and push the branch with `git push -u origin <branch>`. Then open the pull request
 with `gh pr create -R <owner>/<repo> --body-file <file>`; where the branch has an open pull
 request, replace its body with `gh pr edit <NN> -R <owner>/<repo> --body-file <file>` instead.
-Write the body with the Write tool under `~/Research/.scratch/builder/<worktree name>/`; keep the
+Write the body with the Write tool under `$TMPDIR/builder/<worktree name>/`; keep the
 `--title` free of backticks and `$(`. The body holds, under `## Critic`, the critic's verdict and
 evidence table; the verifier's `## Pre-PR verification` block where a verifier ran; under
 `## Known issues added`, the entries of `git diff <base>..HEAD -- KNOWN_ISSUES.md` by ID, where

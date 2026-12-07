@@ -51,7 +51,7 @@ recorded and not blocking.
   whole test file. Where the part names a mutant, the row quotes `mutate.jl`'s
   verdict on it: CAUGHT, or the clause is not met. For any other command on the unmodified tree,
   `base-tree.jl` puts that tree into a new directory: the critic's `<round directory>/base/`, the
-  builder's `~/Research/.scratch/builder/<worktree name>/base/`.
+  builder's `$TMPDIR/builder/<worktree name>/base/`.
 - **The unmodified tree is `origin/main`**, never a draft of the fix from this session. "Each new
   test fails before the fix" is a claim about each test: name the tests that reproduce a defect
   and the tests that pin behaviour as regression guards.
@@ -134,8 +134,8 @@ call reads again, and its survivors are a search with no end. Where the plan's Â
 generated sweep, the builder writes these two commands under *Left for the dispatcher*:
 
 ```
-julia --startup-file=no mutants.jl <worktree> ~/Research/.scratch/builder/<worktree name>/generated.toml
-julia --startup-file=no mutate.jl <worktree> --warm ~/Research/.scratch/builder/<worktree name>/generated.toml --jobs 4 <unit> ...
+julia --startup-file=no mutants.jl <worktree> $TMPDIR/builder/<worktree name>/generated.toml
+julia --startup-file=no mutate.jl <worktree> --warm $TMPDIR/builder/<worktree name>/generated.toml --jobs 4 <unit> ...
 ```
 
 The units are the test files that reach the changed source files. On part K of the solver package,
@@ -169,7 +169,7 @@ these mutants and no others:
 Every other mutant keeps the verdict of its earlier round; do not run the earlier lists again. A
 fix that changes no function, no line outside a function and no named test runs only its own
 mutants. Write the selected mutants of a Julia package file into one list,
-`~/Research/.scratch/builder/<worktree name>/fix-<N>-mutants.toml`, check it with `--check`, and
+`$TMPDIR/builder/<worktree name>/fix-<N>-mutants.toml`, check it with `--check`, and
 run it once with `--warm` and the units that must catch them. Each list pays one smoke run, and a
 list of 20 mutants or fewer runs each mutant cold, about a minute each in a large package. In the
 *Mutants* table of a fix round, the kind of a selected earlier mutant is `function`, `test` or
@@ -192,12 +192,18 @@ against. Write a probe file with the Write tool, not with a heredoc. A critic wr
 `~/Research/.scratch/critic/<worktree name>/round-<N>/`, with the name of the worktree's
 directory, and never into an earlier round's directory: those probes are the reproducers that each
 later fix builder and verify round run again. **The
-builder's scratch directory is `~/Research/.scratch/builder/<worktree name>/`**, with the name of
-its worktree's directory, `<Repository>-<slug>`: its probes, mutant lists, logs and pull-request
-body go there, and each builder of the part uses the same directory. The Write tool and the shell
-both write there. The shell sandbox refuses every write below the worktree's `.claude/`, and a file
-outside the worktree stays out of `git status` and out of `mutate.jl`'s copy. `$TMPDIR` is no place
-for it: every session on this machine shares it.
+builder's scratch directory is `$TMPDIR/builder/<worktree name>/`**, with the name of its
+worktree's directory, `<Repository>-<slug>`: its probes, mutant lists, logs and pull-request body
+go there, and each builder of the part uses the same directory. The Write tool of a
+worktree-isolated agent writes there and refuses a path below `~/Research` outside its worktree;
+the shell writes there too. Every session on this machine shares `$TMPDIR`, and the worktree's
+name keeps the directory apart from theirs. The shell sandbox refuses every write below the
+worktree's `.claude/`, and a file outside the worktree stays out of `git status` and out of
+`mutate.jl`'s copy. The Write tool takes an absolute path: read the value once with
+`printf '%s\n' "$TMPDIR"`, and write every path in full. Where it prints an empty line, the
+builder is blocked: it writes no scratch file, and stops with
+`Verdict: stopped â€” blocked: empty $TMPDIR`, a harness failure. Nothing in the directory is
+durable: a builder that finds it gone writes its lists again from the part.
 
 ## A warm session for probes
 

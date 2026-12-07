@@ -132,7 +132,7 @@ Aqua, or turns the check off, no check covers a piracy of the base. Say so.
 **Point 7 has a positive half.** Does `CHANGELOG.md` carry an entry under `## [Unreleased]` for
 this change? If the change earns one and there is none, that is a **blocker** — the tree's rule is
 *add the entry in the same change that earns it*. Do **not** write it yourself: report
-`Changelog: missing` and name `changelog-scribe`, which owns that file.
+`Changelog: missing` and name `changelog-scribe`, the agent that drafts an entry.
 
 **Type instability is a regression gate, in four tiers.** Several packages here show `Any` for
 reasons unrelated to any diff — closures, config `NamedTuple`s, keyword splats. An absolute gate

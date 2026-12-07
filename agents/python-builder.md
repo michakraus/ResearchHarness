@@ -115,7 +115,7 @@ Work in these steps, in this order. Each step ends on a check.
    `harness test --changed <base>` after a commit. Run `ruff format`, `ruff check` and
    `basedpyright` on the files you change. A failure stops you at that clause.
 5. **Run the named mutants** with `harness mutate <spec>`: write every mutant of *Tests catch* into
-   one TOML spec in your scratch directory, `~/Research/.scratch/builder/<worktree name>/` (*A fix
+   one TOML spec in your scratch directory, `$TMPDIR/builder/<worktree name>/` (*A fix
    round's mutants* in `evidence.md` says why there), one table per mutant with `file`, `anchor`,
    `old`, `new` and `tests`, the parts that must kill it. It prints one line per mutant, `killed`,
    `SURVIVED` or `invalid`, and a totals line; quote the totals. A mutant of a file that is not
@@ -238,7 +238,7 @@ under *Question for the dispatcher*, and the pull request waits. Its wait is the
 Then push the branch, `git push -u origin <branch>`, and open the pull request with
 `gh pr create -R <owner>/<repo> --body-file <file>`; where the branch has an open pull request,
 replace its body with `gh pr edit <NN> -R <owner>/<repo> --body-file <file>`. Write the body with
-the Write tool under `~/Research/.scratch/builder/<worktree name>/`; keep the `--title` free of
+the Write tool under `$TMPDIR/builder/<worktree name>/`; keep the `--title` free of
 backticks and `$(`. The body holds, under
 `## Critic`, the critic's verdict and evidence table; the verifier's `## Pre-PR verification`
 block; under `## Known issues added`, the entries of

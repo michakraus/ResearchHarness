@@ -166,7 +166,7 @@ in the stage 6 comment.
 ## Stage 3 — the changelog
 
 If the fix changes behaviour, spawn **`changelog-scribe`** for the entry. You do not write
-`CHANGELOG.md` yourself; that agent owns the file and the tree's conventions differ per directory.
+`CHANGELOG.md` yourself; that agent knows the tree's conventions, which differ per directory.
 A fix that only corrects the branch's own new code usually earns no separate entry — let the scribe
 decide and report its answer either way.
 
