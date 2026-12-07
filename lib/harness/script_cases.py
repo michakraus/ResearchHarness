@@ -3211,8 +3211,8 @@ def probe_cases(check: Callable[[object, str], None]) -> None:
 
 
 def spec_gate_cases(check: Callable[[object, str], None]) -> None:
-    """The spec gate refuses a part that spans repositories, and the spec bundle holds the part's
-    sections and leaves out the rest."""
+    """The spec gate refuses a part that spans repositories, the spec bundle holds the part's
+    sections and leaves out the rest, and `spec_format` runs the cases of the spec-delta format."""
     with tempfile.TemporaryDirectory(prefix="harness-spec-gate-") as tmp:
         verdicts, status, stderr = spec_gate(tmp)
         check(
@@ -3244,6 +3244,7 @@ def spec_gate_cases(check: Callable[[object, str], None]) -> None:
             status == 1 and "unresolved: *Traps*" in stderr,
             f"a name that matches nothing is unresolved, exit 1 -> {status} {stderr.strip()}",
         )
+    spec_format(check)
 
 
 def selftest() -> tuple[int, int]:
