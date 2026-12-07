@@ -1047,8 +1047,9 @@ reads the request (at most `LOCAL`, 60 s), runs the create or remove to its end 
 `worktree.py --listen <base> --parent <pid> --settings <file>` checks its parent, reads `<file>`
 and makes its staging directory and profile, as *The broker's `git` runs inside `srt`* below
 says. It also refuses a `<file>` whose `network.allowedDomains` is no list of strings, with one
-line that names the file. It binds `127.0.0.1` at a port that the system picks, never another address, and makes a
-token of 32 random bytes, written as 64 hex digits. Then it writes two files with mode 600:
+line that names the file. It binds `127.0.0.1` at a port that the system picks, never another
+address, and makes a token of 32 random bytes, written as 64 hex digits. Then it writes two files
+with mode 600:
 
 - `<base>-box.json`: `<file>` with `127.0.0.1:<port>` appended to `network.allowedDomains`, the
   `srt` settings file of a box that may reach the broker;
@@ -1057,8 +1058,9 @@ token of 32 random bytes, written as 64 hex digits. Then it writes two files wit
 
 The broker removes a stale regular file at either path first, and refuses a link or any other
 file there with one line that names the path; it opens each file with `O_CREAT`, `O_EXCL` and
-`O_NOFOLLOW`. When it ends, it removes both files, its profile and its empty staging directory; a file that it cannot remove gets one line that names it. A request to it
-holds the token as the key `broker_token`. The broker compares the token's UTF-8 bytes in
+`O_NOFOLLOW`. When it ends, it removes both files, its profile and its empty staging directory;
+a file that it cannot remove gets one line that names it. A request to it holds the token as the
+key `broker_token`. The broker compares the token's UTF-8 bytes in
 constant time, answers a request of at most 64 KiB whose token is missing, no string or another
 value with the error `the request carries no valid token`, starts no process for it, and serves
 the next connection; a larger request gets the error of its size. It passes a
@@ -1145,8 +1147,9 @@ undo of a failed create can end the undo before its `git branch -D`; and a calle
 
 It fails closed: on each error it exits with status 1 and gives the reason, and it creates no
 worktree. Under `AGENTBOX`, a missing or empty `AGENTBOX_BROKER`, an `AGENTBOX_BROKER` of
-another form, a broker with no `AGENTBOX_BROKER_TOKEN` or no `HTTP_PROXY` and `http_proxy`, a proxy that refuses the tunnel, a
-broker that does not answer and a reply with an error each count as an error. Test it:
+another form, a broker with no `AGENTBOX_BROKER_TOKEN` or no `HTTP_PROXY` and `http_proxy`, a
+proxy that refuses the tunnel, a broker that does not answer and a reply with an error each count
+as an error. Test it:
 
 ```bash
 echo '{"hook_event_name":"WorktreeCreate","cwd":"/","name":"x"}' | ./worktree.py ; echo "exit $?"
