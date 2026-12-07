@@ -4564,7 +4564,7 @@ def interactive_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
     s = scratch(tmp, "ask", MACOS_FAKES)
     s.profile.unlink()
     s.models.unlink()
-    answers = ("", "", "me, my-org", "", "", "1 3", "2", "y")
+    answers = ("", "", "me, my-org", "", "", "1 3", "3", "y")
     code, _ = attempt(s.machine(), s.options(yes=False), Asker(*answers, "n"), terminal=True, pins=pins)
     case(
         f"the answer n to the plan changes nothing: {code} {s.calls()}",
@@ -5182,7 +5182,7 @@ def path_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
             linux,
             profile_module.Setup(),
             str(s.bin),
-            [".local/bin", ".juliaup/bin", ".julia/bin", ".opencode/bin"],
+            [".local/bin", ".juliaup/bin", ".julia/bin", ".elan/bin", ".opencode/bin"],
         ),
         (
             "macOS, every component and frontend",
