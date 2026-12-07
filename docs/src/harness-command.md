@@ -121,7 +121,8 @@ The plan holds these steps, in this order:
    and `npx` in `~/.local/bin` link into it;
 4. the vendor installers, in this order: juliaup, Julia through juliaup when juliaup is there
    (`juliaup update` when Julia is below its minimum), fatou on Ubuntu, Kaimon as a Julia app,
-   Claude Code, and on Ubuntu OpenCode (with `--no-modify-path`) and oh-my-pi;
+   elan on Ubuntu, `lean-lsp-mcp` through `uv tool install`, Claude Code, and on Ubuntu OpenCode
+   (with `--no-modify-path`) and oh-my-pi;
 5. with any frontend, `srt` from `sandbox/srt/package-lock.json`: `npm ci --ignore-scripts` into
    `~/.local/share/research-harness/srt/<version>/`, and `~/.local/bin/srt` linked into it, unless
    that tree of the same lockfile is linked already
@@ -1846,12 +1847,19 @@ script.
 
 The cases of scripts in `scripts/` that need no Julia. The module has no subcommand. It reads
 the critic's `rsync` copy from `skills/build-part/evidence.md` and `copy_command` from
-`scripts/run-tests.jl`, runs each on a fixture tree with a `.env`, a `.env.ts`, a `.git` and a
-`.claude`, and checks that the copy holds none of them and holds each `env.ts`. A control copy
-with no flag must hold the `.env.ts`. Each copy must carry `--inplace`: without it, rsync writes
-the temporary copy of `env.ts` as `.env.ts.XXXXXX`, a name the sandbox denies. Then it runs
-`scripts/spec-gate.py` on a fixture task file and checks the verdict of each part: a part whose
-*Files* lie in two repositories is `SPANS`, unless its part tier is
+`scripts/run-tests.jl`, runs each on a fixture tree, and checks that the copy holds exactly the
+fixture's kept files. The copy leaves out a `.env`, a `.env.ts`, a `test/.env.local`, a `.git`, a
+`.claude`, and a file of each name that the sandbox denies to read: a `.pem` below
+`docs/.CondaPkg/`, an upper-case `X.PEM`, a `server.key`, an `id_rsa`, an `id_ed25519.pub` and a
+file below `secrets/`. It holds each `env.ts`, a `src/keys.jl` and a `docs/pem.md`, whose names
+hold `env`, `key` or `pem` and match no denied name. A control copy with no flag must hold the
+`.env.ts`. Each copy must carry `--inplace`: without it, rsync writes the temporary copy of
+`env.ts` as `.env.ts.XXXXXX`, a name the sandbox denies. A second case reads each `Read(**/…)`
+entry of `permissions.deny` in `settings/settings.proposal.json`, maps `**/X` and `**/X/**` to
+the name `X`, and copies a file whose name `X` matches, in lower and in upper case, with the
+flags of both copies. Each name that a copy holds is wrong, and so is each entry below `**/` of
+another form. Then it runs `scripts/spec-gate.py` on a fixture task file and checks the verdict
+of each part: a part whose *Files* lie in two repositories is `SPANS`, unless its part tier is
 `direct`. It runs `scripts/spec-validate.py` on a fixture spec in the spec-delta format, with a
 control for each of a missing domain, a failing premise, a mutant with no row, a failing check on a
 head and a check that writes into the head; and it checks that `spec-gate.py` and `spec-bundle.py`

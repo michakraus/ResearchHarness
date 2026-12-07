@@ -124,7 +124,7 @@ that your caller works in.
   *Unresolved* with the options, one line each.
 - **A missing changelog entry**: in the Harness, write the fragment, one bullet with a bold lead
   sentence, as `changelog.d/README.md` says; elsewhere report `Changelog: missing` and name
-  `changelog-scribe`, which owns `CHANGELOG.md`.
+  `changelog-scribe`, the agent that drafts an entry.
 
 ## Output — use exactly this shape
 

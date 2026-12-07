@@ -51,7 +51,7 @@ recorded and not blocking.
   whole test file. Where the part names a mutant, the row quotes `mutate.jl`'s
   verdict on it: CAUGHT, or the clause is not met. For any other command on the unmodified tree,
   `base-tree.jl` puts that tree into a new directory: the critic's `<round directory>/base/`, the
-  builder's `~/Research/.scratch/builder/<worktree name>/base/`.
+  builder's `$TMPDIR/builder/<worktree name>/base/`.
 - **The unmodified tree is `origin/main`**, never a draft of the fix from this session. "Each new
   test fails before the fix" is a claim about each test: name the tests that reproduce a defect
   and the tests that pin behaviour as regression guards.
@@ -140,8 +140,8 @@ call reads again, and its survivors are a search with no end. Where the plan's Â
 generated sweep, the builder writes these two commands under *Left for the dispatcher*:
 
 ```
-julia --startup-file=no mutants.jl <worktree> ~/Research/.scratch/builder/<worktree name>/generated.toml
-julia --startup-file=no mutate.jl <worktree> --warm ~/Research/.scratch/builder/<worktree name>/generated.toml --jobs 4 <unit> ...
+julia --startup-file=no mutants.jl <worktree> $TMPDIR/builder/<worktree name>/generated.toml
+julia --startup-file=no mutate.jl <worktree> --warm $TMPDIR/builder/<worktree name>/generated.toml --jobs 4 <unit> ...
 ```
 
 The units are the test files that reach the changed source files. On part K of the solver package,
@@ -175,7 +175,7 @@ these mutants and no others:
 Every other mutant keeps the verdict of its earlier round; do not run the earlier lists again. A
 fix that changes no function, no line outside a function and no named test runs only its own
 mutants. Write the selected mutants of a Julia package file into one list,
-`~/Research/.scratch/builder/<worktree name>/fix-<N>-mutants.toml`, check it with `--check`, and
+`$TMPDIR/builder/<worktree name>/fix-<N>-mutants.toml`, check it with `--check`, and
 run it once with `--warm` and the units that must catch them. Each list pays one smoke run, and a
 list of 20 mutants or fewer runs each mutant cold, about a minute each in a large package. In the
 *Mutants* table of a fix round, the kind of a selected earlier mutant is `function`, `test` or
@@ -198,12 +198,18 @@ against. Write a probe file with the Write tool, not with a heredoc. A critic wr
 `~/Research/.scratch/critic/<worktree name>/round-<N>/`, with the name of the worktree's
 directory, and never into an earlier round's directory: those probes are the reproducers that each
 later fix builder and verify round run again. **The
-builder's scratch directory is `~/Research/.scratch/builder/<worktree name>/`**, with the name of
-its worktree's directory, `<Repository>-<slug>`: its probes, mutant lists, logs and pull-request
-body go there, and each builder of the part uses the same directory. The Write tool and the shell
-both write there. The shell sandbox refuses every write below the worktree's `.claude/`, and a file
-outside the worktree stays out of `git status` and out of `mutate.jl`'s copy. `$TMPDIR` is no place
-for it: every session on this machine shares it.
+builder's scratch directory is `$TMPDIR/builder/<worktree name>/`**, with the name of its
+worktree's directory, `<Repository>-<slug>`: its probes, mutant lists, logs and pull-request body
+go there, and each builder of the part uses the same directory. The Write tool of a
+worktree-isolated agent writes there and refuses a path below `~/Research` outside its worktree;
+the shell writes there too. Every session on this machine shares `$TMPDIR`, and the worktree's
+name keeps the directory apart from theirs. The shell sandbox refuses every write below the
+worktree's `.claude/`, and a file outside the worktree stays out of `git status` and out of
+`mutate.jl`'s copy. The Write tool takes an absolute path: read the value once with
+`printf '%s\n' "$TMPDIR"`, and write every path in full. Where it prints an empty line, the
+builder is blocked: it writes no scratch file, and stops with
+`Verdict: stopped â€” blocked: empty $TMPDIR`, a harness failure. Nothing in the directory is
+durable: a builder that finds it gone writes its lists again from the part.
 
 ## A warm session for probes
 
@@ -215,18 +221,20 @@ last.**
 1. **Start one session for your tree, and reuse it**: `ping` first, and pass the key of a live
    session of your tree that it lists; else `start_session(project_path = <tree>)`. The builder's tree
    is its worktree, where Revise reloads `src/` before each call. A critic's tree is a copy,
-   `rsync -a --inplace --exclude=.git --exclude=.githooks --exclude=.claude --exclude=.env --exclude='.env.*' <worktree>/ <round directory>/tree/`
+   `rsync -a --inplace --exclude=.git --exclude=.githooks --exclude=.claude --exclude='.[eE][nN][vV]' --exclude='.[eE][nN][vV].*' --exclude='[sS][eE][cC][rR][eE][tT][sS]' --exclude='*.[pP][eE][mM]' --exclude='*.[kK][eE][yY]' --exclude='[iI][dD]_[rR][sS][aA]*' --exclude='[iI][dD]_[eE][dD]25519*' <worktree>/ <round directory>/tree/`
    (the sandbox denies a write to `.githooks` under `~/Research`, so without its exclude the copy
-   fails with exit 23; the sandbox denies `.env` files, so a copy of one leaves a file that no one
-   can remove; `--inplace` writes `env.ts` under its own name, not as the temporary `.env.ts.XXXXXX`, which
-   the sandbox denies too): two critics
-   judge one worktree at once, and one path has one session. A timeout of `start_session` does
-   not stop the start: call `ping` before you call it again. **When `start_session` times out
-   twice, when a call answers "disconnected" or "No session matched", or when Kaimon is not
-   connected, probe in a fresh process**, `julia --startup-file=no <probe file>`, and go on; a
-   session is a speed-up, not a precondition. **A GPU probe is the exception**: a sandboxed shell
-   has no GPU, so a fresh process measures nothing on the device. Report the failure, and leave the
-   device run to the caller. Start no second session for the tree.
+   fails with exit 23; the sandbox denies the read of `.env`, `.env.*`, `secrets`, `*.pem`,
+   `*.key`, `id_rsa*` and `id_ed25519*` in any case of their letters, so rsync cannot copy such a
+   file and exits 23, and a copy of a `.env` file leaves a file that no one can remove; an rsync
+   exclude is case-sensitive, so each spells each letter as a bracket class; `--inplace` writes
+   `env.ts` under its own name, not as the temporary `.env.ts.XXXXXX`, which the sandbox denies
+   too): two critics judge one worktree at once, and one path has one session. A timeout of
+   `start_session` does not stop the start: call `ping` before you call it again. **When
+   `start_session` times out twice, when a call answers "disconnected" or "No session matched", or
+   when Kaimon is not connected, probe in a fresh process**, `julia --startup-file=no <probe file>`,
+   and go on; a session is a speed-up, not a precondition. **A GPU probe is the exception**: a
+   sandboxed shell has no GPU, so a fresh process measures nothing on the device. Report the
+   failure, and leave the device run to the caller. Start no second session for the tree.
 2. **Load the test environment in a call of its own.** `TestEnv.activate()` alone fails in a
    session, because the package's project is active:
 

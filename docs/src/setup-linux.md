@@ -103,8 +103,8 @@ step: with `jobs`, the lingering line for an administrator, unless `loginctl sho
 `antigravity`, the Antigravity app, and `harness install --apply` after its first start; each tool
 with no package, release or installer; and one `export PATH=…` line. That line holds each
 directory that the installed programs are in and that the `PATH` of the shell that started
-`harness setup` lacks: `~/.local/bin`, with `julia` also `~/.juliaup/bin` and `~/.julia/bin`, and
-with `opencode` also `~/.opencode/bin`. With zsh as your login shell, `harness setup` asks y/N
+`harness setup` lacks: `~/.local/bin`, with `julia` also `~/.juliaup/bin` and `~/.julia/bin`, with
+`lean` also `~/.elan/bin`, and with `opencode` also `~/.opencode/bin`. With zsh as your login shell, `harness setup` asks y/N
 to append the line to `~/.zshrc`, after a comment line, unless `~/.zshrc` holds the line already;
 with another shell, with `--yes`, or with a `~/.zshrc` that is a symlink, add the line to your
 shell startup file yourself.

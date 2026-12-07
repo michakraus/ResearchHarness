@@ -3,9 +3,11 @@ runs them.
 
 - The two package copies, the critic's copy in skills/build-part/evidence.md and `copy_command` in
   scripts/run-tests.jl: each is read from its source file and run with rsync on a fixture tree
-  that holds a `.env` and `.env.*` files. The sandbox denies those files, so a copy of one leaves
-  a temporary file that no one can remove; each copy leaves them out, keeps `env.ts`, and
-  carries `--inplace`, so that rsync writes no temporary `.env.ts.XXXXXX`.
+  that holds a `.env`, `.env.*` files and a file of each other name that the sandbox denies to
+  read. rsync cannot read such a file and exits 23, and a copy of a `.env` file leaves a
+  temporary file that no one can remove; each copy leaves them out, keeps `env.ts`, and carries
+  `--inplace`, so that rsync writes no temporary `.env.ts.XXXXXX`. Each name of a `Read(**/…)`
+  entry of settings/settings.proposal.json is left out of both copies, in lower and upper case.
 - scripts/spec-gate.py on a fixture task file: a part whose **Files** span two repositories is
   SPANS, and one whose files lie in its repository, or whose other path has a glob for its
   repository, is not.
@@ -26,6 +28,9 @@ runs them.
   read the repository.
 - The fix round's mutants: skills/build-part/evidence.md defines them in one section, with its
   four rules, and both builders and both build skills point at it.
+- The builder's text: no Markdown file below agents/, skills/ and instructions/ names
+  `.scratch/builder/`, and none says in a "which owns" clause that `changelog-scribe` owns
+  `CHANGELOG.md`.
 - scripts/probe-agentbox.py in a scratch home, with a stub for `srt`, `agentbox` and every program
   that a probe or the script names, first on the PATH, and the platform that each case sets, so
   that the cases run on Linux too and start no real sandbox, frontend, app or launchd job: each
@@ -76,6 +81,7 @@ from . import REPO, fsutil, jsonio
 
 EVIDENCE = REPO / "skills" / "build-part" / "evidence.md"
 RUN_TESTS = REPO / "scripts" / "run-tests.jl"
+SETTINGS = REPO / "settings" / "settings.proposal.json"
 SPEC_GATE = REPO / "scripts" / "spec-gate.py"
 SPEC_BUNDLE = REPO / "scripts" / "spec-bundle.py"
 SPEC_VALIDATE = REPO / "scripts" / "spec-validate.py"
@@ -462,9 +468,23 @@ The answer SHALL be positive, as the book's is.
 """
 SPEC_OK = {"premise": "true", "domain": "- domain: the default call, with no argument\n", "check": "true"}
 
-# The fixture tree of the copies: what each copy holds, and what it leaves out.
-KEPT = ["src/A.jl", "test/runtests.jl", "env.jl", "env.ts", "src/env.ts"]
-LEFT_OUT = [".env", ".env.ts", "test/.env.local", ".git/HEAD", ".claude/scratch/x"]
+# The fixture tree of the copies: what each copy holds, and what it leaves out. `LEFT_OUT` holds a
+# file for each name of the `Read(**/…)` entries of the settings, `X.PEM` in upper case; `KEPT`
+# holds names that hold `env`, `key` or `pem` and match no denied name.
+KEPT = ["src/A.jl", "test/runtests.jl", "env.jl", "env.ts", "src/env.ts", "src/keys.jl", "docs/pem.md"]
+LEFT_OUT = [
+    ".env",
+    ".env.ts",
+    "test/.env.local",
+    ".git/HEAD",
+    ".claude/scratch/x",
+    "docs/.CondaPkg/env/ssl/cert.pem",
+    "docs/X.PEM",
+    "test/server.key",
+    "id_rsa",
+    "test/id_ed25519.pub",
+    "secrets/token",
+]
 
 # The files whose fix round runs only the mutants that the fix touches.
 FIX_ROUND_FILES = [
@@ -624,6 +644,68 @@ def dispatcher_route_cases(check: Callable[[object, str], None]) -> None:
         check(bool(gap), f"{path} with {old!r} as {new!r} is a problem -> {gap}")
 
 
+# The directories of the instruction text that a builder reads, and the claim that the builder
+# may not edit CHANGELOG.md.
+BUILDER_TEXT_DIRS = ("agents", "skills", "instructions")
+SCRIBE_OWNS = re.compile(r"which `changelog-scribe` owns|`changelog-scribe`, which owns")
+
+
+def builder_text(root: pathlib.Path) -> list[str]:
+    """The problems of the builder's scratch directory and changelog in the Markdown files below
+    agents/, skills/ and instructions/ of `root`: a file that names `.scratch/builder/`, which the
+    Write tool of a worktree-isolated agent refuses, and a file that says in a "which owns"
+    clause that `changelog-scribe` owns `CHANGELOG.md`, which the builder edits itself. Line
+    breaks count as spaces."""
+    problems: list[str] = []
+    for top in BUILDER_TEXT_DIRS:
+        for path in sorted((root / top).rglob("*.md")):
+            text = " ".join(path.read_text().split())
+            name = path.relative_to(root).as_posix()
+            if ".scratch/builder/" in text:
+                problems.append(f"{name} names .scratch/builder/")
+            if SCRIBE_OWNS.search(text):
+                problems.append(f"{name} says that changelog-scribe owns CHANGELOG.md")
+    return problems
+
+
+def builder_text_cases(check: Callable[[object, str], None]) -> None:
+    """`builder_text` on the repository, and on a fixture tree with one problem of each kind in
+    each directory it reads, a wrapped line among them, and the same text outside those
+    directories."""
+    problems = builder_text(REPO)
+    check(
+        not problems,
+        f"no instruction file names .scratch/builder/ or a CHANGELOG owner -> {problems or 'holds'}",
+    )
+    with tempfile.TemporaryDirectory(prefix="harness-builder-text-") as name:
+        builder_text_fixture(check, pathlib.Path(name))
+
+
+def builder_text_fixture(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """`builder_text` on a fixture tree in `tmp`: the three problems, and none outside agents/,
+    skills/ and instructions/."""
+    bad = {
+        "agents/a.md": "under `~/Research/.scratch/builder/<worktree name>/`\n",
+        "skills/s/SKILL.md": "edit `CHANGELOG.md`, which\n`changelog-scribe` owns\n",
+        "instructions/i.md": "name `changelog-scribe`, which owns `CHANGELOG.md`\n",
+        "docs/d.md": "`~/Research/.scratch/builder/` and `changelog-scribe`, which owns it\n",
+        "agents/fine.md": "under `$TMPDIR/builder/<worktree name>/`; `changelog-scribe` drafts\n",
+    }
+    for rel, text in bad.items():
+        (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp / rel).write_text(text)
+    got = builder_text(tmp)
+    want = [
+        "agents/a.md names .scratch/builder/",
+        "skills/s/SKILL.md says that changelog-scribe owns CHANGELOG.md",
+        "instructions/i.md says that changelog-scribe owns CHANGELOG.md",
+    ]
+    check(
+        got == want,
+        f"the fixture's three problems, and none outside agents/, skills/, instructions/ -> {got}",
+    )
+
+
 def critic_excludes(text: str) -> list[str] | None:
     """The flags after `-a` of the critic's rsync in evidence.md, or None."""
     m = re.search(r"`rsync -a ([^`]*?) <worktree>/", text)
@@ -636,11 +718,11 @@ def run_tests_excludes(text: str) -> list[str] | None:
     return None if m is None else shlex.split(m.group(1))
 
 
-def copied(excludes: list[str], tmp: str, name: str) -> list[str]:
-    """The files that rsync with `excludes` copies from the fixture, relative to the copy."""
-    src, dst = pathlib.Path(tmp) / "pkg", pathlib.Path(tmp) / name
+def rsync_files(excludes: list[str], src: pathlib.Path, files: list[str], dst: pathlib.Path) -> list[str]:
+    """The files that rsync with `excludes` copies from a tree of `files` at `src`, made once, to
+    `dst`, relative to the copy."""
     if not src.exists():
-        for f in KEPT + LEFT_OUT:
+        for f in files:
             (src / f).parent.mkdir(parents=True, exist_ok=True)
             (src / f).write_text("x\n")
     rsync = shutil.which("rsync") or "rsync"
@@ -648,6 +730,78 @@ def copied(excludes: list[str], tmp: str, name: str) -> list[str]:
         [rsync, "-a", *excludes, f"{src}/", f"{dst}/"], check=True, capture_output=True, timeout=60
     )
     return sorted(str(p.relative_to(dst)) for p in dst.rglob("*") if p.is_file())
+
+
+def copied(excludes: list[str], tmp: str, name: str) -> list[str]:
+    """The files that rsync with `excludes` copies from the fixture, relative to the copy."""
+    return rsync_files(excludes, pathlib.Path(tmp) / "pkg", KEPT + LEFT_OUT, pathlib.Path(tmp) / name)
+
+
+def deny_names(settings: pathlib.Path) -> tuple[list[tuple[str, bool]], list[str]]:
+    """The names of the `Read(**/…)` entries of `permissions.deny` in `settings`, and each such
+    entry of another form. `**/X` gives `(X, False)`, and `**/X/**` gives `(X, True)`, a name that
+    the sandbox denies as a file and as a directory; an `X` that is empty or holds a `/` or a glob
+    character other than `*` is of another form."""
+    permissions = jsonio.load(settings).get("permissions")
+    deny = permissions.get("deny") if isinstance(permissions, dict) else None
+    names: list[tuple[str, bool]] = []
+    other: list[str] = []
+    for entry in deny if isinstance(deny, list) else []:
+        m = re.fullmatch(r"Read\(\*\*/(.*)\)", entry) if isinstance(entry, str) else None
+        if m is None:
+            continue
+        name = m.group(1).removesuffix("/**")
+        if not name or any(c in name for c in "/?[]{}\\"):
+            other.append(m.group(0))
+        else:
+            names.append((name, name != m.group(1)))
+    return names, other
+
+
+def deny_cases(check: Callable[[object, str], None]) -> None:
+    """Each name of a `Read(**/…)` entry of the settings is left out of both copies, in lower and
+    in upper case: the sandbox denies the read of the name in any case, and rsync, which cannot
+    read the file, exits 23."""
+    with tempfile.TemporaryDirectory(prefix="harness-deny-names-") as tmp:
+        fixture = pathlib.Path(tmp) / "settings.json"
+        entries = ["Read(/{home}/.ssh/**)", "Read(**/secrets/**)", "Bash(rm *)", "Read(**/.env)"]
+        entries += ["Read(**/a/b)", "Read(**/x?)", "Read(**/)"]
+        fixture.write_text(json.dumps({"permissions": {"deny": entries}}))
+        got = deny_names(fixture)
+    want = ([("secrets", True), (".env", False)], ["Read(**/a/b)", "Read(**/x?)", "Read(**/)"])
+    check(got == want, f"deny_names maps **/X and **/X/**, skips the rest, and names another form -> {got}")
+    names, other = deny_names(SETTINGS)
+    check(not other, f"each Read(**/…) entry of the settings is **/X or **/X/** -> other {other}")
+    check(bool(names), f"the settings hold Read(**/…) entries -> {names}")
+    sources = [
+        ("the critic's copy in evidence.md", critic_excludes(EVIDENCE.read_text())),
+        ("copy_command in run-tests.jl", run_tests_excludes(RUN_TESTS.read_text())),
+    ]
+    # a file of each name below its own directory, and for `**/X/**` also a directory of the name
+    # with a file in it, in a tree per case: a case-insensitive volume holds one of `x.pem` and `X.PEM`
+    trees = {
+        case: [
+            f
+            for k, (name, below) in enumerate(names)
+            for f in [f"d{k}/{fill(name.replace('*', 'x'))}"]
+            + ([f"d{k}/dir/{fill(name.replace('*', 'x'))}/x"] if below else [])
+        ]
+        for case, fill in (("lower", str.lower), ("upper", str.upper))
+    }
+    for label, excludes in sources:
+        check(excludes is not None, f"{label} holds an rsync command")
+        if excludes is None:
+            continue
+        with tempfile.TemporaryDirectory(prefix="harness-copies-deny-") as tmp:
+            held = {
+                case: rsync_files(
+                    excludes, pathlib.Path(tmp) / case, files, pathlib.Path(tmp) / f"copy-{case}"
+                )
+                for case, files in trees.items()
+            }
+        for j, (name, _) in enumerate(names):
+            copies = [f for files in held.values() for f in files if f.startswith(f"d{j}/")]
+            check(not copies, f"{label} leaves out {name} in lower and upper case -> copied {copies}")
 
 
 def spec_gate(tmp: str) -> tuple[dict[str, str], int, str]:
@@ -3162,9 +3316,23 @@ def probe_cases(check: Callable[[object, str], None]) -> None:
             case(check, tmp)
 
 
+def loop_text_cases(check: Callable[[object, str], None]) -> None:
+    """The cases on the text of the agents and skills of the loop: the route of a run that one call
+    does not end, the builders of FIX_ROUND_FILES, and the builder's scratch directory and
+    changelog."""
+    dispatcher_route_cases(check)
+    builders = sorted(f"agents/{p.name}" for p in (REPO / "agents").glob("*-builder.md"))
+    missing = [b for b in builders if b not in FIX_ROUND_FILES]
+    check(
+        len(builders) > 1 and not missing,
+        f"each builder of agents/ is in FIX_ROUND_FILES: {builders} -> {missing or 'holds'}",
+    )
+    builder_text_cases(check)
+
+
 def selftest() -> tuple[int, int]:
-    """The copies leave out `.env` and `.env.*`, and the spec gate refuses a part that spans
-    repositories: (number of cases, number wrong)."""
+    """The copies leave out each name that the sandbox denies to read, and the spec gate refuses a
+    part that spans repositories: (number of cases, number wrong)."""
     total = wrong = 0
 
     def check(ok: object, label: str) -> None:
@@ -3185,7 +3353,7 @@ def selftest() -> tuple[int, int]:
                 check(ok=False, label=f"{label}: no rsync command found")
                 continue
             files = copied(excludes, tmp, f"copy-{k}")
-            check(files == sorted(KEPT), f"{label} leaves out .git, .claude, .env and .env.* -> {files}")
+            check(files == sorted(KEPT), f"{label} holds exactly the kept files of the fixture -> {files}")
             # rsync writes the temporary copy of `env.ts` as `.env.ts.XXXXXX`, a name the sandbox
             # denies below a session's working directory; no test can set up that deny, so the
             # flag that writes each file under its own name is checked
@@ -3193,6 +3361,7 @@ def selftest() -> tuple[int, int]:
                 "--inplace" in excludes,
                 f"{label} copies env.ts in place, with no temporary .env.* name -> {excludes}",
             )
+    deny_cases(check)
     with tempfile.TemporaryDirectory(prefix="harness-spec-gate-") as tmp:
         verdicts, status, stderr = spec_gate(tmp)
         check(
@@ -3237,11 +3406,5 @@ def selftest() -> tuple[int, int]:
     # the control: without the section, the case finds the gap
     gap = fix_round_mutants(lambda path: "" if path.endswith("evidence.md") else (REPO / path).read_text())
     check(bool(gap), f"evidence.md without the section is a problem -> {gap}")
-    dispatcher_route_cases(check)
-    builders = sorted(f"agents/{p.name}" for p in (REPO / "agents").glob("*-builder.md"))
-    missing = [b for b in builders if b not in FIX_ROUND_FILES]
-    check(
-        len(builders) > 1 and not missing,
-        f"each builder of agents/ is in FIX_ROUND_FILES: {builders} -> {missing or 'holds'}",
-    )
+    loop_text_cases(check)
     return total, wrong

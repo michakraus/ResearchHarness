@@ -80,6 +80,8 @@ installed and meets its minimum is not installed again.
 | fatou | ≥ 0.22.0, the CI pin in `.github/workflows/julia.yml` | needed by the component `julia`: lints the staged Julia files before a commit, and rejects a mutant that uses an undefined name |
 | Kaimon | tested with 2.10.0, the `version` of its app project | needed by the component `julia`: gives an [agent](concepts.md#agent) a Julia session and tools for Julia code; without it, the update job stops with an error, and the agents have no Julia session |
 | juliaup | tested with 1.18.9 | needed by the component `julia`: installs Julia, and updates the Julia releases in the update job; without it, the job cannot update them |
+| elan | tested with 4.5.0 | needed by the component `lean`: manages Lean 4 toolchains and provides `lean` and `lake` per project |
+| lean-lsp-mcp | tested with 0.25.0 | needed by the component `lean`: exposes the Lean 4 language server over MCP so agents inspect proof goals and diagnostics |
 | Claude Code | tested with 2.1.295 | needed by the frontend `claude`: reads the layer that `harness install` writes into `~/.claude/`, and runs the skill-trigger test, which checks which [skill](concepts.md#skill) loads on a query; without it, neither happens |
 | OpenCode | tested with 2.0.26 | needed by the frontend `opencode`: reads the configuration that `harness install` writes into `~/.config/opencode/`; without it, nothing reads that configuration |
 | oh-my-pi | tested with 18.8.6 | needed by the frontend `omp`: reads the configuration that `harness install` writes into `~/.omp/agent/`; without it, nothing reads that configuration |
@@ -511,3 +513,30 @@ The harness does not need chezmoi to run. Only a user who keeps several machines
 the kit needs it, and that user chooses the component `dotfiles`.
 
 Call sites: the scripts of the kit (`examples/dotfiles/dot_local/bin/`).
+
+### elan
+
+elan is the Lean 4 toolchain version manager. It provides `elan`, `lean` and `lake` and selects
+the compiler version that a project's `lean-toolchain` file pins.
+
+On macOS, `harness setup` installs `elan-init` through Homebrew (which conflicts with the
+LeanCloud `lean-cli` formula). On Linux, it runs the upstream `elan-init.sh` installer into
+`~/.elan/bin`.
+
+The harness does not need elan unless the profile chooses the component `lean`.
+
+Call sites: `harness setup` (`lib/harness/setup.py`); `harness doctor` (`lib/harness/doctor.py`).
+
+### lean-lsp-mcp
+
+lean-lsp-mcp exposes the Lean 4 language server (`lake serve`) as an MCP server so agents inspect
+tactic goals, diagnostics, hover types and premise search without cold builds.
+
+`harness setup` installs it with `uv tool install lean-lsp-mcp` into `~/.local/bin/lean-lsp-mcp`.
+When the profile chooses `lean` and sets `lean_project`, `harness install` registers the `lean-lsp`
+MCP server in each chosen frontend.
+
+The harness does not need lean-lsp-mcp unless the profile chooses the component `lean`.
+
+Call sites: `harness setup` (`lib/harness/setup.py`); `harness doctor` (`lib/harness/doctor.py`);
+the frontend adapters (`adapters/*/adapter.py`).

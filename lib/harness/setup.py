@@ -125,7 +125,7 @@ TIMEOUT, INSTALL_TIMEOUT = 60, 3600
 SYSTEMS = {"Darwin": ("arm64", "x86_64"), "Linux": ("x86_64", "aarch64")}
 LINUX = ("Linux",)
 # The directories below the home directory where an installer puts its program.
-EXTRA_PATH = (".local/bin", ".juliaup/bin", ".julia/bin", ".opencode/bin")
+EXTRA_PATH = (".local/bin", ".juliaup/bin", ".julia/bin", ".elan/bin", ".opencode/bin")
 # The start of the line by hand that holds the `export PATH=…` line of `missing_path`.
 PATH_BY_HAND = "add to your shell startup file: "
 # The comment line above the `export PATH=…` line that `setup` appends to ~/.zshrc.
@@ -207,6 +207,8 @@ OPENCODE = "curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-p
 OMP = "curl -fsSL https://omp.sh/install | sh -s -- --binary"
 FATOU = "curl --proto '=https' --tlsv1.2 -sSf https://fatou.dev/install | sh"
 KAIMON = """julia -e 'using Pkg; Pkg.Apps.add("Kaimon")'"""
+ELAN = "curl -fsSL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y"
+LEAN_LSP_MCP = "uv tool install lean-lsp-mcp"
 
 type Ask = Callable[[str], str]
 # A list question, `pick` or `checkboxes`: (what, the names, the current names, the asker) to the
@@ -271,6 +273,8 @@ TOOLS = (
     ),
     Tool("fatou", "fatou", need="julia", version=("--version",), brew="jolars/tap/fatou", installer=FATOU),
     Tool("Kaimon", "kaimon", need="julia", installer=KAIMON),
+    Tool("elan", "elan", need="lean", brew="elan-init", installer=ELAN),
+    Tool("lean-lsp-mcp", need="lean", installer=LEAN_LSP_MCP, marker=".local/bin/lean-lsp-mcp"),
     Tool("RTK", "rtk", need="rtk", brew="rtk"),
     Tool("jq", "jq", need="jq", brew="jq", apt=("jq",)),
     Tool("chezmoi", "chezmoi", need="dotfiles", brew="chezmoi", apt=("chezmoi",)),
@@ -559,12 +563,14 @@ def plan(
 def missing_path(machine: Machine, choice: profile_module.Setup) -> list[str]:
     """The directories of EXTRA_PATH, in their order, that `choice` puts programs into and that
     the PATH that `setup` started with (`machine.path`) lacks: ~/.local/bin on every machine,
-    ~/.juliaup/bin and ~/.julia/bin with `julia`, and ~/.opencode/bin with `opencode` on Linux,
-    where the OpenCode installer runs; Homebrew installs OpenCode on macOS."""
+    ~/.juliaup/bin and ~/.julia/bin with `julia`, ~/.elan/bin with `lean` on Linux (Homebrew
+    installs `elan-init` on macOS), and ~/.opencode/bin with `opencode` on Linux, where the
+    OpenCode installer runs; Homebrew installs OpenCode on macOS."""
     used = {
         ".local/bin": True,
         ".juliaup/bin": "julia" in choice.components,
         ".julia/bin": "julia" in choice.components,
+        ".elan/bin": "lean" in choice.components and machine.system == "Linux",
         ".opencode/bin": "opencode" in choice.frontends and machine.system == "Linux",
     }
     have = {p.rstrip("/") for p in machine.path.split(os.pathsep) if p}
@@ -1667,6 +1673,7 @@ EXPLAINED: dict[str, tuple[str, ...]] = {
     "omp": ("oh-my-pi, an agent in the terminal",),
     "antigravity": ("Antigravity, Google's agent in a desktop app",),
     "julia": ("juliaup, Julia, fatou, Kaimon and the Julia environment of the harness's scripts",),
+    "lean": ("elan (Lean 4) and lean-lsp-mcp, the Lean language server for agents",),
     "rtk": ("RTK, a proxy that shortens the output of shell commands",),
     "jq": ("jq, the command-line JSON processor",),
     "jobs": (
@@ -2265,6 +2272,7 @@ def register(sub: fmt.Subcommands) -> None:
 MACOS_FAKES = {
     "brew": "exit 0",
     "curl": "exit 0",
+    "uv": "exit 0",
     "launchctl": '[ "$1" = print ] && exit 1; exit 0',
     "julia": 'echo "julia version 1.13.0"',
     "harness": 'echo "$1 $RESEARCH_HARNESS_PROFILE $RESEARCH_HARNESS_MODELS" >> "$0.env"\n'
@@ -2279,6 +2287,7 @@ LINUX_FAKES = {
     "apt-get": "exit 0",
     "sudo": "exit 0",
     "curl": "exit 0",
+    "uv": "exit 0",
     "systemctl": "exit 0",
     "bwrap": "exit 0",
     "julia": 'echo "julia version 1.13.0"',
@@ -2597,7 +2606,7 @@ def macos_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
     case(f"--yes runs the plan and exits 0: {code} {out[-300:]!r}", ok=code == "0")
     case("--yes never writes the profile", ok=s.profile.read_bytes() == profile_bytes)
     brew = [c for c in calls if c.startswith("brew install ")]
-    wanted = ("gh", "node", "actionlint", "gitleaks", "jolars/tap/fatou", "rtk", "jq", "chezmoi")
+    wanted = ("gh", "node", "actionlint", "gitleaks", "jolars/tap/fatou", "elan-init", "rtk", "jq", "chezmoi")
     case(
         f"one brew install line holds each missing tool, and not git, which is on the PATH: {brew}",
         ok=len(brew) == 1
@@ -6137,10 +6146,56 @@ def choice_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
 
 
 def linux_bwrap_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
-    """The jobs under bwrap on Linux: the steps, the refusals and the text of the units and the kit."""
+    """The jobs under bwrap on Linux, plus the `lean` component cases."""
     bwrap_cases(case, tmp, pins)
     bwrap_refusal_cases(case, tmp, pins)
     bwrap_text_cases(case)
+    lean_cases(case, tmp, pins)
+
+
+def lean_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
+    """The `lean` component on macOS and Linux: Homebrew `elan-init` vs upstream installer,
+    `uv tool install lean-lsp-mcp`, `.elan/bin` on Linux PATH, and omitted when `lean` is off."""
+    s = scratch(tmp, "lean", MACOS_FAKES)
+    sl = scratch(tmp, "lean-linux", LINUX_FAKES)
+    lean_only = profile_module.Setup(frontends=(), components=("lean",))
+    mac_lines = shows(s.machine("Darwin"), lean_only, s.options(), pins)
+    case(
+        f"on macOS, `lean` installs elan-init via brew and lean-lsp-mcp via uv tool: {mac_lines}",
+        ok=any(line.startswith("brew install ") and "elan-init" in line.split() for line in mac_lines)
+        and LEAN_LSP_MCP in mac_lines,
+    )
+    linux_lines = shows(sl.machine("Linux"), lean_only, sl.options(), pins)
+    case(
+        f"on Linux, `lean` installs elan via elan-init.sh and lean-lsp-mcp via uv tool: {linux_lines}",
+        ok=ELAN in linux_lines and LEAN_LSP_MCP in linux_lines,
+    )
+    case(
+        "on Linux, missing_path includes .elan/bin when `lean` is chosen and omits it on macOS",
+        ok=".elan/bin" in missing_path(sl.machine("Linux"), lean_only)
+        and ".elan/bin" not in missing_path(s.machine("Darwin"), lean_only),
+    )
+    no_lean = profile_module.Setup(frontends=(), components=())
+    none_lines = shows(s.machine("Darwin"), no_lean, s.options(), pins)
+    case(
+        f"without `lean`, neither elan-init nor lean-lsp-mcp runs: {none_lines}",
+        ok=not any("elan" in line or "lean-lsp-mcp" in line for line in none_lines),
+    )
+    # lean-lsp-mcp is checked at ~/.local/bin/lean-lsp-mcp, matching the adapters' command path.
+    s.fake("lean-lsp-mcp", "exit 0")
+    path_only = shows(s.machine("Darwin"), lean_only, s.options(), pins)
+    case(
+        f"a lean-lsp-mcp outside ~/.local/bin still installs into ~/.local/bin: {path_only}",
+        ok=LEAN_LSP_MCP in path_only,
+    )
+    marker = s.home / ".local" / "bin" / "lean-lsp-mcp"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("#!/bin/sh\n", encoding="utf-8")
+    with_marker = shows(s.machine("Darwin"), lean_only, s.options(), pins)
+    case(
+        f"with ~/.local/bin/lean-lsp-mcp present, lean-lsp-mcp is not installed again: {with_marker}",
+        ok=LEAN_LSP_MCP not in with_marker,
+    )
 
 
 def selftest() -> tuple[int, int]:
