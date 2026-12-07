@@ -219,7 +219,8 @@ The frontends are the commands `claude`, `opencode`, `omp` and `agy`. `agentbox`
 
 with `exec`, so the exit status of `srt` is its own. `AGENTBOX_SETTINGS` is the settings file of
 the session that the worktree broker writes, or, where the broker gives no address,
-`~/.config/research-harness/sandbox/<policy name>.json` (*The worktree broker* below). The policy name is `antigravity` for `agy`
+`~/.config/research-harness/sandbox/<policy name>.json` (*The worktree broker* below).
+The policy name is `antigravity` for `agy`
 and the frontend's name otherwise. `<program>` is the path that `command -v` gives on the caller's
 `PATH` without each entry that matches `*/cmux-cli-shims/*` or `*/cmux-cli-shims`. In a cmux
 terminal the first `claude` on the `PATH` is a shim of cmux, which `srt` cannot read; the shim
@@ -237,7 +238,8 @@ otherwise reads a `--settings` of the frontend as its own.
 | `agy` | nothing | |
 
 The frontend gets `AGENTBOX=1`, the three cache variables below, the variables of the worktree
-broker below and the variables of the forges ([The forge tokens](#the-forge-tokens)) in its environment; every other
+broker below and the variables of the forges ([The forge tokens](#the-forge-tokens)) in its
+environment; every other
 variable stays the caller's, but `GITLAB_ACCESS_TOKEN` and `OAUTH_TOKEN`, which `agentbox`
 removes. `agentbox` runs only the `srt` in `~/.local/bin`, never one found on the `PATH`. So it
 starts nothing before `harness setup` has installed `srt` in `~/.local/bin`.
