@@ -64,9 +64,9 @@ fixed list of `allowed`, or a remote URL that `remote_url` refuses, refuses the 
 
 **Under `agentbox` a broker does the git work.** srt denies writes to every `.githooks`, so a
 `git worktree add` inside it fails. With `AGENTBOX` in the environment, the hook runs no git:
-it sends its payload as one JSON line to the socket that `AGENTBOX_BROKER` names, and reads one
+it sends its payload as one JSON line to the broker that `AGENTBOX_BROKER` names, and reads one
 JSON line back, `{"path": …, "stderr": …}` or `{"error": …, "stderr": …}`. `agentbox` starts
-the broker outside srt, as this script:
+the broker outside srt in its TCP mode below; the broker's other form listens on a Unix socket:
 
     worktree.py --serve <socket> --parent <pid> --settings <file>
 
