@@ -274,7 +274,7 @@ TOOLS = (
     Tool("fatou", "fatou", need="julia", version=("--version",), brew="jolars/tap/fatou", installer=FATOU),
     Tool("Kaimon", "kaimon", need="julia", installer=KAIMON),
     Tool("elan", "elan", need="lean", brew="elan-init", installer=ELAN),
-    Tool("lean-lsp-mcp", "lean-lsp-mcp", need="lean", installer=LEAN_LSP_MCP),
+    Tool("lean-lsp-mcp", need="lean", installer=LEAN_LSP_MCP, marker=".local/bin/lean-lsp-mcp"),
     Tool("RTK", "rtk", need="rtk", brew="rtk"),
     Tool("jq", "jq", need="jq", brew="jq", apt=("jq",)),
     Tool("chezmoi", "chezmoi", need="dotfiles", brew="chezmoi", apt=("chezmoi",)),
@@ -563,8 +563,9 @@ def plan(
 def missing_path(machine: Machine, choice: profile_module.Setup) -> list[str]:
     """The directories of EXTRA_PATH, in their order, that `choice` puts programs into and that
     the PATH that `setup` started with (`machine.path`) lacks: ~/.local/bin on every machine,
-    ~/.juliaup/bin and ~/.julia/bin with `julia`, and ~/.opencode/bin with `opencode` on Linux,
-    where the OpenCode installer runs; Homebrew installs OpenCode on macOS."""
+    ~/.juliaup/bin and ~/.julia/bin with `julia`, ~/.elan/bin with `lean` on Linux (Homebrew
+    installs `elan-init` on macOS), and ~/.opencode/bin with `opencode` on Linux, where the
+    OpenCode installer runs; Homebrew installs OpenCode on macOS."""
     used = {
         ".local/bin": True,
         ".juliaup/bin": "julia" in choice.components,
@@ -6179,6 +6180,21 @@ def lean_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
     case(
         f"without `lean`, neither elan-init nor lean-lsp-mcp runs: {none_lines}",
         ok=not any("elan" in line or "lean-lsp-mcp" in line for line in none_lines),
+    )
+    # lean-lsp-mcp is checked at ~/.local/bin/lean-lsp-mcp, matching the adapters' command path.
+    s.fake("lean-lsp-mcp", "exit 0")
+    path_only = shows(s.machine("Darwin"), lean_only, s.options(), pins)
+    case(
+        f"a lean-lsp-mcp outside ~/.local/bin still installs into ~/.local/bin: {path_only}",
+        ok=LEAN_LSP_MCP in path_only,
+    )
+    marker = s.home / ".local" / "bin" / "lean-lsp-mcp"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("#!/bin/sh\n", encoding="utf-8")
+    with_marker = shows(s.machine("Darwin"), lean_only, s.options(), pins)
+    case(
+        f"with ~/.local/bin/lean-lsp-mcp present, lean-lsp-mcp is not installed again: {with_marker}",
+        ok=LEAN_LSP_MCP not in with_marker,
     )
 
 

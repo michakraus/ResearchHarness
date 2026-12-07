@@ -41,12 +41,13 @@ whose guard package, install-drift.py, instructions, rules and skills it copies.
                                  table is checked first (load_models). A council of models.toml
                                  is one warning for each agent it names, and writes no seat
                                  (council_warnings)
-  config/mcp_config.json         the file as it is with `mcpServers.kaimon` set, the token of
-                                 ~/.config/kaimon/auth-token written out, every other server
-                                 and key kept, mode 600 and no backup (render_mcp, merge_mcp); a
-                                 file that is not a JSON object exits 2 before any write. With no
-                                 token, the file is neither read nor written, and one warning says
-                                 so
+  config/mcp_config.json         the file as it is with `mcpServers.kaimon` (the token of
+                                 ~/.config/kaimon/auth-token written out) and `mcpServers.lean-lsp`
+                                 (when `[setup]` chooses `lean` and `lean_project` is set) set,
+                                 every other server and key kept, mode 600 and no backup
+                                 (render_mcp, merge_mcp); a file that is not a JSON object exits 2
+                                 before any write. With neither server, the file is neither read
+                                 nor written; a missing token gives one warning
 
 Each .md file but GEMINI.md names Antigravity's copies, not Claude Code's, RTK.md and the files of
 instructions/ in config/rules/ (relocate). A path of two sources, compared as `install.fold`
@@ -523,19 +524,20 @@ def render_permissions(
 ) -> tuple[dict[str, list[str]], list[tuple[str, str, str | None]]]:
     """({list: [rule]}, [(list, entry, reason)]) of the `permissions` of `cfg`, the rendered
     settings template: the Antigravity rules in the template's lists and order, MCP_CONFIG as a
-    `read_file` deny and LAYER and MCP_CONFIG as `write_file` denies after them, then each Kaimon
-    tool of a list (KAIMON_TOOL) as `mcp(kaimon/<tool>)` after them, in the template's order, then
-    in `allow` the first word of each command of the template's `sandbox.excludedCommands` as
-    `command(<word>)`, each rule once, and last the worktree hook line (`worktree_rule`); and each
-    entry that has no rule, with its reason. The app needs one grant per Kaimon tool, and no
-    wildcard covers them. Claude Code runs the commands of `excludedCommands` outside its sandbox,
-    and these rules let Antigravity run them with no prompt; the guard applies the template's Bash
-    denies and asks to each of them before Antigravity's rules. Claude Code runs the worktree hook
-    as its `WorktreeCreate` hook, with no prompt; the guard lifts the hook line, and its rule lets
-    Antigravity run it with no prompt too."""
+    `read_file` deny and LAYER and MCP_CONFIG as `write_file` denies after them, then each MCP
+    tool of a harness-managed server (MCP_TOOL) as `mcp(<server>/<tool>)` after them, in the
+    template's order, then in `allow` the first word of each command of the template's
+    `sandbox.excludedCommands` as `command(<word>)`, each rule once, and last the worktree hook
+    line (`worktree_rule`); and each entry that has no rule, with its reason. The app needs one
+    grant per MCP tool, and no wildcard covers them. Claude Code runs the commands of
+    `excludedCommands` outside its sandbox, and these rules let Antigravity run them with no
+    prompt; the guard applies the template's Bash denies and asks to each of them before
+    Antigravity's rules. Claude Code runs the worktree hook as its `WorktreeCreate` hook, with no
+    prompt; the guard lifts the hook line, and its rule lets Antigravity run it with no prompt
+    too."""
     rules: dict[str, list[str]] = {key: [] for key in LISTS}
     dropped: list[tuple[str, str, str | None]] = []
-    kaimon = {key: [] for key in LISTS}
+    kaimon: dict[str, list[str]] = {key: [] for key in LISTS}
     for key in LISTS:
         for entry in cfg["permissions"].get(key, []):
             rule, reason = None, None
@@ -881,12 +883,17 @@ def render_mcp(
     """(the bytes of the MCP configuration at `config` with the harness-managed servers set, any
     warning): `mcpServers.kaimon` when `kaimon_token` gives a token, and `mcpServers.lean-lsp` when
     `lean_lsp_entry` gives an entry. With neither, the configuration is neither read nor written."""
-    none = "; the install writes no Kaimon entry and leaves ~/.gemini/config/mcp_config.json as it is"
+    lean = lean_lsp_entry(profile)
+    none = (
+        "; the install writes no Kaimon entry"
+        if lean is not None
+        else "; the install writes no Kaimon entry and leaves ~/.gemini/config/mcp_config.json as it is"
+    )
     token, warning = kaimon_token(home, none)
     servers: dict[str, JsonValue] = {}
     if token is not None:
         servers["kaimon"] = {"url": KAIMON_URL, "headers": {"Authorization": f"Bearer {token}"}}
-    if lean := lean_lsp_entry(profile):
+    if lean is not None:
         servers["lean-lsp"] = lean
     if not servers:
         return None, warning
@@ -3656,7 +3663,7 @@ def lean_mcp_cases(scratch: Any) -> None:
         'lean_project = "~/Research/ExampleFormal"\n' + profile_path.read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    code, _ = run(base, "--apply")
+    code, out = run(base, "--apply")
     config = home / ".gemini" / "config" / "mcp_config.json"
     got = json_value(config.read_text(), "mcp_config.json") if config.is_file() else None
     want: dict[str, JsonValue] = {
@@ -3669,6 +3676,11 @@ def lean_mcp_cases(scratch: Any) -> None:
         }
     }
     case(
-        lambda: code == 0 and got == want and scratch.mode(config) == 0o600,
+        lambda: (
+            code == 0
+            and got == want
+            and scratch.mode(config) == 0o600
+            and "leaves ~/.gemini/config/mcp_config.json as it is" not in out
+        ),
         f"with lean_project set and no Kaimon token, --apply writes lean-lsp alone, mode 600: {code}, {got}",
     )

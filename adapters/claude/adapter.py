@@ -4,8 +4,9 @@ THE LAYER. `harness install` installs into ~/.claude/, and the settings into ~/.
 
   settings/settings.proposal.json  -> ~/.claude/settings.json (merged: OWNED, and the keys it lacks)
   settings/settings.proposal.json  -> ~/.config/claudex/settings.json (merged in the same way)
-  the Kaimon entry                 -> ~/.claude.json, ~/.config/claudex/.claude.json
-                                      (merged: mcpServers.kaimon, mode 0600)
+  the MCP entries                  -> ~/.claude.json, ~/.config/claudex/.claude.json
+                                      (merged: mcpServers.kaimon and, when configured,
+                                      mcpServers.lean-lsp, mode 0600)
   agents/, skills/, rules/,
   instructions/, commands/ **      -> ~/.claude/**          (the same relative path)
   adapters/claude/**               -> ~/.claude/**          (the path relative to adapters/claude/)
@@ -76,9 +77,11 @@ between the plan and the write is lost. Run `--apply` while no session changes i
 The permission rules of the other settings files of the research tree give a warning
 (`stray_warnings`). The install reads those files and never writes them.
 
-Kaimon. Claude Code keeps its user-scope MCP servers in .claude.json: ~/.claude.json for claude,
-~/.config/claudex/.claude.json for claudex. The install sets `mcpServers.kaimon` in each to the
-HTTP entry of `kaimon_entry` and keeps every other byte (`kaimon_files`). The entry holds the
+Kaimon and Lean. Claude Code keeps its user-scope MCP servers in .claude.json: ~/.claude.json for
+claude, ~/.config/claudex/.claude.json for claudex. The install sets `mcpServers.kaimon` (to the
+HTTP entry of `kaimon_entry`) and, when `[setup]` chooses `lean` and `lean_project` is set,
+`mcpServers.lean-lsp` (`lean_lsp_entry`) in each, and keeps every other byte (`kaimon_files`). The
+Kaimon entry holds the
 token of ~/.config/kaimon/auth-token as its bearer, as the Antigravity layer's does. Under
 agentbox the whole Claude Code process runs inside srt, whose file for `claude` denies reads of the
 token file, so no header command could read it at a connection. A new token therefore needs an
@@ -1179,14 +1182,19 @@ def kaimon_files(
         present.append((config, label))
     if not present:
         return files, warnings, refused
-    none = "; the install writes no Kaimon entry into a .claude.json and leaves each as it is"
+    lean = lean_lsp_entry(profile) if profile is not None else None
+    none = (
+        "; the install writes no Kaimon entry into a .claude.json"
+        if lean is not None
+        else "; the install writes no Kaimon entry into a .claude.json and leaves each as it is"
+    )
     token, warning = antigravity.kaimon_token(home, none)
     servers: dict[str, JsonValue] = {}
     if warning is not None:
         warnings.append(warning)
     if token is not None:
         servers["kaimon"] = kaimon_entry(token)
-    if profile is not None and (lean := lean_lsp_entry(profile)):
+    if lean is not None:
         servers["lean-lsp"] = lean
     if not servers:
         return files, warnings, refused
@@ -3459,5 +3467,6 @@ def kaimon_cases(scratch: Any) -> None:
             and lean_servers.get("lean-lsp") == want_lean
             and "kaimon" in lean_servers
         ),
-        f"with lean_project set, --apply merges lean-lsp alongside kaimon in ~/.claude.json: {code}, {got_lean}",
+        f"with lean_project set, --apply merges lean-lsp alongside kaimon in ~/.claude.json: "
+        f"{code}, {got_lean}",
     )

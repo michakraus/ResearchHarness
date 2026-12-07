@@ -52,7 +52,8 @@ the files that it protects. It replaces the sections `permissions`, `hooks`, `sa
 `modelSettings` with those of the settings template, rendered with the profile, keeps all other
 keys, and saves the old file as a backup. When it cannot merge `settings.json`, the install exits
 with status 2 before it writes anything. In `~/.claude.json` and `~/.config/claudex/.claude.json`
-it sets only `mcpServers.kaimon`, an entry with the Kaimon token as its bearer; it never creates
+it sets `mcpServers.kaimon`, an entry with the Kaimon token as its bearer, and, when `[setup]`
+chooses `lean` and `lean_project` is set, `mcpServers.lean-lsp`; it never creates
 either file.
 After the layer, `--apply` writes the stamp `~/.claude/.harness-install.json`: the sources and a
 SHA-256 over the paths, modes and source bytes that it installs. At each session start the
@@ -175,7 +176,8 @@ each agent of `agents/` into `~/.gemini/config/agents/<name>.md` with the tier f
 of `models.toml`, the mapped `tools:`, `inheritMcp: true` when the source names a Kaimon tool, and
 an "Under Antigravity" section from `adapters/antigravity/UNDER-ANTIGRAVITY.md` where needed. It
 also writes `hooks.json`, which runs the guard package with `--from antigravity` on `PreToolUse`
-and `install-drift.py` on `SessionStart`, `guard-paths.json`, `mcp_config.json` for Kaimon, the
+and `install-drift.py` on `SessionStart`, `guard-paths.json`, `mcp_config.json` for Kaimon and
+`lean-lsp`, the
 permission rules of the CLI `agy` in `~/.gemini/antigravity-cli/settings.json`, and the grants of
 the desktop app in `~/.gemini/config/config.json`.
 

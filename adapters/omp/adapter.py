@@ -29,8 +29,9 @@ leaves it:
                               its `paths` and `description` written as the JSON values `globs` and
                               `description` (`render_rule`); a rule source outside that grammar
                               exits 2, and so does one in a subdirectory of rules/
-  mcp.json                    the Kaimon server alone, over HTTP, with a request timeout above
-                              Kaimon's own move of a slow eval to the background (`render_mcp`)
+  mcp.json                    the Kaimon server over HTTP, with a request timeout above Kaimon's
+                              own move of a slow eval to the background, plus `lean-lsp` when
+                              `[setup]` chooses `lean` and `lean_project` is set (`render_mcp`)
   agents/<name>.md            each agent of agents/, its tools mapped by TOOLS, its model and
                               its thinking level from the model tables, and an "Under oh-my-pi"
                               section from adapters/omp/UNDER-OMP.md (`render_agent`); then a

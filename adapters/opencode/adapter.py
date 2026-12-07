@@ -1613,7 +1613,8 @@ def install_cases(check, tmp):
             }
             and with_lean_mcp(base_oc, dataclasses.replace(lean_prof, lean_project="")) == base_oc
         ),
-        "with_lean_mcp adds local lean-lsp entry when lean_project is set and leaves text unchanged without it",
+        "with_lean_mcp adds local lean-lsp entry when lean_project is set and leaves text "
+        "unchanged without it",
     )
     applied, text2 = run(base, "--apply")
     case(
