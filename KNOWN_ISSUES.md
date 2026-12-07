@@ -1006,17 +1006,6 @@
 - kind: defect
 - found: 2026-11-17, the fix round of part G3a of the sandbox plan
 
-### K174 · `hooks/probe.py` holds a copy of `unix_bind`, `bind_verdict` and the injected-bind case of `lib/harness/sandbox.py`.
-
-- location: `hooks/probe.py:823`
-- evidence: `hooks/probe.py:823-839` defines `unix_bind` and `bind_verdict`, and `:3128-3139`
-  repeats the body of `bind_verdict_cases`, the same code as `lib/harness/sandbox.py:1982-2016`,
-  about 30 lines. `hooks/probe.py` already puts `REPO/lib` on `sys.path` and imports `harness` in
-  other groups (`from harness import install_cases`, `:5369`), so it can import them. Each copy
-  has its own mutants: the three mutants of the three-way decision run twice.
-- kind: defect
-- found: 2026-11-17, the verification of part G3a of the sandbox plan
-
 ### K175 · The worktree hook's `git fetch` reads a legacy `.git/remotes/<name>` or `.git/branches/<name>` file, whose URL the config check does not see.
 
 - location: `hooks/worktree.py:498`
@@ -1508,3 +1497,35 @@
   the same way.
 - kind: missing test
 - found: 2026-12-07, the critic of the branch `dispatcher-route/part-b`
+
+### K271 · No case of `harness test sandbox` bounds the wait of `agentbox` for the worktree broker at 5 seconds.
+
+- location: `sandbox/agentbox:243`
+- evidence: `broker` counts 50 steps of `sleep 0.1` (`set -- "$3" 50`). With `50` changed to
+  `100`, a wait of 10 seconds, `harness test sandbox` gives `358 cases, 0 wrong`: no stub writes
+  its address file after more than 5 seconds. The launcher of `4708d5c8` has the same loop
+  (`set -- "$3" 50`, `sleep 0.1`) for its socket, with no case either.
+- kind: missing test
+- found: 2026-12-07, the critics of the branch `agentbox/broker-tcp`
+
+### K272 · `agentbox` accepts a broker address with port 0 or a port above 65535.
+
+- location: `sandbox/agentbox:206`
+- evidence: `address` takes `127.0.0.1:` and any digits as the address, so a line
+  `127.0.0.1:0 <token>` or `127.0.0.1:99999999 <token>` is exported as `AGENTBOX_BROKER`. The
+  client of `hooks/worktree.py:1124` then refuses a port outside 1 to `PORTS` (65535), and the
+  worktree hook fails closed there instead of at the launcher. The broker binds `127.0.0.1:0` and
+  writes the port that the system gives, so it writes no such line.
+- kind: defect
+- found: 2026-12-07, the critic of the branch `agentbox/broker-tcp`; the form
+  `127.0.0.1:<digits>` of the launcher's fail-closed requirement of that branch's spec
+
+### K273 · The form check of the broker's address line in `agentbox` has not run under the `/bin/sh` of macOS.
+
+- location: `sandbox/agentbox:211`
+- evidence: `address` refuses a token with `*[!0-9a-fA-F]*` and a port with `*[!0-9]*`. The
+  probes of the branch ran these patterns under bash 5 `--posix` and dash, with
+  `LC_ALL=en_US.UTF-8`. Not run: bash 3.2, the `/bin/sh` of macOS, where a bracket range can
+  follow the collation of the locale.
+- kind: not verified
+- found: 2026-12-07, the critic of the branch `agentbox/broker-tcp`

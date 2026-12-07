@@ -124,7 +124,7 @@ and no other:
 | `network.deniedDomains` | the template's, or `[]` where it has none; `srt` refuses a file without the key |
 | `network.allowLocalBinding` | the template's |
 | `network.allowMachLookup` | the frontend's `mach_lookup`, in order, each name once; no such key where it is empty |
-| `network.allowUnixSockets` | the one directory `~/.local/state/research-harness/broker`, for every frontend: a process in the sandbox can connect to the worktree broker's socket there ([The launcher agentbox](#the-launcher-agentbox)) |
+| `network.allowUnixSockets` | the one directory `~/.local/state/research-harness/broker`, for every frontend: a process in the sandbox can connect to a socket of the worktree broker's `--serve` form there ([`worktree.py`](../safeguards/guard-hooks.md#worktree-py)); `agentbox` starts the broker's TCP form, which has no socket ([The launcher agentbox](#the-launcher-agentbox)) |
 | `filesystem.allowWrite` | the template's, without each entry at or below another frontend's `state` path; then the frontend's `state`; then the real path of `$TMPDIR`, where it is set and not empty |
 | `filesystem.denyWrite` | the template's, without the frontend's `own` and without each literal entry other than the home directory that lies strictly above a path of the frontend's `state`; then its `deny_write` |
 | `filesystem.denyRead` | the home directory; then the template's; then each path of `credentials.files`; without the frontend's `own`; each literal entry other than the home directory that lies strictly above a path of the frontend's `read_files` written as the entry followed by `/*`, in its place |
@@ -214,11 +214,13 @@ agentbox <frontend> [args...]
 The frontends are the commands `claude`, `opencode`, `omp` and `agy`. `agentbox` runs
 
 ```sh
-~/.local/bin/srt --settings ~/.config/research-harness/sandbox/<policy name>.json -- \
-    <program> <extra> <args...>
+~/.local/bin/srt --settings "$AGENTBOX_SETTINGS" -- <program> <extra> <args...>
 ```
 
-with `exec`, so the exit status of `srt` is its own. The policy name is `antigravity` for `agy`
+with `exec`, so the exit status of `srt` is its own. `AGENTBOX_SETTINGS` is the settings file of
+the session that the worktree broker writes, or, where the broker gives no address,
+`~/.config/research-harness/sandbox/<policy name>.json` (*The worktree broker* below).
+The policy name is `antigravity` for `agy`
 and the frontend's name otherwise. `<program>` is the path that `command -v` gives on the caller's
 `PATH` without each entry that matches `*/cmux-cli-shims/*` or `*/cmux-cli-shims`. In a cmux
 terminal the first `claude` on the `PATH` is a shim of cmux, which `srt` cannot read; the shim
@@ -235,8 +237,9 @@ otherwise reads a `--settings` of the frontend as its own.
 | `omp` | `--approval-mode yolo` | oh-my-pi runs its tools without a prompt; the sandbox of `srt` is the boundary |
 | `agy` | nothing | |
 
-The frontend gets `AGENTBOX=1`, the three cache variables below, `AGENTBOX_BROKER` and the
-variables of the forges ([The forge tokens](#the-forge-tokens)) in its environment; every other
+The frontend gets `AGENTBOX=1`, the three cache variables below, the variables of the worktree
+broker below and the variables of the forges ([The forge tokens](#the-forge-tokens)) in its
+environment; every other
 variable stays the caller's, but `GITLAB_ACCESS_TOKEN` and `OAUTH_TOKEN`, which `agentbox`
 removes. `agentbox` runs only the `srt` in `~/.local/bin`, never one found on the `PATH`. So it
 starts nothing before `harness setup` has installed `srt` in `~/.local/bin`.
@@ -263,26 +266,41 @@ it.
 **The worktree broker.** `srt` denies writes to every `.githooks`, so the worktree hook of Claude
 Code sends its `git` work to a broker outside the sandbox
 ([`worktree.py`](../safeguards/guard-hooks.md#worktree-py)). After the run directory, `agentbox`
-makes `~/.local/state/research-harness/broker` with mode 700, removes a stale socket
-`<pid>.sock` there, and starts in the background
+makes `~/.local/state/research-harness/broker` with mode 700, removes the stale files
+`<pid>.addr` and `<pid>-box.json` there, and starts in the background
 
 ```sh
 ~/.local/share/research-harness/python/bin/python ~/.claude/hooks/worktree.py \
-    --serve ~/.local/state/research-harness/broker/<pid>.sock --parent <pid> \
+    --listen ~/.local/state/research-harness/broker/<pid> --parent <pid> \
     --settings ~/.config/research-harness/sandbox/<policy name>.json
 ```
 
 with its standard output and standard error in `<run directory>/broker.log`. The broker runs
 each `git` of the hook under `srt` with that settings file. `<pid>` is the
-process ID of `agentbox`, which `exec` hands on to `srt`, so the broker exits when `srt` ends. Once
-the socket exists, within 5 seconds, `agentbox` exports its path as `AGENTBOX_BROKER`. Where the
-interpreter is not an executable file, the hook is not a readable file, the directory cannot be
-made, or no socket appears, it exports no `AGENTBOX_BROKER`, not even the caller's, prints one
+process ID of `agentbox`, which `exec` hands on to `srt`, so the broker exits when `srt` ends. The
+broker listens on `127.0.0.1` at a port that the system picks, makes a token of 32 random bytes,
+and writes two files of mode 600 in the directory: the settings file of the session
+`<pid>-box.json`, the frontend's settings with `127.0.0.1:<port>` appended to
+`network.allowedDomains`, and last the address file `<pid>.addr`, the line
+`127.0.0.1:<port> <token>`. `agentbox` waits at most 5 seconds for that line, reads it with
+`read -r`, checks that the address is `127.0.0.1:<digits>` and the token 64 hex digits, and exports
+
+| variable | value |
+|:--|:--|
+| `AGENTBOX_BROKER` | the address `127.0.0.1:<port>`, which the hook reaches through the proxy of `srt` |
+| `AGENTBOX_BROKER_TOKEN` | the token, which the hook sends with each request |
+| `AGENTBOX_SETTINGS` | the settings file of the session, `<pid>-box.json` |
+
+and runs `srt` with `--settings "$AGENTBOX_SETTINGS"`, so that the proxy of `srt` lets the
+sandbox reach the broker's port, on Linux and on macOS. The token goes on no command line: every
+process in the sandbox can read the arguments of `srt`. Where the interpreter is not an executable
+file, the hook is not a readable file, the directory cannot be made, the address file holds no
+line within 5 seconds, or its line has another form, `agentbox` exports neither
+`AGENTBOX_BROKER` nor `AGENTBOX_BROKER_TOKEN`, not even the caller's, sets `AGENTBOX_SETTINGS` to
+`~/.config/research-harness/sandbox/<policy name>.json`, with which `srt` then runs, prints one
 line on stderr that names the cause, and starts the frontend all the same; the worktree hook then
-fails closed. Every frontend's settings file names the directory in `network.allowUnixSockets` and
-allows no write to it, so a process in the sandbox can connect to the broker and cannot bind or
-plant a socket there. On Linux, `srt`'s seccomp filter refuses a new Unix socket inside the
-sandbox, so the hook cannot reach the broker there (K228 of `KNOWN_ISSUES.md`).
+fails closed. Every frontend's settings file, and so `<pid>-box.json`, allows no write to the
+broker's directory, so a process in the sandbox cannot replace `<pid>.addr` or `<pid>-box.json`.
 
 **The relay to Kaimon on Linux.** On Linux, `srt` runs the frontend in a network namespace of its
 own, where only its proxy reaches the host and nothing listens on `127.0.0.1:2828`. Where

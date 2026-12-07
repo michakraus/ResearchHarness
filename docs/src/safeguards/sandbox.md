@@ -69,8 +69,10 @@ agentbox claude
 agentbox opencode
 ```
 
-`agentbox` runs
-`~/.local/bin/srt --settings ~/.config/research-harness/sandbox/<policy name>.json -- <program>`,
+`agentbox` runs `~/.local/bin/srt --settings "$AGENTBOX_SETTINGS" -- <program>`, where
+`AGENTBOX_SETTINGS` is the settings file of the session that the worktree broker writes (see
+below), or, where the broker gives no address,
+`~/.config/research-harness/sandbox/<policy name>.json`,
 where the policy name is the frontend's name, and `antigravity` for `agy`; on Linux a relay to
 Kaimon goes before `<program>` (see below). `harness install` writes one settings file for each CLI frontend, from the
 `sandbox` section of the template and the policy file `sandbox/policy.toml`, so every frontend
@@ -90,19 +92,28 @@ directories for npm, uv and LaTeX, because the sandbox denies their caches in th
 **A worktree broker runs outside the sandbox.** `srt` denies writes to every `.githooks`, so a
 `git worktree add` of Claude Code's worktree hook fails inside it. Before it starts `srt`, the
 launcher starts the hook as a broker,
-`worktree.py --serve <socket> --parent <pid> --settings <file>`, with the harness's Python,
-outside the sandbox; `<file>` is the frontend's own settings file. The socket is `<pid>.sock` in
-`~/.local/state/research-harness/broker/`, a directory of mode 700, and the launcher exports its
-path as `AGENTBOX_BROKER`. The hook inside the sandbox sends its payload there, and the broker
-runs the `git` work ([`worktree.py`](guard-hooks.md#worktree-py)). That `git` runs under `srt`
+`worktree.py --listen <base> --parent <pid> --settings <file>`, with the harness's Python,
+outside the sandbox; `<file>` is the frontend's own settings file, and `<base>` is `<pid>` in
+`~/.local/state/research-harness/broker/`, a directory of mode 700. The broker listens on
+`127.0.0.1` at a port that the system picks and writes two files there: `<pid>-box.json`, the
+frontend's settings with `127.0.0.1:<port>` added to its network list, and `<pid>.addr`, the line
+`127.0.0.1:<port> <token>`. The launcher waits at most 5 seconds for that line, exports
+`AGENTBOX_BROKER` as the address, `AGENTBOX_BROKER_TOKEN` as the token and `AGENTBOX_SETTINGS` as
+`<pid>-box.json`, and runs `srt` with `AGENTBOX_SETTINGS`, so that `srt`'s proxy lets the box
+reach the broker's port. The hook inside the sandbox sends its payload there through that proxy,
+with the token, and the broker runs the `git` work
+([`worktree.py`](guard-hooks.md#worktree-py)). The token goes on no command line, because every
+process in the sandbox can read the arguments of `srt`. That `git` runs under `srt`
 too, with the frontend's settings plus one staging directory of the broker,
 `~/.local/state/research-harness/worktree-stage/<pid>`, where the broker makes a new worktree
-before it renames it into `~/Research/.worktrees`. Each settings file allows a
-connection to that directory in `allowUnixSockets`, and no write to it, so a command in the
-sandbox can reach the broker and cannot replace its socket. The broker ends with `srt`, which
+before it renames it into `~/Research/.worktrees`. Each settings file of a frontend, and so
+`<pid>-box.json`, allows no write to the broker's directory, so a command in the sandbox cannot
+replace `<pid>.addr` or `<pid>-box.json`. The broker ends with `srt`, which
 keeps the launcher's process ID, and its output goes to `broker.log` in the run's directory.
-Where the broker cannot start, the launcher writes one line on standard error and starts the
-frontend all the same; the worktree hook then fails. The broker serves the worktree hook only: a
+Where the broker cannot start, or its address file holds no line of that form within 5 seconds,
+the launcher exports neither broker variable, sets `AGENTBOX_SETTINGS` to the frontend's own
+settings file, writes one line on standard error and starts the frontend all the same; the
+worktree hook then fails. The broker serves the worktree hook only: a
 `git pull`, `git switch` or `git rebase` that changes `.githooks/` still fails inside the
 sandbox. A `git worktree` command run directly fails too, and the guard refuses it
 ([the agentbox worktree check](guard-hooks.md#the-agentbox-worktree-check)). A running broker

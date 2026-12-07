@@ -1025,11 +1025,13 @@ URL is a local path is refused too: remove it with `git remote remove <name>`, o
 `remove` before it asks git for the worktrees.
 
 **Under `agentbox`, a broker outside the sandbox runs the `git` work.** `srt` denies writes to
-every `.githooks`, so a `git worktree add` inside it fails. `agentbox` starts the broker
-`worktree.py --serve <socket> --parent <pid> --settings <file>` outside `srt`, with its socket in
-`~/.local/state/research-harness/broker/` and `<file>` the `srt` settings file of the frontend,
-and exports the socket's path as `AGENTBOX_BROKER`.
-With `AGENTBOX` set, the hook runs no `git`: it sends its payload to that socket as one JSON line,
+every `.githooks`, so a `git worktree add` inside it fails. `agentbox` starts the broker in its
+TCP mode below, `worktree.py --listen <base> --parent <pid> --settings <file>`, outside `srt`,
+with `<base>` in `~/.local/state/research-harness/broker/` and `<file>` the `srt` settings file of
+the frontend, and exports `AGENTBOX_BROKER`, `AGENTBOX_BROKER_TOKEN` and `AGENTBOX_SETTINGS` from
+the broker's files ([The launcher agentbox](../components/sandbox.md#the-launcher-agentbox)).
+The broker's other form, `--serve <socket>`, listens on a Unix socket instead.
+With `AGENTBOX` set, the hook runs no `git`: it sends its payload to the broker as one JSON line,
 and the broker runs the create or the remove above in a process of its own,
 `worktree.py --boxed <profile>`, with `GIT_TERMINAL_PROMPT=0`, and replies with the path or the
 error. The broker answers a request
