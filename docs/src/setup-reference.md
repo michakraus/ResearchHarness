@@ -323,6 +323,14 @@ Julia code only.
 brew install jolars/tap/fatou
 ```
 
+**With the component `lean` only**, Homebrew installs `elan-init` for the Lean 4 toolchain
+manager. `elan-init` conflicts with Homebrew's unrelated LeanCloud `lean-cli` formula: if
+`lean-cli` is installed, run `brew uninstall lean-cli` first.
+
+```bash
+brew install elan-init
+```
+
 `harness` starts on the `python3` of the `PATH`, which must be 3.9 or later, and then runs on the
 interpreter of its Python environment, which it makes with `uv` the first time that it runs
 outside a [session](concepts.md#session); below 3.14, uv fetches Python 3.14 for it. `python`
@@ -539,6 +547,85 @@ fatou --version
 juliaup --version
 julia --version
 test -x ~/.julia/bin/kaimon && echo KAIMON-OK
+```
+
+## Lean and its tools
+
+**With the component `lean` only.** **Without Lean 4 code, skip this step.**
+
+**What `harness setup` does.** It installs `elan` (through Homebrew `elan-init` on macOS and
+through the upstream `elan-init.sh` installer on Linux) and `lean-lsp-mcp` into
+`~/.local/bin/lean-lsp-mcp` with `uv tool install`. When `lean_project` is set in the profile,
+`harness install --apply` registers the `lean-lsp` MCP server in each chosen
+[frontend](concepts.md#frontend). `harness setup` does not create a Lean project or download
+Mathlib; it prints those steps under *By hand* when `lean_project` is unset or holds no Lake
+project.
+
+**Why.** `elan` manages the Lean 4 toolchain pinned by a project's `lean-toolchain` file, and
+`lean-lsp-mcp` exposes `lake serve` over MCP so agents inspect proof goals and diagnostics without
+cold `lake build` runs. [Dependencies](dependencies.md#elan) describes both tools.
+
+### elan
+
+On macOS, Homebrew installs `elan-init`, in [The packages](#the-packages). If Homebrew's unrelated
+LeanCloud `lean-cli` formula is installed, uninstall it first (`brew uninstall lean-cli`).
+
+On Linux, the upstream installer installs `elan`, `lean` and `lake` into `~/.elan/bin`, and the
+second line puts that directory on the `PATH` of the shell that you are in:
+
+```bash
+curl -fsSL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y
+export PATH="$HOME/.elan/bin:$PATH"
+```
+
+Add the `export` line to your shell startup file too, so that each new shell finds `elan` and
+`lake`.
+
+### lean-lsp-mcp
+
+This command installs `lean-lsp-mcp` into `~/.local/bin/lean-lsp-mcp` on both macOS and Linux:
+
+```bash
+uv tool install lean-lsp-mcp
+```
+
+### Your Lean 4 project (by hand)
+
+`harness setup` installs the tools, but **you create or clone the Lean 4 workspace yourself** and
+point the profile at it. Keep one shared Lake project (for example `~/Research/Formal`) so Mathlib
+and its `.olean` cache are stored once instead of per paper or package.
+
+1. Create a new Mathlib-backed Lake project (or clone your existing one on a second machine):
+
+   ```bash
+   cd ~/Research
+   lake +leanprover-community/mathlib4:lean-toolchain new Formal math
+   ```
+
+   On another machine that shares the same repository, run `git clone <your-repo> ~/Research/Formal`
+   instead of `lake new`.
+
+2. Download the prebuilt Mathlib `.olean` cache and build once so `lean-lsp-mcp` starts cleanly
+   without compiling Mathlib from source:
+
+   ```bash
+   cd ~/Research/Formal
+   lake exe cache get
+   lake build
+   ```
+
+3. Set `lean_project = "~/Research/Formal"` in `~/.config/research-harness/profile.toml` (or in
+   your dotfiles template), then run `harness install --apply` so each chosen frontend registers
+   `lean-lsp` for that project.
+
+**Check.** Each command prints a version or `LEAN-LSP-OK`, and `harness doctor` reports `PASS` for
+`elan` and `lean-lsp-mcp`:
+
+```bash
+elan --version
+lake --version
+test -x ~/.local/bin/lean-lsp-mcp && echo LEAN-LSP-OK
+harness doctor
 ```
 
 ## The frontends

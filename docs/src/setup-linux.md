@@ -100,8 +100,11 @@ the run names the step and goes on. Start `claude` once, then run `harness trust
 step: with `jobs`, the lingering line for an administrator, unless `loginctl show-user` reads
 `Linger=yes`, and without `claude_remote`, the key that the autocommit job needs (the script
 `claude-autocommit` is still copied into `~/.local/bin`, but its job is not enabled); with
-`antigravity`, the Antigravity app, and `harness install --apply` after its first start; each tool
-with no package, release or installer; and one `export PATH=…` line. That line holds each
+`antigravity`, the Antigravity app, and `harness install --apply` after its first start; with
+`lean`, creating or cloning your Lean 4 project, running `lake exe cache get && lake build`,
+setting `lean_project` in the profile, and running `harness install --apply`
+([Lean and its tools](setup-reference.md#lean-and-its-tools)); each tool with no package, release
+or installer; and one `export PATH=…` line. That line holds each
 directory that the installed programs are in and that the `PATH` of the shell that started
 `harness setup` lacks: `~/.local/bin`, with `julia` also `~/.juliaup/bin` and `~/.julia/bin`, with
 `lean` also `~/.elan/bin`, and with `opencode` also `~/.opencode/bin`. With zsh as your login shell, `harness setup` asks y/N

@@ -95,8 +95,12 @@ start: the run names the step and goes on. Start `claude` once, then run `harnes
 
 **By hand.** `harness setup` prints the steps that it cannot do under *By hand*, before its last
 step. With the frontend `antigravity`, install the Antigravity app from
-<https://antigravity.google/>, start it once, then run `harness install --apply`. With `jobs` and
-without `claude_remote`, a line names the key that the autocommit job needs; the script
+<https://antigravity.google/>, start it once, then run `harness install --apply`. With the
+component `lean`, create or clone your Lean 4 project, run `lake exe cache get && lake build`, set
+`lean_project` in the profile to its path, and run `harness install --apply`
+([Lean and its tools](setup-reference.md#lean-and-its-tools)); if `brew install elan-init`
+conflicts with Homebrew's unrelated `lean-cli` formula, run `brew uninstall lean-cli` first. With
+`jobs` and without `claude_remote`, a line names the key that the autocommit job needs; the script
 `claude-autocommit` is still copied into `~/.local/bin`, but its job is not enabled. One line is an
 `export PATH=…` line. It holds each directory that the installed programs are in and that the
 `PATH` of the shell that started `harness setup` lacks: `~/.local/bin`, and with `julia` also
