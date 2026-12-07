@@ -1,10 +1,11 @@
 #!/bin/sh
 # agentbox <frontend> [args...]: start one CLI frontend under the sandbox runtime srt, with the srt
-# settings file that `harness install` writes for it. The frontends are the commands claude,
-# opencode, omp and agy; agy reads the settings file of the policy name antigravity. It runs
+# settings file of the session that the worktree broker writes, or, where the broker gives no
+# address, with the settings file that `harness install` writes for the frontend (see the worktree
+# broker below). The frontends are the commands claude, opencode, omp and agy; agy reads the
+# settings file of the policy name antigravity. It runs
 #
-#   ~/.local/bin/srt --settings ~/.config/research-harness/sandbox/<policy name>.json -- \
-#       <program> <extra> <args...>
+#   ~/.local/bin/srt --settings $AGENTBOX_SETTINGS -- <program> <extra> <args...>
 #
 # where <program> is the path that `command -v` gives on the caller's PATH without the entries
 # that match */cmux-cli-shims/* or */cmux-cli-shims: a cmux shim is the first claude on the PATH
@@ -50,23 +51,31 @@
 #
 # The worktree broker: srt denies writes to every .githooks, so Claude Code's worktree hook cannot
 # run git worktree add inside it, and sends its payload to a broker outside srt. The script makes
-# ~/.local/state/research-harness/broker with mode 700, removes a stale socket <PID>.sock there,
-# starts
+# ~/.local/state/research-harness/broker with mode 700, removes the stale files <PID>.addr and
+# <PID>-box.json there, starts
 #
 #   ~/.local/share/research-harness/python/bin/python ~/.claude/hooks/worktree.py \
-#       --serve ~/.local/state/research-harness/broker/<PID>.sock --parent <PID> \
+#       --listen ~/.local/state/research-harness/broker/<PID> --parent <PID> \
 #       --settings ~/.config/research-harness/sandbox/<policy name>.json
 #
 # with the settings file of the frontend's own policy name, in the background, with its stdout and
-# stderr in broker.log of the run directory, and exports AGENTBOX_BROKER as the socket's path once
-# the socket exists. The broker runs every git of a request inside srt, with that settings file
-# and one staging directory of its own added to its writes (hooks/worktree.py). <PID> is the
-# script's own process ID, which exec hands on to srt, so the broker ends with srt. Where the
-# interpreter is not an executable file, the hook is not a readable file, the directory cannot be
-# made, or no socket appears within 5 seconds, it exports no AGENTBOX_BROKER, not even the
-# caller's, writes one line on stderr that names the cause, and starts the program all the same;
-# the hook then fails closed. A broker that refuses its settings file binds no socket, so it fails
-# the same way.
+# stderr in broker.log of the run directory, and waits at most 5 seconds for the broker's address
+# file <PID>.addr to hold a line. The broker listens on 127.0.0.1 at a port that the system picks,
+# writes the settings file of the session <PID>-box.json, the frontend's with 127.0.0.1:<port> in
+# its network list, so that srt's proxy lets the box reach the broker, and last the line
+# 127.0.0.1:<port> <token> to <PID>.addr. The script reads that line with read -r, checks that the
+# address is 127.0.0.1:<digits> and the token 64 hex digits, and exports AGENTBOX_BROKER as the
+# address, AGENTBOX_BROKER_TOKEN as the token, and AGENTBOX_SETTINGS as <PID>-box.json, with which
+# srt runs. The token goes on no command line: every process in the box can read srt's arguments.
+# The broker runs every git of a request inside srt, with the settings file of the policy name and
+# one staging directory of its own added to its writes (hooks/worktree.py). <PID> is the script's
+# own process ID, which exec hands on to srt, so the broker ends with srt. Where the interpreter
+# is not an executable file, the hook is not a readable file, the directory cannot be made, no
+# line appears in the address file within 5 seconds, or the line has another form, it exports
+# neither AGENTBOX_BROKER nor AGENTBOX_BROKER_TOKEN, not even the caller's, exports
+# AGENTBOX_SETTINGS as the settings file of the policy name, writes one line on stderr that names
+# the cause, and starts the program all the same; the hook then fails closed. A broker that
+# refuses its settings file writes no address file, so it fails the same way.
 #
 # The forges: the script exports GIT_TERMINAL_PROMPT=0, so that git fails at once where no
 # credential helper answers, and removes the caller's GITLAB_ACCESS_TOKEN and OAUTH_TOKEN, which
@@ -79,16 +88,17 @@
 # and starts the program all the same.
 #
 # Outside a subshell, the script assigns no shell variable other than AGENTBOX, the three cache
-# variables, GLAB_CONFIG_DIR, GH_CONFIG_DIR, AGENTBOX_BROKER, GIT_TERMINAL_PROMPT, GITLAB_HOST and
-# GITLAB_TOKEN, so that every other variable of the caller but GITLAB_ACCESS_TOKEN and OAUTH_TOKEN,
-# which it removes, reaches the program unchanged; each value is a positional parameter. It exits 2
-# with one line on stderr, and starts nothing, when no frontend or an unknown one is named, when
-# AGENTBOX is set, when srt or a settings file is missing, when the program is not on the PATH
-# without the cmux shims, when what `command -v` gives does not start with / (a function that
-# /bin/sh imports, or, where /bin/sh is dash, a program in a relative PATH entry), when mktemp
-# cannot make the run directory, and when claude gets a --settings of the caller's: Claude Code
-# keeps only the last --settings, so the caller's would turn its own sandbox on again. A refused run
-# makes no directory. Otherwise srt's exit status is the script's.
+# variables, GLAB_CONFIG_DIR, GH_CONFIG_DIR, AGENTBOX_BROKER, AGENTBOX_BROKER_TOKEN,
+# AGENTBOX_SETTINGS, GIT_TERMINAL_PROMPT, GITLAB_HOST and GITLAB_TOKEN, so that every other
+# variable of the caller but GITLAB_ACCESS_TOKEN and OAUTH_TOKEN, which it removes, reaches the
+# program unchanged; each value is a positional parameter. It exits 2 with one line on stderr, and
+# starts nothing, when no frontend or an unknown one is named, when AGENTBOX is set, when srt or a
+# settings file is missing, when the program is not on the PATH without the cmux shims, when what
+# `command -v` gives does not start with / (a function that /bin/sh imports, or, where /bin/sh is
+# dash, a program in a relative PATH entry), when mktemp cannot make the run directory, and when
+# claude gets a --settings of the caller's: Claude Code keeps only the last --settings, so the
+# caller's would turn its own sandbox on again. A refused run makes no directory. Otherwise srt's
+# exit status is the script's.
 
 usage() {
     cat <<'EOF'
@@ -187,13 +197,34 @@ caches() {
     fi
 }
 
-# broker <policy name>: start the worktree broker with the settings file of <policy name> and
-# export AGENTBOX_BROKER as its socket, as the header says; the run directory is the parent of
-# GLAB_CONFIG_DIR, which caches sets. Its values are positional parameters.
+# address: print "<address> <token>" of the first line of its standard input where <address> is
+# 127.0.0.1:<digits> and <token> 64 hex digits, and nothing otherwise. Run it in a command
+# substitution: it assigns its own variables, which then stay in the subshell.
+address() {
+    read -r addr token
+    case $addr in
+    127.0.0.1: | 127.0.0.1:*[!0-9]*) return 0 ;;
+    127.0.0.1:*) ;;
+    *) return 0 ;;
+    esac
+    case $token in
+    *[!0-9a-fA-F]*) return 0 ;;
+    esac
+    if [ "${#token}" -eq 64 ]; then
+        printf '%s %s\n' "$addr" "$token"
+    fi
+}
+
+# broker <policy name>: start the worktree broker with the settings file of <policy name>, and
+# export AGENTBOX_BROKER, AGENTBOX_BROKER_TOKEN and AGENTBOX_SETTINGS from its address file, as
+# the header says; the run directory is the parent of GLAB_CONFIG_DIR, which caches sets. Its
+# values are positional parameters.
 broker() {
-    unset AGENTBOX_BROKER
+    unset AGENTBOX_BROKER AGENTBOX_BROKER_TOKEN
+    AGENTBOX_SETTINGS=$HOME/.config/research-harness/sandbox/$1.json
+    export AGENTBOX_SETTINGS
     set -- "$HOME/.local/share/research-harness/python/bin/python" "$HOME/.claude/hooks/worktree.py" \
-        "$HOME/.local/state/research-harness/broker" "$HOME/.config/research-harness/sandbox/$1.json"
+        "$HOME/.local/state/research-harness/broker" "$AGENTBOX_SETTINGS"
     if ! [ -f "$1" ] || ! [ -x "$1" ]; then
         printf 'agentbox: no worktree broker: %s is not an executable file; run harness setup\n' "$1" >&2
         return 0
@@ -206,23 +237,29 @@ broker() {
         printf 'agentbox: no worktree broker: %s cannot be made with mode 700\n' "$3" >&2
         return 0
     fi
-    set -- "$1" "$2" "$3/$$.sock" "$4"
-    if [ -S "$3" ]; then
-        rm -f "$3"
-    fi
-    "$1" "$2" --serve "$3" --parent "$$" --settings "$4" >"${GLAB_CONFIG_DIR%/glab}/broker.log" 2>&1 </dev/null &
+    set -- "$1" "$2" "$3/$$" "$4"
+    rm -f "$3.addr" "$3-box.json"
+    "$1" "$2" --listen "$3" --parent "$$" --settings "$4" >"${GLAB_CONFIG_DIR%/glab}/broker.log" 2>&1 </dev/null &
     set -- "$3" 50
-    while ! [ -S "$1" ]; do
+    while ! (read -r _ <"$1.addr") 2>/dev/null; do
         if [ "$2" -eq 0 ]; then
-            printf 'agentbox: no worktree broker: %s did not appear within 5 seconds; see %s\n' \
-                "$1" "${GLAB_CONFIG_DIR%/glab}/broker.log" >&2
+            printf 'agentbox: no worktree broker: %s did not hold a line within 5 seconds; see %s\n' \
+                "$1.addr" "${GLAB_CONFIG_DIR%/glab}/broker.log" >&2
             return 0
         fi
         sleep 0.1
         set -- "$1" "$(($2 - 1))"
     done
-    AGENTBOX_BROKER=$1
-    export AGENTBOX_BROKER
+    set -- "$1" "$(address <"$1.addr")"
+    if [ -z "$2" ]; then
+        printf 'agentbox: no worktree broker: %s does not hold 127.0.0.1:<port> and a token of 64 hex digits\n' \
+            "$1.addr" >&2
+        return 0
+    fi
+    AGENTBOX_BROKER=${2%% *}
+    AGENTBOX_BROKER_TOKEN=${2#* }
+    AGENTBOX_SETTINGS=$1-box.json
+    export AGENTBOX_BROKER AGENTBOX_BROKER_TOKEN AGENTBOX_SETTINGS
 }
 
 # gitlab: print "<host> <token>" of the one store file in the token store's one host directory
@@ -277,14 +314,14 @@ forge() {
     export GITLAB_HOST GITLAB_TOKEN
 }
 
-# relay <policy name> <program> <args...>: where `uname -s` gives Linux, exec srt with the settings
-# file of <policy name> and the relay of the header before <program>; elsewhere return.
+# relay <policy name> <program> <args...>: where `uname -s` gives Linux, exec srt with
+# AGENTBOX_SETTINGS and the relay of the header before <program>; elsewhere return.
 relay() {
     if [ "$(uname -s)" != Linux ]; then
         return 0
     fi
     # shellcheck disable=SC2016 # the relay's expansions run in the sh inside srt, not here
-    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/$1.json" -- \
+    exec "$HOME/.local/bin/srt" --settings "$AGENTBOX_SETTINGS" -- \
         /bin/sh -c 'shift
 (
     port=${HTTP_PROXY##*:}
@@ -316,7 +353,7 @@ claude)
     export AGENTBOX
     set -- "$(resolve claude)" --settings "$HOME/.config/research-harness/sandbox/claude-inner-off.json" "$@"
     relay claude "$@"
-    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/claude.json" -- "$@"
+    exec "$HOME/.local/bin/srt" --settings "$AGENTBOX_SETTINGS" -- "$@"
     ;;
 opencode)
     shift
@@ -328,7 +365,7 @@ opencode)
     export AGENTBOX
     set -- "$(resolve opencode)" --standalone "$@"
     relay opencode "$@"
-    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/opencode.json" -- "$@"
+    exec "$HOME/.local/bin/srt" --settings "$AGENTBOX_SETTINGS" -- "$@"
     ;;
 omp)
     shift
@@ -340,7 +377,7 @@ omp)
     export AGENTBOX
     set -- "$(resolve omp)" --approval-mode yolo "$@"
     relay omp "$@"
-    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/omp.json" -- "$@"
+    exec "$HOME/.local/bin/srt" --settings "$AGENTBOX_SETTINGS" -- "$@"
     ;;
 agy)
     shift
@@ -352,7 +389,7 @@ agy)
     export AGENTBOX
     set -- "$(resolve agy)" "$@"
     relay antigravity "$@"
-    exec "$HOME/.local/bin/srt" --settings "$HOME/.config/research-harness/sandbox/antigravity.json" -- "$@"
+    exec "$HOME/.local/bin/srt" --settings "$AGENTBOX_SETTINGS" -- "$@"
     ;;
 *)
     refuse "unknown frontend; the frontends are claude, opencode, omp and agy"

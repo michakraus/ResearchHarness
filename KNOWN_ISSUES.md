@@ -1006,17 +1006,6 @@
 - kind: defect
 - found: 2026-11-17, the fix round of part G3a of the sandbox plan
 
-### K174 · `hooks/probe.py` holds a copy of `unix_bind`, `bind_verdict` and the injected-bind case of `lib/harness/sandbox.py`.
-
-- location: `hooks/probe.py:823`
-- evidence: `hooks/probe.py:823-839` defines `unix_bind` and `bind_verdict`, and `:3128-3139`
-  repeats the body of `bind_verdict_cases`, the same code as `lib/harness/sandbox.py:1982-2016`,
-  about 30 lines. `hooks/probe.py` already puts `REPO/lib` on `sys.path` and imports `harness` in
-  other groups (`from harness import install_cases`, `:5369`), so it can import them. Each copy
-  has its own mutants: the three mutants of the three-way decision run twice.
-- kind: defect
-- found: 2026-11-17, the verification of part G3a of the sandbox plan
-
 ### K175 · The worktree hook's `git fetch` reads a legacy `.git/remotes/<name>` or `.git/branches/<name>` file, whose URL the config check does not see.
 
 - location: `hooks/worktree.py:498`

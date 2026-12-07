@@ -64,14 +64,13 @@ The module has no subcommand; its cases run in `harness test`.
 """
 
 import copy
-import errno
 import json
 import os
 import pathlib
 import re
 import secrets
+import shlex
 import shutil
-import socket
 import stat
 import subprocess
 import sys
@@ -118,9 +117,9 @@ SEALED_PATHS = tuple(
 # srt's, so it is off.
 INNER_OFF_NAME = "claude-inner-off.json"
 INNER_OFF = b'{"sandbox": {"enabled": false}}\n'
-# The directory of the worktree broker's sockets, relative to the home directory: sandbox/agentbox
-# starts the broker outside srt with its socket there, and every frontend's file lets the box
-# connect to a socket there.
+# The directory of the worktree broker's files, relative to the home directory: sandbox/agentbox
+# starts the broker outside srt with its address file and settings file there, and every
+# frontend's file lets the box connect to a socket there.
 BROKER_DIR = pathlib.PurePosixPath(".local", "state", "research-harness", "broker")
 # The mode that sandbox/agentbox gives that directory.
 BROKER_MODE = 0o700
@@ -1802,21 +1801,44 @@ exit "${STUB_STATUS:-0}"
 # the broker's directory, relative to the home directory.
 BOX_PYTHON = pathlib.PurePosixPath(".local", "share", "research-harness", "python", "bin", "python")
 BOX_HOOK = pathlib.PurePosixPath(".claude", "hooks", "worktree.py")
-# The script of the cases' interpreter: it writes its arguments, each ended by a NUL, to
-# broker-args in the home directory that holds it at BOX_PYTHON, binds the socket that its third
-# argument names, as the broker's `--serve <socket>` does, and exits; the socket file stays. It
-# binds from the socket's directory, since the path of a scratch home can exceed the 103 bytes of a
-# socket path on macOS. STUB_IDLE writes the arguments and binds nothing.
+# The script of an interpreter of the cases that writes its arguments, each ended by a NUL, to
+# broker-args in the home directory that holds it at BOX_PYTHON, and nothing else.
 STUB_IDLE = """\
 #!/bin/sh
 home=${0%/.local/share/research-harness/python/bin/python}
 for a in "$@"; do printf '%s\\0' "$a"; done > "$home/broker-args"
 """
-STUB_PYTHON = (
-    STUB_IDLE
-    + 'cd "${3%/*}" && exec "@PYTHON@" -I -c '
-    + "'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' \"${3##*/}\"\n"
-).replace("@PYTHON@", sys.executable)
+# The address and the token that the cases' interpreter STUB_PYTHON writes into the broker's
+# address file; the token is made at run time.
+BROKER_ADDRESS = "127.0.0.1:4242"
+BROKER_TOKEN = secrets.token_hex(32)
+
+
+def stub_broker(line: str, *, newline: bool = True) -> str:
+    """The script of an interpreter of the cases that writes its arguments as STUB_IDLE does, then
+    `{}` to `<base>-box.json` and `line`, ended by a newline where `newline` says so, to
+    `<base>.addr`, `<base>` its third argument, as the broker's `--listen <base>` does, and binds
+    nothing."""
+    end = "\\n" if newline else ""
+    return (
+        STUB_IDLE
+        + f"printf '{{}}\\n' > \"$3-box.json\"\nprintf '%s{end}' {shlex.quote(line)} > \"$3.addr\"\n"
+    )
+
+
+# The script of the cases' interpreter: a broker that writes BROKER_ADDRESS and BROKER_TOKEN.
+STUB_PYTHON = stub_broker(f"{BROKER_ADDRESS} {BROKER_TOKEN}")
+# The variables of the worktree broker that sandbox/agentbox exports.
+BROKER_VARIABLES = ("AGENTBOX_BROKER", "AGENTBOX_BROKER_TOKEN", "AGENTBOX_SETTINGS")
+# The line that makes STUB_PYTHON exit before it writes anything where the broker's address file or
+# settings file of its base is there when it starts.
+STALE_EXIT = 'if [ -e "$3.addr" ] || [ -e "$3-box.json" ]; then exit 0; fi\n'
+# The script that writes the line $2 to the address file and {} to the settings file of its own
+# process ID in the broker's directory $1, and then execs sandbox/agentbox, $3, for omp, which so
+# finds both files of its process ID there.
+STALE_FILES = """\
+mkdir -p "$1" && printf '%s\\n' "$2" > "$1/$$.addr" && printf '{}\\n' > "$1/$$-box.json" && exec "$3" omp
+"""
 # The exit status of the stub srt in the case of the status.
 STUB_EXIT = 7
 # The variables that the shell itself sets in the environment of a program it starts.
@@ -1912,17 +1934,24 @@ class Box:
             "GITLAB_TOKEN": BOX_TOKEN,
         }
 
-    def socket(self) -> str | None:
-        """The path of the broker's socket of the last run, `<pid>.sock` in BROKER_DIR with the
-        process ID that the stub srt ran as, or None where it did not run."""
+    def base(self) -> str | None:
+        """The base path of the broker of the last run, `<pid>` in BROKER_DIR with the process ID
+        that the stub srt ran as, or None where it did not run."""
         pid = self.home / "srt-pid"
-        return f"{self.home}/{BROKER_DIR}/{pid.read_text().strip()}.sock" if pid.exists() else None
+        return f"{self.home}/{BROKER_DIR}/{pid.read_text().strip()}" if pid.exists() else None
 
     def broker(self) -> dict[str, str]:
-        """The variable of the worktree broker that a run with the stubs of `fresh` exports, or {}
-        where srt did not run."""
-        path = self.socket()
-        return {"AGENTBOX_BROKER": path} if path is not None else {}
+        """The variables of the worktree broker that a run with the stubs of `fresh` exports:
+        AGENTBOX_BROKER and AGENTBOX_BROKER_TOKEN as STUB_PYTHON writes them, and AGENTBOX_SETTINGS
+        the settings file of the session, `<base>-box.json`; or {} where srt did not run."""
+        base = self.base()
+        if base is None:
+            return {}
+        return {
+            "AGENTBOX_BROKER": BROKER_ADDRESS,
+            "AGENTBOX_BROKER_TOKEN": BROKER_TOKEN,
+            "AGENTBOX_SETTINGS": f"{base}-box.json",
+        }
 
     def broker_args(self) -> list[str] | None:
         """The arguments that the stub interpreter saw, or None where it did not run."""
@@ -1993,47 +2022,9 @@ class Box:
         return {k: v for k, v in pairs if k not in SHELL_SET}
 
 
-def unix_bind(path: str) -> None:
-    """Bind an AF_UNIX socket at `path`, and close it."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.bind(path)
-
-
-def bind_verdict(bind: Callable[[str], None], *, ci: bool) -> tuple[str, str]:
-    """Whether the cases that bind an AF_UNIX socket run here, from one `bind` at a short path in a
-    fresh private temporary directory: ("run", ""), or ("skip", <errno text>) where it raises
-    PermissionError, as in a session's sandbox; with `ci`, which says that CI runs the cases, a
-    refusal is ("wrong", <errno text>)."""
-    with tempfile.TemporaryDirectory() as directory:
-        try:
-            bind(str(pathlib.Path(directory, "s")))
-        except PermissionError as err:
-            return ("wrong" if ci else "skip"), err.strerror or str(err)
-    return "run", ""
-
-
-def bind_verdict_cases(check: Check) -> None:
-    """`bind_verdict` with an injected bind: a refused bind gives skip, and wrong where CI is set; a
-    bind that succeeds gives run."""
-
-    def refused(path: str) -> None:
-        raise PermissionError(errno.EPERM, "Operation not permitted", path)
-
-    got = [
-        bind_verdict(refused, ci=False),
-        bind_verdict(lambda _: None, ci=False),
-        bind_verdict(refused, ci=True),
-    ]
-    check(
-        got == [("skip", "Operation not permitted"), ("run", ""), ("wrong", "Operation not permitted")],
-        f"a refused bind gives skip, and wrong where CI is set; a bind that succeeds gives run: {got}",
-    )
-
-
 def broker_settings_case(check: Check, box: Box, name: str, policy: str) -> None:
     """The last two arguments of the worktree broker of the run of `name` on `box`: `--settings` and
-    the srt settings file of `policy`. The stub interpreter writes its arguments before it binds, so
-    the case runs also where this environment refuses the bind."""
+    the srt settings file of `policy`."""
     args = box.broker_args()
     check(
         args is not None and args[-2:] == ["--settings", f"{box.home}/{DIRECTORY}/{policy}.json"],
@@ -2056,23 +2047,25 @@ for a in "$@"; do printf '%s\\0' "$a"; done > "$HOME/program-args"
 
 
 def relay_cases(check: Check, root: pathlib.Path) -> None:
-    """sandbox/agentbox where `uname -s` gives Linux: srt gets its settings file, --, /bin/sh -c,
-    the relay, agentbox-relay, the policy name, the program, its extra arguments and the caller's.
-    The relay, run as sh runs it with a stub socat (RELAY_SOCAT) and a stub program
-    (RELAY_PROGRAM) that waits for socat's arguments: socat listens on 127.0.0.1:2828 and connects
-    through the port and the token of HTTP_PROXY, its stderr goes to relay.log of the run
-    directory, and the program gets each argument as one and the relay's environment."""
+    """sandbox/agentbox where `uname -s` gives Linux: srt gets the settings file of the session,
+    `<base>-box.json`, --, /bin/sh -c, the relay, agentbox-relay, the policy name, the program, its
+    extra arguments and the caller's. The relay, run as sh runs it with a stub socat (RELAY_SOCAT)
+    and a stub program (RELAY_PROGRAM) that waits for socat's arguments: socat listens on
+    127.0.0.1:2828 and connects through the port and the token of HTTP_PROXY, its stderr goes to
+    relay.log of the run directory, and the program gets each argument as one and the relay's
+    environment."""
     box = Box.fresh(root, "linux")
     (box.home / "path" / "uname").write_text("#!/bin/sh\necho Linux\n")
     tail = ["a b", "--", "", "x"]
     p = box.run("omp", *tail)
     got = box.argv() or []
-    head = ["--settings", f"{box.home}/.config/research-harness/sandbox/omp.json", "--", "/bin/sh", "-c"]
+    head = ["--settings", f"{box.base()}-box.json", "--", "/bin/sh", "-c"]
     rest = ["agentbox-relay", "omp", f"{box.home}/path/omp", "--approval-mode", "yolo", *tail]
     check(
         p.returncode == 0 and got[:5] == head and got[6:] == rest,
-        f"agentbox omp on Linux: srt runs /bin/sh -c with the relay, agentbox-relay, the policy name, the "
-        f"program and each argument as one: {p.returncode}, {got[:5]}, {got[6:]}, {p.stderr.strip()!r}",
+        f"agentbox omp on Linux: srt gets the settings file of the session and runs /bin/sh -c with the "
+        f"relay, agentbox-relay, the policy name, the program and each argument as one: {p.returncode}, "
+        f"{got[:5]}, {got[6:]}, {p.stderr.strip()!r}",
     )
     if len(got) <= len(head):
         return
@@ -2122,43 +2115,16 @@ def relay_cases(check: Check, root: pathlib.Path) -> None:
     )
 
 
-def bound_cases(check: Check, root: pathlib.Path) -> None:
-    """The cases whose runs start the stub broker, which binds an AF_UNIX socket: `forge_cases`
-    and `relay_cases`, each below its own directory of `root`."""
-    forge_cases(check, root / "forge")
-    relay_cases(check, root / "relay")
-
-
 def agentbox_cases(check: Check, root: pathlib.Path) -> None:
     """sandbox/agentbox, run as a program on a fresh `Box` below `root` per case: its mode; for each
-    frontend, the arguments that srt sees, with the caller's `a b`, `--`, the empty string, `--model`
-    and `x` each as one argument, the settings file that the worktree broker gets
-    (`broker_settings_case`), and the environment, the caller's with AGENTBOX=1, the three
-    cache variables of CACHES, the variables of the forges (`Box.forge`) and AGENTBOX_BROKER
-    (`Box.broker`) added; `resolution_cases`; `cache_cases`; `forge_cases`; `broker_cases`;
-    `relay_cases`; srt's
-    exit status; each
-    refusal, which exits 2, starts no srt, makes nothing in TMPDIR and prints one line on stderr
-    that names its cause; and the usage. A run whose broker starts binds an AF_UNIX socket: where
-    `bind_verdict` gives skip, the cases of such runs print one skip line and do not run, and where
-    it gives wrong, one wrong case says so and they run."""
-    bind_verdict_cases(check)
-    verdict, why = bind_verdict(unix_bind, ci="CI" in os.environ)
-    bound = verdict != "skip"
-    check(
-        verdict != "wrong",
-        f"the probe bind of an AF_UNIX socket succeeds, or is refused where CI is not set: {verdict} {why}",
-    )
-    if not bound:
-        check(
-            verdict == "skip",
-            f"the bind cases skip only where the probe bind is refused: {verdict} {why}",
-        )
-        print(
-            f"skip  sandbox: AF_UNIX bind refused in this environment ({why}); the agentbox cases of "
-            "srt's arguments and environment for each frontend, forge_cases, the started cases "
-            "of broker_cases and relay_cases do not run"
-        )
+    frontend, the arguments that srt sees, the settings file of the session first and the caller's
+    `a b`, `--`, the empty string, `--model` and `x` each as one argument, the settings file that
+    the worktree broker gets (`broker_settings_case`), and the environment, the caller's with
+    AGENTBOX=1, the three cache variables of CACHES, the variables of the forges (`Box.forge`) and
+    those of the worktree broker (`Box.broker`) added; `resolution_cases`; `cache_cases`;
+    `forge_cases`; `relay_cases`; `broker_cases`; srt's exit status; each refusal, which exits 2,
+    starts no srt, makes nothing in TMPDIR and prints one line on stderr that names its cause; and
+    the usage."""
     script = REPO / "sandbox" / "agentbox"
     mode = stat.S_IMODE(script.stat().st_mode) if script.is_file() else None
     # Git stores only the execute bit, so the checkout's write bits follow its umask; the install
@@ -2183,45 +2149,44 @@ def agentbox_cases(check: Check, root: pathlib.Path) -> None:
         p = box.run(name, *tail)
         want = [
             "--settings",
-            f"{box.home}/.config/research-harness/sandbox/{policy}.json",
+            f"{box.base()}-box.json",
             "--",
             f"{box.home}/path/{name}",
             *(e.replace("<home>", str(box.home)) for e in extra),
             *tail,
         ]
         got = box.argv()
-        if bound:
-            check(
-                p.returncode == 0 and got == want and p.stderr == "",
-                f"agentbox {name}: srt gets its settings file, --, the program, {extra or 'nothing'} and "
-                f"each argument as one: {p.returncode}, {got}, {p.stderr.strip()!r}",
-            )
+        check(
+            p.returncode == 0 and got == want and p.stderr == "",
+            f"agentbox {name}: srt gets the settings file of the session, --, the program, "
+            f"{extra or 'nothing'} and each argument as one: {p.returncode}, {got}, {p.stderr.strip()!r}",
+        )
         parent = (box.home / "srt-parent").read_text().strip() if got is not None else None
         check(
             parent == str(os.getpid()),
             f"agentbox {name} execs srt, whose parent is then the caller: {parent}, caller {os.getpid()}",
         )
         broker_settings_case(check, box, name, policy)
-        if not bound:
-            continue
         seen = box.environment() if got is not None else {}
         caches = box.caches()
         check(
             caches
+            and box.broker()
             and seen == {**box.env(), "AGENTBOX": "1", **caches, **box.forge(), **box.broker()}
             and box.configs_empty(),
             f"agentbox {name}: the environment is the caller's with AGENTBOX=1, npm_config_cache, "
             f"UV_CACHE_DIR and TEXMFVAR each naming its subdirectory of one new directory below TMPDIR, "
             f"GIT_TERMINAL_PROMPT=0, the store's GITLAB_HOST and GITLAB_TOKEN, GLAB_CONFIG_DIR and "
-            f"GH_CONFIG_DIR its empty subdirectories glab and gh, and AGENTBOX_BROKER: "
+            f"GH_CONFIG_DIR its empty subdirectories glab and gh, and the broker's AGENTBOX_BROKER, "
+            f"AGENTBOX_BROKER_TOKEN and AGENTBOX_SETTINGS: "
             f"{box.made()}, { {k: v for k, v in seen.items() if box.env().get(k) != v} }",
         )
 
     resolution_cases(check, root / "resolution")
     cache_cases(check, root / "caches")
-    if bound:
-        bound_cases(check, root)
-    broker_cases(check, root / "broker", bound=bound)
+    forge_cases(check, root / "forge")
+    relay_cases(check, root / "relay")
+    broker_cases(check, root / "broker")
 
     box = Box.fresh(root, "status")
     p = box.run("opencode", STUB_STATUS=str(STUB_EXIT))
@@ -2886,18 +2851,74 @@ def forge_cases(check: Check, root: pathlib.Path) -> None:
         )
 
 
-def broker_cases(check: Check, root: pathlib.Path, *, bound: bool) -> None:
-    """The worktree broker of a run. For each frontend: the stub interpreter gets `<hook> --serve
-    <home>/BROKER_DIR/<pid>.sock --parent <pid> --settings <home>/DIRECTORY/<policy name>.json`,
-    `<pid>` being the process ID that srt runs as and the policy name that of the frontend;
-    srt's environment holds AGENTBOX_BROKER as that path, which is a socket; the directory has mode
-    700, also where it had another; broker.log is in the run directory; stderr is empty. With no
-    interpreter, an interpreter that is not executable, no hook file, a file where the directory
-    belongs, or an interpreter that binds nothing: srt runs, with no AGENTBOX_BROKER, also where the
-    caller set one, and stderr holds one line that names the cause. The started cases bind a
-    socket, and run only where `bound` says that this environment allows it."""
+def broker_edge_cases(check: Check, root: pathlib.Path) -> None:
+    """The worktree broker of a run of omp, each on a fresh `Box` below `root`: a stale address
+    file and settings file of the run's process ID are gone before the broker starts, a token in
+    capitals is taken, and an address file that appears after 1 second is waited for."""
+    # A broker that writes nothing where its files are there when it starts: the run gets a broker
+    # only where agentbox removed the stale files of its own process ID first.
+    box = Box.fresh(root, "stale")
+    (box.home / BOX_PYTHON).write_text(STUB_PYTHON.replace(STUB_IDLE, STUB_IDLE + STALE_EXIT, 1))
+    stale = f"127.0.0.1:1 {secrets.token_hex(32)}"
+    launcher = str(REPO / "sandbox" / "agentbox")
+    p = subprocess.run(
+        ["/bin/sh", "-c", STALE_FILES, "stale", str(box.home / BROKER_DIR), stale, launcher],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box.env(),
+        timeout=60,
+        check=False,
+    )
+    seen = box.environment() if box.argv() is not None else {}
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and (box.argv() or [])[:2] == ["--settings", f"{box.base()}-box.json"]
+        and {k: seen.get(k) for k in BROKER_VARIABLES} == box.broker(),
+        f"agentbox omp with a stale address file and settings file of its process ID: it removes both "
+        f"before the broker starts: {p.returncode}, {p.stderr!r}, {(box.argv() or [])[:2]}, "
+        f"{ {k: seen.get(k) for k in BROKER_VARIABLES} }",
+    )
+
+    capitals = BROKER_TOKEN.upper()
+    box = Box.fresh(root, "capitals")
+    (box.home / BOX_PYTHON).write_text(stub_broker(f"{BROKER_ADDRESS} {capitals}"))
+    p = box.run("omp")
+    seen = box.environment() if box.argv() is not None else {}
+    want = {**box.broker(), "AGENTBOX_BROKER_TOKEN": capitals}
+    check(
+        p.returncode == 0 and p.stderr == "" and {k: seen.get(k) for k in BROKER_VARIABLES} == want,
+        f"agentbox omp with a token in capitals: srt gets it: {p.stderr!r}, "
+        f"{ {k: seen.get(k) for k in BROKER_VARIABLES} }",
+    )
+
+    box = Box.fresh(root, "slow")
+    (box.home / BOX_PYTHON).write_text(STUB_PYTHON.replace(STUB_IDLE, STUB_IDLE + "sleep 1\n", 1))
+    p = box.run("omp")
+    seen = box.environment() if box.argv() is not None else {}
+    check(
+        p.returncode == 0 and p.stderr == "" and {k: seen.get(k) for k in BROKER_VARIABLES} == box.broker(),
+        f"agentbox omp with a broker that writes its address file after 1 second: srt gets its variables: "
+        f"{p.stderr!r}, { {k: seen.get(k) for k in BROKER_VARIABLES} }",
+    )
+
+
+def broker_cases(check: Check, root: pathlib.Path) -> None:
+    """The worktree broker of a run. For each frontend: the stub interpreter gets `<hook> --listen
+    <home>/BROKER_DIR/<pid> --parent <pid> --settings <home>/DIRECTORY/<policy name>.json`, `<pid>`
+    being the process ID that srt runs as and the policy name that of the frontend; srt gets
+    `--settings <home>/BROKER_DIR/<pid>-box.json` first, and its environment holds the variables of
+    `Box.broker`; no argument of srt or of the interpreter holds the token; the directory has mode
+    700, also where it had another; broker.log is in the run directory; stderr is empty. Then
+    `broker_edge_cases`. With no interpreter, an interpreter that is not executable, no hook file, a
+    file where the directory belongs, an interpreter that writes no address file, or an address
+    file whose line is not `127.0.0.1:<digits> <64 hex digits>`: srt runs with the settings file of
+    the policy name, with no AGENTBOX_BROKER and no AGENTBOX_BROKER_TOKEN, also where the caller set
+    them, with AGENTBOX_SETTINGS that file, and stderr holds one line that names the cause. So does
+    an address file whose line has no newline."""
     policies = {"claude": "claude", "opencode": "opencode", "omp": "omp", "agy": "antigravity"}
-    for name, policy in policies.items() if bound else ():
+    for name, policy in policies.items():
         box = Box.fresh(root / "started", name)
         settings = f"{box.home}/{DIRECTORY}/{policy}.json"
         directory = box.home / BROKER_DIR
@@ -2905,28 +2926,31 @@ def broker_cases(check: Check, root: pathlib.Path, *, bound: bool) -> None:
             directory.mkdir(parents=True, mode=0o755)
             directory.chmod(0o755)
         p = box.run(name)
-        path = box.socket()
-        pid = path and pathlib.PurePosixPath(path).stem
+        base = box.base()
+        pid = base and pathlib.PurePosixPath(base).name
         made = box.made()
         mode = stat.S_IMODE(directory.stat().st_mode) if directory.is_dir() else None
+        got = box.argv() or []
         seen = box.environment() if box.argv() is not None else {}
         args = box.broker_args()
         check(
             p.returncode == 0
             and p.stderr == ""
-            and path is not None
-            and args == [str(box.home / BOX_HOOK), "--serve", path, "--parent", pid, "--settings", settings]
-            and seen.get("AGENTBOX_BROKER") == path
-            and pathlib.Path(path).is_socket()
+            and base is not None
+            and args == [str(box.home / BOX_HOOK), "--listen", base, "--parent", pid, "--settings", settings]
+            and got[:2] == ["--settings", f"{base}-box.json"]
+            and {k: seen.get(k) for k in BROKER_VARIABLES} == box.broker()
+            and not [a for a in [*got, *(args or [])] if BROKER_TOKEN in a]
             and mode == BROKER_MODE
             and len(made) == 1
             and (made[0] / "broker.log").is_file(),
             f"agentbox {name}{' with a broker directory of mode 755' if name == 'omp' else ''}: the "
-            f"interpreter gets the hook, --serve <home>/{BROKER_DIR}/<pid>.sock, --parent <pid> of srt and "
-            f"--settings <home>/{DIRECTORY}/{policy}.json, "
-            f"srt gets AGENTBOX_BROKER as that socket, the directory has mode 700, and broker.log is in the "
-            f"run directory: {p.returncode}, {p.stderr!r}, {args}, {seen.get('AGENTBOX_BROKER')}, "
-            f"{mode and oct(mode)}, {made}",
+            f"interpreter gets the hook, --listen <home>/{BROKER_DIR}/<pid>, --parent <pid> of srt and "
+            f"--settings <home>/{DIRECTORY}/{policy}.json, srt gets --settings <base>-box.json and "
+            f"AGENTBOX_BROKER, AGENTBOX_BROKER_TOKEN and AGENTBOX_SETTINGS from the address file, no "
+            f"argument holds the token, the directory has mode 700, and broker.log is in the run "
+            f"directory: {p.returncode}, {p.stderr!r}, {args}, {got[:2]}, "
+            f"{ {k: seen.get(k) for k in BROKER_VARIABLES} }, {mode and oct(mode)}, {made}",
         )
 
     def write(relative: pathlib.PurePosixPath, text: str) -> Callable[[pathlib.Path], None]:
@@ -2936,6 +2960,12 @@ def broker_cases(check: Check, root: pathlib.Path, *, bound: bool) -> None:
 
         return change
 
+    broker_edge_cases(check, root)
+
+    def line(text: str, *, newline: bool = True) -> Callable[[pathlib.Path], None]:
+        return write(BOX_PYTHON, stub_broker(text, newline=newline))
+
+    address = ["<base>.addr"]
     changes: list[tuple[str, Callable[[pathlib.Path], object], list[str]]] = [
         ("no interpreter", lambda h: (h / BOX_PYTHON).unlink(), [f"<home>/{BOX_PYTHON}"]),
         (
@@ -2949,31 +2979,48 @@ def broker_cases(check: Check, root: pathlib.Path, *, bound: bool) -> None:
             write(BROKER_DIR, ""),
             [f"<home>/{BROKER_DIR}", "cannot be made"],
         ),
-        (
-            "an interpreter that binds nothing",
-            write(BOX_PYTHON, STUB_IDLE),
-            [f"<home>/{BROKER_DIR}/", "5 seconds"],
-        ),
+        ("an interpreter that writes no address file", write(BOX_PYTHON, STUB_IDLE), [*address, "5 seconds"]),
+        ("the address localhost:4242", line(f"localhost:4242 {BROKER_TOKEN}"), address),
+        ("the address 127.0.0.10:4242", line(f"127.0.0.10:4242 {BROKER_TOKEN}"), address),
+        ("an address with no port", line(f"127.0.0.1: {BROKER_TOKEN}"), address),
+        ("a port that holds a letter", line(f"127.0.0.1:42a2 {BROKER_TOKEN}"), address),
+        ("the address 127.0.0.1:4242 with no token", line(BROKER_ADDRESS), address),
+        ("the token xyz", line(f"{BROKER_ADDRESS} xyz"), address),
+        ("a token of 63 hex digits", line(f"{BROKER_ADDRESS} {BROKER_TOKEN[:63]}"), address),
+        ("a token of 65 hex digits", line(f"{BROKER_ADDRESS} {BROKER_TOKEN}0"), address),
+        ("a token whose last digit is g", line(f"{BROKER_ADDRESS} {BROKER_TOKEN[:63]}g"), address),
+        ("a third field after the token", line(f"{BROKER_ADDRESS} {BROKER_TOKEN} x"), address),
     ]
-    for label, change, words in changes:
-        for caller in ({}, {"AGENTBOX_BROKER": "/caller/stale.sock"}):
-            box = Box.fresh(
-                root / "failed" / ("caller" if caller else "plain"), label.replace(" ", "-").replace("'", "")
-            )
-            change(box.home)
-            p = box.run("omp", variables=caller)
-            seen = box.environment() if box.argv() is not None else {}
-            check(
-                p.returncode == 0
-                and box.argv() is not None
-                and "AGENTBOX_BROKER" not in seen
-                and p.stderr.count("\n") == 1
-                and p.stderr.endswith("\n")
-                and all(w.replace("<home>", str(box.home)) in p.stderr for w in words),
-                f"agentbox omp with {label}{', and AGENTBOX_BROKER set by the caller' if caller else ''}: "
-                f"srt runs with no AGENTBOX_BROKER, and one line on stderr names {words}: {p.returncode}, "
-                f"{box.argv() is not None}, {seen.get('AGENTBOX_BROKER')}, {p.stderr!r}",
-            )
+    callers: list[dict[str, str]] = [
+        {},
+        {"AGENTBOX_BROKER": "/caller/stale.sock", "AGENTBOX_BROKER_TOKEN": "caller"},
+    ]
+    runs = [(label, change, words, caller) for label, change, words in changes for caller in callers]
+    no_newline = line(f"{BROKER_ADDRESS} {BROKER_TOKEN}", newline=False)
+    runs.append(("an address line with no newline", no_newline, [*address, "5 seconds"], {}))
+    for label, change, words, caller in runs:
+        box = Box.fresh(root / "failed" / ("caller" if caller else "plain"), re.sub(r"[^\w.-]", "-", label))
+        change(box.home)
+        p = box.run("omp", variables=caller)
+        got = box.argv()
+        seen = box.environment() if got is not None else {}
+        fixed = f"{box.home}/{DIRECTORY}/omp.json"
+        named = [w.replace("<home>", str(box.home)).replace("<base>", str(box.base())) for w in words]
+        check(
+            p.returncode == 0
+            and got is not None
+            and got[:2] == ["--settings", fixed]
+            and "AGENTBOX_BROKER" not in seen
+            and "AGENTBOX_BROKER_TOKEN" not in seen
+            and seen.get("AGENTBOX_SETTINGS") == fixed
+            and p.stderr.count("\n") == 1
+            and p.stderr.endswith("\n")
+            and all(w in p.stderr for w in named),
+            f"agentbox omp with {label}{', and the broker variables set by the caller' if caller else ''}: "
+            f"srt runs with the settings file of omp, AGENTBOX_SETTINGS that file and no AGENTBOX_BROKER "
+            f"or AGENTBOX_BROKER_TOKEN, and one line on stderr names {words}: {p.returncode}, "
+            f"{got and got[:2]}, { {k: seen.get(k) for k in BROKER_VARIABLES} }, {p.stderr!r}",
+        )
 
 
 def cache_cases(check: Check, root: pathlib.Path) -> None:
