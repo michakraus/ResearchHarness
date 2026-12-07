@@ -899,9 +899,9 @@ def omp_cases(case, fresh, run):
     case(
         lambda: (
             all(listed.get(f"rules/{s.name}") == "INSTALL" for s in cast("list[pathlib.Path]", sources))
-            and len(cast("list[pathlib.Path]", sources)) == 9
+            and len(cast("list[pathlib.Path]", sources)) == 10
         ),
-        "the dry run lists one rules/<name>.md per rule source, 9: "
+        "the dry run lists one rules/<name>.md per rule source, 10: "
         f"{sorted(k for k in listed if k.startswith('rules/'))}",
     )
     code, text = run(base, "--apply")
@@ -1219,7 +1219,7 @@ def omp_cases(case, fresh, run):
 
     case(
         lambda: {s.name: rendered_rule(s) for s in sources} == {s.name: [] for s in sources},
-        "each of the 9 rules is rendered with globs equal to its paths, its description, no paths key, and the "
+        "each of the 10 rules is rendered with globs equal to its paths, its description, no paths key, and the "
         "body byte for byte: "
         + ", ".join(f"{s.name} {rendered_rule(s)}" for s in sources if rendered_rule(s)),
     )

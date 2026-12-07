@@ -27,8 +27,9 @@ form and prove, in the same file, the lemma that relates it to Mathlib's.
 
 **Show that a theorem is not vacuous**: give an instance that satisfies all its hypotheses.
 **Show that a hypothesis is needed** when the formalisation adds one that the source omits: prove
-a counterexample without it, or confirm it with `lean_minimal_hypotheses`. A missing hypothesis is
-a finding about the source only with that evidence.
+a counterexample without it. `lean_minimal_hypotheses` shows only that a proof uses a hypothesis,
+not that the statement needs it. A missing hypothesis is a finding about the source only with a
+counterexample.
 
 ## Citing the source
 
