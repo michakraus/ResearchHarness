@@ -1356,6 +1356,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   citation key alone, such as `[greydanus2019hamiltonian](@cite)` among the package's
   architectures, which no name pattern matches (E round 1, *Move the Hamiltonian and Lagrangian
   networks*)
+- a removal of one of two routes to one server: a case of the removed route counted as covered by
+  a case of the kept route that runs only in this process or as a unit call, so the check through
+  a real server is lost, such as a 70 KiB request to a real broker over the removed Unix socket,
+  whose only TCP twin was an in-process case. For each removed case, name the kept case that runs
+  the same request through a real server, and port the case where none does (W3 round 1, *Reach
+  the worktree broker under agentbox on Linux*)
 - a *Tests catch* item that names a check outside the mutant's domain, such as a reachability
   test that walks only `test/` named for a file left in `src/`: run the named mutant against the
   named check while the spec is written (E round 1, *Move the Hamiltonian and Lagrangian networks*)
