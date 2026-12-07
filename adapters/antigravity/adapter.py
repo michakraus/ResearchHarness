@@ -553,7 +553,7 @@ def render_permissions(
             else:
                 reason = (
                     "no Antigravity rule renders it: the rules come from the Bash, Read and Edit entries, "
-                    "the allow hosts and the Kaimon tools"
+                    "the allow hosts and the harness-managed MCP tools"
                 )
             if rule is None:
                 dropped.append((key, entry, reason))
@@ -935,7 +935,8 @@ def merge_mcp(path: pathlib.Path, servers: dict[str, JsonValue]) -> bytes:
     the file."""
     claude = frontends.adapter("claude")
     refused = (
-        "; the install sets mcpServers.kaimon of a JSON object in a regular file there, and writes nothing"
+        "; the install sets harness-managed entries under mcpServers of a JSON object in a regular file "
+        "there, and writes nothing"
     )
     text = read_regular(path, refused)
     if text is not None and text.strip():

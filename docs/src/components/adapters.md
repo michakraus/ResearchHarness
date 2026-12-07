@@ -180,9 +180,11 @@ install writes the paths of OpenCode's own copies. The `provider` entries come f
 `providers.toml` beside the profile, as [profile.md](../profile.md#the-providers) maps them.
 Before them, the install writes one entry for each provider of the `context_limits` of
 `models.toml`, with that limit. When a provider is in both, the install stops with exit status 2.
-The `mcp` entry connects to the Kaimon server at `http://127.0.0.1:2828/`, which
+The `mcp` block connects to the Kaimon server at `http://127.0.0.1:2828/`, which
 `launchagents/kaimon.plist` starts. The token comes from `~/.config/kaimon/auth-token` when
-OpenCode reads the file, so no secret is in the repository. `experimental.subagent_depth` is 2,
+OpenCode reads the file, so no secret is in the repository. When `[setup]` chooses `lean` and
+`lean_project` is set, the install adds the local `lean-lsp` server to `mcp`.
+`experimental.subagent_depth` is 2,
 so that a builder that the dispatcher starts can start `julia-branch-verifier`,
 `python-branch-verifier` or a `reader`,
 and an `editor` can start a `writer`.

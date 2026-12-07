@@ -121,7 +121,8 @@ The plan holds these steps, in this order:
    and `npx` in `~/.local/bin` link into it;
 4. the vendor installers, in this order: juliaup, Julia through juliaup when juliaup is there
    (`juliaup update` when Julia is below its minimum), fatou on Ubuntu, Kaimon as a Julia app,
-   Claude Code, and on Ubuntu OpenCode (with `--no-modify-path`) and oh-my-pi;
+   elan on Ubuntu, `lean-lsp-mcp` through `uv tool install`, Claude Code, and on Ubuntu OpenCode
+   (with `--no-modify-path`) and oh-my-pi;
 5. with any frontend, `srt` from `sandbox/srt/package-lock.json`: `npm ci --ignore-scripts` into
    `~/.local/share/research-harness/srt/<version>/`, and `~/.local/bin/srt` linked into it, unless
    that tree of the same lockfile is linked already
