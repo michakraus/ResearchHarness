@@ -241,6 +241,8 @@ Beside the critic, spawn `julia-test-runner` on the worktree: `run-tests.jl <wor
 every command under the builder's *Left for the dispatcher* except the generated sweep. The critic runs only the test files
 the diff reaches; the whole suite is this run's, because a suite of 20–100 minutes in the builder's
 or the critic's context writes that context again in full after every 5 minutes of waiting.
+The rows of the critics' *Left for the dispatcher* run in step 4, after the critics return, and
+never beside them on the same worktree.
 **For a part of another pair, run the repository's own suite yourself instead**, in the
 background, with its log in a file: the suite that the plan's §V names, such as
 `harness test --log <file>`. `julia-test-runner` runs the suite of the Julia pair only.
@@ -289,12 +291,26 @@ The force-push is denied, so a branch whose history the fix rewrites goes to a n
 `<branch>-recut`, and the old one stays.
 
 **4 · Read the verdicts.** The round passes only when the critic says PASS and the suite is green,
-for a part of the Julia pair the gate exits 0, and, for a spec-delta part, every check passes and
-every CI job of the head passes. A failed gate step, with its row and detail from `gate.md`, a
-failed check and a failed CI job go to the fix builder as blocking defects of the round, verbatim,
-beside the critics' defects. Where the finish builder commits a change of code after the PASS, run
-the gate again on the pull request's head; a failure goes to the arbitrator with the trigger
-`stop after PASS`.
+for a part of the Julia pair the gate exits 0, every row of the critics' *Left for the dispatcher*
+gives its expected result, and, for a spec-delta part, every check passes and every CI job of the
+head passes. A failed gate step, with its row and detail from `gate.md`, a failed check and a
+failed CI job go to the fix builder as blocking defects of the round, verbatim, beside the critics'
+defects. Where the finish builder commits a change of code after the PASS, run the gate again on
+the pull request's head; a failure goes to the arbitrator with the trigger `stop after PASS`.
+
+**Run every row of each critic's list.** Once the critics return, run each row of each critic's
+*Left for the dispatcher* in a context with no call limit: for the Julia pair, spawn
+`julia-test-runner` with the rows' commands in the prompt, and ask for the totals and every line
+that is not `CAUGHT`, verbatim; otherwise run them yourself as a Bash call with
+`run_in_background: true`. A row's result is its verdict line: for a mutant `CAUGHT`, `SURVIVED`,
+`NO-COVERAGE`, `UNKNOWN` or `INVALID`, read from `mutate.jl`'s verdict lines and not from its exit
+status, which is 0 with a `SURVIVED`, or `killed`, `killed (timeout)`, `SURVIVED` or `invalid`
+from `harness mutate`, where both forms of `killed` are a kill; for a test file or a test part,
+the pass and fail counts. A result other than the expected one,
+such as `SURVIVED` or `NO-COVERAGE` against `CAUGHT`, is a blocking defect of the round, given to
+the fix builder verbatim with the row. A row with no verdict — `UNKNOWN`, `INVALID` or `invalid`, a
+timeout, a crash of the harness — is never a pass, as a gate exit of 3 is not: repair the harness
+or run the row again.
 
 **After each critic round, spawn a new builder; never `SendMessage` the last one.** A
 resumed builder writes its whole context again (456–458 k tokens in round 4), and a new one starts from
@@ -306,7 +322,8 @@ last builder's report as the handoff note. From here on, *the builder* is the on
 
 - **FAIL** — spawn it with `Round: fix <N>`, and add the critic's *Blocking defects*, *Other
   defects* and *Fix first*, verbatim — both critics' in round 1 — every failing testset of the
-  suite run with its output, and the reproducer directories of every critic of every earlier
+  suite run with its output, each row of the critics' *Left for the dispatcher* that did not give
+  its expected result, with that result, and the reproducer directories of every critic of every earlier
   round, not only the last. The builder fixes the blocking defects and the other defects that its
   branch causes, records the rest (`~/.claude/rules/known-issues.md`; the builder's agent), runs
   the mutants of its fix diff, re-runs every earlier reproducer, and rereads the text that its fix

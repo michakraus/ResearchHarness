@@ -129,6 +129,12 @@ two. Report which mutant each assertion catches, not a claim about "the suite".
 **The builder's report lists every mutant it ran**, named and own, with its verdict, in its
 *Mutants* table. A survivor that it leaves neither closed nor justified is a defect of the build.
 
+**The critic runs its list once.** A list of named and doubted mutants that one Bash call does not
+end goes under the critic's *Left for the dispatcher* whole, as one row that expects each mutant
+killed (`CAUGHT` from `mutate.jl`, `killed` from `harness mutate`), and the dispatcher runs it
+after the critic returns. The critic splits no list into
+single mutants, and runs a list that did not end no second time in the round.
+
 No agent runs the generated sweep on its own. A sweep's output enters the context that each later
 call reads again, and its survivors are a search with no end. Where the plan's §L asks for a
 generated sweep, the builder writes these two commands under *Left for the dispatcher*:

@@ -191,10 +191,12 @@ again**, at $5 per million tokens: $2.5 at 500 k, on every such pause. Four rule
 
 - **Each Bash call ends within 170 seconds, in the foreground.** In a sub-agent that runs in the
   background, Claude Code moves a call that runs past 180 s to the background, whatever its
-  `timeout`, and you cannot report while that job runs. Split a longer run by test file or
-  testset, one call each. A suite, a docs build or a probe that takes longer than 5 minutes in all
-  goes into your report under *Left for the dispatcher*, with the exact command. Never `sleep`,
-  and never poll a log in a loop.
+  `timeout`, and you cannot report while that job runs. Split a longer run at most by test file,
+  one call each. A run that one call does not end — its call returns exit 124 or 137, or Claude
+  Code moves it to the background — you run no second time in the round: a test file, a mutant
+  list, a selftest or a listing goes into your report under *Left for the dispatcher* whole, with
+  its exact command. A suite, a docs build or a probe that takes longer than 5 minutes in all goes
+  there too. Never `sleep`, and never poll a log in a loop.
 - **Run each Julia command under `timeout -k 10 160`.** Julia answers SIGTERM by running its exit
   path, which can block for hours after a stack overflow while a bare `timeout` waits; `-k 10`
   sends SIGKILL.
@@ -415,7 +417,8 @@ fixed in <sha7> — <false | stale | history | known-issues | form>. Then one li
 checked, n fixed>
 
 ### Left for the dispatcher
-<each run longer than 5 minutes, with its exact command, or "none">
+<each run longer than 5 minutes in all, and each run that one call does not end, with its exact
+command, or "none">
 
 ### What changed
 | file | what | why this part needs it |

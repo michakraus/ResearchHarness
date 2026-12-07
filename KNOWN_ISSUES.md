@@ -852,7 +852,7 @@
   **1 · correctness, quality, concision**, **3 · type piracy and ambiguities**, **4 · type
   instability**, **5 · avoidable allocations**, **6 · stale comments, present tense** and
   **7 · history only in `CHANGELOG.md`**; no point 2 is defined anywhere in the file.
-  `docs/src/components/agents.md:197` repeats "seven-point pass". A fix says six, or renumbers
+  `docs/src/components/agents.md:201` repeats "seven-point pass". A fix says six, or renumbers
   the points 1–6; a renumbering also changes "points 1,3,6,7 only" of the output shape
   (line 179) and every "point 3" and "point 4" of the file.
 - kind: docs
@@ -1481,6 +1481,33 @@
   K265 adds its time. The settings template gives the guard hook a `timeout` of 5 s (K121).
 - kind: defect
 - found: 2026-12-04, the verification of the branch `guard/cd-chain-linear-k259`
+
+### K268 · The route case of `script_cases` checks only two phrases of each call-limit paragraph and none of the rows' reading in `build-reviewed`, so a deleted "whole", "no second time" or row rule passes it.
+
+- location: `lib/harness/script_cases.py:564`, `dispatcher_route`
+- evidence: each agent's paragraph must name `*Left for the dispatcher*` and "one call does not
+  end" (line 564), and the entry of `skills/build-reviewed/SKILL.md` in `ROUTE_SKILLS` (line 531)
+  requires no phrase. Each of these edits leaves `harness test script_cases` at 0 wrong: delete
+  the list sentence of step 3 of `agents/julia-critic.md`; replace "whole, with its exact command"
+  in `agents/python-builder.md` with ", split by test"; replace "no second time" in
+  `agents/python-critic.md` with "again once"; delete the sentence on a conditional PASS of
+  `agents/julia-critic.md`; delete the sentence on a row not as expected or with no verdict of
+  `skills/build-reviewed/SKILL.md`; delete the paragraph *The critic runs its list once* of
+  `skills/build-part/evidence.md`. A fix adds "whole" and "no second time" to the phrases of the
+  paragraph, and `("blocking defect", "no verdict")` to the entry of `build-reviewed`.
+- kind: missing test
+- found: 2026-12-07, the critic of the branch `dispatcher-route/part-b`; the spec's requirement
+  *The suite keeps the route* names only *Left for the dispatcher* and the block
+
+### K269 · The route case counts the block `### Left for the dispatcher` of a critic anywhere in its file, so a block moved out of the output format passes.
+
+- location: `lib/harness/script_cases.py:578`, `dispatcher_route`
+- evidence: `read(path).count(LEFT_BLOCK)` counts `\n### Left for the dispatcher\n` in the whole
+  text of `agents/<critic>.md`, not inside the fenced output format. The spec's requirement *The
+  suite keeps the route* asks for a block in the output format, and its check `route.py` counts
+  the same way.
+- kind: missing test
+- found: 2026-12-07, the critic of the branch `dispatcher-route/part-b`
 
 ### K270 · The tool list of `julia-critic` has no `mcp/kaimon/ping`, though *A warm session for probes* tells it to call `ping` first.
 

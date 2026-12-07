@@ -89,10 +89,14 @@ your context is cached for 5 minutes, and a longer pause writes it again in full
 
 **Each Bash call ends within 170 seconds, in the foreground.** In a sub-agent that runs in the
 background, Claude Code moves a call that runs past 180 s to the background, whatever its
-`timeout`, and you cannot report while that job runs. Split a longer run by test file or testset,
-one call each, and run each Julia command under `timeout -k 10 160`: Julia answers SIGTERM by
-running its exit path, which can block for hours after a stack overflow while a bare `timeout`
-waits, and `-k 10` sends SIGKILL.
+`timeout`, and you cannot report while that job runs. Split a longer run at most by test file, one
+call each, and run each Julia command under `timeout -k 10 160`: Julia answers SIGTERM by running
+its exit path, which can block for hours after a stack overflow while a bare `timeout` waits, and
+`-k 10` sends SIGKILL. A run that one call does not end — its call returns exit 124 or 137, or
+Claude Code moves it to the background — you run no second time in the round: a test file, a
+mutant list, a selftest or a listing goes under *Left for the dispatcher* whole, with its exact
+command, the clause or mutant it decides, and the result that your verdict assumes, for the
+dispatcher to run after you return.
 
 ## Round 1 — judge the whole part
 
@@ -116,7 +120,10 @@ Judge `cd <worktree> && git diff origin/main...HEAD`.
    whose test you doubt, together as one list in your round's directory: check it with
    `mutate.jl <worktree> --check <list>`, then run it once with
    `mutate.jl <worktree> --warm <list> <unit> ...`. A mutant that SURVIVES shows a test that does
-   not test what it claims. Run no generated sweep of the whole diff.
+   not test what it claims. A list that one call does not end goes under
+   *Left for the dispatcher* whole, as one row that expects `CAUGHT` for each mutant; where a
+   unit runs longer than 600 s cold, the command sets `MUTATE_TIME_LIMIT=<seconds>`. Run no
+   generated sweep of the whole diff.
 4. **Probe adversarially, and broadly: this is the one broad search of the loop.** Probe every
    edge of `~/.claude/skills/build-part/edges.md` for the part's kind that its section does not
    decide, then inputs the builder did not try, in each clause's domain first, then beyond it:
@@ -185,7 +192,9 @@ suite never ran the change; a total that disagrees with its own rows; a figure f
 or from two variants timed in one process; "all call sites" from a grep that stopped at its cap;
 and an empty search result read as a negative, without the tool that produced it.
 
-**PASS only if no clause is unmet and there is no blocking defect.** A near miss is a FAIL.
+**PASS only if no clause is unmet and there is no blocking defect.** A near miss is a FAIL. A PASS
+with rows under *Left for the dispatcher* holds on the condition that each row gives its expected
+result.
 
 **Every blocking defect has a reproducer**: a probe file in your round's directory, or a command,
 that fails now and passes when the defect is fixed. Name it in the defect.
@@ -233,6 +242,12 @@ Kaimon: <warm | cold — the answer that ended the session | not used>
 
 ### Fix first
 <the one blocking defect to fix first, or "none">
+
+### Left for the dispatcher
+| command | clause or mutant | expected result |
+|:--|:--|:--|
+<one row per run that one call does not end; the expected result is the one your verdict assumes,
+such as `CAUGHT` or `passes`; or "none">
 ```
 
 `kind` is one of: defect · missing test · dead code · docs · upstream · not verified · found late.

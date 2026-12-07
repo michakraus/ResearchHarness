@@ -538,6 +538,112 @@ def fix_round_mutants(read: Callable[[str], str]) -> list[str]:
     return problems
 
 
+# The builders and critics of the loop, whose call-limit paragraph sends a run that one Bash call
+# does not end to the dispatcher, and the skills that run the critics' rows, each with the phrases
+# that its paragraph on those rows names.
+ROUTE_BUILDERS = ["julia-builder", "python-builder", "part-builder"]
+ROUTE_CRITICS = ["julia-critic", "python-critic", "part-critic"]
+CALL_LIMIT = "Each Bash call ends within 170 seconds"
+LEFT = "*Left for the dispatcher*"
+LEFT_BLOCK = "\n### Left for the dispatcher\n"
+ROUTE_SKILLS = {
+    "skills/build-part/SKILL.md": ("no verdict", "blocking defect"),
+    "skills/build-reviewed/SKILL.md": (),
+}
+
+
+def call_limit_paragraph(text: str) -> str | None:
+    """The paragraph or list item from the line that holds CALL_LIMIT, on one line, or None: it
+    ends at a blank line or at the next list item."""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if CALL_LIMIT in line), None)
+    if start is None:
+        return None
+    end = next(
+        (i for i in range(start + 1, len(lines)) if not lines[i].strip() or lines[i].startswith("- ")),
+        len(lines),
+    )
+    return " ".join(" ".join(lines[start:end]).split())
+
+
+def dispatcher_route(read: Callable[[str], str]) -> list[str]:
+    """The problems of the route of a run that one Bash call does not end, with `read(relpath)`
+    giving a file's text: each loop agent's call-limit paragraph names *Left for the dispatcher*
+    and "one call does not end", each builder's template line names both cases, each critic's
+    format holds the block once, and each skill has a paragraph on the critic's rows."""
+    problems: list[str] = []
+    for name in ROUTE_BUILDERS + ROUTE_CRITICS:
+        path = f"agents/{name}.md"
+        text = read(path)
+        if text.count(CALL_LIMIT) != 1:
+            problems.append(f"{path} holds the call-limit paragraph {text.count(CALL_LIMIT)} times")
+            continue
+        paragraph = call_limit_paragraph(text) or ""
+        problems.extend(
+            f"{path}: the call-limit paragraph lacks {phrase}"
+            for phrase in (LEFT, "one call does not end")
+            if phrase not in paragraph
+        )
+    for name in ROUTE_BUILDERS:
+        path = f"agents/{name}.md"
+        block = read(path).partition(LEFT_BLOCK)[2]
+        template = block.split("\n", 1)[0]
+        problems.extend(
+            f"{path}: the template line of the block lacks {phrase!r}"
+            for phrase in ("5 minutes", "one call")
+            if phrase not in template
+        )
+    for name in ROUTE_CRITICS:
+        path = f"agents/{name}.md"
+        count = read(path).count(LEFT_BLOCK)
+        if count != 1:
+            problems.append(f"{path} holds the block `### Left for the dispatcher` {count} times")
+    for path, phrases in ROUTE_SKILLS.items():
+        paragraphs = [" ".join(p.split()) for p in read(path).split("\n\n")]
+        if not any(f"critic's {LEFT}" in p and all(w in p for w in phrases) for p in paragraphs):
+            problems.append(f"{path} has no paragraph that names the critic's {LEFT} with {phrases}")
+    return problems
+
+
+def dispatcher_route_cases(check: Callable[[object, str], None]) -> None:
+    """The paragraph ends where it should, the route holds in the tree, and each control that
+    breaks one link of it is a problem that names the file it changes."""
+    items = f"intro\n- **{CALL_LIMIT}.** a\n  b\n- c {LEFT}\n\n{LEFT}\n"
+    paragraph = call_limit_paragraph(items)
+    single = call_limit_paragraph(f"- **{CALL_LIMIT}.** a\n- c\n")
+    check(
+        paragraph == f"- **{CALL_LIMIT}.** a b"
+        and single == f"- **{CALL_LIMIT}.** a"
+        and call_limit_paragraph("x\n") is None,
+        f"the call-limit paragraph ends at the next list item or blank line -> {paragraph!r}, {single!r}",
+    )
+    problems = dispatcher_route(lambda path: (REPO / path).read_text())
+    check(
+        not problems,
+        f"a run that one call does not end goes to the dispatcher, from each loop agent -> "
+        f"{problems or 'holds'}",
+    )
+    for path, old, new in (
+        ("agents/part-critic.md", LEFT, "the list"),
+        ("agents/python-critic.md", LEFT_BLOCK, "\n"),
+        ("agents/part-critic.md", LEFT_BLOCK, LEFT_BLOCK * 2),
+        ("agents/python-critic.md", "A run that one call does not end", "A long run"),
+        ("agents/julia-critic.md", f"**{CALL_LIMIT}", f"**{CALL_LIMIT}.**\n\n**{CALL_LIMIT}"),
+        ("agents/python-builder.md", f"under {LEFT} whole", "under the list whole"),
+        ("agents/part-builder.md", "and each run that one call does not end", "and each long run"),
+        ("skills/build-part/SKILL.md", "no verdict", "a timeout"),
+        ("skills/build-part/SKILL.md", "is a blocking defect of the round", "fails the round"),
+        ("skills/build-reviewed/SKILL.md", LEFT, "the list"),
+    ):
+
+        def lose(p: str, path: str = path, old: str = old, new: str = new) -> str:
+            text = (REPO / p).read_text()
+            return text.replace(old, new) if p == path else text
+
+        gap = [p for p in dispatcher_route(lose) if p.startswith(path)]
+        check(bool(gap), f"{path} with {old!r} as {new!r} is a problem -> {gap}")
+
+
 # The directories of the instruction text that a builder reads, and the claim that the builder
 # may not edit CHANGELOG.md.
 BUILDER_TEXT_DIRS = ("agents", "skills", "instructions")
@@ -3210,6 +3316,20 @@ def probe_cases(check: Callable[[object, str], None]) -> None:
             case(check, tmp)
 
 
+def loop_text_cases(check: Callable[[object, str], None]) -> None:
+    """The cases on the text of the agents and skills of the loop: the route of a run that one call
+    does not end, the builders of FIX_ROUND_FILES, and the builder's scratch directory and
+    changelog."""
+    dispatcher_route_cases(check)
+    builders = sorted(f"agents/{p.name}" for p in (REPO / "agents").glob("*-builder.md"))
+    missing = [b for b in builders if b not in FIX_ROUND_FILES]
+    check(
+        len(builders) > 1 and not missing,
+        f"each builder of agents/ is in FIX_ROUND_FILES: {builders} -> {missing or 'holds'}",
+    )
+    builder_text_cases(check)
+
+
 def spec_gate_cases(check: Callable[[object, str], None]) -> None:
     """The spec gate refuses a part that spans repositories, the spec bundle holds the part's
     sections and leaves out the rest, and `spec_format` runs the cases of the spec-delta format."""
@@ -3292,11 +3412,5 @@ def selftest() -> tuple[int, int]:
     # the control: without the section, the case finds the gap
     gap = fix_round_mutants(lambda path: "" if path.endswith("evidence.md") else (REPO / path).read_text())
     check(bool(gap), f"evidence.md without the section is a problem -> {gap}")
-    builders = sorted(f"agents/{p.name}" for p in (REPO / "agents").glob("*-builder.md"))
-    missing = [b for b in builders if b not in FIX_ROUND_FILES]
-    check(
-        len(builders) > 1 and not missing,
-        f"each builder of agents/ is in FIX_ROUND_FILES: {builders} -> {missing or 'holds'}",
-    )
-    builder_text_cases(check)
+    loop_text_cases(check)
     return total, wrong
