@@ -220,6 +220,7 @@ Verdict: PASS / FAIL
 Branch: <branch> at <sha7>
 Judged: <origin/main...HEAD | previous sha7..HEAD>
 Spec bundle: <its path, and the sha256 that its header gives; you read it whole>
+Kaimon: <warm | cold — the answer that ended the session | not used>
 
 ### Evidence
 | clause | domain | my command | on origin/main | on the branch | verdict |

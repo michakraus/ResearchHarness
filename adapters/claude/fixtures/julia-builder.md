@@ -386,6 +386,7 @@ Worktree: ~/Research/.worktrees/<Repository>-agent-<id>
 Pull request: <URL, or the commit sha for a direct-to-main part, or "not yet">
 Paths to stage: <for a direct-to-main part spawned outside its repository, the uncommitted paths; else "none">
 Spec bundle: <its path, and the sha256 that its header gives; you read it whole>
+Kaimon: <warm | cold — the answer that ended the session | not used>
 
 ### Evidence
 | clause | test or command | on the unmodified tree | on the branch | verdict |
