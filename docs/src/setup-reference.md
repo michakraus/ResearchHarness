@@ -1301,11 +1301,12 @@ harness install
 ## The PATH of a new shell
 
 **What `harness setup` does.** The installers put their programs into `~/.local/bin`,
-`~/.juliaup/bin`, `~/.julia/bin` and `~/.opencode/bin`, and `harness setup` runs each step with
-these directories first on its own `PATH`. A new shell finds them only through its startup file.
-So the plan compares the `PATH` of the shell that started `harness setup` with the directories
-that the chosen components and frontends use: `~/.local/bin` always, `~/.juliaup/bin` and
-`~/.julia/bin` with `julia`, and `~/.opencode/bin` with `opencode` on Linux. It prints one line
+`~/.juliaup/bin`, `~/.julia/bin`, `~/.elan/bin` and `~/.opencode/bin`, and `harness setup` runs
+each step with these directories first on its own `PATH`. A new shell finds them only through its
+startup file. So the plan compares the `PATH` of the shell that started `harness setup` with the
+directories that the chosen components and frontends use: `~/.local/bin` always, `~/.juliaup/bin`
+and `~/.julia/bin` with `julia`, `~/.elan/bin` with `lean` on Linux, and `~/.opencode/bin` with
+`opencode` on Linux. It prints one line
 with the missing ones under *By hand*, such as:
 
 ```bash

@@ -87,6 +87,11 @@ leak = ["~", "example-user"]
 # terminal it asks for the URL.
 # claude_remote = "https://git.example.org/example-user/claude.git"
 
+# The root directory of the Lean 4 project that `lean-lsp-mcp` serves. Optional: with the
+# component `lean` and this key set, `harness install` registers the `lean-lsp` MCP server in each
+# chosen frontend.
+# lean_project = "~/Research/ExampleFormal"
+
 # The model servers and accounts of OpenCode and oh-my-pi are in providers.toml beside this file,
 # which examples/providers.toml shows.
 
@@ -100,10 +105,11 @@ leak = ["~", "example-user"]
 # `harness doctor` warns about a layer of another frontend that is still installed, and nothing
 # removes it. An empty list installs no layer.
 frontends = ["claude", "opencode", "omp", "antigravity"]
-# The components: julia, rtk, jq, jobs and dotfiles. With `julia`, `harness install` installs
-# the Julia environment of the scripts, and `harness doctor` checks its packages; the install
-# reads no other component.
-components = ["julia", "rtk", "jq", "jobs", "dotfiles"]
+# The components: julia, lean, rtk, jq, jobs and dotfiles. With `julia`, `harness install`
+# installs the Julia environment of the scripts, and `harness doctor` checks its packages. With
+# `lean` and `lean_project` set above, `harness install` registers the `lean-lsp` MCP server in
+# each chosen frontend, and `harness doctor` checks `elan` and `lean-lsp-mcp`.
+components = ["julia", "lean", "rtk", "jq", "jobs", "dotfiles"]
 # Whether this machine develops the harness: with `true`, `harness install --apply` adds the `dev`
 # group of uv.lock, the tools that check the Python code, to the Python environment of the
 # harness. Optional: without it, `false`, and the environment holds no package.

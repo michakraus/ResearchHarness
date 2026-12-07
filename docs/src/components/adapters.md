@@ -45,10 +45,11 @@ those files, and no rule is added twice. The sandbox's read denies of `~/.claude
 `~/.claude/backups` and `~/.claude/.credentials.json` have their twins too. So each of these
 denies holds for the second name of its file below `~/.config/claudex/`.
 The dry run prints the diff of those sections after the line of each file.
-Then the adapter sets `mcpServers.kaimon` in `~/.claude.json` and in
-`~/.config/claudex/.claude.json`, through `ownedjson.py`, with mode 600 and no backup. The entry
-is an HTTP server at `http://127.0.0.1:2828/` with the token of `~/.config/kaimon/auth-token` as
-its bearer, which the adapter reads through the Antigravity adapter's `kaimon_token`. A missing
+Then the adapter sets `mcpServers.kaimon` (when a token exists) and `mcpServers.lean-lsp` (when
+`[setup]` chooses `lean` and `lean_project` is set) in `~/.claude.json` and in
+`~/.config/claudex/.claude.json`, through `ownedjson.py`, with mode 600 and no backup. The Kaimon
+entry is an HTTP server at `http://127.0.0.1:2828/` with the token of `~/.config/kaimon/auth-token`
+as its bearer, which the adapter reads through the Antigravity adapter's `kaimon_token`. A missing
 file is a warning, as Claude Code writes it at its first start, and so is a token file that gives
 no token. A file that the adapter cannot merge is a `REFUSED` line: the install leaves it,
 installs the other files, and exits with status 2.
@@ -179,9 +180,11 @@ install writes the paths of OpenCode's own copies. The `provider` entries come f
 `providers.toml` beside the profile, as [profile.md](../profile.md#the-providers) maps them.
 Before them, the install writes one entry for each provider of the `context_limits` of
 `models.toml`, with that limit. When a provider is in both, the install stops with exit status 2.
-The `mcp` entry connects to the Kaimon server at `http://127.0.0.1:2828/`, which
+The `mcp` block connects to the Kaimon server at `http://127.0.0.1:2828/`, which
 `launchagents/kaimon.plist` starts. The token comes from `~/.config/kaimon/auth-token` when
-OpenCode reads the file, so no secret is in the repository. `experimental.subagent_depth` is 2,
+OpenCode reads the file, so no secret is in the repository. When `[setup]` chooses `lean` and
+`lean_project` is set, the install adds the local `lean-lsp` server to `mcp`.
+`experimental.subagent_depth` is 2,
 so that a builder that the dispatcher starts can start `julia-branch-verifier`,
 `python-branch-verifier` or a `reader`,
 and an `editor` can start a `writer`.
@@ -318,8 +321,9 @@ it is not set:
 - `AGENTS.md`, from `OMP-DELTA.md`;
 - `rules/<name>.md` for each rule that the Claude Code layer installs, with `paths` written as
   `globs`;
-- `mcp.json`, with the Kaimon server alone and a request timeout of 300 s, above Kaimon's own
-  move of a slow eval to the background after 150 s;
+- `mcp.json`, with the Kaimon server and a request timeout of 300 s, above Kaimon's own
+  move of a slow eval to the background after 150 s, plus `lean-lsp` when `[setup]` chooses `lean`
+  and `lean_project` is set;
 - `agents/<name>.md` for each agent of `agents/`, with its model and its `thinking-level` from the
   model tables and the section of `UNDER-OMP.md`, and a copy for each seat of its council;
 - its own copies of `RTK.md`, `instructions/`, the guard hooks in `hooks/` and the skills in
@@ -442,10 +446,10 @@ directory `~/.gemini/config/`. The adapter writes:
   `[antigravity]` of `models.toml`, its tools from the table `TOOLS`, and the section of
   `UNDER-ANTIGRAVITY.md`;
 - `config/mcp_config.json`, with mode 600 from its first byte and no backup: the file as it is,
-  every other byte kept, with the entry `kaimon` set to Kaimon's URL and its token from
-  `~/.config/kaimon/auth-token` written out,
-  because Antigravity expands no shell form in a header. With no token, the install leaves the
-  file as it is and gives one warning;
+  every other byte kept, with `kaimon` set to Kaimon's URL and its token from
+  `~/.config/kaimon/auth-token` written out (because Antigravity expands no shell form in a header),
+  and `lean-lsp` set when `[setup]` chooses `lean` and `lean_project` is set. With neither server,
+  the install leaves the file as it is; a missing token gives one warning;
 - three keys of the CLI's `antigravity-cli/settings.json`: `permissions`, `toolPermission` and
   `enableTerminalSandbox`. The merge keeps every other byte of that file (`ownedjson.py`), and
   backs up the file it replaces;
@@ -463,11 +467,11 @@ The permission rules are the settings template's: a Bash entry becomes a `comman
 or Edit path a `read_file(…)` or `write_file(…)` rule, and a network host of `allow` or `fetch` a
 `read_url(…)` rule. A `*` of an allow rule in regex form matches no text that ends a segment, so
 the rule never matches across `;`, `|`, `&`, a substitution or a redirection. A path with a glob
-that Antigravity cannot express is dropped, and the guard's path lists cover it. Each Kaimon
-tool of the template, `mcp__kaimon__<tool>`, becomes `mcp(kaimon/<tool>)` after the other rules
-of its list, in `deny` before the rules of `denyWrite` below: the app needs one grant per Kaimon
-tool, and the wildcard `mcp(kaimon/*)` has no effect there. A Kaimon tool that the template does
-not name gets no rule, and the app asks for it.
+that Antigravity cannot express is dropped, and the guard's path lists cover it. Each MCP tool of a harness-managed server in the template, `mcp__<server>__<tool>` (for `kaimon`
+and `lean-lsp`), becomes `mcp(<server>/<tool>)` after the other rules of its list, in `deny`
+before the rules of `denyWrite` below: the app needs one grant per MCP tool, and a wildcard such
+as `mcp(kaimon/*)` has no effect there. An MCP tool that the template does not name gets no rule,
+and the app asks for it.
 Then in `allow`, the first word of each command of the template's `sandbox.excludedCommands`,
 which Claude Code runs outside its sandbox, becomes a `command(<word>)` rule, unless the list
 holds it: `command(gh)`, `command(git)`, `command(glab)` and `command(ps)`, in the CLI's settings

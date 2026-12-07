@@ -115,9 +115,9 @@ TEMPLATES = [
 ]
 
 
-# The components that `[setup]` can choose. `harness install` reads `julia`, and `harness setup`
-# installs the tools of each.
-COMPONENTS = ("julia", "rtk", "jq", "jobs", "dotfiles")
+# The components that `[setup]` can choose. `harness install` reads `julia` and `lean`, and
+# `harness setup` installs the tools of each.
+COMPONENTS = ("julia", "lean", "rtk", "jq", "jobs", "dotfiles")
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -136,8 +136,8 @@ class Setup:
 class Profile:
     """The profile, as `load` gives it: every value with `~` expanded. A list is a tuple. Without
     its key, `home`, `harness` and `autocommit_branch` have the values that `load` gives,
-    `template_host`, `launchd_prefix` and `claude_remote` are "", `setup` is `Setup()`, and an
-    optional list is ()."""
+    `template_host`, `launchd_prefix`, `claude_remote` and `lean_project` are "", `setup` is
+    `Setup()`, and an optional list is ()."""
 
     home: str
     harness: str
@@ -150,6 +150,7 @@ class Profile:
     template_host: str = ""
     launchd_prefix: str = ""
     claude_remote: str = ""
+    lean_project: str = ""
     setup: Setup = dataclasses.field(default_factory=Setup)
     docs_exceptions: tuple[str, ...] = ()
     docs_additions: tuple[str, ...] = ()
@@ -175,6 +176,7 @@ OPTIONAL = {
     "autocommit_branch": STRING,
     "launchd_prefix": STRING,
     "claude_remote": STRING,
+    "lean_project": STRING,
     "setup": TABLE,
     "docs_exceptions": LIST,
     "docs_additions": LIST,
@@ -232,6 +234,7 @@ def load(
         template_host=strings.get("template_host", ""),
         launchd_prefix=strings.get("launchd_prefix", ""),
         claude_remote=strings.get("claude_remote", ""),
+        lean_project=strings.get("lean_project", ""),
         setup=setup,
         docs_exceptions=lists.get("docs_exceptions", ()),
         docs_additions=lists.get("docs_additions", ()),
@@ -438,6 +441,7 @@ def values(profile: Profile) -> dict[str, str | list[str]]:
             ("template_host", profile.template_host),
             ("launchd_prefix", profile.launchd_prefix),
             ("claude_remote", profile.claude_remote),
+            ("lean_project", profile.lean_project),
         )
         if v
     }
@@ -2132,7 +2136,7 @@ def schema_cases() -> tuple[int, int]:
                 "an unknown component",
                 profile_text() + setup_text(components='["julia", "nosuchcomponent"]'),
                 "nosuchcomponent",
-                "julia, rtk, jq, jobs, dotfiles",
+                "julia, lean, rtk, jq, jobs, dotfiles",
             ),
             (
                 "a frontend named twice",
@@ -2259,6 +2263,7 @@ def schema_cases() -> tuple[int, int]:
             "autocommit_branch": "main",
             "launchd_prefix": "",
             "claude_remote": "",
+            "lean_project": "",
             "setup": Setup(),
             "docs_exceptions": (),
             "docs_additions": (),
@@ -2291,6 +2296,13 @@ def schema_cases() -> tuple[int, int]:
             and "'launchd_prefix'" in unset[1]
             and "{launchd_prefix}" in unset[2],
             f"an unset optional string: harness get and a template that names it exit 2 -> {unset}",
+        )
+        got = loaded(profile_text(lean_project='"~/Research/ExampleFormal"'))
+        check(
+            isinstance(got, Profile)
+            and got.lean_project == f"{user}/Research/ExampleFormal"
+            and get(got, "lean_project") == f"{user}/Research/ExampleFormal",
+            f"lean_project expands ~ and is read by get -> {getattr(got, 'lean_project', got)}",
         )
         got = loaded(profile_text(docs_exceptions="[]"))
         check(

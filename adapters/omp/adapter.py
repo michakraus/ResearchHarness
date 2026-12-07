@@ -29,8 +29,9 @@ leaves it:
                               its `paths` and `description` written as the JSON values `globs` and
                               `description` (`render_rule`); a rule source outside that grammar
                               exits 2, and so does one in a subdirectory of rules/
-  mcp.json                    the Kaimon server alone, over HTTP, with a request timeout above
-                              Kaimon's own move of a slow eval to the background (`render_mcp`)
+  mcp.json                    the Kaimon server over HTTP, with a request timeout above Kaimon's
+                              own move of a slow eval to the background, plus `lean-lsp` when
+                              `[setup]` chooses `lean` and `lean_project` is set (`render_mcp`)
   agents/<name>.md            each agent of agents/, its tools mapped by TOOLS, its model and
                               its thinking level from the model tables, and an "Under oh-my-pi"
                               section from adapters/omp/UNDER-OMP.md (`render_agent`); then a
@@ -590,17 +591,25 @@ def render_agent(
     ]
 
 
-def render_mcp():
-    """The text of mcp.json: the Kaimon server alone, over HTTP, with its token read from
-    KAIMON_TOKEN by a shell command when oh-my-pi connects, so that no secret is in the file, and
-    the request timeout KAIMON_TIMEOUT_MS."""
+def render_mcp(profile: profile_module.Profile | None = None) -> str:
+    """The text of mcp.json: the Kaimon server over HTTP, with its token read from KAIMON_TOKEN by
+    a shell command when oh-my-pi connects, so that no secret is in the file, and the request
+    timeout KAIMON_TIMEOUT_MS; plus `lean-lsp` when `profile` chooses `lean` and sets
+    `lean_project`."""
     kaimon = {
         "type": "http",
         "url": KAIMON_URL,
         "timeout": KAIMON_TIMEOUT_MS,
         "headers": {"Authorization": f"!printf 'Bearer %s' \"$(cat {KAIMON_TOKEN})\""},
     }
-    return json.dumps({"mcpServers": {"kaimon": kaimon}}, indent=2) + "\n"
+    servers: dict[str, object] = {"kaimon": kaimon}
+    if profile is not None and "lean" in profile.setup.components and profile.lean_project:
+        servers["lean-lsp"] = {
+            "command": f"{profile.home}/.local/bin/lean-lsp-mcp",
+            "args": [],
+            "env": {"LEAN_PROJECT_PATH": profile.lean_project},
+        }
+    return json.dumps({"mcpServers": servers}, indent=2) + "\n"
 
 
 def render_agents(
@@ -654,7 +663,7 @@ def render_files(
         ("extensions/guard-paths.json", interpreted(guard_paths(profile)).encode(), None),
         ("AGENTS.md", (SOURCE / "OMP-DELTA.md").read_bytes(), None),
         *((f"rules/{p.name}", text(render_rule(p, data)), None) for p, data in rules),
-        ("mcp.json", render_mcp().encode(), None),
+        ("mcp.json", render_mcp(profile).encode(), None),
         *((f"agents/{n}.md", data, None) for n, data in render_agents(agents, models, root)),
         *((dst, text(data) if dst.endswith(".md") else data, mode) for dst, data, mode in shared),
     ]
@@ -1852,6 +1861,30 @@ def omp_agent_cases(case, fresh, run, agent):
     case(
         lambda: mcp == want and f'"url": "{url}"' in oc and f"{{file:{token}}}" in oc,
         f"mcp.json holds the Kaimon entry alone, over HTTP, with the URL and the token file of opencode.jsonc: {mcp}",
+    )
+    lean_prof = profile_module.Profile(
+        home="/h",
+        harness="/h/Harness",
+        memory_project="-h",
+        tree_agents="/t",
+        org=("example-org",),
+        repository_roots=("/r",),
+        leak=("example-user",),
+        autocommit_branch="main",
+        lean_project="/h/Research/ExampleFormal",
+    )
+    lean_mcp = cast("dict[str, Any]", json_value(render_mcp(lean_prof), "mcp.json"))
+    want_lean_mcp: dict[str, object] = {
+        "command": "/h/.local/bin/lean-lsp-mcp",
+        "args": [],
+        "env": {"LEAN_PROJECT_PATH": "/h/Research/ExampleFormal"},
+    }
+    lean_ok = lean_mcp.get("mcpServers", {}).get("lean-lsp") == want_lean_mcp and "kaimon" in lean_mcp.get(
+        "mcpServers", {}
+    )
+    case(
+        lambda: lean_ok,
+        f"render_mcp adds lean-lsp alongside kaimon when lean_project is set: {lean_mcp}",
     )
     # An `ex` call that Kaimon holds up to its promotion threshold ends inside the request timeout.
     promote = [

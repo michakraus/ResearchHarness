@@ -391,7 +391,28 @@ class Doctor:
 
     def tools(self):
         out = [self.tool(*t) for t in TOOLS]
-        return out + self.packages() + [self.python_environment()]
+        return out + self.packages() + self.lean() + [self.python_environment()]
+
+    def lean(self) -> list[Result]:
+        """`elan` and `lean-lsp-mcp`, when `[setup]` chooses the `lean` component; omitted when
+        another `[setup]` leaves `lean` out."""
+        if self.profile is not None and "lean" not in self.profile.setup.components:
+            return []
+        mcp = self.home / ".local" / "bin" / "lean-lsp-mcp"
+        installed = mcp.is_file() and os.access(mcp, os.X_OK)
+        mcp_result = (
+            Result("PASS", "lean-lsp-mcp", str(mcp))
+            if installed
+            else Result(
+                "WARN",
+                "lean-lsp-mcp",
+                f"{mcp} is not an executable file: the agents have no Lean language server",
+            )
+        )
+        return [
+            self.tool("elan", "elan", ["--version"], "Lean 4 toolchains are not managed"),
+            mcp_result,
+        ]
 
     def tool(self, name: str, command: str, flags: list[str], without: str | None) -> Result:
         """A tool of TOOLS: missing, or a version flag that exits non-zero, is a FAIL for a required
@@ -929,6 +950,7 @@ SYSTEMD_TIMERS = (
 )
 NO_BUS = "Failed to connect to user scope bus via local transport: No such file or directory\n"
 COMMON = {
+    "elan": [("--version", "elan 4.5.0\n", "", 0)],
     "fatou": [("--version", "fatou 0.24.0\n", "", 0)],
     "gitleaks": [("version", "8.30.1\n", "", 0)],
     "rtk": [("--version", "rtk 1.0.1\n", "", 0)],
@@ -1115,6 +1137,10 @@ class Fixture:
         self.kaimon.parent.mkdir(parents=True)
         self.kaimon.write_text("#!/bin/sh\n")
         self.kaimon.chmod(0o755)
+        self.lean_lsp_mcp = self.home / ".local" / "bin" / "lean-lsp-mcp"
+        self.lean_lsp_mcp.parent.mkdir(parents=True)
+        self.lean_lsp_mcp.write_text("#!/bin/sh\n")
+        self.lean_lsp_mcp.chmod(0o755)
         self.token = self.home / ".config" / "kaimon" / "auth-token"
         self.token.parent.mkdir(parents=True)
         fsutil.write_private(self.token, TOKEN.encode())
@@ -1191,6 +1217,46 @@ class Fixture:
         stub(self.bin / name, list(cases))
 
 
+def lean_tool_cases(check: Any, case: Any, system_name: Any) -> None:
+    """`Doctor.lean()`: PASS when present, WARN when missing (ignoring copies outside ~/.local/bin),
+    and omitted when `[setup]` leaves `lean` out."""
+    case("lean tools present", {"elan": "PASS", "lean-lsp-mcp": "PASS"}, sections=("tools",), only=())
+
+    def missing_mcp(f: Fixture) -> None:
+        f.lean_lsp_mcp.unlink()
+        (f.bin / "lean-lsp-mcp").write_text("#!/bin/sh\n", encoding="utf-8")
+        (f.bin / "lean-lsp-mcp").chmod(0o755)
+
+    def missing_elan(f: Fixture) -> None:
+        (f.bin / "elan").unlink()
+
+    case(
+        "lean-lsp-mcp absent from ~/.local/bin warns even if on PATH",
+        {"elan": "PASS", "lean-lsp-mcp": "WARN"},
+        missing_mcp,
+        ("tools",),
+        only=(),
+    )
+    case(
+        "elan absent warns",
+        {"elan": "WARN", "lean-lsp-mcp": "PASS"},
+        missing_elan,
+        ("tools",),
+        only=(),
+    )
+
+    def without_lean(f: Fixture) -> None:
+        text = f.profile.read_text(encoding="utf-8").replace('"lean", ', "", 1)
+        f.profile.write_text(text, encoding="utf-8")
+
+    got, _ = case("without lean component", {}, without_lean, ("tools",), only=())
+    check(
+        "elan" not in got and "lean-lsp-mcp" not in got,
+        f"{system_name}: without lean in [setup], elan and lean-lsp-mcp are omitted -> "
+        f"{[k for k in ('elan', 'lean-lsp-mcp') if k in got]}",
+    )
+
+
 def minimum_cases(check):
     """MINIMUMS against the tables of docs/src/dependencies.md: a tool with a `≥` in its minimum
     cell has exactly those versions, and a tool with none has no minimum here."""
@@ -1207,7 +1273,11 @@ def minimum_cases(check):
         set(MINIMUMS) <= set(found),
         f"every tool of MINIMUMS is a row of dependencies.md: {sorted(set(MINIMUMS) - set(found))} are not",
     )
-    names = {name for name, *_ in TOOLS} | set(PACKAGES) | {"Kaimon", "chezmoi", "Antigravity", "srt"}
+    names = (
+        {name for name, *_ in TOOLS}
+        | set(PACKAGES)
+        | {"Kaimon", "chezmoi", "Antigravity", "srt", "elan", "lean-lsp-mcp"}
+    )
     check(
         set(found) == names,
         f"the checks cover each tool of dependencies.md: missing {sorted(set(found) - names)}, "
@@ -1693,6 +1763,7 @@ def status_cases(check, root, system_name):
     # The cases below check no tool of TOOLS.
     none = {"only": ()}
     got, _ = case("every Julia package", dict.fromkeys(PACKAGES, "PASS"), sections=("tools",), **none)
+    lean_tool_cases(check, case, system_name)
     checked = sorted(set(got) & {name for name, *_ in TOOLS})
     check(not checked, f"{system_name}: a run with only=() checks no tool of TOOLS -> {checked}")
     for name, floor in ((n, MINIMUMS[n][0]) for n in PACKAGES if n in MINIMUMS):
