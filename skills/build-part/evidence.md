@@ -225,7 +225,7 @@ last.**
    too): two critics judge one worktree at once, and one path has one session. **Start at most one
    session per round**; a round is your run from your spawn to your report. **At the first of
    these answers, probe in a fresh process for the rest of the round**,
-   `julia --startup-file=no <probe file>`, with no second start and no restart:
+   `julia --startup-file=no <probe file>`, with no second start and no restart after that answer:
    - a `ping` or a `start_session` that times out;
    - a call that answers "stalled", "disconnected", "No session matched" or `CONNECT_TIMEOUT`;
    - Kaimon not connected.
@@ -266,10 +266,11 @@ last.**
 Five things stay out of the session: a measurement (`@allocated`, a timing), which needs a cold
 process; a run on another Julia; the evidence row of a test, which is `run-tests.jl`'s; any
 call after a change of `Project.toml`, because Revise reloads `src/` and no dependency — restart
-with `manage_repl(command = "restart", session = <key>)`; and code that loads `PythonCall`,
-`SymPyPythonCall` or `CondaPkg`, which ends the shared process — run such a probe, or a test file
-that loads one of them, in a fresh process. Nothing in the session writes into the worktree: no
-`Pkg` call on it, no file write.
+with `manage_repl(command = "restart", session = <key>)`, which is no second start and which
+item 1 bars only after one of its answers; and code that loads `PythonCall`, `SymPyPythonCall` or
+`CondaPkg`, which ends the shared process — run such a probe, or a test file that loads one of
+them, in a fresh process. Nothing in the session writes into the worktree: no `Pkg` call on it, no
+file write.
 
 **Ask the session instead of writing a probe:**
 
