@@ -122,10 +122,14 @@ that Kaimon picks, which can be another agent's.
 GONE = """Refused: no live Kaimon session has the key `{value}`.
 
 {live} The session has ended, or the key is stale. Call `ping`: reuse the live session of your
-tree if it lists one, else start one with `start_session(project_path = <tree>)`. When a start
-times out twice, or Kaimon is not connected, probe in a fresh process,
-`julia --startup-file=no <file>`, and go on; a GPU probe has no such fallback, so report the
-failure. The rule is in `skills/build-part/evidence.md`, *A warm session for probes*.
+tree if it lists one. An agent of the builder-critic loop starts at most one session per round.
+It probes in a fresh process, `julia --startup-file=no <file>`, for the rest of the round at the
+first `ping` or start that times out, call that answers "stalled", "disconnected", "No session
+matched" or `CONNECT_TIMEOUT`, or Kaimon not connected; the rule is in
+`skills/build-part/evidence.md`, *A warm session for probes*. Another session starts one with
+`start_session(project_path = <tree>)`, and probes in a fresh process when a start times out
+twice or Kaimon is not connected; the rule is in `instructions/core.md`. A GPU probe has no such
+fallback, so report the failure.
 """
 
 
