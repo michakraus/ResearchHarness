@@ -216,13 +216,13 @@ last.**
    file and exits 23, and a copy of a `.env` file leaves a file that no one can remove; an rsync
    exclude is case-sensitive, so each spells each letter as a bracket class; `--inplace` writes
    `env.ts` under its own name, not as the temporary `.env.ts.XXXXXX`, which the sandbox denies
-   too): two critics judge one worktree at once, and one path has one session. A timeout of `start_session` does
-   not stop the start: call `ping` before you call it again. **When `start_session` times out
-   twice, when a call answers "disconnected" or "No session matched", or when Kaimon is not
-   connected, probe in a fresh process**, `julia --startup-file=no <probe file>`, and go on; a
-   session is a speed-up, not a precondition. **A GPU probe is the exception**: a sandboxed shell
-   has no GPU, so a fresh process measures nothing on the device. Report the failure, and leave the
-   device run to the caller. Start no second session for the tree.
+   too): two critics judge one worktree at once, and one path has one session. A timeout of
+   `start_session` does not stop the start: call `ping` before you call it again. **When
+   `start_session` times out twice, when a call answers "disconnected" or "No session matched", or
+   when Kaimon is not connected, probe in a fresh process**, `julia --startup-file=no <probe file>`,
+   and go on; a session is a speed-up, not a precondition. **A GPU probe is the exception**: a
+   sandboxed shell has no GPU, so a fresh process measures nothing on the device. Report the
+   failure, and leave the device run to the caller. Start no second session for the tree.
 2. **Load the test environment in a call of its own.** `TestEnv.activate()` alone fails in a
    session, because the package's project is active:
 
