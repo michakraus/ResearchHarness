@@ -61,8 +61,9 @@ unattended: the OpenCode installer only when `opencode` is not on the PATH, with
 its minimum runs `juliaup update`. After a Homebrew line or `juliaup update` for a tool below its
 minimum, the tool's version is read again (`rechecked`): one still below it fails the step, with
 the fix for Julia, the default channel of juliaup, and otherwise with the path of the copy that
-comes first on the PATH. What runs no installer is a line under "by hand", and so is, with the
-jobs on Linux, the line that turns on lingering, unless `loginctl show-user` reads `Linger=yes`
+comes first on the PATH. What runs no installer is a line under "by hand", and so are, with the
+`lean` component and no Lake project at `lean_project`, the Lean 4 project (`lean_by_hand`), with
+the jobs on Linux, the line that turns on lingering, unless `loginctl show-user` reads `Linger=yes`
 (`lingers`), and the one `export PATH=…` line of the directories of EXTRA_PATH that the choice
 puts programs into and that the PATH that `setup` started with lacks (`missing_path`). In a
 terminal, without `--yes`, with zsh as the login shell and a ~/.zshrc that is no symlink, `setup`
@@ -839,6 +840,31 @@ def harness_steps(
                 f"~/.config/kaimon/config.json, when that file exists and the token does not{wait}",
                 lambda: kaimon_token(machine.home, reads, machine.sleep),
             )
+        )
+    lean_by_hand(choice, loaded, result)
+
+
+def lean_by_hand(
+    choice: profile_module.Setup,
+    loaded: profile_module.Profile,
+    result: Plan,
+) -> None:
+    """With the `lean` component, emit a line by hand when `lean_project` is unset or lacks a Lake
+    project file (`lakefile.toml` or `lakefile.lean`)."""
+    if "lean" not in choice.components:
+        return
+    if not loaded.lean_project:
+        result.by_hand.append(
+            "the Lean 4 project and lean-lsp MCP server: create or clone your Lean 4 project, "
+            "run `lake exe cache get && lake build`, set lean_project in the profile to its path, "
+            "then run harness install --apply"
+        )
+        return
+    project = pathlib.Path(loaded.lean_project)
+    if not ((project / "lakefile.toml").is_file() or (project / "lakefile.lean").is_file()):
+        result.by_hand.append(
+            f"the Lean 4 project at {loaded.lean_project}: create or clone the Lake project there "
+            "and run `lake exe cache get && lake build` so lean-lsp can start"
         )
 
 
@@ -2985,7 +3011,11 @@ def plan_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
     )
     (s.home / ".gemini").mkdir(parents=True)
     the_plan = plan(mac, profile_module.Setup(), loaded, options, pins)
-    tools = [line for line in the_plan.by_hand if not line.startswith((PATH_BY_HAND, "the autocommit job"))]
+    tools = [
+        line
+        for line in the_plan.by_hand
+        if not line.startswith((PATH_BY_HAND, "the autocommit job", "the Lean 4 project"))
+    ]
     case(
         f"~/.gemini counts as installed, and no tool of Linux is a line by hand on macOS: {the_plan.by_hand}",
         ok=tools == [],
@@ -6195,6 +6225,46 @@ def lean_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
     case(
         f"with ~/.local/bin/lean-lsp-mcp present, lean-lsp-mcp is not installed again: {with_marker}",
         ok=LEAN_LSP_MCP not in with_marker,
+    )
+    loaded = profile_module.load(s.profile, home=str(s.home))
+    no_proj_hand = plan(s.machine("Darwin"), lean_only, loaded, s.options(), pins).by_hand
+    case(
+        f"with `lean` and no lean_project, by_hand names lean_project and lake build: {no_proj_hand}",
+        ok=any(
+            "lean_project" in line
+            and "lake exe cache get && lake build" in line
+            and "harness install --apply" in line
+            for line in no_proj_hand
+        ),
+    )
+    formal = s.home / "Research" / "Formal"
+    with_missing_proj = dataclasses.replace(loaded, lean_project=str(formal))
+    missing_proj_hand = plan(s.machine("Darwin"), lean_only, with_missing_proj, s.options(), pins).by_hand
+    case(
+        f"with `lean` and a missing Lake project, by_hand names the path and lake build: {missing_proj_hand}",
+        ok=any(
+            str(formal) in line and "lake exe cache get && lake build" in line for line in missing_proj_hand
+        ),
+    )
+    formal.mkdir(parents=True)
+    for lakefile in ("lakefile.toml", "lakefile.lean"):
+        path = formal / lakefile
+        path.write_text('name = "Formal"\n', encoding="utf-8")
+        present_hand = plan(s.machine("Darwin"), lean_only, with_missing_proj, s.options(), pins).by_hand
+        case(
+            f"with `lean` and {lakefile} present, no Lean by_hand line is printed: {present_hand}",
+            ok=not any("Lean 4 project" in line for line in present_hand),
+        )
+        path.unlink()
+    off_hand = plan(s.machine("Darwin"), no_lean, loaded, s.options(), pins).by_hand
+    case(
+        f"without `lean`, no Lean by_hand line is printed: {off_hand}",
+        ok=not any("Lean 4 project" in line for line in off_hand),
+    )
+    page = (REPO / "docs" / "src" / "setup-reference.md").read_text(encoding="utf-8").splitlines()
+    case(
+        "the installers of elan and lean-lsp-mcp are lines of setup-reference.md",
+        ok=ELAN in page and LEAN_LSP_MCP in page,
     )
 
 
