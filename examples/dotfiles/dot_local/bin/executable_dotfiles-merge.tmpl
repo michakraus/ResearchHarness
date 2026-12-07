@@ -4,8 +4,9 @@
 # ~/.local/share/chezmoi with a --no-ff merge signed by the signing_key of the host data, push
 # main, and apply it with the same steps as dotfiles-update. Only the template host receives it.
 #
-# It stops without a terminal, without a signing_key in the host data, when the source has local
-# changes, and when HEAD is not main at origin/main. It prints the branch's log and diff and asks;
+# It stops without a terminal, without a signing_key in the host data, when sk_provider is
+# /usr/lib/ssh-keychain.dylib and Touch ID is unavailable, when the source has local changes, and
+# when HEAD is not main at origin/main. It prints the branch's log and diff and asks;
 # nothing is merged or pushed before the answer y, and a pager that quits before the end of the
 # review stops it. The merge is checked as dotfiles-update checks it before it is pushed.
 set -euo pipefail

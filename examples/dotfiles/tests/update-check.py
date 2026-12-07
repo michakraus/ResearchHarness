@@ -1016,7 +1016,7 @@ def merge_touchid():
     )
     fetched = (
         subprocess.run(
-            ["git", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/topic"],  # noqa: S607 -- git runs from PATH
+            [shutil.which("git") or "git", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/topic"],
             capture_output=True,
             env=w.env,
             cwd=w.source,
