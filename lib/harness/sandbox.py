@@ -2022,6 +2022,12 @@ class Box:
         pairs = [line.split("=", 1) for line in lines]
         return {k: v for k, v in pairs if k not in SHELL_SET}
 
+    def broker_seen(self) -> dict[str, str | None]:
+        """Each of BROKER_VARIABLES with the value that the stub srt saw, None where srt did not
+        see it or did not run."""
+        env = self.environment() if self.argv() is not None else {}
+        return {k: env.get(k) for k in BROKER_VARIABLES}
+
 
 def broker_settings_case(check: Check, box: Box, name: str, policy: str) -> None:
     """The last two arguments of the worktree broker of the run of `name` on `box`: `--settings` and
@@ -2871,37 +2877,35 @@ def broker_edge_cases(check: Check, root: pathlib.Path) -> None:
         timeout=60,
         check=False,
     )
-    seen = box.environment() if box.argv() is not None else {}
+    seen = box.broker_seen()
     check(
         p.returncode == 0
         and p.stderr == ""
         and (box.argv() or [])[:2] == ["--settings", f"{box.base()}-box.json"]
-        and {k: seen.get(k) for k in BROKER_VARIABLES} == box.broker(),
+        and seen == box.broker(),
         f"agentbox omp with a stale address file and settings file of its process ID: it removes both "
-        f"before the broker starts: {p.returncode}, {p.stderr!r}, {(box.argv() or [])[:2]}, "
-        f"{ {k: seen.get(k) for k in BROKER_VARIABLES} }",
+        f"before the broker starts: {p.returncode}, {p.stderr!r}, {(box.argv() or [])[:2]}, {seen}",
     )
 
     capitals = BROKER_TOKEN.upper()
     box = Box.fresh(root, "capitals")
     (box.home / BOX_PYTHON).write_text(stub_broker(f"{BROKER_ADDRESS} {capitals}"))
     p = box.run("omp")
-    seen = box.environment() if box.argv() is not None else {}
+    seen = box.broker_seen()
     want = {**box.broker(), "AGENTBOX_BROKER_TOKEN": capitals}
     check(
-        p.returncode == 0 and p.stderr == "" and {k: seen.get(k) for k in BROKER_VARIABLES} == want,
-        f"agentbox omp with a token in capitals: srt gets it: {p.stderr!r}, "
-        f"{ {k: seen.get(k) for k in BROKER_VARIABLES} }",
+        p.returncode == 0 and p.stderr == "" and seen == want,
+        f"agentbox omp with a token in capitals: srt gets it: {p.stderr!r}, {seen}",
     )
 
     box = Box.fresh(root, "slow")
     (box.home / BOX_PYTHON).write_text(STUB_PYTHON.replace(STUB_IDLE, STUB_IDLE + "sleep 1\n", 1))
     p = box.run("omp")
-    seen = box.environment() if box.argv() is not None else {}
+    seen = box.broker_seen()
     check(
-        p.returncode == 0 and p.stderr == "" and {k: seen.get(k) for k in BROKER_VARIABLES} == box.broker(),
+        p.returncode == 0 and p.stderr == "" and seen == box.broker(),
         f"agentbox omp with a broker that writes its address file after 1 second: srt gets its variables: "
-        f"{p.stderr!r}, { {k: seen.get(k) for k in BROKER_VARIABLES} }",
+        f"{p.stderr!r}, {seen}",
     )
 
 
@@ -2915,9 +2919,9 @@ def broker_cases(check: Check, root: pathlib.Path) -> None:
     `broker_edge_cases`. With no interpreter, an interpreter that is not executable, no hook file, a
     file where the directory belongs, an interpreter that writes no address file, or an address
     file whose line is not `127.0.0.1:<digits> <64 hex digits>`: srt runs with the settings file of
-    the policy name, with no AGENTBOX_BROKER and no AGENTBOX_BROKER_TOKEN, also where the caller set
-    them, with AGENTBOX_SETTINGS that file, and stderr holds one line that names the cause. So does
-    an address file whose line has no newline."""
+    the policy name, with no AGENTBOX_BROKER and no AGENTBOX_BROKER_TOKEN and with AGENTBOX_SETTINGS
+    that file, also where the caller set all three, and stderr holds one line that names the cause.
+    So does an address file whose line has no newline."""
     policies = {"claude": "claude", "opencode": "opencode", "omp": "omp", "agy": "antigravity"}
     for name, policy in policies.items():
         box = Box.fresh(root / "started", name)
@@ -2932,7 +2936,7 @@ def broker_cases(check: Check, root: pathlib.Path) -> None:
         made = box.made()
         mode = stat.S_IMODE(directory.stat().st_mode) if directory.is_dir() else None
         got = box.argv() or []
-        seen = box.environment() if box.argv() is not None else {}
+        seen = box.broker_seen()
         args = box.broker_args()
         check(
             p.returncode == 0
@@ -2940,7 +2944,7 @@ def broker_cases(check: Check, root: pathlib.Path) -> None:
             and base is not None
             and args == [str(box.home / BOX_HOOK), "--listen", base, "--parent", pid, "--settings", settings]
             and got[:2] == ["--settings", f"{base}-box.json"]
-            and {k: seen.get(k) for k in BROKER_VARIABLES} == box.broker()
+            and seen == box.broker()
             and not [a for a in [*got, *(args or [])] if BROKER_TOKEN in a]
             and mode == BROKER_MODE
             and len(made) == 1
@@ -2950,8 +2954,8 @@ def broker_cases(check: Check, root: pathlib.Path) -> None:
             f"--settings <home>/{DIRECTORY}/{policy}.json, srt gets --settings <base>-box.json and "
             f"AGENTBOX_BROKER, AGENTBOX_BROKER_TOKEN and AGENTBOX_SETTINGS from the address file, no "
             f"argument holds the token, the directory has mode 700, and broker.log is in the run "
-            f"directory: {p.returncode}, {p.stderr!r}, {args}, {got[:2]}, "
-            f"{ {k: seen.get(k) for k in BROKER_VARIABLES} }, {mode and oct(mode)}, {made}",
+            f"directory: {p.returncode}, {p.stderr!r}, {args}, {got[:2]}, {seen}, "
+            f"{mode and oct(mode)}, {made}",
         )
 
     def write(relative: pathlib.PurePosixPath, text: str) -> Callable[[pathlib.Path], None]:
@@ -2994,7 +2998,11 @@ def broker_cases(check: Check, root: pathlib.Path) -> None:
     ]
     callers: list[dict[str, str]] = [
         {},
-        {"AGENTBOX_BROKER": "/caller/stale.sock", "AGENTBOX_BROKER_TOKEN": "caller"},
+        {
+            "AGENTBOX_BROKER": "/caller/stale.sock",
+            "AGENTBOX_BROKER_TOKEN": "caller",
+            "AGENTBOX_SETTINGS": "/caller/x.json",
+        },
     ]
     runs = [(label, change, words, caller) for label, change, words in changes for caller in callers]
     no_newline = line(f"{BROKER_ADDRESS} {BROKER_TOKEN}", newline=False)
@@ -3004,23 +3012,24 @@ def broker_cases(check: Check, root: pathlib.Path) -> None:
         change(box.home)
         p = box.run("omp", variables=caller)
         got = box.argv()
-        seen = box.environment() if got is not None else {}
+        seen = box.broker_seen()
         fixed = f"{box.home}/{DIRECTORY}/omp.json"
         named = [w.replace("<home>", str(box.home)).replace("<base>", str(box.base())) for w in words]
         check(
             p.returncode == 0
             and got is not None
             and got[:2] == ["--settings", fixed]
-            and "AGENTBOX_BROKER" not in seen
-            and "AGENTBOX_BROKER_TOKEN" not in seen
-            and seen.get("AGENTBOX_SETTINGS") == fixed
+            and seen["AGENTBOX_BROKER"] is None
+            and seen["AGENTBOX_BROKER_TOKEN"] is None
+            and seen["AGENTBOX_SETTINGS"] == fixed
             and p.stderr.count("\n") == 1
             and p.stderr.endswith("\n")
             and all(w in p.stderr for w in named),
-            f"agentbox omp with {label}{', and the broker variables set by the caller' if caller else ''}: "
+            f"agentbox omp with {label}"
+            f"{', and the broker variables and AGENTBOX_SETTINGS set by the caller' if caller else ''}: "
             f"srt runs with the settings file of omp, AGENTBOX_SETTINGS that file and no AGENTBOX_BROKER "
             f"or AGENTBOX_BROKER_TOKEN, and one line on stderr names {words}: {p.returncode}, "
-            f"{got and got[:2]}, { {k: seen.get(k) for k in BROKER_VARIABLES} }, {p.stderr!r}",
+            f"{got and got[:2]}, {seen}, {p.stderr!r}",
         )
 
 
