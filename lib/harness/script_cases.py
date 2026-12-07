@@ -3,9 +3,11 @@ runs them.
 
 - The two package copies, the critic's copy in skills/build-part/evidence.md and `copy_command` in
   scripts/run-tests.jl: each is read from its source file and run with rsync on a fixture tree
-  that holds a `.env` and `.env.*` files. The sandbox denies those files, so a copy of one leaves
-  a temporary file that no one can remove; each copy leaves them out, keeps `env.ts`, and
-  carries `--inplace`, so that rsync writes no temporary `.env.ts.XXXXXX`.
+  that holds a `.env`, `.env.*` files and a file of each other name that the sandbox denies to
+  read. rsync cannot read such a file and exits 23, and a copy of a `.env` file leaves a
+  temporary file that no one can remove; each copy leaves them out, keeps `env.ts`, and carries
+  `--inplace`, so that rsync writes no temporary `.env.ts.XXXXXX`. Each name of a `Read(**/…)`
+  entry of settings/settings.proposal.json is left out of both copies, in lower and upper case.
 - scripts/spec-gate.py on a fixture task file: a part whose **Files** span two repositories is
   SPANS, and one whose files lie in its repository, or whose other path has a glob for its
   repository, is not.
