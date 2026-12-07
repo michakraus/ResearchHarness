@@ -11,6 +11,7 @@ tools:
   - write
   - mcp/kaimon/ex
   - mcp/kaimon/check_eval
+  - mcp/kaimon/ping
   - mcp/kaimon/start_session
   - mcp/kaimon/manage_repl
   - mcp/kaimon/search_methods
