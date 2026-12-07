@@ -10,4 +10,6 @@
   a result other than the expected one is a blocking defect of the round, and a row with no
   verdict is never a pass, as a gate exit of 3 is not. `build-reviewed` does the same for the
   `part-critic`'s rows, and `evidence.md` says that the critic runs its mutant list once. A case of
-  `harness test script_cases` checks the route in the six agents and the two skills.
+  `harness test script_cases` checks the route in the six agents and the two skills, and the
+  agents page of the docs names it for `julia-builder` and `julia-critic`. The case's gaps are
+  K268 and K269.

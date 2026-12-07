@@ -110,8 +110,9 @@ defect, given to the fix builder verbatim with the row; a row with no verdict is
   the critic's *Blocking defects* and *Other defects* verbatim, the rows not as expected, and the
   gate's failures. Add no instruction of your own; a decision goes into the
   section first, as in 2. When the builder returns `ready for review`, **check the fix yourself**:
-  run each reproducer of the critic, run the gate, and read `git diff <judged head>..HEAD`. Each
-  blocking defect is closed, and the fix diff adds nothing outside it.
+  run each reproducer of the critic and each row of its list that was not as expected, run the
+  gate, and read `git diff <judged head>..HEAD`. Each blocking defect is closed, each such row
+  gives its expected result, and the fix diff adds nothing outside it.
   - All closed — go to 5.
   - **One is open, or the fix breaks a clause** — stop. Set the state to
     `waiting for the user — <the open defect>`, and report it with your recommendation: one more

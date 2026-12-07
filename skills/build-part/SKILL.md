@@ -304,8 +304,9 @@ the pull request's head; a failure goes to the arbitrator with the trigger `stop
 that is not `CAUGHT`, verbatim; otherwise run them yourself as a Bash call with
 `run_in_background: true`. A row's result is its verdict line: for a mutant `CAUGHT`, `SURVIVED`,
 `NO-COVERAGE`, `UNKNOWN` or `INVALID`, read from `mutate.jl`'s verdict lines and not from its exit
-status, which is 0 with a `SURVIVED`, or `killed`, `SURVIVED` or `invalid` from `harness mutate`;
-for a test file or a test part, the pass and fail counts. A result other than the expected one,
+status, which is 0 with a `SURVIVED`, or `killed`, `killed (timeout)`, `SURVIVED` or `invalid`
+from `harness mutate`, where both forms of `killed` are a kill; for a test file or a test part,
+the pass and fail counts. A result other than the expected one,
 such as `SURVIVED` or `NO-COVERAGE` against `CAUGHT`, is a blocking defect of the round, given to
 the fix builder verbatim with the row. A row with no verdict — `UNKNOWN`, `INVALID` or `invalid`, a
 timeout, a crash of the harness — is never a pass, as a gate exit of 3 is not: repair the harness
@@ -321,7 +322,8 @@ last builder's report as the handoff note. From here on, *the builder* is the on
 
 - **FAIL** — spawn it with `Round: fix <N>`, and add the critic's *Blocking defects*, *Other
   defects* and *Fix first*, verbatim — both critics' in round 1 — every failing testset of the
-  suite run with its output, and the reproducer directories of every critic of every earlier
+  suite run with its output, each row of the critics' *Left for the dispatcher* that did not give
+  its expected result, with that result, and the reproducer directories of every critic of every earlier
   round, not only the last. The builder fixes the blocking defects and the other defects that its
   branch causes, records the rest (`~/.claude/rules/known-issues.md`; the builder's agent), runs
   the mutants of its fix diff, re-runs every earlier reproducer, and rereads the text that its fix

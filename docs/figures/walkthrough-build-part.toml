@@ -170,7 +170,7 @@ from = "verdict-1"
 to = "fixer"
 route = ["bottom", "top"]
 label = "FAIL: a fix round"
-at = "skills/build-part/SKILL.md:322"
+at = "skills/build-part/SKILL.md:323"
 
 [[edge]]
 from = "fixer"
@@ -190,25 +190,25 @@ to = "arbitrator"
 route = ["left+20", "x 1.5", "y 3", "right"]
 label = "second FAIL"
 label_at = 0.6
-at = "skills/build-part/SKILL.md:346"
+at = "skills/build-part/SKILL.md:348"
 
 [[edge]]
 from = "arbitrator"
 to = "fixer"
 route = ["left", "x 0", "bottom"]
 label = "a ruling, then a fix"
-at = "skills/build-part/SKILL.md:362"
+at = "skills/build-part/SKILL.md:364"
 
 [[edge]]
 from = "verdict-2"
 to = "finisher"
 route = ["bottom", "top"]
 label = "PASS: the finish"
-at = "skills/build-part/SKILL.md:336"
+at = "skills/build-part/SKILL.md:338"
 
 [[edge]]
 from = "finisher"
 to = "pr"
 route = ["bottom", "top"]
 label = "the pull request"
-at = "skills/build-part/SKILL.md:338"
+at = "skills/build-part/SKILL.md:340"

@@ -115,7 +115,7 @@ from = "skill"
 to = "builder"
 route = ["left", "x 0.5", "y 2-18", "left"]
 label = "Round: finish"
-at = "skills/build-reviewed/SKILL.md:128"
+at = "skills/build-reviewed/SKILL.md:129"
 
 [[edge]]
 from = "builder"
@@ -123,4 +123,4 @@ to = "pr"
 route = ["left+18", "x 0", "top"]
 label = "the pull request"
 label_on = 0
-at = "skills/build-reviewed/SKILL.md:130"
+at = "skills/build-reviewed/SKILL.md:131"
