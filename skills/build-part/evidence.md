@@ -228,13 +228,19 @@ last.**
    file and exits 23, and a copy of a `.env` file leaves a file that no one can remove; an rsync
    exclude is case-sensitive, so each spells each letter as a bracket class; `--inplace` writes
    `env.ts` under its own name, not as the temporary `.env.ts.XXXXXX`, which the sandbox denies
-   too): two critics judge one worktree at once, and one path has one session. A timeout of
-   `start_session` does not stop the start: call `ping` before you call it again. **When
-   `start_session` times out twice, when a call answers "disconnected" or "No session matched", or
-   when Kaimon is not connected, probe in a fresh process**, `julia --startup-file=no <probe file>`,
-   and go on; a session is a speed-up, not a precondition. **A GPU probe is the exception**: a
-   sandboxed shell has no GPU, so a fresh process measures nothing on the device. Report the
-   failure, and leave the device run to the caller. Start no second session for the tree.
+   too): two critics judge one worktree at once, and one path has one session. **Start at most one
+   session per round**; a round is your run from your spawn to your report. **At the first of
+   these answers, probe in a fresh process for the rest of the round**,
+   `julia --startup-file=no <probe file>`, with no second start and no restart after that answer:
+   - a `ping` or a `start_session` that times out;
+   - a call that answers "stalled", "disconnected", "No session matched" or `CONNECT_TIMEOUT`;
+   - Kaimon not connected.
+
+   A timeout of `start_session` does not stop the start, so a second call adds a second start on
+   a server that is already slow. A call that becomes a job is none of these answers: item 3 says
+   how to collect it. A session is a speed-up, not a precondition. **A GPU probe is the
+   exception**: a sandboxed shell has no GPU, so a fresh process measures nothing on the device.
+   Report the failure, and leave the device run to the caller.
 2. **Load the test environment in a call of its own.** `TestEnv.activate()` alone fails in a
    session, because the package's project is active:
 
@@ -263,11 +269,14 @@ last.**
 5. **Shut the session down before you return**: `manage_repl(command = "shutdown", session =
    <key>)`. Nothing else closes it. A builder that is resumed starts a new one.
 
-Four things stay out of the session: a measurement (`@allocated`, a timing), which needs a cold
-process; a run on another Julia; the evidence row of a test, which is `run-tests.jl`'s; and any
+Five things stay out of the session: a measurement (`@allocated`, a timing), which needs a cold
+process; a run on another Julia; the evidence row of a test, which is `run-tests.jl`'s; any
 call after a change of `Project.toml`, because Revise reloads `src/` and no dependency — restart
-with `manage_repl(command = "restart", session = <key>)`. Nothing in the session writes into the worktree: no
-`Pkg` call on it, no file write.
+with `manage_repl(command = "restart", session = <key>)`, which is no second start and which
+item 1 bars only after one of its answers; and code that loads `PythonCall`, `SymPyPythonCall` or
+`CondaPkg`, which ends the shared process — run such a probe, or a test file that loads one of
+them, in a fresh process. Nothing in the session writes into the worktree: no `Pkg` call on it, no
+file write.
 
 **Ask the session instead of writing a probe:**
 

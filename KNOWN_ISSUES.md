@@ -1497,3 +1497,13 @@
   the same way.
 - kind: missing test
 - found: 2026-12-07, the critic of the branch `dispatcher-route/part-b`
+
+### K270 · The tool list of `julia-critic` has no `mcp/kaimon/ping`, though *A warm session for probes* tells it to call `ping` first.
+
+- location: `agents/julia-critic.md:6`, `tools`
+- evidence: `grep -c 'mcp/kaimon/ping' agents/julia-critic.md` prints 0, and
+  `agents/julia-builder.md:16` lists it. Item 1 of *A warm session for probes* in
+  `skills/build-part/evidence.md` says "`ping` first", and counts a `ping` that times out among
+  the answers that end the session's use for the round.
+- kind: defect
+- found: 2026-12-07, the critic of the branch `kaimon/part-c-one-start`
