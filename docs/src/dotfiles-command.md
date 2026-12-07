@@ -159,14 +159,18 @@ dotfiles merge: merge request !<number> is not found, not open; nothing is merge
 ```
 
 Then `dotfiles-merge <branch>` stops when standard input is not a terminal, when the host data
-gives no `signing_key`, when the source has local changes, untracked files included, and when its
-`HEAD` is not `main` at `origin/main`. It prints `git log --first-parent main..origin/<branch>`
+gives no `signing_key`, when `sk_provider` is `/usr/lib/ssh-keychain.dylib` and macOS
+`LocalAuthentication` reports Touch ID unavailable (such as in closed clamshell mode), when the
+source has local changes, untracked files included, and when its `HEAD` is not `main` at
+`origin/main`. It prints `git log --first-parent main..origin/<branch>`
 and the diff `main...origin/<branch>`, and asks `y/N`. On `y`, it makes a `--no-ff` merge signed
 by the `signing_key`, checks the merge as `dotfiles update` checks a commit, and pushes `main`.
 Then it shows `chezmoi diff`, asks again, and applies on `y`.
 
-A conflict or a failed signature leaves no merge. A merge that fails the check is undone. A
-refused push leaves the local merge, names it, and applies nothing.
+A conflict or a failed signature leaves no merge. A merge that fails the check is undone; when
+`sk_provider` is `/usr/lib/ssh-keychain.dylib`, `dotfiles-merge` also notes that the provider
+writes an empty signature when Touch ID is unavailable or cancelled. A refused push leaves the
+local merge, names it, and applies nothing.
 
 Each part of [the review](#the-review) must be read to its end. When you quit the pager of the log
 or the diff early, it stops before the first question, and nothing is merged, signed or pushed.

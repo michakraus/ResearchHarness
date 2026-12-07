@@ -4,8 +4,9 @@
 # ~/.local/share/chezmoi with a --no-ff merge signed by the signing_key of the host data, push
 # main, and apply it with the same steps as dotfiles-update. Only the template host receives it.
 #
-# It stops without a terminal, without a signing_key in the host data, when the source has local
-# changes, and when HEAD is not main at origin/main. It prints the branch's log and diff and asks;
+# It stops without a terminal, without a signing_key in the host data, when sk_provider is
+# /usr/lib/ssh-keychain.dylib and Touch ID is unavailable, when the source has local changes, and
+# when HEAD is not main at origin/main. It prints the branch's log and diff and asks;
 # nothing is merged or pushed before the answer y, and a pager that quits before the end of the
 # review stops it. The merge is checked as dotfiles-update checks it before it is pushed.
 set -euo pipefail
@@ -24,9 +25,58 @@ if [ $# -ne 1 ] || [ -z "$1" ]; then
 fi
 branch=$1
 
+# /usr/lib/ssh-keychain.dylib ignores a NULL return from SecKeyCreateSignature and writes an empty
+# (r=0, s=0) signature with exit status 0 when Touch ID is unavailable (for example, in closed
+# clamshell mode) or cancelled. Check LocalAuthentication before fetching or merging so the stop
+# happens early with the real cause; ignore non-LocalAuthentication errors (such as a sandboxed
+# XPC failure) so valid environments are not blocked.
+dotfiles_check_touchid() {
+    local branch=$1
+    [ "$SK_PROVIDER" = "/usr/lib/ssh-keychain.dylib" ] || return 0
+    command -v osascript >/dev/null 2>&1 || return 0
+    local result
+    result=$(osascript -l JavaScript -e '
+ObjC.import("LocalAuthentication");
+var bio = null;
+try {
+    if (typeof $.LAEnvironment !== "undefined") {
+        bio = $.LAEnvironment.currentUser.state.biometry;
+    }
+} catch (ex) {
+    bio = null;
+}
+if (bio && !bio.isNil() && bio.builtInSensorInaccessible && !bio.isUsable) {
+    "com.apple.LocalAuthentication:-4:Touch ID is not available in closed clamshell mode.";
+} else {
+    var ctx = $.LAContext.alloc.init;
+    var err = Ref();
+    if (ctx.canEvaluatePolicyError(1, err)) {
+        "ok";
+    } else {
+        var e = err[0];
+        var ui = e.userInfo;
+        var dbg = ui ? ObjC.unwrap(ui.objectForKey("NSDebugDescription")) : "";
+        var msg = dbg || ObjC.unwrap(e.localizedDescription) || "unknown error";
+        ObjC.unwrap(e.domain) + ":" + e.code + ":" + msg;
+    }
+}
+' 2>/dev/null || true)
+    case "$result" in
+        com.apple.LocalAuthentication:*)
+            local reason=${result#com.apple.LocalAuthentication:*:}
+            echo "dotfiles-merge: Touch ID is not available ($reason); open the lid or enable Touch ID and run dotfiles merge $branch again. Nothing is merged." >&2
+            return 1
+            ;;
+    esac
+    return 0
+}
+
 dotfiles_require_terminal dotfiles-merge
 if [ -z "$SIGNING_KEY" ]; then
     echo "dotfiles-merge: .chezmoidata/machines.toml gives {{ .chezmoi.hostname }} no signing_key; nothing is merged." >&2
+    exit 1
+fi
+if ! dotfiles_check_touchid "$branch"; then
     exit 1
 fi
 cd "$DOTFILES_SOURCE"
@@ -81,6 +131,9 @@ fi
 merge=$(git rev-parse HEAD)
 if ! dotfiles_check dotfiles-merge "$base" "$merge"; then
     git reset --quiet --keep "$base"
+    if [ "$SK_PROVIDER" = "/usr/lib/ssh-keychain.dylib" ]; then
+        echo "dotfiles-merge: /usr/lib/ssh-keychain.dylib writes an empty signature when Touch ID is unavailable (such as in closed clamshell mode) or cancelled." >&2
+    fi
     echo "dotfiles-merge: the merge is undone; nothing pushed." >&2
     exit 1
 fi
