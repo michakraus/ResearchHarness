@@ -4288,8 +4288,10 @@ def broker_life_cases(
     makes its staging directory and profile; the hook reaches it through a proxy of the probe
     (`proxied`) for a create and a remove, which make and remove the worktree with no hook of the
     repository run, and for a remove and a create that it refuses, whose last line names the
-    broker's address; it answers a request with its token that is no JSON, no JSON object or of
-    hook_event_name Other with an error, and makes the worktree of a create after them; and it
+    broker's address; it answers a create with its token of 64 KiB and 1 byte, or padded with spaces
+    to that size, with the error of the limit, a request that is no JSON or no JSON object, which
+    carries no token, with the token error, and one of hook_event_name Other with its token with an
+    error, makes no worktree for them, and makes the worktree of a create after them; and it
     exits and removes `.addr`, `-box.json`, its staging directory and its profile within 10 s after
     its parent ends. `create`, `remove`, `made` and `said` are those of `worktree_git_cases`."""
     marker = pathlib.Path(WT_MARKER)
@@ -4352,23 +4354,40 @@ def broker_life_cases(
             f"a create that the broker refuses: exits 1, writes the broker's lines and one that names "
             f"the broker's address, and starts no git: {said(proc)}, {started}",
         )
-        for label, data, word in [
-            ("that is no JSON", b"not json", ""),
-            ("that is no JSON object", b"[1]", ""),
+        # 64 KiB and 1 byte with no newline: the broker reads every byte, so its close resets nothing.
+        size = 64 * 1024 + 1
+        limit = f"larger than {64 * 1024} bytes"
+        unkeyed = "the request carries no valid token"
+        padded = {**create("big"), "pad": "", "broker_token": token}
+        padded["pad"] = "x" * (size - len(json.dumps(padded).encode()))
+        spaced = json.dumps({**create("big"), "broker_token": token}).encode()
+        for label, data, end, word in [
+            ("a create of 64 KiB and 1 byte with its token", json.dumps(padded).encode(), b"", limit),
             (
-                "of hook_event_name Other",
+                "a create with its token followed by spaces to 64 KiB and 1 byte",
+                spaced + b" " * (size - len(spaced)),
+                b"",
+                limit,
+            ),
+            ("a request that is no JSON, so carries no token,", b"not json", b"\n", unkeyed),
+            ("a request that is no JSON object, so carries no token,", b"[1]", b"\n", unkeyed),
+            (
+                "a request of hook_event_name Other with its token",
                 json.dumps({"hook_event_name": "Other", "broker_token": token}).encode(),
+                b"\n",
                 "Other",
             ),
         ]:
-            reply = tcp_request(port, data)
+            reply = tcp_request(port, data, end)
             report(
-                reply is not None
+                (end != b"" or len(data) == size)
+                and reply is not None
                 and isinstance(reply.get("error"), str)
                 and word in reply["error"]
-                and "path" not in reply,
-                f"the broker answers a request {label} with an error{f' that names {word!r}' if word else ''}: "
-                f"{reply}",
+                and "path" not in reply
+                and not pathlib.Path(WT_ROOT, "Repo-big").exists(),
+                f"the broker answers {label} with an error that names {word!r} and makes no worktree: "
+                f"{len(data)} bytes, {reply}",
             )
         reply = tcp_request(port, json.dumps({**create("after"), "broker_token": token}).encode())
         report(
