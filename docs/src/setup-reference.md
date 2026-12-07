@@ -4,8 +4,9 @@ The setup pages for [macOS](setup-macos.md) and [Linux](setup-linux.md) run one 
 `harness setup`, after the prerequisites and the clone. This page gives each step of that
 command, in the order of its plan: what the step does, why the harness needs it, how to do it by
 hand on macOS and on Ubuntu, and how to check that it worked. It also gives the steps that
-`harness setup` does not do, or only prints for you: *Check the machine*, the Antigravity app,
-lingering on Linux, the `PATH` line of a new shell, the dotfiles and a machine reached over SSH.
+`harness setup` does not do, or only prints for you: *Check the machine*, the Lean 4 project, the
+Antigravity app, lingering on Linux, the `PATH` line of a new shell, the dotfiles and a machine
+reached over SSH.
 
 Do a step by hand when `harness setup` stops at it, when you want to see what it does, or when
 `harness doctor` names its section. Each `FAIL` line of `harness doctor` ends with the section that

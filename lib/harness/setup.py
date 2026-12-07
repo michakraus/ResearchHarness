@@ -61,8 +61,9 @@ unattended: the OpenCode installer only when `opencode` is not on the PATH, with
 its minimum runs `juliaup update`. After a Homebrew line or `juliaup update` for a tool below its
 minimum, the tool's version is read again (`rechecked`): one still below it fails the step, with
 the fix for Julia, the default channel of juliaup, and otherwise with the path of the copy that
-comes first on the PATH. What runs no installer is a line under "by hand", and so is, with the
-jobs on Linux, the line that turns on lingering, unless `loginctl show-user` reads `Linger=yes`
+comes first on the PATH. What runs no installer is a line under "by hand", and so are, with the
+`lean` component and no Lake project at `lean_project`, the Lean 4 project (`lean_by_hand`), with
+the jobs on Linux, the line that turns on lingering, unless `loginctl show-user` reads `Linger=yes`
 (`lingers`), and the one `export PATH=…` line of the directories of EXTRA_PATH that the choice
 puts programs into and that the PATH that `setup` started with lacks (`missing_path`). In a
 terminal, without `--yes`, with zsh as the login shell and a ~/.zshrc that is no symlink, `setup`
