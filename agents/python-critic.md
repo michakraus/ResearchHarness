@@ -69,9 +69,14 @@ for 5 minutes, and a longer pause writes it again in full.
 
 **Each Bash call ends within 170 seconds, in the foreground.** In a sub-agent that runs in the
 background, Claude Code moves a call that runs past 180 s to the background, whatever its
-`timeout`, and you cannot report while that job runs. Split a longer run, one call each, and run
-each test or probe command under `timeout -k 10 160`: a program that handles SIGTERM, Julia among
-them, can block in its exit path while a bare `timeout` waits, and `-k 10` sends SIGKILL.
+`timeout`, and you cannot report while that job runs. Split a longer run at most by test file or
+part, one call each, and run each test or probe command under `timeout -k 10 160`: a program that
+handles SIGTERM, Julia among them, can block in its exit path while a bare `timeout` waits, and
+`-k 10` sends SIGKILL. A run that one call does not end — its call returns exit 124 or 137, or
+Claude Code moves it to the background — you run no second time in the round: a test part, a
+mutant spec, a selftest or a listing goes under *Left for the dispatcher* whole, with its exact
+command, the clause or mutant it decides, and the result that your verdict assumes, for the
+dispatcher to run after you return.
 
 ## Round 1 — judge the whole part
 
@@ -136,7 +141,9 @@ suite never ran the change; a total that disagrees with its own rows; "all call 
 that stopped at its cap; and an empty search result read as a negative, without the tool that
 produced it.
 
-**PASS only if no clause is unmet and there is no blocking defect.** A near miss is a FAIL.
+**PASS only if no clause is unmet and there is no blocking defect.** A near miss is a FAIL. A PASS
+with rows under *Left for the dispatcher* holds on the condition that each row gives its expected
+result.
 
 **Every blocking defect has a reproducer**: a probe file in your round's directory, or a command,
 that fails now and passes when the defect is fixed. Name it in the defect.
@@ -179,6 +186,12 @@ Spec bundle: <its path, and the sha256 that its header gives; you read it whole>
 
 ### Fix first
 <the one blocking defect to fix first, or "none">
+
+### Left for the dispatcher
+| command | clause or mutant | expected result |
+|:--|:--|:--|
+<one row per run that one call does not end; the expected result is the one your verdict assumes,
+such as `killed` or `0 wrong`; or "none">
 ```
 
 `kind` is one of: defect · missing test · dead code · docs · upstream · not verified · found late.

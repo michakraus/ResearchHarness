@@ -98,14 +98,21 @@ spec-delta part* in `build-part` says; a failed check or CI job fails the gate.
 The critic's report is finished when it holds `Verdict:` and its evidence table. Otherwise spawn a
 new critic once.
 
+Once the critic returns, run each row of the critic's *Left for the dispatcher* in a context with
+no call limit, as `build-part` says in its step 4: `julia-test-runner` for a Julia command, your
+own background Bash call otherwise. A result other than the row's expected one is a blocking
+defect, given to the fix builder verbatim with the row; a row with no verdict is never a pass.
+
 ## 4 · Read the verdict
 
-- **PASS, and the gate green** — go to 5.
-- **FAIL** — spawn a new builder with `Round: fix`, the critic's *Blocking defects* and *Other
-  defects* verbatim, and the gate's failures. Add no instruction of your own; a decision goes into the
+- **PASS, the gate green, and each row of the critic's list as expected** — go to 5.
+- **FAIL**, or a row of the critic's list not as expected — spawn a new builder with `Round: fix`,
+  the critic's *Blocking defects* and *Other defects* verbatim, the rows not as expected, and the
+  gate's failures. Add no instruction of your own; a decision goes into the
   section first, as in 2. When the builder returns `ready for review`, **check the fix yourself**:
-  run each reproducer of the critic, run the gate, and read `git diff <judged head>..HEAD`. Each
-  blocking defect is closed, and the fix diff adds nothing outside it.
+  run each reproducer of the critic and each row of its list that was not as expected, run the
+  gate, and read `git diff <judged head>..HEAD`. Each blocking defect is closed, each such row
+  gives its expected result, and the fix diff adds nothing outside it.
   - All closed — go to 5.
   - **One is open, or the fix breaks a clause** — stop. Set the state to
     `waiting for the user — <the open defect>`, and report it with your recommendation: one more
