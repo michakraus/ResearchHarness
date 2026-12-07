@@ -629,7 +629,7 @@
 
 ### K137 · `srt_settings` raises a bare `KeyError` for a frontend that the policy does not name.
 
-- location: `lib/harness/sandbox.py:297`
+- location: `lib/harness/sandbox.py:294`
 - evidence: `policy.frontends[frontend]` has no guard, so `srt_settings("codex", …)` ends with
   `KeyError: 'codex'`, not with a `HarnessError`. Every caller passes a name of `FRONTENDS`, and
   `load_policy` requires a table for each of them, so no command reaches it.
@@ -1500,7 +1500,7 @@
 - location: `sandbox/agentbox:206`
 - evidence: `address` takes `127.0.0.1:` and any digits as the address, so a line
   `127.0.0.1:0 <token>` or `127.0.0.1:99999999 <token>` is exported as `AGENTBOX_BROKER`. The
-  client of `hooks/worktree.py:1124` then refuses a port outside 1 to `PORTS` (65535), and the
+  client of `hooks/worktree.py:1105` then refuses a port outside 1 to `PORTS` (65535), and the
   worktree hook fails closed there instead of at the launcher. The broker binds `127.0.0.1:0` and
   writes the port that the system gives, so it writes no such line.
 - kind: defect

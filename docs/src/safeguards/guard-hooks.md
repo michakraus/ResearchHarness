@@ -1060,11 +1060,11 @@ The broker removes a stale regular file at either path first, and refuses a link
 file there with one line that names the path; it opens each file with `O_CREAT`, `O_EXCL` and
 `O_NOFOLLOW`. When it ends, it removes both files, its profile and its empty staging directory;
 a file that it cannot remove gets one line that names it. A request to it holds the token as the
-key `broker_token`. The broker compares the token's UTF-8 bytes in
-constant time, answers a request of at most 64 KiB whose token is missing, no string or another
-value with the error `the request carries no valid token`, starts no process for it, and serves
-the next connection; a larger request gets the error of its size. It passes a
-request with its token on without the key, so the boxed child never sees the token.
+key `broker_token`. The broker compares the token's UTF-8 bytes in constant time, answers a
+request of at most 64 KiB whose token is missing, no string or another value with the error
+`the request carries no valid token`, starts no process for it, and serves the next connection;
+a larger request gets the error of its size. It passes a request with its token on without the
+key, so the boxed child never sees the token.
 
 **The hook reaches the broker through the proxy of `srt`.** Where `AGENTBOX_BROKER` is
 `127.0.0.1:<port>`, with a port from 1 to 65535, the hook reads the proxy's URL from `HTTP_PROXY`,

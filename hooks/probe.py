@@ -894,10 +894,10 @@ def reply_line(connection: socket.socket, data: bytes) -> dict[str, Any] | None:
 def broker_unit_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """The broker's answers and the client's reading of a reply, in this process and with no socket
     bound: a create whose process cannot start gets an `error` reply, also through `answer` with
-    its token on a socket pair; the create runs with GIT_TERMINAL_PROMPT=0 and without AGENTBOX; a request of more
-    than LIMIT bytes, also a valid object followed by white space, gets an error that names the
-    limit and starts nothing; and a reply whose `path`, `error` or `stderr` is no string is
-    refused."""
+    its token on a socket pair; the create runs with GIT_TERMINAL_PROMPT=0 and without AGENTBOX;
+    a request of more than LIMIT bytes, also a valid object followed by white space, gets an error
+    that names the limit and starts nothing; and a reply whose `path`, `error` or `stderr` is no
+    string is refused."""
     fields = {"hook_event_name": "WorktreeCreate", "cwd": WT_REPO, "name": "unit"}
     payload = json.dumps(fields).encode()
     absent = str(pathlib.Path(FIXTURE.name, "no-python"))
@@ -3081,11 +3081,12 @@ def broker_stale_cases(
 
 def broker_tcp_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """The broker's TCP listener and the client's tunnel through a proxy, every listener on
-    127.0.0.1: a start and an end (`tcp_start_cases`), the settings that refuse (`tcp_settings_cases`), the bases that refuse (`tcp_base_cases`), a
-    link at `.addr` (`tcp_link_case`), the ends by SIGHUP and SIGTERM (`tcp_signal_cases`), files
-    that the end cannot remove (`tcp_kept_case`), the token and the tunnel in this process
-    (`tcp_session_cases`), the client's variables (`tcp_client_cases`), and the reading of the
-    proxy's answer and the broker's failures at its start (`tcp_unit_cases`)."""
+    127.0.0.1: a start and an end (`tcp_start_cases`), the settings that refuse
+    (`tcp_settings_cases`), the bases that refuse (`tcp_base_cases`), a link at `.addr`
+    (`tcp_link_case`), the ends by SIGHUP and SIGTERM (`tcp_signal_cases`), files that the end
+    cannot remove (`tcp_kept_case`), the token and the tunnel in this process (`tcp_session_cases`),
+    the client's variables (`tcp_client_cases`), and the reading of the proxy's answer and the
+    broker's failures at its start (`tcp_unit_cases`)."""
     tcp_start_cases(report)
     tcp_settings_cases(report)
     tcp_base_cases(report)
