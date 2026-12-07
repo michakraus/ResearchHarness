@@ -27,7 +27,8 @@ runs them.
 - The fix round's mutants: skills/build-part/evidence.md defines them in one section, with its
   four rules, and both builders and both build skills point at it.
 - The builder's text: no Markdown file below agents/, skills/ and instructions/ names
-  `.scratch/builder/`, and none says that `changelog-scribe` owns `CHANGELOG.md`.
+  `.scratch/builder/`, and none says in a "which owns" clause that `changelog-scribe` owns
+  `CHANGELOG.md`.
 - scripts/probe-agentbox.py in a scratch home, with a stub for `srt`, `agentbox` and every program
   that a probe or the script names, first on the PATH, and the platform that each case sets, so
   that the cases run on Linux too and start no real sandbox, frontend, app or launchd job: each
@@ -529,8 +530,9 @@ SCRIBE_OWNS = re.compile(r"which `changelog-scribe` owns|`changelog-scribe`, whi
 def builder_text(root: pathlib.Path) -> list[str]:
     """The problems of the builder's scratch directory and changelog in the Markdown files below
     agents/, skills/ and instructions/ of `root`: a file that names `.scratch/builder/`, which the
-    Write tool of a worktree-isolated agent refuses, and a file that says that `changelog-scribe`
-    owns `CHANGELOG.md`, which the builder edits itself. Line breaks count as spaces."""
+    Write tool of a worktree-isolated agent refuses, and a file that says in a "which owns"
+    clause that `changelog-scribe` owns `CHANGELOG.md`, which the builder edits itself. Line
+    breaks count as spaces."""
     problems: list[str] = []
     for top in BUILDER_TEXT_DIRS:
         for path in sorted((root / top).rglob("*.md")):

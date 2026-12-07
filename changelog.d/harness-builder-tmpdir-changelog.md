@@ -6,7 +6,8 @@
   directory; `evidence.md` tells the builder to read `$TMPDIR` once with `printf`, write absolute
   paths, and stop when `$TMPDIR` is empty. The critic's directory stays
   `~/Research/.scratch/critic/`. `julia-surgical-fix` no longer forbids an edit of `CHANGELOG.md`,
-  which `julia-builder` asks for, and both branch verifiers name `changelog-scribe` as the agent
-  that drafts an entry, not as the owner of the file. A case of `harness test script_cases` reports
-  each file below `agents/`, `skills/` and `instructions/` that names `.scratch/builder/` or makes
-  `changelog-scribe` the owner of `CHANGELOG.md`.
+  which `julia-builder` asks for, and both branch verifiers and `julia-pr-shepherd` name
+  `changelog-scribe` as the agent that drafts an entry, not as the owner of the file. A case of
+  `harness test script_cases` reports each file below `agents/`, `skills/` and `instructions/`
+  that names `.scratch/builder/` or calls `changelog-scribe` the owner of `CHANGELOG.md` with a
+  "which owns" clause.
