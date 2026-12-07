@@ -3210,6 +3210,42 @@ def probe_cases(check: Callable[[object, str], None]) -> None:
             case(check, tmp)
 
 
+def spec_gate_cases(check: Callable[[object, str], None]) -> None:
+    """The spec gate refuses a part that spans repositories, and the spec bundle holds the part's
+    sections and leaves out the rest."""
+    with tempfile.TemporaryDirectory(prefix="harness-spec-gate-") as tmp:
+        verdicts, status, stderr = spec_gate(tmp)
+        check(
+            status == 1, f"spec-gate.py exits 1 on a file with a part that spans -> {status} {stderr.strip()}"
+        )
+        for part, _, tier, files, expected in SPEC_PARTS:
+            got = verdicts.get(part, "no line")
+            want = expected.split()[0]
+            ok = got.startswith(want)
+            if ok and want == "SPANS":
+                # the line names each repository of the expected pair
+                ok = all(name in got for name in expected.split()[1].split("-"))
+            check(ok, f"part {part} ({tier}) with {files}: expected {expected} -> {got}")
+    with tempfile.TemporaryDirectory(prefix="harness-spec-bundle-") as tmp:
+        text, stderr, status = spec_bundle(tmp, BUNDLE_PLAN)
+        check(status == 0, f"spec-bundle.py exits 0 when every name resolves -> {status} {stderr.strip()}")
+        missing = [s for s in BUNDLE_IN if s not in text]
+        check(
+            not missing,
+            f"the bundle holds the part's sections, §V, §L and what §L names -> missing {missing}",
+        )
+        leaked = [s for s in BUNDLE_OUT if s in text]
+        check(
+            not leaked, f"the bundle leaves out other parts, handovers and the state's narration -> {leaked}"
+        )
+        # the control: a heading that §L names and the file lacks is unresolved
+        text, stderr, status = spec_bundle(tmp, BUNDLE_PLAN.replace("## Traps", "## Pitfalls"))
+        check(
+            status == 1 and "unresolved: *Traps*" in stderr,
+            f"a name that matches nothing is unresolved, exit 1 -> {status} {stderr.strip()}",
+        )
+
+
 def selftest() -> tuple[int, int]:
     """The copies leave out each name that the sandbox denies to read, and the spec gate refuses a
     part that spans repositories: (number of cases, number wrong)."""
@@ -3242,38 +3278,7 @@ def selftest() -> tuple[int, int]:
                 f"{label} copies env.ts in place, with no temporary .env.* name -> {excludes}",
             )
     deny_cases(check)
-    with tempfile.TemporaryDirectory(prefix="harness-spec-gate-") as tmp:
-        verdicts, status, stderr = spec_gate(tmp)
-        check(
-            status == 1, f"spec-gate.py exits 1 on a file with a part that spans -> {status} {stderr.strip()}"
-        )
-        for part, _, tier, files, expected in SPEC_PARTS:
-            got = verdicts.get(part, "no line")
-            want = expected.split()[0]
-            ok = got.startswith(want)
-            if ok and want == "SPANS":
-                # the line names each repository of the expected pair
-                ok = all(name in got for name in expected.split()[1].split("-"))
-            check(ok, f"part {part} ({tier}) with {files}: expected {expected} -> {got}")
-    with tempfile.TemporaryDirectory(prefix="harness-spec-bundle-") as tmp:
-        text, stderr, status = spec_bundle(tmp, BUNDLE_PLAN)
-        check(status == 0, f"spec-bundle.py exits 0 when every name resolves -> {status} {stderr.strip()}")
-        missing = [s for s in BUNDLE_IN if s not in text]
-        check(
-            not missing,
-            f"the bundle holds the part's sections, §V, §L and what §L names -> missing {missing}",
-        )
-        leaked = [s for s in BUNDLE_OUT if s in text]
-        check(
-            not leaked, f"the bundle leaves out other parts, handovers and the state's narration -> {leaked}"
-        )
-        # the control: a heading that §L names and the file lacks is unresolved
-        text, stderr, status = spec_bundle(tmp, BUNDLE_PLAN.replace("## Traps", "## Pitfalls"))
-        check(
-            status == 1 and "unresolved: *Traps*" in stderr,
-            f"a name that matches nothing is unresolved, exit 1 -> {status} {stderr.strip()}",
-        )
-    spec_format(check)
+    spec_gate_cases(check)
     probe_cases(check)
     gh_token_cases(check)
     sealed_cases(check)
