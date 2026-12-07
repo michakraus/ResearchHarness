@@ -1296,19 +1296,6 @@
 - kind: not verified
 - found: 2026-12-01, the verifier of the branch `setup/linux-ripgrep`
 
-### K228 · On Linux, the worktree hook under `agentbox` cannot reach the worktree broker, because srt's seccomp filter refuses a new Unix socket.
-
-- location: `sandbox/agentbox`
-- evidence: on a DGX Spark under Ubuntu, srt 0.0.81 with the settings file of `claude`, which
-  lists the broker's directory in `network.allowUnixSockets`, ran
-  `python3 -c 'import socket; socket.socket(socket.AF_UNIX)'` and gave
-  `PermissionError: [Errno 1] Operation not permitted`, with and without `127.0.0.1:2828` in the
-  network list. The hook connects to the broker's socket from inside the box, so it fails closed,
-  and `EnterWorktree` makes no worktree there. Not run: `EnterWorktree` in a `claude` session under
-  `agentbox` on Linux.
-- kind: defect
-- found: 2026-12-01, the probe of the Kaimon relay on the branch `agentbox/linux-kaimon-relay`
-
 ### K229 · No probe checks on Linux that a frontend under `agentbox` reaches Kaimon.
 
 - location: `scripts/probe-agentbox.py:276`
