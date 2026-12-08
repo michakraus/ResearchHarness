@@ -77,9 +77,11 @@ directory and refusing a link or any other file there, and writes the profile `S
 with mode 600: `<file>` with the staging directory appended to `filesystem.allowWrite`, and each
 entry of its `filesystem.allowRead` that lies above the staging directory replaced, in its place,
 by the entries of that directory off the staging path, sorted by name, down to the staging
-directory's parent (`off_stage`). srt on Linux binds each read path read-only over the write paths
-below it (K230), so `~/.local` in `allowRead` would leave the boxed git a read-only staging
-directory. An `allowRead` that is no list of strings refuses. It binds
+directory's parent, the staging directory itself among them (`off_stage`). srt on Linux binds each
+read path read-only over the write paths below it (K230), so `~/.local` in `allowRead` would leave
+the boxed git a read-only staging directory; srt on macOS reads a write path only where a read path
+lists it, so the split lists the staging directory. An `allowRead` that is no list of strings
+refuses. It binds
 `127.0.0.1` at a port that the system picks, makes a token of 32 random bytes in hex, and writes
 two files with mode 600, each opened with O_CREAT, O_EXCL and O_NOFOLLOW after removing a stale
 regular file there, a link or any other file refused: `<base>-box.json`, `<file>` with
@@ -1364,8 +1366,10 @@ def staged_profile(
     settings `value` with `stage` appended to `writes`, its `filesystem.allowWrite`, so that the
     boxed git can write there and otherwise only where the settings' own `filesystem.allowWrite`
     lets it; and with its `filesystem.allowRead`, where it has one, split off the staging path
-    (`off_stage`). srt on Linux binds each read path read-only over the write paths below it, so a
-    read path above `stage` would leave the boxed git a read-only staging directory. An
+    (`off_stage`), with `stage` among the entries of the split. srt on Linux binds each read path
+    read-only over the write paths below it, so a read path above `stage` would leave the boxed git
+    a read-only staging directory; srt on macOS reads a write path only where a read path lists it,
+    so the split lists `stage` itself. An
     `allowRead` that is no list of strings refuses before anything is made. A link or any other
     file at `stage` refuses. A stale directory there is removed where it is empty; one that holds
     anything, such as a worktree that an earlier broker could not move back, is never deleted: it
@@ -1413,11 +1417,14 @@ def staged_profile(
 
 def off_stage(reads: list[str], stage: Path) -> list[str]:
     """`reads` with each entry that is a strict ancestor of `stage`, compared by whole path
-    components, replaced in its place by the entries of its directory that are not at or above
+    components, replaced in its place by the entries of its directory that are not strictly above
     `stage`, sorted by name, as absolute paths, and the same again for the entry that is an
-    ancestor, down to the parent of `stage`; `stage` itself is not listed, and every other entry
-    stays in its order. A link is listed by its name, and an entry made after the listing is not
-    readable in the box."""
+    ancestor, down to the parent of `stage`; every other entry stays in its order. `stage` itself
+    is listed in its sorted place, once for each entry that splits: srt on macOS reads below a
+    denied path only on the read paths, and a write path gives write but not read, so without the
+    entry the boxed git cannot read back what it writes there. srt on Linux skips a read path at or below a
+    write path, so the entry binds nothing read-only there. A link is listed by its name, and an
+    entry made after the listing is not readable in the box."""
     split: list[str] = []
     for entry in reads:
         top = Path(entry)
@@ -1430,12 +1437,10 @@ def off_stage(reads: list[str], stage: Path) -> list[str]:
 
 def entries_off(directory: Path, stage: Path) -> list[str]:
     """The entries of `directory`, an ancestor of `stage`, sorted by name, each that lies above
-    `stage` replaced by its own entries in the same way, and `stage` left out."""
+    `stage` replaced by its own entries in the same way, and `stage` listed in its sorted place."""
     found: list[str] = []
     for child in sorted(directory.iterdir(), key=lambda p: p.name):
-        if child == stage:
-            continue
-        if stage.is_relative_to(child):
+        if child != stage and stage.is_relative_to(child):
             found.extend(entries_off(child, stage))
         else:
             found.append(str(child))

@@ -1098,9 +1098,13 @@ and copy the files into it. The broker writes the profile `worktree-stage/<pid>.
 600: `<file>` with the staging directory added to `filesystem.allowWrite`, and with each entry of
 `filesystem.allowRead` that lies above the staging directory, such as `~/.local`, replaced in its
 place by the entries of that directory off the staging path, sorted by name, down to the staging
-directory's parent. srt on Linux binds each read path read-only over the write paths below it
-(K230), so `~/.local` as a read path would leave the boxed `git` a read-only staging directory.
-The broker lists the entries when it starts: an entry made later in `~/.local`, or in a directory
+directory's parent, with the staging directory itself in its sorted place. srt on Linux binds each
+read path read-only over the write paths below it (K230), so `~/.local` as a read path would leave
+the boxed `git` a read-only staging directory. srt on macOS reads below a denied path only on the
+read paths, and a write path gives write but not read, so the split lists the staging directory:
+without it, the boxed `git worktree add` writes the worktree's `.git` file and cannot read it back.
+srt on Linux skips a read path at or below a write path, so that entry binds nothing read-only
+there. The broker lists the entries when it starts: an entry made later in `~/.local`, or in a directory
 between it and the staging directory, is not readable by the boxed `git`. An `allowRead` that is
 no list of strings refuses the start. The broker removes the profile and the staging directory
 when it exits, the staging directory only when it is empty. Each child

@@ -2746,8 +2746,8 @@ def clear_broker_stage() -> None:
 def broker_read_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """`staged_profile` on the fixture home `split`: a read path above the staging directory gives
     way, in its place, to the entries of its directory off the staging path, sorted by name,
-    recursively down to the staging directory's parent, without the staging directory and without a
-    stale profile of its own; a read path or an entry that only shares a string prefix with an
+    recursively down to the staging directory's parent, with the staging directory in its sorted
+    place and without a stale profile of its own; a read path or an entry that only shares a string prefix with an
     ancestor, such as `.loc` and `.local/sta`, is no ancestor; a read path at or below the staging
     directory, beside it, or no ancestor stays in its order; settings with no `allowRead` give a
     profile with none; an `allowRead` that is no list of strings refuses before the staging
@@ -2772,6 +2772,7 @@ def broker_read_cases(hook: types.ModuleType, report: Callable[[object, str], No
         str(home / ".local" / "share"),
         str(home / ".local" / "sta"),
         str(home / ".local" / "state" / "research-harness" / "aa"),
+        str(stage),
         str(stages / "9"),
         str(stages / "9.json"),
         str(home / ".local" / "state" / "zz"),
@@ -2793,7 +2794,7 @@ def broker_read_cases(hook: types.ModuleType, report: Callable[[object, str], No
         return "made", value.get("filesystem")
 
     def above(entry: str) -> bool:
-        return pathlib.PurePosixPath(stage).is_relative_to(entry)
+        return entry != str(stage) and pathlib.PurePosixPath(stage).is_relative_to(entry)
 
     research = str(home / "Research")
     outcome, got = made([str(home / ".loc"), str(home / ".local"), research])
@@ -2804,7 +2805,8 @@ def broker_read_cases(hook: types.ModuleType, report: Callable[[object, str], No
         and not [r for r in cast("list[str]", reads or []) if above(r)]
         and cast("dict[str, Any]", got)["allowWrite"][-1] == str(stage),
         f"a read path above the staging directory gives way to the entries off the staging path, sorted, "
-        f"down to its parent, without a stale profile, and <home>/.loc stays: {outcome}, {reads}",
+        f"down to its parent, with the staging directory and without a stale profile, and <home>/.loc "
+        f"stays: {outcome}, {reads}",
     )
     outcome, got = made([f"{home}/.local/", research])
     reads = cast("dict[str, Any]", got or {}).get("allowRead")
