@@ -153,10 +153,11 @@ and oh-my-pi the literal `~/.config/api-keys` becomes `~/.config/api-keys/*`, an
 join `allowRead`; every other frontend's file keeps the literal entry. The glob ends in `/*`, not
 `/**`: `srt` strips a trailing `/**` before it tells a glob from a literal, so `D/**` is the
 literal `D` again. `D/*` covers everything below `D` and not `D` itself, so OpenCode and oh-my-pi
-can list the names in `~/.config/api-keys` and read no other file there. An entry that holds `*`, `?`, `[` or
-`]` is a glob already and stays as it is, and the home directory is the read limit and is never
-converted. The `own` files join `allowRead` for the same reason: oh-my-pi's `~/.omp/agent/.env`
-lies below the template's glob `~/**/.env`, and only a file allow lifts it there.
+can list the names in `~/.config/api-keys` and read no other file there. An entry that holds `*`,
+`?`, `[` or `]` is a glob already and stays as it is, and the home directory is the read limit and
+is never converted. The `own` files join `allowRead` for the same reason: oh-my-pi's
+`~/.omp/agent/.env` lies below the template's glob `~/**/.env`, and only a file allow lifts it
+there.
 
 A frontend's `network` entries reach its own file alone. A deny entry without a port matches a
 host as it does in the network lists (`lib/harness/network.py`), case folded: the same host, any
