@@ -2743,6 +2743,103 @@ def clear_broker_stage() -> None:
             path.rmdir()
 
 
+def broker_read_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
+    """`staged_profile` on the fixture home `split`: a read path above the staging directory gives
+    way, in its place, to the entries of its directory off the staging path, sorted by name,
+    recursively down to the staging directory's parent, without the staging directory and without a
+    stale profile of its own; a read path or an entry that only shares a string prefix with an
+    ancestor, such as `.loc` and `.local/sta`, is no ancestor; a read path at or below the staging
+    directory, beside it, or no ancestor stays in its order; settings with no `allowRead` give a
+    profile with none; an `allowRead` that is no list of strings refuses before the staging
+    directory is made."""
+    home = pathlib.Path(FIXTURE.name, "split")
+    stages = home / ".local" / "state" / "research-harness" / "worktree-stage"
+    stage, profile = stages / "5", stages / "5.json"
+    for name in (
+        ".local/bin",
+        ".local/share",
+        ".local/sta",
+        ".local/state/zz",
+        ".local/state/research-harness/aa",
+        ".loc/x",
+    ):
+        (home / name).mkdir(parents=True)
+    (stages / "9").mkdir(parents=True)
+    (stages / "9.json").write_text("{}\n", encoding="utf-8")
+    profile.write_text("stale\n", encoding="utf-8")
+    off = [
+        str(home / ".local" / "bin"),
+        str(home / ".local" / "share"),
+        str(home / ".local" / "sta"),
+        str(home / ".local" / "state" / "research-harness" / "aa"),
+        str(stages / "9"),
+        str(stages / "9.json"),
+        str(home / ".local" / "state" / "zz"),
+    ]
+
+    def made(reads: object) -> tuple[str, object]:
+        """The outcome of `staged_profile` on WT_SETTINGS_VALUE with `reads` as its `allowRead`, or
+        with none where `reads` is None, and the profile's `filesystem` object."""
+        filesystem = {**WT_SETTINGS_VALUE["filesystem"]}
+        if reads is not None:
+            filesystem["allowRead"] = reads
+        writes = [*filesystem["allowWrite"]]
+        try:
+            hook.staged_profile({**WT_SETTINGS_VALUE, "filesystem": filesystem}, writes, stage, profile)
+        except hook.Refusal as err:
+            return f"refused: {err}", None
+        state = profile_state(profile)
+        value = cast("dict[str, Any]", state[1]) if state is not None else {}
+        return "made", value.get("filesystem")
+
+    def above(entry: str) -> bool:
+        return pathlib.PurePosixPath(stage).is_relative_to(entry)
+
+    research = str(home / "Research")
+    outcome, got = made([str(home / ".loc"), str(home / ".local"), research])
+    reads = cast("dict[str, Any]", got or {}).get("allowRead")
+    report(
+        outcome == "made"
+        and reads == [str(home / ".loc"), *off, research]
+        and not [r for r in cast("list[str]", reads or []) if above(r)]
+        and cast("dict[str, Any]", got)["allowWrite"][-1] == str(stage),
+        f"a read path above the staging directory gives way to the entries off the staging path, sorted, "
+        f"down to its parent, without a stale profile, and <home>/.loc stays: {outcome}, {reads}",
+    )
+    outcome, got = made([f"{home}/.local/", research])
+    reads = cast("dict[str, Any]", got or {}).get("allowRead")
+    report(
+        outcome == "made" and reads == [*off, research],
+        f"a read path above the staging directory with a trailing slash gives way too: {outcome}, {reads}",
+    )
+    kept = ["/x", str(stage), str(stage / "a"), str(stages / "9"), research, str(home / ".loc")]
+    outcome, got = made(kept)
+    reads = cast("dict[str, Any]", got or {}).get("allowRead")
+    report(
+        outcome == "made" and reads == kept,
+        f"read paths at, below or beside the staging directory, and no ancestor, stay in their order: "
+        f"{outcome}, {reads}",
+    )
+    outcome, got = made(None)
+    report(
+        outcome == "made" and got == profiled(stage)["filesystem"],
+        f"settings with no allowRead give a profile with none: {outcome}, {got}",
+    )
+    shutil.rmtree(stage, ignore_errors=True)
+    profile.unlink(missing_ok=True)
+    for wrong in ([str(home / ".local"), 7], str(home / ".local")):
+        outcome, got = made(wrong)
+        report(
+            outcome.startswith("refused: ")
+            and "allowRead" in outcome
+            and not stage.exists(follow_symlinks=False)
+            and not profile.exists(follow_symlinks=False),
+            f"an allowRead that is no list of strings, {wrong!r}, refuses before the staging directory is "
+            f"made: {outcome}",
+        )
+    shutil.rmtree(home)
+
+
 def broker_profile_end_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """The ends of `broker_profile_cases`: a normal end after one look at the parent, and a profile
     that becomes a directory before a bind that the probe refuses."""
@@ -4272,6 +4369,7 @@ def worktree_git_cases() -> tuple[int, int]:
     boxed_dash_case(report)
     name_cases(hook, report)
     broker_profile_cases(hook, report)
+    broker_read_cases(hook, report)
     broker_tcp_cases(hook, report)
 
     broker_life_cases(report, create, remove, made, said)

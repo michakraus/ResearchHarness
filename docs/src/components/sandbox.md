@@ -275,7 +275,9 @@ makes `~/.local/state/research-harness/broker` with mode 700, removes the stale 
 ```
 
 with its standard output and standard error in `<run directory>/broker.log`. The broker runs
-each `git` of the hook under `srt` with that settings file. `<pid>` is the
+each `git` of the hook under `srt` with a profile made from that settings file: its staging
+directory added to the write paths, and each read path above that directory split
+([`worktree.py`](../safeguards/guard-hooks.md#worktree-py)). `<pid>` is the
 process ID of `agentbox`, which `exec` hands on to `srt`, so the broker exits when `srt` ends. The
 broker listens on `127.0.0.1` at a port that the system picks, makes a token of 32 random bytes,
 and writes two files of mode 600 in the directory: the settings file of the session

@@ -74,7 +74,12 @@ the broker (`listen`) outside srt, and the hook reaches it over TCP through srt'
 reads `<file>`, a JSON object whose `filesystem.allowWrite` and `network.allowedDomains` are lists
 of strings. It makes its staging directory `STAGES/<pid>` with mode 700, replacing a stale
 directory and refusing a link or any other file there, and writes the profile `STAGES/<pid>.json`
-with mode 600: `<file>` with the staging directory appended to `filesystem.allowWrite`. It binds
+with mode 600: `<file>` with the staging directory appended to `filesystem.allowWrite`, and each
+entry of its `filesystem.allowRead` that lies above the staging directory replaced, in its place,
+by the entries of that directory off the staging path, sorted by name, down to the staging
+directory's parent (`off_stage`). srt on Linux binds each read path read-only over the write paths
+below it (K230), so `~/.local` in `allowRead` would leave the boxed git a read-only staging
+directory. An `allowRead` that is no list of strings refuses. It binds
 `127.0.0.1` at a port that the system picks, makes a token of 32 random bytes in hex, and writes
 two files with mode 600, each opened with O_CREAT, O_EXCL and O_NOFOLLOW after removing a stale
 regular file there, a link or any other file refused: `<base>-box.json`, `<file>` with
@@ -1357,11 +1362,23 @@ def staged_profile(
 ) -> None:
     """Make the staging directory `stage` with mode 700 and write `profile` with mode 600: the srt
     settings `value` with `stage` appended to `writes`, its `filesystem.allowWrite`, so that the
-    boxed git can write there and nowhere else that the box cannot. A link or any other file at
-    `stage` refuses. A stale directory there is removed where it is empty; one that holds anything,
-    such as a worktree that an earlier broker could not move back, is never deleted: it moves aside
-    to `<stage>.stale-<now()>`, a path that must not exist, and one line on standard error names
-    both paths."""
+    boxed git can write there and otherwise only where the settings' own `filesystem.allowWrite`
+    lets it; and with its `filesystem.allowRead`, where it has one, split off the staging path
+    (`off_stage`). srt on Linux binds each read path read-only over the write paths below it, so a
+    read path above `stage` would leave the boxed git a read-only staging directory. An
+    `allowRead` that is no list of strings refuses before anything is made. A link or any other
+    file at `stage` refuses. A stale directory there is removed where it is empty; one that holds
+    anything, such as a worktree that an earlier broker could not move back, is never deleted: it
+    moves aside to `<stage>.stale-<now()>`, a path that must not exist, and one line on standard
+    error names both paths. A stale `profile` is removed before the read paths are listed, so that
+    it is never one of them."""
+    filesystem = value.get("filesystem")
+    fields = filesystem if isinstance(filesystem, dict) else {}
+    reads = fields.get("allowRead")
+    if "allowRead" in fields and (not isinstance(reads, list) or not all(isinstance(r, str) for r in reads)):
+        raise Refusal(
+            f"the broker's settings hold no filesystem.allowRead that is a list of strings: {reads!r}"
+        )
     try:
         stage.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if stage.is_symlink() or (stage.exists() and not stage.is_dir()):
@@ -1380,10 +1397,11 @@ def staged_profile(
             stage.rmdir()
         stage.mkdir(mode=0o700)
         stage.chmod(0o700)
-        filesystem = value.get("filesystem")
-        fields = filesystem if isinstance(filesystem, dict) else {}
-        text = json.dumps({**value, "filesystem": {**fields, "allowWrite": [*writes, str(stage)]}}) + "\n"
         profile.unlink(missing_ok=True)
+        staged: dict[str, JsonValue] = {**fields, "allowWrite": [*writes, str(stage)]}
+        if isinstance(reads, list):
+            staged["allowRead"] = [*off_stage([r for r in reads if isinstance(r, str)], stage)]
+        text = json.dumps({**value, "filesystem": staged}) + "\n"
         descriptor = os.open(profile, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as f:
             f.write(text)
@@ -1391,6 +1409,37 @@ def staged_profile(
         raise Refusal(
             f"the broker cannot make its staging directory {stage} and profile {profile}: {err}"
         ) from None
+
+
+def off_stage(reads: list[str], stage: Path) -> list[str]:
+    """`reads` with each entry that is a strict ancestor of `stage`, compared by whole path
+    components, replaced in its place by the entries of its directory that are not at or above
+    `stage`, sorted by name, as absolute paths, and the same again for the entry that is an
+    ancestor, down to the parent of `stage`; `stage` itself is not listed, and every other entry
+    stays in its order. A link is listed by its name, and an entry made after the listing is not
+    readable in the box."""
+    split: list[str] = []
+    for entry in reads:
+        top = Path(entry)
+        if top != stage and stage.is_relative_to(top):
+            split.extend(entries_off(top, stage))
+        else:
+            split.append(entry)
+    return split
+
+
+def entries_off(directory: Path, stage: Path) -> list[str]:
+    """The entries of `directory`, an ancestor of `stage`, sorted by name, each that lies above
+    `stage` replaced by its own entries in the same way, and `stage` left out."""
+    found: list[str] = []
+    for child in sorted(directory.iterdir(), key=lambda p: p.name):
+        if child == stage:
+            continue
+        if stage.is_relative_to(child):
+            found.extend(entries_off(child, stage))
+        else:
+            found.append(str(child))
+    return found
 
 
 def ended(signum: int, frame: FrameType | None) -> None:

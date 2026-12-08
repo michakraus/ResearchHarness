@@ -106,7 +106,9 @@ with the token, and the broker runs the `git` work
 process in the sandbox can read the arguments of `srt`. That `git` runs under `srt`
 too, with the frontend's settings plus one staging directory of the broker,
 `~/.local/state/research-harness/worktree-stage/<pid>`, where the broker makes a new worktree
-before it renames it into `~/Research/.worktrees`. Each settings file of a frontend, and so
+before it renames it into `~/Research/.worktrees`; each read path above that directory, such as
+`~/.local`, gives way to the entries of its directory off the staging path. Each settings file
+of a frontend, and so
 `<pid>-box.json`, allows no write to the broker's directory, so a command in the sandbox cannot
 replace `<pid>.addr` or `<pid>-box.json`. The broker ends with `srt`, which
 keeps the launcher's process ID, and its output goes to `broker.log` in the run's directory.
