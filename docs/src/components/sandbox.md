@@ -502,7 +502,9 @@ The Homebrew copy of srt, where one is installed, stays as it is.
 
 `scripts/probe-agentbox.py` checks that each frontend's settings file holds the boundary that the
 policy means. Run it after `harness setup` and `harness install --apply`, from a plain terminal on
-macOS: `srt` refuses a sandbox inside its own, so no session and no `agentbox` can run it.
+macOS or Linux: `srt` refuses a sandbox inside its own, so no session and no `agentbox` can run it.
+On Linux it runs only the frontend probes F1 and F4 of each frontend, the start and the call of
+Kaimon's `ping`: the other probes name macOS paths, services and programs.
 
 ```sh
 python3.14 ~/Research/Harness/scripts/probe-agentbox.py [--out DIR] [--timeout S] [--no-model] [FRONTEND ...]
@@ -516,7 +518,8 @@ python3.14 ~/Research/Harness/scripts/probe-agentbox.py [--out DIR] [--timeout S
 | `--no-model` | runs no frontend probe, so the run makes no model call |
 
 The script exits with status 2, runs no probe and prints one line on stderr when `SANDBOX_RUNTIME`
-or `AGENTBOX` is set, on a platform other than macOS, for an argument that is not a frontend or an
+or `AGENTBOX` is set, on a platform other than macOS and Linux, for `--no-model` on Linux, where
+it would leave no probe, for an argument that is not a frontend or an
 option, for `--out` or `--timeout` with no value, for a `--timeout` that is not a whole number
 above 0 in ASCII digits, when `~/.local/bin/srt` or `~/.local/bin/agentbox` is not an executable
 file, and when the settings file of a chosen frontend is missing. The line names the cause, and

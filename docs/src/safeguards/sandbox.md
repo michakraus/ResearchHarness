@@ -129,8 +129,8 @@ macOS, [the launcher check](guard-hooks.md#the-launcher-check) of the guard then
 tool call of OpenCode, of oh-my-pi, and of Claude Code outside the two sessions that its own
 sandbox holds, in the Code tab of the Claude desktop app and in `claudex`. On Linux the check
 refuses nothing: Claude Code runs with its session sandbox, OpenCode and oh-my-pi with none. The
-probe battery `scripts/probe-agentbox.py` checks the boundary on macOS; run it from
-a plain terminal, not from a session. [The srt settings](../components/sandbox.md) describes the
+probe battery `scripts/probe-agentbox.py` checks the boundary on macOS, and on Linux that each
+frontend starts and reaches Kaimon; run it from a plain terminal, not from a session. [The srt settings](../components/sandbox.md) describes the
 rendering, the launcher and the probe in full.
 
 **Each frontend adds its own hosts.** A frontend's file adds the hosts of its `network` list in

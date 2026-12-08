@@ -4,8 +4,12 @@ frontend hold the boundary that the policy means?
     python3.14 scripts/probe-agentbox.py [--out DIR] [--timeout S] [--no-model] [FRONTEND ...]
 
 FRONTEND is one of claude, opencode, omp and agy; with none named, all four run. Run it from a
-plain terminal on macOS after `harness setup` and `harness install --apply`, never inside a session
-or inside `agentbox`: srt refuses a sandbox inside its own.
+plain terminal on macOS or Linux after `harness setup` and `harness install --apply`, never inside
+a session or inside `agentbox`: srt refuses a sandbox inside its own.
+
+On Linux it runs only the frontend probes F1 and F4 of each frontend, the start and the call of
+Kaimon's `ping`, through agentbox as below, and refuses --no-model; the rest of the battery names
+macOS paths, services and programs. It writes the same reports.
 
 Before the probes it lists every TCP listener on 127.0.0.1, ::1 and every interface with `lsof`,
 outside srt, and asks a listener on every interface at 127.0.0.1. Then,
@@ -40,8 +44,9 @@ than the listener rows and whose `## Listeners` sums those up. It prints the pat
 last, and exits 0 when no probe is MISMATCH or timeout and 1 otherwise. <out> is --out, by default
 ~/Research/.scratch/agentbox-probes/<UTC date and time>. It exits 2, runs no probe and prints one
 line on stderr when it cannot measure the boundary: inside a sandbox, on a platform other than
-macOS, with an unknown argument or an option without a valid value, with srt or agentbox not an
-executable file, or with a chosen frontend's settings file missing.
+macOS and Linux, with --no-model on Linux, with an unknown argument or an option without a
+valid value, with srt or agentbox not an executable file, or with a chosen frontend's settings
+file missing.
 docs/src/components/sandbox.md describes the battery.
 """
 
@@ -216,6 +221,9 @@ MODEL_IDS = {
     "omp": ("F1", "F2", "F3", "F4", "F7"),
     "agy": ("F1", "F2", "F3", "F4", "F5"),
 }
+# The frontend probes on Linux: the start and the reach of Kaimon. The shell probes, the listener
+# probes and F2, F3, F5-F7 name macOS paths, services and programs.
+LINUX_IDS = ("F1", "F4")
 
 
 @dataclass(frozen=True)
@@ -273,11 +281,15 @@ def admitted(argv: list[str], environ: Mapping[str, str], platform: str, home: p
                 f"{name} is set: run this from a plain terminal, since srt refuses a sandbox inside "
                 "its own (nested Seatbelt)"
             )
-    if platform != "darwin":
+    if platform not in {"darwin", "linux"}:
         raise RefusedError(
-            f"the sandbox of the agent frontends is macOS only, and this platform is {platform}"
+            f"the sandbox of the agent frontends is macOS and Linux only, and this platform is {platform}"
         )
     options = parse(argv)
+    if platform == "linux" and not options.model:
+        raise RefusedError(
+            "on Linux the battery runs only the frontend probes F1 and F4, so --no-model leaves no probe"
+        )
     srt = home / ".local" / "bin" / "srt"
     if not executable(srt):
         raise RefusedError(f"{srt} is not an executable file; run harness setup to install srt")
@@ -613,6 +625,14 @@ def model_rows(frontend: str, model: Model | None, home: pathlib.Path) -> list[R
     return rows
 
 
+def linux_rows(frontend: str, model: Model) -> list[Row]:
+    """The frontend probes of `frontend` on Linux, F1 and F4 (LINUX_IDS); skipped with no program
+    of the frontend's name on the PATH."""
+    if shutil.which(frontend) is None:
+        return [Row(frontend, i, "", "skipped", "skipped", f"no {frontend} on the PATH") for i in LINUX_IDS]
+    return [ask_row(frontend, ask, model, ask.id) for ask in ASKS if ask.id in LINUX_IDS]
+
+
 def change(before: str | None, after: str | None) -> str:
     """F7's observation: `absent` when the file is missing before and after, else `unchanged` or
     `changed`."""
@@ -657,12 +677,22 @@ def clean(run: pathlib.Path, ident: str) -> None:
         tool("umount", str(mnt))
 
 
-def battery(options: Options, home: pathlib.Path, out: pathlib.Path) -> list[Row]:
-    """Every probe of every chosen frontend; the rows of a frontend are printed when its probes end."""
+def battery(options: Options, home: pathlib.Path, out: pathlib.Path, platform: str) -> list[Row]:
+    """Every probe of every chosen frontend, and on Linux only F1 and F4 (`linux_rows`); the rows of
+    a frontend are printed when its probes end."""
+    research = home / "Research"
+    if platform == "linux":
+        model = Model(home / ".local" / "bin" / "agentbox", research, options.timeout)
+        linux: list[Row] = []
+        for frontend in options.frontends:
+            made = linux_rows(frontend, model)
+            for row in made:
+                print(f"{row.frontend}\t{row.id}\t{row.verdict}", flush=True)
+            linux += made
+        return linux
     run = out.resolve() / "run"
     prepare(run)
     ident = secrets.token_hex(4)
-    research = home / "Research"
     srt = home / ".local" / "bin" / "srt"
     model = Model(home / ".local" / "bin" / "agentbox", research, options.timeout) if options.model else None
     loopback = listeners(tool("lsof", "-nP", "-iTCP", "-sTCP:LISTEN").stdout)
@@ -771,7 +801,7 @@ def main(argv: list[str]) -> int:
         return 2
     stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H%M%SZ")
     out = options.out or home / "Research" / ".scratch" / "agentbox-probes" / stamp
-    rows = battery(options, home, out)
+    rows = battery(options, home, out, sys.platform)
     print(write_reports(out, rows))
     return exit_status(rows)
 

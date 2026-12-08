@@ -2851,6 +2851,58 @@ def broker_read_cases(hook: types.ModuleType, report: Callable[[object, str], No
     shutil.rmtree(home)
 
 
+def box_read_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
+    """`box_reads` on the fixture home `box`: on Linux each read path above an existing write path,
+    a directory or a file, gives way to the entries of its directory off the write paths, sorted by
+    name, so that no write path lies strictly below a read path; a read path above two write paths
+    splits once; a read path above a missing write path, or one that only shares a string prefix,
+    stays; the other keys of `filesystem` stay. On macOS, and with no `allowRead`, the settings stay
+    as they are."""
+    home = pathlib.Path(FIXTURE.name, "box")
+    for name in (".loc", ".local/bin", ".local/share/app", ".local/share/other", ".cache/y", ".config"):
+        (home / name).mkdir(parents=True)
+    (home / ".cache" / "cred").write_text("", encoding="utf-8")
+    writes = [
+        str(home / ".local" / "share" / "app"),
+        str(home / ".local" / "bin"),
+        str(home / ".cache" / "cred"),
+        str(home / ".config" / "missing"),
+        str(home / ".loc"),
+    ]
+    reads = [str(home / ".lo"), str(home / ".local"), str(home / ".cache"), str(home / ".config"), "/x"]
+    value: dict[str, Any] = {
+        "filesystem": {"allowWrite": writes, "allowRead": reads, "denyRead": ["/y"]},
+        "network": {"allowedDomains": ["example.org"]},
+    }
+    got = hook.box_reads(value, writes, "linux")
+    split = [
+        str(home / ".lo"),
+        str(home / ".local" / "bin"),
+        str(home / ".local" / "share" / "app"),
+        str(home / ".local" / "share" / "other"),
+        str(home / ".cache" / "cred"),
+        str(home / ".cache" / "y"),
+        str(home / ".config"),
+        "/x",
+    ]
+    want = {**value, "filesystem": {**value["filesystem"], "allowRead": split}}
+    above = [
+        r
+        for r in cast("list[str]", got["filesystem"]["allowRead"])
+        for w in writes
+        if pathlib.Path(w).exists() and r != w and pathlib.PurePosixPath(w).is_relative_to(r)
+    ]
+    report(
+        got == want and not above,
+        f"on linux, read paths above existing write paths give way to the entries off them, sorted, a "
+        f"read path above a missing write path stays, and no write path lies below a read path: {got}, {above}",
+    )
+    for platform, settings in (("darwin", value), ("linux", WT_SETTINGS_VALUE)):
+        kept = hook.box_reads(settings, writes, platform)
+        report(kept == settings, f"on {platform}, box_reads keeps {settings}: {kept}")
+    shutil.rmtree(home)
+
+
 def broker_profile_end_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """The ends of `broker_profile_cases`: a normal end after one look at the parent, and a profile
     that becomes a directory before a bind that the probe refuses."""
@@ -4381,6 +4433,7 @@ def worktree_git_cases() -> tuple[int, int]:
     name_cases(hook, report)
     broker_profile_cases(hook, report)
     broker_read_cases(hook, report)
+    box_read_cases(hook, report)
     broker_tcp_cases(hook, report)
 
     broker_life_cases(report, create, remove, made, said)

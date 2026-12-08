@@ -85,7 +85,10 @@ refuses. It binds
 `127.0.0.1` at a port that the system picks, makes a token of 32 random bytes in hex, and writes
 two files with mode 600, each opened with O_CREAT, O_EXCL and O_NOFOLLOW after removing a stale
 regular file there, a link or any other file refused: `<base>-box.json`, `<file>` with
-`127.0.0.1:<port>` appended to `network.allowedDomains`, and last, in one write,
+`127.0.0.1:<port>` appended to `network.allowedDomains` and, on Linux, each entry of its
+`filesystem.allowRead` that lies above an existing path of its `filesystem.allowWrite` split in
+the same way off those paths (`box_reads`), so that the frontend can write there (K230); and last,
+in one write,
 `<base>.addr`, the line `127.0.0.1:<port> <token>`.
 
 It serves one connection at a time, runs each create or remove as this script in a process of its
@@ -1237,7 +1240,8 @@ def listen(base: Path, parent: int, settings: Path) -> None:
     `allowed_domains`), make the staging directory and profile (`staged_profile`), bind a TCP
     listener at 127.0.0.1 on a port that the system picks, and make a token of 32 random bytes.
     Then write `<base>-box.json`, the settings with `127.0.0.1:<port>` appended to
-    `network.allowedDomains`, and last `<base>.addr`, one line `127.0.0.1:<port> <token>`, each
+    `network.allowedDomains` and, on Linux, their `filesystem.allowRead` split off the write paths
+    (`box_reads`), and last `<base>.addr`, one line `127.0.0.1:<port> <token>`, each
     with mode 600 (`private_file`), so that a reader that finds a whole line in `.addr` finds a
     broker that accepts and a settings file that srt can read. Answer each connection in turn
     (`connections`) while `parent` is this process's parent; then remove the files that it wrote,
@@ -1269,7 +1273,10 @@ def listen(base: Path, parent: int, settings: Path) -> None:
                 raise Refusal(f"the broker cannot listen at 127.0.0.1: {err}") from None
             port = listener.getsockname()[1]
             token = secrets.token_hex(32)
-            box_value = {**value, "network": {**network, "allowedDomains": [*domains, f"127.0.0.1:{port}"]}}
+            box_value = {
+                **box_reads(value, writes, sys.platform),
+                "network": {**network, "allowedDomains": [*domains, f"127.0.0.1:{port}"]},
+            }
             private_file(box, json.dumps(box_value) + "\n")
             made.append(box)
             private_file(addr, f"127.0.0.1:{port} {token}\n")
@@ -1416,35 +1423,59 @@ def staged_profile(
 
 
 def off_stage(reads: list[str], stage: Path) -> list[str]:
-    """`reads` with each entry that is a strict ancestor of `stage`, compared by whole path
-    components, replaced in its place by the entries of its directory that are not strictly above
-    `stage`, sorted by name, as absolute paths, and the same again for the entry that is an
-    ancestor, down to the parent of `stage`; every other entry stays in its order. `stage` itself
-    is listed in its sorted place, once for each entry that splits: srt on macOS reads below a
-    denied path only on the read paths, and a write path gives write but not read, so without the
-    entry the boxed git cannot read back what it writes there. srt on Linux skips a read path at or
-    below a write path, so the entry binds nothing read-only there. A link is listed by its name,
-    and an entry made after the listing is not readable in the box."""
+    """`reads` split off the one path `stage` (`off_writes`). `stage` itself is listed in its
+    sorted place, once for each entry that splits: srt on macOS reads below a denied path only on
+    the read paths, and a write path gives write but not read, so without the entry the boxed git
+    cannot read back what it writes there. srt on Linux skips a read path at or below a write path,
+    so the entry binds nothing read-only there."""
+    return off_writes(reads, [stage])
+
+
+def off_writes(reads: list[str], writes: list[Path]) -> list[str]:
+    """`reads` with each entry that is a strict ancestor of a path of `writes`, compared by whole
+    path components, replaced in its place by the entries of its directory, sorted by name, as
+    absolute paths, each entry that is again a strict ancestor of one of those paths replaced in
+    the same way; every other entry stays in its order. Each path of `writes` must exist, so that
+    every directory above it can be listed. The paths of `writes` below a split entry are listed in
+    their sorted places. A link is listed by its name, and an entry made after the listing is not
+    readable in the box."""
     split: list[str] = []
     for entry in reads:
         top = Path(entry)
-        if top != stage and stage.is_relative_to(top):
-            split.extend(entries_off(top, stage))
+        below = [w for w in writes if w != top and w.is_relative_to(top)]
+        if below:
+            split.extend(entries_off(top, below))
         else:
             split.append(entry)
     return split
 
 
-def entries_off(directory: Path, stage: Path) -> list[str]:
-    """The entries of `directory`, an ancestor of `stage`, sorted by name, each that lies above
-    `stage` replaced by its own entries in the same way, and `stage` listed in its sorted place."""
+def entries_off(directory: Path, writes: list[Path]) -> list[str]:
+    """The entries of `directory`, an ancestor of each path of `writes`, sorted by name, each that
+    lies above one of `writes` replaced by its own entries in the same way."""
     found: list[str] = []
     for child in sorted(directory.iterdir(), key=lambda p: p.name):
-        if child != stage and stage.is_relative_to(child):
-            found.extend(entries_off(child, stage))
+        below = [w for w in writes if w != child and w.is_relative_to(child)]
+        if below:
+            found.extend(entries_off(child, below))
         else:
             found.append(str(child))
     return found
+
+
+def box_reads(value: dict[str, JsonValue], writes: list[str], platform: str) -> dict[str, JsonValue]:
+    """The srt settings `value` for the box. Where `platform` starts with `linux` and `value` has a
+    `filesystem.allowRead` list, that list is split off each path of `writes` that exists
+    (`off_writes`): srt on Linux binds each read path read-only after the write paths, so a read
+    path above a write path would leave the write path read-only (K230). A write path that does
+    not exist binds nothing. Elsewhere, and with no `allowRead`, `value` stays as it is."""
+    filesystem = value.get("filesystem")
+    reads = filesystem.get("allowRead") if isinstance(filesystem, dict) else None
+    if not platform.startswith("linux") or not isinstance(filesystem, dict) or not isinstance(reads, list):
+        return value
+    present = [Path(w) for w in writes if Path(w).exists()]
+    split = off_writes([r for r in reads if isinstance(r, str)], present)
+    return {**value, "filesystem": {**filesystem, "allowRead": [*split]}}
 
 
 def ended(signum: int, frame: FrameType | None) -> None:

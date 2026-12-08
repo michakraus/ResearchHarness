@@ -1052,7 +1052,13 @@ address, and makes a token of 32 random bytes, written as 64 hex digits. Then it
 with mode 600:
 
 - `<base>-box.json`: `<file>` with `127.0.0.1:<port>` appended to `network.allowedDomains`, the
-  `srt` settings file of a box that may reach the broker;
+  `srt` settings file of a box that may reach the broker. On Linux each entry of its
+  `filesystem.allowRead` that lies above an existing path of its `filesystem.allowWrite`, such as
+  `~/.local` above `~/.local/share/opencode`, gives way to the entries of its directory, sorted by
+  name, split again down to each such write path (`box_reads`). srt on Linux binds each read
+  path read-only over the write paths below it (K230), so without the split the frontend could
+  not write its own state. An entry made later in a split directory is not readable in the box
+  until the frontend starts again;
 - `<base>.addr`, last and in one write: the line `127.0.0.1:<port> <token>`. A whole line in it
   says that the broker accepts connections and that `<base>-box.json` exists.
 
