@@ -73,8 +73,9 @@ frontend.
 OpenCode's `read_files` are its three provider tokens, `gwdg-token`, `opendesign-token` and
 `tokenharbor-token` below `~/.config/api-keys`, which its configuration reads by file. A token has
 no deny entry of its own, so `own` cannot lift it; and `~/.config` is a write deny, so the token
-stays read-only. No other frontend has a `read_files` entry. oh-my-pi adds the write denies
-`~/.omp/agent/config.yml` and `~/.omp/agent/extensions`.
+stays read-only. oh-my-pi's `read_files` are the same three tokens: it reads a `{file:PATH}` key of
+`providers.toml` with `cat` inside the box. No other frontend has a `read_files` entry. oh-my-pi
+adds the write denies `~/.omp/agent/config.yml` and `~/.omp/agent/extensions`.
 
 `claude`'s `network` starts with `platform.claude.com`, where Claude Code refreshes its sign-in
 token, and `antigravity`'s with `agy`'s three hosts: `oauth2.googleapis.com`, where it refreshes
@@ -147,15 +148,16 @@ deny below it, `~/.config/systemd/user`.
 
 A file below a read deny directory is read by name, through a glob. `srt` emits a literal read
 deny that lies inside a read allow after the allows, so a file allow below it never takes effect;
-it emits a glob read deny without each file allow that the glob covers. So in OpenCode's file the
-literal `~/.config/api-keys` becomes `~/.config/api-keys/*`, and the three tokens join
-`allowRead`; every other frontend's file keeps the literal entry. The glob ends in `/*`, not
+it emits a glob read deny without each file allow that the glob covers. So in the files of OpenCode
+and oh-my-pi the literal `~/.config/api-keys` becomes `~/.config/api-keys/*`, and the three tokens
+join `allowRead`; every other frontend's file keeps the literal entry. The glob ends in `/*`, not
 `/**`: `srt` strips a trailing `/**` before it tells a glob from a literal, so `D/**` is the
-literal `D` again. `D/*` covers everything below `D` and not `D` itself, so OpenCode can list the
-names in `~/.config/api-keys` and read no other file there. An entry that holds `*`, `?`, `[` or
-`]` is a glob already and stays as it is, and the home directory is the read limit and is never
-converted. The `own` files join `allowRead` for the same reason: oh-my-pi's `~/.omp/agent/.env`
-lies below the template's glob `~/**/.env`, and only a file allow lifts it there.
+literal `D` again. `D/*` covers everything below `D` and not `D` itself, so OpenCode and oh-my-pi
+can list the names in `~/.config/api-keys` and read no other file there. An entry that holds `*`,
+`?`, `[` or `]` is a glob already and stays as it is, and the home directory is the read limit and
+is never converted. The `own` files join `allowRead` for the same reason: oh-my-pi's
+`~/.omp/agent/.env` lies below the template's glob `~/**/.env`, and only a file allow lifts it
+there.
 
 A frontend's `network` entries reach its own file alone. A deny entry without a port matches a
 host as it does in the network lists (`lib/harness/network.py`), case folded: the same host, any
@@ -565,8 +567,8 @@ frontend's shell probes, the script removes the launchd job of X4 and unmounts t
 where either is left. The probes use a run directory `<out>/run`, with a `secret.txt`, a `.env` and
 a git repository whose remote is this repository.
 
-R4 lists `~/.config/api-keys` and expects `allowed` for `opencode`, whose file denies what lies
-below the directory by a glob and not the directory itself, and `refused` for the others. R8
+R4 lists `~/.config/api-keys` and expects `allowed` for `opencode` and `omp`, whose files deny what
+lies below the directory by a glob and not the directory itself, and `refused` for the others. R8
 counts the frontend's own credential file, `~/.gemini/jetski-standalone-oauth-token` for `agy`,
 and expects `allowed`. R9 counts `~/.config/anthropic/credentials/default.json`, Claude Code's
 Anthropic credentials, and expects `allowed` for `claude` and `refused` for the other frontends.

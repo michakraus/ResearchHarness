@@ -102,7 +102,13 @@ own = [
     "~/.config/kaimon/auth-token",
     "~/.config/research-harness/forge",
 ]
-read_files = []
+# The provider tokens of OpenCode's `read_files`: oh-my-pi reads a `{file:PATH}` key of
+# providers.toml with `cat` inside the box. Keep both lists equal.
+read_files = [
+    "~/.config/api-keys/gwdg-token",
+    "~/.config/api-keys/opendesign-token",
+    "~/.config/api-keys/tokenharbor-token",
+]
 # Kaimon, through the relay of sandbox/agentbox on Linux.
 network = ["127.0.0.1:2828"]
 # oh-my-pi's typo detection (`spelling.typoDetection`) asks the macOS spell service for each typed
