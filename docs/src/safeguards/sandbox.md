@@ -107,7 +107,8 @@ process in the sandbox can read the arguments of `srt`. That `git` runs under `s
 too, with the frontend's settings plus one staging directory of the broker,
 `~/.local/state/research-harness/worktree-stage/<pid>`, where the broker makes a new worktree
 before it renames it into `~/Research/.worktrees`; each read path above that directory, such as
-`~/.local`, gives way to the entries of its directory off the staging path. Each settings file
+`~/.local`, gives way to the entries of its directory off the staging path and to the staging
+directory itself, which srt on macOS reads only where a read path lists it. Each settings file
 of a frontend, and so
 `<pid>-box.json`, allows no write to the broker's directory, so a command in the sandbox cannot
 replace `<pid>.addr` or `<pid>-box.json`. The broker ends with `srt`, which
