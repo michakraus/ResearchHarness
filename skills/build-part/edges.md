@@ -221,6 +221,19 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
 - **a rule "at or below a path" tested only strictly below it:** a mutant that drops the equality
   arm survives. Give the rule a case for the path itself, for each path it names (D2 verify 4,
   *Sandbox the agent frontends*)
+- **a sandbox profile checked against one platform's rules only:** srt grants rights differently on
+  each platform. On Linux a write path is bound writable and so readable; on macOS a write path
+  below a denied read gets write but not read, unless a read path lists it. A split of the read
+  paths checked against the Linux mount order alone left a write path unreadable on macOS, and
+  the boxed `git` could not read the `.git` file it wrote. Model the profile under each
+  platform's rules, with each frontend's settings, and give the read and the write of each path
+  that the part touches a case (W4, the Mac live test, *Reach the worktree broker under agentbox
+  on Linux*)
+- **a no-op case whose input already holds what the change adds:** the only case for "the list
+  stays as it is where nothing applies" already held the staging directory, so a mutant that
+  appends it wherever it is missing passed every case. Give the no-op rule a case whose input
+  lacks the added item, and the empty input (W5 round 1, *Reach the worktree broker under agentbox
+  on Linux*)
 - **a secret held in a shell variable that a caller may have exported:** `token=$(…)` in a bash
   script keeps the export flag of a caller's `token`, so an `exec` or any child after it receives
   the secret in its environment. `unset` the name before the assignment: an `unset` after the last
