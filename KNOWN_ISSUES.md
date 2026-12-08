@@ -1509,3 +1509,15 @@
   follow the collation of the locale.
 - kind: not verified
 - found: 2026-12-07, the critic of the branch `agentbox/broker-tcp`
+
+### K274 · The read split of the worktree broker matches a glob deny with Python's grammar, which differs from srt's for `[!x]` and for a `**` inside a name.
+
+- location: `hooks/worktree.py`, `denied`
+- evidence: `denied` uses `PurePath.full_match`. srt 0.0.81 (`read-deny-glob.js`) does not
+  negate `[!x]`, so it also matches `!`, and reads `**` inside a name, such as `a**`, as a match
+  across `/`. In both forms srt can deny a path that `denied` does not, and the split would then
+  list that path as an `allowRead` entry and lift the deny. No settings file that
+  `harness install` writes holds either form: their globs are `<home>/**/.env`,
+  `<home>/**/.env.*` and `<dir>/*`, where both grammars agree.
+- kind: not verified
+- found: 2026-12-08, the second verifier of the branch `agentbox/linux-read-split`

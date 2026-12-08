@@ -1502,13 +1502,14 @@ def denied(path: Path, denies: list[str]) -> bool:
 
 def read_denies(fields: dict[str, JsonValue]) -> list[str]:
     """The `denyRead` list of the srt settings' `filesystem` object `fields`, empty where it has
-    none; refused where it is no list of strings."""
+    none, each entry with a trailing `/**` removed, as srt reads it before it tells a glob from a
+    literal: `D/**` denies the literal `D`. Refused where it is no list of strings."""
     denies = fields.get("denyRead", [])
     if not isinstance(denies, list) or not all(isinstance(d, str) for d in denies):
         raise Refusal(
             f"the broker's settings hold no filesystem.denyRead that is a list of strings: {denies!r}"
         )
-    return [d for d in denies if isinstance(d, str)]
+    return [d.removesuffix("/**") or "/" for d in denies if isinstance(d, str)]
 
 
 def box_reads(value: dict[str, JsonValue], writes: list[str], platform: str) -> dict[str, JsonValue]:
