@@ -257,14 +257,14 @@ blocks, which refuses the call. On macOS the guard first runs
 a session outside `agentbox`. Then its table checks the `shell` call, every Kaimon call
 `kaimon_<tool>` and the calls `webfetch` and `websearch`, and no check reads any other tool;
 [Guard hooks](../safeguards/guard-hooks.md)
-describes each check, the path list and its list in `$OPENCODE_CONFIG_DIR`, and the refusal of an
-in-place edit such as `sed -i`.
+describes each check, the path list and its list in `$OPENCODE_CONFIG_DIR`, the refusal of an
+in-place edit such as `sed -i`, and, under `agentbox`, the GPU shell check.
 
 The plugin fails closed. A list that is missing or holds no string `python`, a guard that cannot
 start, exits with another status than 0, prints no valid answer or does not answer within 10 s
 refuses the call. The guard refuses every call when its list cannot be used, and so does a
-`$OPENCODE_CONFIG_DIR/guard-paths.json` that is present and cannot be read or is not JSON. A
-check that would ask refuses too, and the model must ask the user in chat.
+`$OPENCODE_CONFIG_DIR/guard-paths.json` that is present and cannot be read, is not JSON, or holds
+a `deny` or an `allow` that is no list of strings. A check that would ask refuses too, and the model must ask the user in chat.
 
 The path list checks text only. A path that a command builds at run time passes it.
 
@@ -336,7 +336,8 @@ it is not set:
 
 `harness.yml` sets the approval mode `yolo` and denies the `eval` tool. It writes the Bash rules
 of the settings template as `bash.patterns`: every `deny`, then every `ask` as `prompt`, then
-every `allow`. A command that matches no pattern runs under `yolo`; the guard extension refuses a
+`kill *` and `pkill *` as `prompt`, as OpenCode asks for them, then every `allow`. A command that
+matches no pattern runs under `yolo`; the guard extension refuses a
 `gh pr create` that names no repository and blocks one outside the own organisations. oh-my-pi
 reads the file when `PI_CONFIG_FILES` in
 `~/.omp/agent/.env` names it, and the install warns until it does. oh-my-pi has no `env` setting
@@ -403,8 +404,9 @@ the extension names under `python`, sends the event, the working directory and t
 agent as JSON, and returns the answer `{block, reason}` when it blocks. The guard's table checks
 each tool call that a glob of `bash.patterns` cannot check:
 
-- `bash`: the shell checks of the guard, the working-tree check of the sandbox check among them,
-  and the path list on the words of the command and on its working directory;
+- `bash`: the shell checks of the guard, the working-tree check of the sandbox check, the
+  in-place edit check and, under `agentbox`, the GPU shell check among them, as in OpenCode's
+  table, and the path list on the words of the command and on its working directory;
 - `mcp__kaimon_<tool>`: the Kaimon, web and token checks;
 - `read` and `grep`: the `deny` list on the path;
 - `edit` and `write`: the `deny` list, then the `edit` list, then the `ask` list, on each path
@@ -415,9 +417,15 @@ each tool call that a glob of `bash.patterns` cannot check:
 A word with a glob character reaches only the names that its glob segment matches, so a pattern
 such as `/[0-9]+/` reaches no denied path below `/`.
 
-The path list is `guard-paths.json` beside the extension. The `deny` and `edit` lists also get
+The path list is `guard-paths.json` beside the extension. Its `deny` is OpenCode's list, its `edit`
+the template's `Edit` denies, and its `ask` the template's `Edit` asks, the git hook and workflow
+paths, and `adapters/omp/**` of the harness repository, as OpenCode asks for an edit of
+`adapters/opencode/**`. The `deny` and `edit` lists also get
 `~/.omp/**`. The copies of the skills, the rules and the instructions below `~/.omp/agent/` stay
-readable. The match ignores case. An `ask` match and an "ask" answer of a check refuse the call,
+readable. An optional list `guard-paths.json` in the agent directory, as OpenCode's in
+`$OPENCODE_CONFIG_DIR`, adds a `deny` and an `allow`; one that is present and cannot be read, is
+not JSON, or holds a `deny` or an `allow` that is no list of strings refuses every call. The
+match ignores case. An `ask` match and an "ask" answer of a check refuse the call,
 and tell the model to ask the user in chat.
 
 The extension fails closed: a list that is missing or holds no string `python`, a guard that

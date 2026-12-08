@@ -1,4 +1,5 @@
-"""Under `agentbox`, deny a shell `julia` run that names a GPU package, and name the Kaimon route.
+"""Under `agentbox`, deny a shell `julia` run that names a GPU package, and name the Kaimon route in
+the form of the frontend's Kaimon tools (ROUTES).
 
 Under `agentbox` the shell has no GPU, so a `julia` run of the shell that loads a GPU package or
 probes a device cannot answer; it only delays the route that works, Kaimon's `ex`. The check reads
@@ -44,12 +45,19 @@ GPU_WORD = re.compile(
 REFUSED = """Refused: {command}
 
 This session runs under `agentbox`, where the shell has no GPU: a shell `julia` run that loads a
-GPU package or probes a device cannot answer. Run GPU code through Kaimon: start a session with
-`mcp__kaimon_start_session --project-path <project> --private`, then run the code with
-`mcp__kaimon_ex --ses <key> --mt --e '<code>'`. When Kaimon does not answer, report the failure and
-stop: there is no shell route, neither first nor as a fallback. Where the GPU name belongs to
-another command than the `julia` run, such as a `grep`, run the two commands as two calls.
+GPU package or probes a device cannot answer. Run GPU code through Kaimon: {route}. When Kaimon
+does not answer, report the failure and stop: there is no shell route, neither first nor as a
+fallback. Where the GPU name belongs to another command than the `julia` run, such as a `grep`, run
+the two commands as two calls.
 """
+# The Kaimon route of each frontend whose table runs the check, in the form of its Kaimon tools:
+# oh-my-pi mounts each as a command of its name, OpenCode names each `kaimon_<tool>`.
+ROUTES = {
+    "omp": "start a session with `mcp__kaimon_start_session --project-path <project> --private`, then "
+    "run the code with `mcp__kaimon_ex --ses <key> --mt --e '<code>'`",
+    "opencode": "start a session with the tool `kaimon_start_session`, `project_path` <project> and "
+    "`private` true, then run the code with the tool `kaimon_ex`, `ses` <key>, `mt` true and `e` <code>",
+}
 
 
 def julia_parts(command: str) -> list[list[str]]:
@@ -72,15 +80,15 @@ def script_path(word: str, cwd: str | None) -> str | None:
     return None if cwd is None else str(PurePosixPath(cwd, path))
 
 
-def check(call: Call) -> Verdict:
-    """Under `agentbox`, deny a shell `julia` run whose command or script names a GPU package;
-    pass every other call."""
+def check(call: Call, frontend: str = "omp") -> Verdict:
+    """Under `agentbox`, deny a shell `julia` run whose command or script names a GPU package, with
+    the Kaimon route of `frontend` (ROUTES); pass every other call."""
     if call.action != "shell" or AGENTBOX not in os.environ:
         return PASS
     runs = julia_parts(call.command)
     if not runs:
         return PASS
-    refused = Verdict("deny", REFUSED.format(command=call.command))
+    refused = Verdict("deny", REFUSED.format(command=call.command, route=ROUTES[frontend]))
     if GPU_WORD.search(call.command):
         return refused
     scripts = dict.fromkeys(

@@ -12,16 +12,20 @@ check (`launcher.outside`), and returns its refusal of a session outside `agentb
 
 THE LISTS. The table reads `guard-paths.json` beside the extension before it reads the tool: `deny`,
 with oh-my-pi's own directory but the copies that it reads (OWN_READABLE), for every call; `edit`,
-with the whole of that directory, and then `ask`, for an `edit` and a `write`. A list that is
-missing or cannot be used refuses every call. The path list reads oh-my-pi's form of a command: each
+with the whole of that directory, and then `ask`, for an `edit` and a `write`. It also reads the
+optional list `guard-paths.json` in oh-my-pi's agent directory (agent_dir), a further `deny` and an
+`allow`, as OpenCode's table reads the one in `$OPENCODE_CONFIG_DIR`. A list that is missing or
+cannot be used refuses every call; the optional list refuses them only when it is present and
+cannot be used. The path list reads oh-my-pi's form of a command: each
 word, each path that TEXT_PATH finds, every word of a part that runs `cd`, and a glob path as
 reaching only the names that its glob segment matches.
 
 THE CALLS. `bash` is a shell call: `input.command`, in `input.cwd` resolved against the session's
 working directory, else in that directory; the working directory is a path of the call, which it
-reads below when `input.cwd` is given or the command recurses. Under `agentbox`, the GPU shell check
-(`gpu_shell`) refuses a shell `julia` run that names a GPU package, in this table alone, since the
-shell there has no GPU. `read` and `grep` read `input.path`,
+reads below when `input.cwd` is given or the command recurses. The in-place check
+(`path_list.in_place`) refuses a shell edit such as `sed -i`. Under `agentbox`, the GPU shell check
+(`gpu_shell`) refuses a shell `julia` run that names a GPU package, as in OpenCode's table, since
+the shell there has no GPU. `read` and `grep` read `input.path`,
 a `grep` with none the working directory, and a `grep` reads below its path. `edit` edits each path
 that it names (edit_paths), and `write` writes `input.path` and the path of its hashline header
 (write_path). Each tool path is checked in every form that oh-my-pi may read (path_forms).
@@ -116,10 +120,15 @@ ASK_USER = (
 )
 
 
+def agent_dir() -> str:
+    """oh-my-pi's agent directory: `$PI_CODING_AGENT_DIR`, else `~/.omp/agent`."""
+    return os.environ.get("PI_CODING_AGENT_DIR") or OWN + "/agent"
+
+
 @functools.cache
 def lists() -> path_list.Lists | str:
-    """The rules of the extension's path list, with oh-my-pi's own directory, or the reason to refuse
-    every call."""
+    """The rules of the extension's path list, with oh-my-pi's own directory, and of the one in the
+    agent directory, or the reason to refuse every call."""
     found: list[tuple[path_list.Rule, ...]] = []
     for key in ("deny", "edit", "ask"):
         rules = path_list.path_rules(PATH_LIST, key)
@@ -127,7 +136,10 @@ def lists() -> path_list.Lists | str:
             return rules
         found.append(rules)
     deny, edit, ask = found
-    return path_list.Lists((*deny, OWN_READABLE), (*edit, OWN_EDIT), ask, None, READING)
+    local = path_list.local_rules(str(Path(agent_dir(), "guard-paths.json")))
+    if isinstance(local, str):
+        return local
+    return path_list.Lists((*deny, *local[0], OWN_READABLE), (*edit, OWN_EDIT), ask, local[1], READING)
 
 
 def listed(call: Call) -> Verdict:
@@ -150,6 +162,7 @@ def agent_write(call: Call) -> Verdict:
 SHELL: tuple[Check, ...] = (
     token_forms.check,
     listed,
+    path_list.in_place,
     no_blind_stage.check,
     no_shell_file_write.check,
     gh_api_writes.check,

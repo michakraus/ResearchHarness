@@ -73,6 +73,10 @@ GUARDS = ("guard",)
 # a CI workflow with the repository's secrets. OpenCode, oh-my-pi and Antigravity run no such hook
 # and ask for each one, with `{home}` rendered from the profile.
 EDIT_SCOPE_ASKS = ("{home}/Research/**/.githooks/**", "{home}/Research/**/.github/workflows/**")
+# The shell commands that OpenCode and oh-my-pi ask for and Claude Code does not. There the sandbox
+# lets a signal reach only the same command; the shell of OpenCode and of oh-my-pi runs in no
+# sandbox of the frontend's own, so `kill` reaches every process of the user.
+SIGNAL_ASKS = ("kill *", "pkill *")
 # The paths below ~/.claude that a text can name and that OpenCode, oh-my-pi and Antigravity hold a
 # copy of, with the first frontend's spelling; `relocate` rewrites them.
 SHARED_ROOTS = (

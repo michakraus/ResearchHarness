@@ -21,7 +21,8 @@ leaves it:
                               with `--from omp`, which checks it
   extensions/guard-paths.json the path list (`guard_paths`): the `deny` of
                               adapters/opencode/plugins/guard-paths.json, the template's Edit
-                              denies, and its Edit asks; and under `python` the environment's
+                              denies, its Edit asks, frontends.EDIT_SCOPE_ASKS and
+                              OMP_EDIT_ASKS; and under `python` the environment's
                               interpreter (install.python_interpreter), which runs the guard
   AGENTS.md                   adapters/omp/OMP-DELTA.md, byte for byte; its first lines import
                               oh-my-pi's copies of RTK.md, the core and the tree instructions
@@ -58,7 +59,8 @@ for: it tells the model to ask the user in chat. `tools.approval.eval` is `deny`
 does not reach the `eval` tool, which can spawn a shell.
 
 THE PATTERNS are the template's Bash entries, rendered with the profile: every `deny` as `deny`,
-then every `ask` as `prompt`, then every `allow` as `allow`, each list in the template's order. Claude
+then every `ask` as `prompt`, then every `allow` as `allow`, each list in the template's order;
+after the asks, frontends.SIGNAL_ASKS as `prompt`, as OpenCode asks for them. Claude
 Code resolves by category, deny before ask before allow; oh-my-pi takes the first rule that
 matches, so this order keeps Claude Code's precedence. oh-my-pi's glob has one wildcard, `*`, which
 matches any text, as Claude Code's does. Two forms of Claude Code's have no direct glob: the
@@ -128,6 +130,9 @@ GUARD_PATHS = REPO / "adapters" / "opencode" / "plugins" / "guard-paths.json"
 SKILL_SECTIONS = SOURCE / "skill-sections"
 # The template's lists, in the order oh-my-pi must see them, with oh-my-pi's approval for each.
 APPROVAL = [("deny", "deny"), ("ask", "prompt"), ("allow", "allow")]
+# The edit that asks here with no rule of the template: the repository's own oh-my-pi sources, as
+# OpenCode's asks for `{harness}/adapters/opencode/**`.
+OMP_EDIT_ASKS = ("{harness}/adapters/omp/**",)
 
 # The configuration overlay that the install writes, beside oh-my-pi's own config.yml.
 OVERLAY = "harness.yml"
@@ -181,10 +186,12 @@ def agent_dir():
     return pathlib.Path(os.environ.get("PI_CODING_AGENT_DIR") or pathlib.Path.home() / ".omp" / "agent")
 
 
-def bash_patterns(permissions):
+def bash_patterns(permissions: dict[str, list[str]]) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """([(match, approval)], [(rule, match)]) of the Bash entries of `permissions`: the patterns
-    in oh-my-pi's order, and each entry whose `:*` suffix was rendered as `*`."""
-    patterns, rewritten = [], []
+    in oh-my-pi's order, with frontends.SIGNAL_ASKS as `prompt` after the template's asks, and each
+    entry whose `:*` suffix was rendered as `*`."""
+    patterns: list[tuple[str, str]] = []
+    rewritten: list[tuple[str, str]] = []
     for action, approval in APPROVAL:
         for rule in permissions.get(action, []):
             m = re.fullmatch(r"Bash(?:\((.*)\))?", rule, re.S)
@@ -198,6 +205,8 @@ def bash_patterns(permissions):
                 match = match[:-2] + "*"
                 rewritten.append((rule, match))
             patterns.append((match, approval))
+        if action == "ask":
+            patterns.extend((match, approval) for match in frontends.SIGNAL_ASKS)
     return patterns, rewritten
 
 
@@ -351,7 +360,8 @@ def guard_paths(profile):
     """The text of extensions/guard-paths.json, rendered with `profile`: under `deny` the `read`
     denies of OpenCode's path list, for `read`, `grep` and `bash`; under `edit` the template's
     `Edit` and `Write` denies, and under `ask` its `Edit` and `Write` asks and the paths of
-    frontends.EDIT_SCOPE_ASKS, for `edit` and `write`, each `//` prefix of Claude Code's as `/`."""
+    frontends.EDIT_SCOPE_ASKS and OMP_EDIT_ASKS, for `edit` and `write`, each `//` prefix of Claude
+    Code's as `/`."""
     rendering = cast("profile_module.Profile", profile)
     deny = json_value(profile_module.render_file(GUARD_PATHS, rendering), str(GUARD_PATHS))["deny"]
     permissions = json_value(profile_module.render_file(SETTINGS, rendering), str(SETTINGS))["permissions"]
@@ -365,7 +375,7 @@ def guard_paths(profile):
                 paths.append(path)
     scope_asks: list[str] = [
         profile_module.render_line(p, profile)  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
-        for p in frontends.EDIT_SCOPE_ASKS
+        for p in (*frontends.EDIT_SCOPE_ASKS, *OMP_EDIT_ASKS)
     ]
     lists["ask"] += [p for p in scope_asks if p not in lists["ask"]]
     out = {"deny": deny, "edit": lists["deny"], "ask": lists["ask"]}
@@ -1007,7 +1017,7 @@ def omp_cases(case, fresh, run):
     # The path list: OpenCode's `read` denies under `deny`, the template's Edit and Write denies
     # under `edit` and its Edit and Write asks under `ask`, each `//` prefix as `/`, in the
     # template's order; then under `ask` the paths of frontends.EDIT_SCOPE_ASKS, which the template
-    # leaves to Claude Code's hook.
+    # leaves to Claude Code's hook, and the repository's oh-my-pi sources, as OpenCode asks for its own.
     guard_list = json_value(profile_module.render_file(GUARD_PATHS, profile), str(GUARD_PATHS))["deny"]
     edit_list, ask_list = (
         list(
@@ -1023,7 +1033,7 @@ def omp_cases(case, fresh, run):
         profile_module.render_line(p, profile)  # pyright: ignore[reportUnknownMemberType]
         for p in frontends.EDIT_SCOPE_ASKS
     ]
-    ask_list += [p for p in scope_asks if p not in ask_list]
+    ask_list += [p for p in [*scope_asks, f"{profile.harness}/adapters/omp/**"] if p not in ask_list]
     # The Claude Code layer's copies: RTK.md, the instructions, the guard package and the skills.
     shared = sorted(
         p.relative_to(claude).as_posix()
@@ -1071,7 +1081,7 @@ def omp_cases(case, fresh, run):
         ),
         f"--apply installs AGENTS.md, {OVERLAY}, models.yml, guards.ts, guard-paths.json, whose `deny` is "
         "OpenCode's list, whose `edit` is the template's Edit and Write denies, whose `ask` is its Edit and "
-        "Write asks and whose `python` is the environment's interpreter, mcp.json, the rules, the agents "
+        "Write asks, the hook and workflow paths and the harness's adapters/omp/**, and whose `python` is the environment's interpreter, mcp.json, the rules, the agents "
         "and the council seats, and its own copies of RTK.md, the instructions, the guard package and the "
         f"skills, and no guard script and nothing else: {installed}",
     )
@@ -1126,7 +1136,7 @@ def omp_cases(case, fresh, run):
             and yml
             == {
                 "providers": {
-                    **cast(dict[str, Any], own),
+                    **own,
                     **{
                         s.split("/", 1)[0]: {"modelOverrides": {s.split("/", 1)[1]: {"contextWindow": n}}}
                         for s, n in limits.items()
@@ -1481,13 +1491,21 @@ def omp_cases(case, fresh, run):
     )
 
     # The patterns are the template's Bash entries, rendered with the profile: deny, then ask as
-    # prompt, then allow, each in the template's order, and nothing after them. oh-my-pi takes the
-    # first rule that matches, so this order is Claude Code's precedence.
+    # prompt, then `kill *` and `pkill *` as prompt, as OpenCode asks for them, then allow, each in
+    # the template's order, and nothing after them. oh-my-pi takes the first rule that matches, so
+    # this order is Claude Code's precedence.
+    signals = [{"match": "kill *", "approval": "prompt"}, {"match": "pkill *", "approval": "prompt"}]
     expected = [
-        {"match": r[len("Bash(") : -1], "approval": approval}
+        pattern
         for action, approval in (("deny", "deny"), ("ask", "prompt"), ("allow", "allow"))
-        for r in permissions[action]
-        if r.startswith("Bash(")
+        for pattern in [
+            *(
+                {"match": r[len("Bash(") : -1], "approval": approval}
+                for r in permissions[action]
+                if r.startswith("Bash(")
+            ),
+            *(signals if action == "ask" else []),
+        ]
     ]
 
     def rendered():
@@ -1504,9 +1522,9 @@ def omp_cases(case, fresh, run):
         f"template, first difference at {first}",
     )
 
+    # OpenCode's own bash asks count too: oh-my-pi asks for the same commands.
     emitted, _, _ = opencode.collect_rules()
-    own = [a for key, rules in opencode.OPENCODE_ONLY_RULES if key == "bash" for _, a in rules]
-    oc = {a: sum(1 for _, x in emitted["bash"] if x == a) - own.count(a) for a in ("deny", "ask")}
+    oc = {a: sum(1 for _, x in emitted["bash"] if x == a) for a in ("deny", "ask")}
     counted = {
         a: sum(1 for p in got if isinstance(p, dict) and p.get("approval") == b)
         for a, b in (("deny", "deny"), ("ask", "prompt"))
@@ -1534,13 +1552,16 @@ def omp_cases(case, fresh, run):
                     ("npm run*", "deny"),
                     ("ls *", "deny"),
                     ("git*", "prompt"),
+                    ("kill *", "prompt"),
+                    ("pkill *", "prompt"),
                     ("git status", "allow"),
                     ("*", "allow"),
                 ],
                 [("Bash(npm run:*)", "npm run*"), ("Bash(git:*)", "git*"), ("Bash", "*")],
             )
         ),
-        "a `:*` suffix renders to the glob of the same prefix, a bare Bash to *, and each is listed",
+        "a `:*` suffix renders to the glob of the same prefix, a bare Bash to *, and each is listed; "
+        "`kill *` and `pkill *` prompt after the asks",
     )
 
     omp_agent_cases(case, fresh, run, agent)

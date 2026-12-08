@@ -116,7 +116,8 @@ oh-my-pi gets its permission layer from the same settings template. `harness ins
 the overlay `harness.yml` into its agent directory, `$PI_CODING_AGENT_DIR`, or `~/.omp/agent` if
 it is not set. The overlay sets `tools.approvalMode: yolo` and denies the `eval` tool. The install
 converts the template's Bash rules to `bash.patterns` in this order: all `deny` rules, then all
-`ask` rules (as `prompt`), then all `allow` rules. oh-my-pi applies the first rule that matches.
+`ask` rules (as `prompt`), then `kill *` and `pkill *` as `prompt`, as OpenCode asks for them,
+then all `allow` rules. oh-my-pi applies the first rule that matches.
 The install never writes oh-my-pi's own `config.yml`, which its setup and its settings panel
 write. oh-my-pi reads `harness.yml` over it when `PI_CONFIG_FILES` in the `.env` of the agent
 directory names it, and the install warns until it does. Beside it go `extensions/guards.ts`,

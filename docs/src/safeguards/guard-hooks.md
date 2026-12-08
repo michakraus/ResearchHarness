@@ -345,12 +345,14 @@ the route that works.
 ### The GPU shell check
 
 `gpu_shell.py` refuses a shell `julia` run that names a GPU package, on each shell call of
-oh-my-pi alone, when `AGENTBOX` is set in the guard's environment. Under `agentbox` the shell has
-no GPU, so such a run cannot answer and only delays the route that works. The reason names that
-route, `mcp__kaimon_start_session --project-path <project> --private` and then
-`mcp__kaimon_ex --ses <key> --mt --e '<code>'`, and says that when Kaimon does not answer, the
-agent reports the failure and stops, with no shell route first or as a fallback. The tables of
-Claude Code, OpenCode and Antigravity do not run the check.
+oh-my-pi and OpenCode, when `AGENTBOX` is set in the guard's environment. Under `agentbox` the
+shell has no GPU, so such a run cannot answer and only delays the route that works. The reason
+names that route in the form of the frontend's Kaimon tools: for oh-my-pi
+`mcp__kaimon_start_session --project-path <project> --private` and then
+`mcp__kaimon_ex --ses <key> --mt --e '<code>'`, for OpenCode the tool `kaimon_start_session` with
+`project_path` and `private` true and then the tool `kaimon_ex` with `ses`, `mt` true and `e`. It
+says that when Kaimon does not answer, the agent reports the failure and stops, with no shell route
+first or as a fallback. The tables of Claude Code and Antigravity do not run the check.
 
 A simple command runs `julia` when its command word has the name `julia`, also as a path such
 as `~/.juliaup/bin/julia`, read as the other checks read a command word; `command -v julia` runs
@@ -895,10 +897,11 @@ that read no denied file, beside a rule such as `**/id_rsa*` or `**/*.key`: `cat
 of a
 word with a glob reaches only the names that its glob segment matches, so a pattern such as awk's
 `/^## \[Unreleased\]/` reaches no denied path below `/`.
-OpenCode's table adds the
-list in `$OPENCODE_CONFIG_DIR/guard-paths.json`, whose `allow` refuses each home path and each
-absolute path below a directory of user data outside it, and refuses an in-place shell edit such
-as `sed -i` with a short message. oh-my-pi's table adds its own directory, `~/.omp`, as a `deny`
+The tables of OpenCode and oh-my-pi add an optional local list, OpenCode's in
+`$OPENCODE_CONFIG_DIR/guard-paths.json` and oh-my-pi's in `guard-paths.json` of its agent
+directory, `$PI_CODING_AGENT_DIR` or `~/.omp/agent`: a further `deny`, and an `allow` that refuses
+each home path and each absolute path below a directory of user data outside it. Both refuse an
+in-place shell edit such as `sed -i` with a short message. oh-my-pi's table adds its own directory, `~/.omp`, as a `deny`
 rule but for the copies of the skills, the rules, the instructions and `RTK.md`, and as an `edit`
 rule whole; reads the paths of a hashline or patch header; and refuses a sub-agent's write to
 `agent://`, which wakes a parked agent. Each table reads a missing or unusable list as a refusal

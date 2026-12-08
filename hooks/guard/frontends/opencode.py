@@ -18,7 +18,9 @@ a command: each word, and each path that TEXT_PATH finds.
 THE CALLS. `shell` is a shell call: `input.command`, in `input.workdir` resolved against the
 session's directory, else in that directory; the `workdir` is also a path that the call reads
 below. The command is checked as given and again with a leading `rtk ` removed, as the rtk plugin
-rewrites it, and the stricter verdict holds. A Kaimon tool `kaimon_<tool>` is the `mcp` call
+rewrites it, and the stricter verdict holds. Under `agentbox`, the GPU shell check (`gpu_shell`)
+refuses a shell `julia` run that names a GPU package, and names OpenCode's Kaimon tools as the route,
+since the shell there has no GPU. A Kaimon tool `kaimon_<tool>` is the `mcp` call
 `kaimon.<tool>` of the Kaimon check, and `webfetch` and `websearch` are the `mcp` calls `web.fetch`
 and `web.search` of the web check; the token check reads both too. Every other tool passes,
 `execute` too: code mode runs each tool that its code calls, such as `tools.kaimon.ex(…)`, through
@@ -49,6 +51,7 @@ from guard import (
     git_no_verify,
     git_push_delete,
     git_writes,
+    gpu_shell,
     kaimon_session,
     launcher,
     no_blind_stage,
@@ -102,6 +105,11 @@ def listed(call: Call) -> Verdict:
     return Verdict("deny", found) if isinstance(found, str) else path_list.check_paths(call, found)
 
 
+def gpu(call: Call) -> Verdict:
+    """The GPU shell check's verdict on `call`, with OpenCode's Kaimon route."""
+    return gpu_shell.check(call, "opencode")
+
+
 # The checks of each kind of call. The token check stands first in each, before the path list too:
 # another check's reason can quote its input, and the token check's reason never shows the token.
 SHELL: tuple[Check, ...] = (
@@ -121,6 +129,7 @@ SHELL: tuple[Check, ...] = (
     git_no_verify.check,
     sandbox_semantics.work_tree_check,
     web_identity.check,
+    gpu,
 )
 KAIMON_CHECKS: tuple[Check, ...] = (token_forms.check, kaimon_session.check)
 WEB_CHECKS: tuple[Check, ...] = (token_forms.check, web_identity.check)
