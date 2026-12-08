@@ -263,8 +263,8 @@ in-place edit such as `sed -i`, and, under `agentbox`, the GPU shell check.
 The plugin fails closed. A list that is missing or holds no string `python`, a guard that cannot
 start, exits with another status than 0, prints no valid answer or does not answer within 10 s
 refuses the call. The guard refuses every call when its list cannot be used, and so does a
-`$OPENCODE_CONFIG_DIR/guard-paths.json` that is present and cannot be read or is not JSON. A
-check that would ask refuses too, and the model must ask the user in chat.
+`$OPENCODE_CONFIG_DIR/guard-paths.json` that is present and cannot be read, is not JSON, or holds
+a `deny` or an `allow` that is no list of strings. A check that would ask refuses too, and the model must ask the user in chat.
 
 The path list checks text only. A path that a command builds at run time passes it.
 
@@ -423,8 +423,9 @@ paths, and `adapters/omp/**` of the harness repository, as OpenCode asks for an 
 `adapters/opencode/**`. The `deny` and `edit` lists also get
 `~/.omp/**`. The copies of the skills, the rules and the instructions below `~/.omp/agent/` stay
 readable. An optional list `guard-paths.json` in the agent directory, as OpenCode's in
-`$OPENCODE_CONFIG_DIR`, adds a `deny` and an `allow`; one that is present and cannot be read or
-is not JSON refuses every call. The match ignores case. An `ask` match and an "ask" answer of a check refuse the call,
+`$OPENCODE_CONFIG_DIR`, adds a `deny` and an `allow`; one that is present and cannot be read, is
+not JSON, or holds a `deny` or an `allow` that is no list of strings refuses every call. The
+match ignores case. An `ask` match and an "ask" answer of a check refuse the call,
 and tell the model to ask the user in chat.
 
 The extension fails closed: a list that is missing or holds no string `python`, a guard that

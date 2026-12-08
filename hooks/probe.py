@@ -5060,7 +5060,8 @@ STAMP = ".harness-install.json"
 # `gpu_script_cases` makes below the home.
 #
 # An oh-my-pi record holds `tool`, `input`, the `decision` and, where it needs them, `cwd`, the
-# session's working directory (CWD by default), and `agent`, the kind of the context's agent. An
+# session's working directory (CWD by default), `agent`, the kind of the context's agent, and
+# `local`, the list in `$PI_CODING_AGENT_DIR/guard-paths.json`. An
 # OpenCode record holds `tool`, `input`, the `decision` and, where it needs them, `directory`, the
 # session's directory (CWD by default; "" for a context with no `location`), `process_cwd`, the
 # working directory of `node`, and `local`, the list in `$OPENCODE_CONFIG_DIR/guard-paths.json`.

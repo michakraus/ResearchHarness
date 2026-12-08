@@ -21,7 +21,8 @@ leaves it:
                               with `--from omp`, which checks it
   extensions/guard-paths.json the path list (`guard_paths`): the `deny` of
                               adapters/opencode/plugins/guard-paths.json, the template's Edit
-                              denies, its Edit asks and OMP_EDIT_ASKS; and under `python` the environment's
+                              denies, its Edit asks, frontends.EDIT_SCOPE_ASKS and
+                              OMP_EDIT_ASKS; and under `python` the environment's
                               interpreter (install.python_interpreter), which runs the guard
   AGENTS.md                   adapters/omp/OMP-DELTA.md, byte for byte; its first lines import
                               oh-my-pi's copies of RTK.md, the core and the tree instructions
