@@ -266,7 +266,7 @@
 
 ### K83 · `harness doctor` counts a pre-release as its release.
 
-- location: `lib/harness/doctor.py:135`
+- location: `lib/harness/doctor.py:161`
 - evidence: `VERSION` reads the numbers only, and `tool()` (`lib/harness/doctor.py:418`) compares
   them with the minimum. `meets(numbers_of('julia version 1.13.0-rc1'), ('1.13',))` and
   `meets(numbers_of('8.21.0-rc1'), ('8.21',))` both give `True`, so a release candidate passes
@@ -308,7 +308,7 @@
 
 ### K95 · The worktree rule of the Antigravity agents matches only `isolation: worktree`, with or without double quotes.
 
-- location: `adapters/antigravity/adapter.py:737`
+- location: `adapters/antigravity/adapter.py:786`
 - evidence: `under_antigravity` uses the worktree rule when the frontmatter has `isolation:
   worktree` or the body matches `isolation: "?worktree`. `re.search(r'isolation: "?worktree', s)`
   is true for `isolation: worktree` and `isolation: "worktree"`, and false for
@@ -349,7 +349,7 @@
 
 ### K103 · The Antigravity guard answers `ask`, not `deny`, to a command that writes `config.json` or an installed agent.
 
-- location: `adapters/antigravity/adapter.py:397`
+- location: `adapters/antigravity/adapter.py:411`
 - evidence: `guard_paths` puts `~/.gemini/config/config.json` and `~/.gemini/config/agents/**` in
   the `edit` list, which the guard applies to the tools that write or edit a file only, not to the
   words of a command (`hooks/guard/path_list.py:599`). On a fixture home the guard answers `deny`
@@ -362,7 +362,7 @@
 
 ### K104 · A rule that the install once wrote into the Antigravity grants stays after the settings template drops it.
 
-- location: `adapters/antigravity/adapter.py:634`
+- location: `adapters/antigravity/adapter.py:692`
 - evidence: `merge_grants` adds each rendered rule that a list lacks and removes no entry, because
   it cannot tell its own rules from the user's. A Kaimon tool or a command that the template moves
   from `allow` to `ask` or drops therefore stays in `config.json`'s `allow` list. The CLI's
@@ -373,7 +373,7 @@
 
 ### K106 · `render_permissions` checks no entry of `sandbox.excludedCommands`, so a malformed one stops the install or renders a rule that allows every command.
 
-- location: `adapters/antigravity/adapter.py:511`
+- location: `adapters/antigravity/adapter.py:568-569`
 - evidence: the loop takes `command.split()[0]` of each entry of
   `cfg.get("sandbox", {}).get("excludedCommands", [])` and checks nothing. An entry `""` raises
   `IndexError`, `excludedCommands: null` a `TypeError` and `sandbox: null` an `AttributeError`,
