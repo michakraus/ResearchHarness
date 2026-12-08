@@ -959,8 +959,8 @@ gives both events 480 seconds, more than a fetch (300) and the broker's answer (
 **Three command-line forms stand beside the payload on standard input.** `worktree.py add <name>`
 is the `WorktreeCreate` of `name` with the working directory as `cwd`. `worktree.py remove <path>`
 is the `WorktreeRemove` of `path`, placed against the working directory where it is relative.
-`worktree.py sweep [--apply]` is the sweep. The broker's forms, `--serve`, `--listen` and
-`--boxed`, follow below. Any other arguments exit 1 with the usage line. The guard lifts the first
+`worktree.py sweep [--apply]` is the sweep. The broker's forms, `--listen` and `--boxed`, follow
+below. Any other arguments exit 1 with the usage line. The guard lifts the first
 two, under `/usr/bin/env -i` on the harness's interpreter with `-E -s` and by absolute paths, out
 of Antigravity's terminal sandbox ([the sandbox check](#the-sandbox-check)).
 
@@ -1025,31 +1025,31 @@ URL is a local path is refused too: remove it with `git remote remove <name>`, o
 `remove` before it asks git for the worktrees.
 
 **Under `agentbox`, a broker outside the sandbox runs the `git` work.** `srt` denies writes to
-every `.githooks`, so a `git worktree add` inside it fails. `agentbox` starts the broker in its
-TCP mode below, `worktree.py --listen <base> --parent <pid> --settings <file>`, outside `srt`,
-with `<base>` in `~/.local/state/research-harness/broker/` and `<file>` the `srt` settings file of
-the frontend, and exports `AGENTBOX_BROKER`, `AGENTBOX_BROKER_TOKEN` and `AGENTBOX_SETTINGS` from
-the broker's files ([The launcher agentbox](../components/sandbox.md#the-launcher-agentbox)).
-The broker's other form, `--serve <socket>`, listens on a Unix socket instead.
+every `.githooks`, so a `git worktree add` inside it fails. `agentbox` starts the broker,
+`worktree.py --listen <base> --parent <pid> --settings <file>`, outside `srt`, with `<base>` in
+`~/.local/state/research-harness/broker/` and `<file>` the `srt` settings file of the frontend,
+and exports `AGENTBOX_BROKER`, `AGENTBOX_BROKER_TOKEN` and `AGENTBOX_SETTINGS` from the broker's
+files ([The launcher agentbox](../components/sandbox.md#the-launcher-agentbox)).
 With `AGENTBOX` set, the hook runs no `git`: it sends its payload to the broker as one JSON line,
 and the broker runs the create or the remove above in a process of its own,
 `worktree.py --boxed <profile>`, with `GIT_TERMINAL_PROMPT=0`, and replies with the path or the
 error. The broker answers a request
 larger than 64 KiB, one that is no JSON object, one of another event, and one whose process
-cannot start with an error. An idle broker exits and removes its socket within 5 seconds after
+cannot start with an error. An idle broker exits and removes its files within 5 seconds after
 its parent ends. When the parent ends during a request, the broker does not stop the request: it
 reads the request (at most `LOCAL`, 60 s), runs the create or remove to its end or to `WORK`
 (400 s), then looks at its parent and exits without taking another connection. `SIGTERM` and
 `SIGHUP` still end it at once. The broker covers the worktrees of the hook only: a `git pull`,
 `git switch` or `git rebase` inside `agentbox` that changes `.githooks/` still fails.
 
-**The broker also has a TCP mode, for a box that refuses a new Unix socket.** On Linux, the
-seccomp filter of `srt` refuses `socket(AF_UNIX, …)` inside the box, so the hook cannot reach the
-broker's socket there. `worktree.py --listen <base> --parent <pid> --settings <file>` checks its
-parent, reads `<file>` and makes its staging directory and profile as `--serve` does. It also
-refuses a `<file>` whose `network.allowedDomains` is no list of strings, with one line that names
-the file. It binds `127.0.0.1` at a port that the system picks, never another address, and makes a
-token of 32 random bytes, written as 64 hex digits. Then it writes two files with mode 600:
+**The broker listens on TCP.** On Linux, the seccomp filter of `srt` refuses
+`socket(AF_UNIX, …)` inside the box, so the hook reaches the broker over TCP, on both platforms.
+`worktree.py --listen <base> --parent <pid> --settings <file>` checks its parent, reads `<file>`
+and makes its staging directory and profile, as *The broker's `git` runs inside `srt`* below
+says. It also refuses a `<file>` whose `network.allowedDomains` is no list of strings, with one
+line that names the file. It binds `127.0.0.1` at a port that the system picks, never another
+address, and makes a token of 32 random bytes, written as 64 hex digits. Then it writes two files
+with mode 600:
 
 - `<base>-box.json`: `<file>` with `127.0.0.1:<port>` appended to `network.allowedDomains`, the
   `srt` settings file of a box that may reach the broker;
@@ -1058,27 +1058,27 @@ token of 32 random bytes, written as 64 hex digits. Then it writes two files wit
 
 The broker removes a stale regular file at either path first, and refuses a link or any other
 file there with one line that names the path; it opens each file with `O_CREAT`, `O_EXCL` and
-`O_NOFOLLOW`. It ends as `--serve` does, and removes both files, its profile and its empty
-staging directory; a file that it cannot remove gets one line that names it. A request to it
-holds the token as the key `broker_token`. The broker compares the token's UTF-8 bytes in
-constant time, answers a request of at most 64 KiB whose token is missing, no string or another
-value with the error `the request carries no valid token`, starts no process for it, and serves
-the next connection; a larger request gets the error of its size, as on the socket. It passes a
-request with its token on without the key, so the boxed child never sees the token.
+`O_NOFOLLOW`. When it ends, it removes both files, its profile and its empty staging directory;
+a file that it cannot remove gets one line that names it. A request to it holds the token as the
+key `broker_token`. The broker compares the token's UTF-8 bytes in constant time, answers a
+request of at most 64 KiB whose token is missing, no string or another value with the error
+`the request carries no valid token`, starts no process for it, and serves the next connection;
+a larger request gets the error of its size. It passes a request with its token on without the
+key, so the boxed child never sees the token.
 
-**The hook reaches a TCP broker through the proxy of `srt`.** Where `AGENTBOX_BROKER` is
+**The hook reaches the broker through the proxy of `srt`.** Where `AGENTBOX_BROKER` is
 `127.0.0.1:<port>`, with a port from 1 to 65535, the hook reads the proxy's URL from `HTTP_PROXY`,
 else from `http_proxy`, both of which `srt` sets. It connects to the proxy and sends
 `CONNECT 127.0.0.1:<port> HTTP/1.1` with `Proxy-Authorization: Basic` of the URL's user and
 password, percent-decoded, where the URL holds either. It reads the proxy's answer up to the blank
 line, at most 8 KiB, and refuses any status other than 200 with one line that quotes the proxy's
 status line. Then it sends its payload with `broker_token` from `AGENTBOX_BROKER_TOKEN` through
-the tunnel, and reads the reply as from the socket. The newline ends the request, and the hook
+the tunnel, and reads one JSON line back. The newline ends the request, and the hook
 does not end its writing side before the reply: on Linux, `srt` joins the box to its proxy
 through `socat` relays, which close a tunnel 0.5 seconds after one side ends. The hook does not
 read `NO_PROXY`, which names `127.0.0.1`: inside `srt`, the broker is reachable only through the
-proxy. An `AGENTBOX_BROKER` that starts with `/` names a socket, as above; any other value is
-refused.
+proxy. Any other value of `AGENTBOX_BROKER`, a path among them, exits 1 with one line that names
+the variable, before any connection.
 
 **The broker's `git` runs inside `srt`.** A program in the box can rename a repository's `.git`
 away and put another in its place between the config check and the read of `git` itself, so the
@@ -1146,9 +1146,10 @@ undo of a failed create can end the undo before its `git branch -D`; and a calle
 `git`. A program that cannot start is refused with one line that names it.
 
 It fails closed: on each error it exits with status 1 and gives the reason, and it creates no
-worktree. Under `AGENTBOX`, a missing or empty `AGENTBOX_BROKER`, a TCP broker with no
-`AGENTBOX_BROKER_TOKEN` or no `HTTP_PROXY` and `http_proxy`, a proxy that refuses the tunnel, a
-broker that does not answer and a reply with an error each count as an error. Test it:
+worktree. Under `AGENTBOX`, a missing or empty `AGENTBOX_BROKER`, an `AGENTBOX_BROKER` of
+another form, a broker with no `AGENTBOX_BROKER_TOKEN` or no `HTTP_PROXY` and `http_proxy`, a
+proxy that refuses the tunnel, a broker that does not answer and a reply with an error each count
+as an error. Test it:
 
 ```bash
 echo '{"hook_event_name":"WorktreeCreate","cwd":"/","name":"x"}' | ./worktree.py ; echo "exit $?"

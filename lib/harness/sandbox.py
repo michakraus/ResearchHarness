@@ -21,9 +21,6 @@ profile adds the user's hosts to a frontend's `network` in a `[frontend.<name>]`
   network.deniedDomains      the template's, or [] where it has none: srt refuses a file without it
   network.allowLocalBinding  the template's
   network.allowMachLookup    the frontend's `mach_lookup`; no such key where it is empty
-  network.allowUnixSockets   the worktree broker's directory BROKER_DIR in the home directory,
-                             for every frontend: the box can connect to a socket of the broker's
-                             `--serve` form there; sandbox/agentbox starts its TCP form instead
   filesystem.allowWrite     the template's, without each entry at or below another frontend's
                              `state` path; then the frontend's `state`; then `tmpdir`, when given
   filesystem.denyWrite       the template's, without the frontend's `own` and without each
@@ -119,8 +116,8 @@ SEALED_PATHS = tuple(
 INNER_OFF_NAME = "claude-inner-off.json"
 INNER_OFF = b'{"sandbox": {"enabled": false}}\n'
 # The directory of the worktree broker's files, relative to the home directory: sandbox/agentbox
-# starts the broker outside srt with its address file and settings file there, and every
-# frontend's file lets the box connect to a socket there.
+# starts the broker outside srt with its address file and settings file there, and no frontend's
+# file lets the box write there.
 BROKER_DIR = pathlib.PurePosixPath(".local", "state", "research-harness", "broker")
 # The mode that sandbox/agentbox gives that directory.
 BROKER_MODE = 0o700
@@ -332,7 +329,6 @@ def srt_settings(
             "deniedDomains": unique(denied),
             "allowLocalBinding": binding,
             **({"allowMachLookup": unique(list(mine.mach_lookup))} if mine.mach_lookup else {}),
-            "allowUnixSockets": [f"{home}/{BROKER_DIR}"],
         },
         "filesystem": {
             "allowWrite": unique([*allow_write, *state, *([tmpdir] if tmpdir is not None else [])]),
@@ -628,7 +624,7 @@ def selftest() -> tuple[int, int]:
         root = pathlib.Path(tmp)
         policy_cases(check, root)
         settings_cases(check, root)
-        broker_socket_cases(check)
+        broker_directory_cases(check)
         template_cases(check)
         forge_guard_cases(check)
         dotfiles_guard_cases(check)
@@ -891,7 +887,6 @@ def mach_lookup_cases(check: Check, root: pathlib.Path) -> None:
             "deniedDomains": ["x.org"],
             "allowLocalBinding": True,
             "allowMachLookup": ["s (A)_B", "t"],
-            "allowUnixSockets": ["/h/.local/state/research-harness/broker"],
         }
         and all(
             "allowMachLookup" not in cast("dict[str, object]", s["network"])
@@ -927,32 +922,50 @@ def mach_lookup_cases(check: Check, root: pathlib.Path) -> None:
         )
 
 
-def broker_socket_cases(check: Check) -> None:
-    """`network.allowUnixSockets` of each frontend's file, rendered from the settings template with
-    the shipped policy in a fixture home: exactly the worktree broker's directory of that home, and
-    no entry of the file's allowWrite at, above or below that directory; and no entry of the
-    template's allowWrite at, above or below `~/.local/state`. So a process in the box can connect
-    to the broker and cannot bind or plant a socket there."""
+def reaching(writes: list[str], path: str) -> list[str]:
+    """The entries of `writes` at, above or below `path`, compared by whole path components."""
+    return [p for p in writes if below(p, [path]) or below(path, [p])]
+
+
+def broker_writes(settings: Mapping[str, object], home: pathlib.Path) -> list[str]:
+    """The entries of the srt settings `settings`' `filesystem.allowWrite` at, above or below the
+    worktree broker's directory BROKER_DIR in `home`, where the broker writes its `.addr` and
+    `-box.json`."""
+    writes = cast("dict[str, list[str]]", settings["filesystem"])["allowWrite"]
+    return reaching(writes, f"{home}/{BROKER_DIR}")
+
+
+def state_writes(template: Mapping[str, object]) -> list[str]:
+    """The entries of the sandbox object `template`'s `filesystem.allowWrite` at, above or below
+    `~/.local/state`, which holds the broker's directory."""
+    return reaching(cast("dict[str, list[str]]", template["filesystem"])["allowWrite"], "~/.local/state")
+
+
+def broker_directory_cases(check: Check) -> None:
+    """Each frontend's file, rendered from the settings template with the shipped policy in a
+    fixture home, has no entry of allowWrite at, above or below the worktree broker's directory of
+    that home (`broker_writes`), and the template's allowWrite none at, above or below
+    `~/.local/state` (`state_writes`), so that a process in the box cannot write the broker's
+    `.addr` and `-box.json`; and each check finds an entry at, above and below its path that a
+    rendering or a template adds."""
     template = cast("dict[str, Any]", jsonio.load(REPO / "settings" / "settings.proposal.json"))["sandbox"]
     shipped = load_policy(POLICY)
     home = pathlib.Path("/box-home")
-
-    def reaching(writes: list[str], path: str) -> list[str]:
-        return [p for p in writes if below(p, [path]) or below(path, [p])]
-
+    broker = f"{home}/{BROKER_DIR}"
     for name in frontends.FRONTENDS:
         got = srt_settings(name, template, shipped, home, "/t")
-        sockets = cast("dict[str, object]", got["network"]).get("allowUnixSockets")
-        writes = reaching(
-            cast("dict[str, list[str]]", got["filesystem"])["allowWrite"], f"{home}/{BROKER_DIR}"
-        )
-        check(
-            sockets == [f"{home}/{BROKER_DIR}"] and not writes,
-            f"{name}: allowUnixSockets is the broker's directory {home}/{BROKER_DIR} alone, and no entry "
-            f"of allowWrite is at, above or below it: {sockets}, {writes}",
-        )
-    writes = reaching(cast("list[str]", template["filesystem"]["allowWrite"]), "~/.local/state")
+        writes = broker_writes(got, home)
+        check(not writes, f"{name}: no entry of allowWrite is at, above or below {broker}: {writes}")
+        filesystem = cast("dict[str, list[str]]", got["filesystem"])
+        for added in (broker, f"{home}/.local/state", f"{broker}/x"):
+            bad = {**got, "filesystem": {**filesystem, "allowWrite": [*filesystem["allowWrite"], added]}}
+            found = broker_writes(bad, home)
+            check(found == [added], f"{name}: an allowWrite entry {added} fails the check: {found}")
+    writes = state_writes(template)
     check(not writes, f"no entry of the template's allowWrite is at, above or below ~/.local/state: {writes}")
+    for added in ("~/.local/state", "~/.local", "~/.local/state/research-harness/broker"):
+        found = state_writes({"filesystem": {"allowWrite": [added]}})
+        check(found == [added], f"a template allowWrite entry {added} fails the check: {found}")
 
 
 def settings_cases(check: Check, root: pathlib.Path) -> None:
@@ -979,10 +992,9 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
             "allowedDomains": ["b.org", "a.org"],
             "deniedDomains": ["x.org"],
             "allowLocalBinding": True,
-            "allowUnixSockets": ["/h/.local/state/research-harness/broker"],
         },
-        f"network is the template's domains in order, each once, its allowLocalBinding, and the "
-        f"worktree broker's directory as allowUnixSockets: {claude['network']}",
+        f"network is the template's domains in order, each once, and its allowLocalBinding: "
+        f"{claude['network']}",
     )
     fs = cast("dict[str, list[str]]", claude["filesystem"])
     check(
@@ -1128,7 +1140,6 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
             "deniedDomains": [],
             "allowLocalBinding": False,
             "allowMachLookup": ["s (A)_B", "t"],
-            "allowUnixSockets": ["/h/.local/state/research-harness/broker"],
         },
         f"a template with no deniedDomains gives [], and allowLocalBinding false stays false: "
         f"{no_denied['network']}",
