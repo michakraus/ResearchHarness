@@ -160,3 +160,17 @@ failure that exits 2, no blind `except`, the banned APIs `os.system`, `os.popen`
 that import only the standard library. The tests are cases of `harness test`, and a named mutant
 runs with `harness mutate`.
 [Development](../development.md#the-python-rule) gives the reason for each idiom.
+
+## `lean-code`
+
+This rule is the guide to work on a Lean formalisation. It loads on the path `**/*.lean`.
+
+The kernel checks every proof, and nothing checks that a statement or a definition says what its
+source says, so review reads the statements and the definitions. A finished declaration depends
+only on the axioms `propext`, `Classical.choice` and `Quot.sound`, which `#print axioms` or the
+`lean_verify` tool shows. The agent searches Mathlib before it writes a definition, and proves the
+lemma that relates a definition in the source's convention to Mathlib's. It gives an instance
+that satisfies all hypotheses of a theorem, and a counterexample for each hypothesis that the
+formalisation adds to the source. It cites a manuscript by label or printed number, never by line.
+The rule also says how to read the result of `lake build`, and how to keep a `#guard_msgs`
+snapshot stable across `pp` options and line breaks.

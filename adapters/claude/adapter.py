@@ -1335,6 +1335,7 @@ MOVED = [
             "julia-docs",
             "julia-tests",
             "known-issues",
+            "lean-code",
             "python-code",
         ]
     ),
