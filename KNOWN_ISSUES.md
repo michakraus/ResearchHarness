@@ -347,15 +347,6 @@
 - kind: not verified
 - found: #78
 
-### K99 · `sections()` of the Antigravity adapter repeats the section parser of the oh-my-pi adapter.
-
-- location: `adapters/antigravity/adapter.py:716`
-- evidence: `sections(text)` returns `{m.group(1): m.group(2).strip() for m in
-  re.finditer(r"(?m)^## (\w+)\n(.*?)(?=^## |\Z)", text, re.S)}`, the same expression that
-  `adapters/omp/adapter.py:496` writes inline for `UNDER-OMP.md`.
-- kind: dead code
-- found: #78
-
 ### K103 · The Antigravity guard answers `ask`, not `deny`, to a command that writes `config.json` or an installed agent.
 
 - location: `adapters/antigravity/adapter.py:397`

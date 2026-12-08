@@ -36,7 +36,7 @@ def listing():
     return sorted(AGENTS.glob("*.md")) + [SKILLS / name / "SKILL.md" for name in curated_skills(SKILLS)]
 
 
-def code_list(names):
+def code_list(names: list[str]) -> str:
     """`names` as Markdown code, joined as a sentence lists them: `a`, `b` and `c`."""
     names = [f"`{n}`" for n in names]
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]

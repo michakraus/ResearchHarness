@@ -4,7 +4,7 @@ files. oh-my-pi has no subcommand of its own.
 
 `harness install` writes these files into oh-my-pi's agent directory, $PI_CODING_AGENT_DIR, else
 ~/.omp/agent, after the Claude Code layer is planned, whose rules and shared files it copies. An
-installed rule, agent or skill with no source is EXTRA, with its removal command; the install
+installed rule, agent, extension or skill with no source is EXTRA, with its removal command; the install
 leaves it:
 
   harness.yml                 the approval mode and `bash.patterns`, from the settings template,
@@ -35,8 +35,10 @@ leaves it:
                               `[setup]` chooses `lean` and `lean_project` is set (`render_mcp`)
   agents/<name>.md            each agent of agents/, its tools mapped by TOOLS, its model and
                               its thinking level from the model tables, and an "Under oh-my-pi"
-                              section from adapters/omp/UNDER-OMP.md (`render_agent`); then a
-                              copy of an agent for each seat of its council
+                              section from adapters/omp/UNDER-OMP.md, as OpenCode's adapter
+                              writes its own (frontends.under), and each `mcp__kaimon__<tool>`
+                              of the body as `mcp__kaimon_<tool>` (`render_agent`); then a copy
+                              of an agent for each seat of its council
   RTK.md, instructions/,      copies of the Claude Code layer's files that frontends.shared names:
   hooks/, skills/             the guard package that guards.ts runs, and the skills that oh-my-pi
                               reads from skills/ before ~/.agents/skills/; a skill with a file
@@ -98,7 +100,9 @@ directory's `.env` into the environment before (`utils/src/env.ts`). So `PI_CONF
 `.env` names harness.yml, and the harness's keys hold over what oh-my-pi writes. The install warns
 when neither the environment nor the `.env` names it; it never writes the `.env`, which holds the
 user's keys. oh-my-pi has no `env` setting either, so the install warns, with the lines, when
-neither sets a shell variable of the settings template's `env` (`env_warning`).
+neither sets a shell variable of the settings template's `env` (`env_warning`), the variables
+that OpenCode's plugins/env.ts gets at install (frontends.template_env). It warns as OpenCode's
+does when the Kaimon token of mcp.json is missing (frontends.kaimon_token_warnings).
 
 harness.yml is JSON below a comment header: JSON is YAML, and the cases read it back with the
 standard library.
@@ -115,7 +119,7 @@ import tempfile
 import types
 from typing import Any, cast
 
-from harness import REPO, HarnessError, frontends, frontmatter, install, jsonio, providers, sources
+from harness import REPO, HarnessError, frontends, frontmatter, install, jsonio, providers
 from harness import profile as profile_module
 
 NAME = "omp"
@@ -128,6 +132,8 @@ GUARD_PATHS = REPO / "adapters" / "opencode" / "plugins" / "guard-paths.json"
 # Each file <skill>.md here is the "Under oh-my-pi" section of oh-my-pi's copy of
 # skills/<skill>/SKILL.md (frontends.skill_sections).
 SKILL_SECTIONS = SOURCE / "skill-sections"
+# The "Under oh-my-pi" section of the agents: one `## <mechanism>` rule each (under_omp).
+UNDER = SOURCE / "UNDER-OMP.md"
 # The template's lists, in the order oh-my-pi must see them, with oh-my-pi's approval for each.
 APPROVAL = [("deny", "deny"), ("ask", "prompt"), ("allow", "allow")]
 # The edit that asks here with no rule of the template: the repository's own oh-my-pi sources, as
@@ -162,10 +168,11 @@ TOOLS = {
     "web_search": "web_search",
     "web_fetch": "read",
 }
-# Kaimon is the one server of mcp.json, and oh-my-pi names its tool `mcp__<server>_<tool>`.
-MCP_PREFIX, OMP_MCP_PREFIX = frontmatter.MCP, "mcp__kaimon_"
+# Kaimon is the one server of mcp.json, and oh-my-pi names its tool `mcp__<server>_<tool>`; an
+# agent's body names it as Claude Code does, `mcp__kaimon__<tool>`.
+MCP_PREFIX, OMP_MCP_PREFIX, BODY_MCP_PREFIX = frontmatter.MCP, "mcp__kaimon_", "mcp__kaimon__"
 KAIMON_URL = "http://127.0.0.1:2828/"
-KAIMON_TOKEN = "~/.config/kaimon/auth-token"
+KAIMON_TOKEN = frontends.KAIMON_TOKEN
 # oh-my-pi cuts an MCP request after its server's `timeout` in milliseconds, 30 s when none is
 # set (`mcp/timeout.ts`; `OMP_MCP_TIMEOUT_MS` holds over both). Kaimon moves an eval that takes
 # longer than KAIMON_GATE_PROMOTE_AFTER, 150 s in launchagents/kaimon.plist, to the background and
@@ -489,14 +496,8 @@ def load_models(path: str | pathlib.Path) -> profile_module.ModelTables:
 
 def under_omp(meta, body, seats=0):
     """The "Under oh-my-pi" section of an agent with frontmatter `meta` and `body`, and a council
-    of `seats` seats: the rules of adapters/omp/UNDER-OMP.md for each Claude Code mechanism that it
-    uses, and OpenCode's council rule; "" when it uses none."""
-    text = (SOURCE / "UNDER-OMP.md").read_text()
-    rules = {
-        m.group(1): m.group(2).strip() for m in re.finditer(r"(?m)^## (\w+)\n(.*?)(?=^## |\Z)", text, re.S)
-    }
-    if seats:
-        rules["council"] = frontends.adapter("opencode").council_rule(seats)
+    of `seats` seats: the rules of UNDER for each Claude Code mechanism that it uses, as OpenCode's
+    adapter writes its own (frontends.under); "" when it uses none."""
     tools, skills = meta.get("tools", []), meta.get("skills", [])
     used = [
         key
@@ -511,18 +512,10 @@ def under_omp(meta, body, seats=0):
             ("write", "write" in tools),
             # A sub-agent has no approval prompt, and `gh pr create` can need one.
             ("pr", re.search(r"(?i)open the pull request", body) is not None),
-            ("mcp", any(t.startswith(MCP_PREFIX) for t in tools)),
         ]
         if uses
     ]
-    if not used:
-        return ""
-    if missing := [k for k in ["intro", *used] if k not in rules]:
-        raise HarnessError(f"{SOURCE / 'UNDER-OMP.md'}: no section `## {missing[0]}`")
-    names = list(skills)
-    named = sources.code_list(names) if names else ""
-    lines = [rules[k].replace("{skills}", f"{named} skill{'s' * (len(names) > 1)}") for k in used]
-    return "## Under oh-my-pi\n\n" + rules["intro"] + "\n\n" + "\n".join("- " + l for l in lines) + "\n"
+    return frontends.under("oh-my-pi", UNDER, used, cast("list[str]", skills), seats=seats)
 
 
 def render_agent(
@@ -568,12 +561,14 @@ def render_agent(
                 tools.append(mapped)
         head["tools"] = tools
     seats: tuple[profile_module.Seat, ...] = models.councils.get(name, ())
-    section = under_omp(meta, fm.body, len(seats))
+    # The body names a Kaimon tool as oh-my-pi does, as OpenCode's adapter rewrites it to OpenCode's name.
+    body = fm.body.replace(BODY_MCP_PREFIX, OMP_MCP_PREFIX)
+    section = under_omp(meta, body, len(seats))
     rest = (
         f"<!-- Generated by `harness install` from agents/{name}.md of the harness repository. Do not "
         "edit this file: edit the source and run `harness install --apply`. -->\n\n"
         + (section + "\n" if section else "")
-        + fm.body.lstrip("\n")
+        + body.lstrip("\n")
     )
     rest = frontends.relocate(rest.encode(), root)
 
@@ -716,19 +711,26 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
         own,
         str(where),
     )
-    # An installed oh-my-pi rule, agent or skill with no source is left in place, and oh-my-pi still
-    # lists it: a file of rules/ whose name ends in `.md` or `.mdc`, a file of agents/ that ends in
-    # `.md`, and a directory of skills/.
+    # An installed oh-my-pi rule, agent, extension or skill with no source is left in place, and
+    # oh-my-pi still lists or loads it: a file of rules/ whose name ends in `.md` or `.mdc`, a file
+    # of agents/ that ends in `.md`, a file below extensions/ that ends in `.ts` or `.js`, and a
+    # directory of skills/.
     ours = {install.fold(rel) for rel, _, _ in files}
     skills = {install.fold("/".join(rel.split("/")[:2])) for rel, _, _ in files if rel.startswith("skills/")}
     extra = [
-        f"\nEXTRA: {f} is installed and has no source here. oh-my-pi still lists it.\n"
+        f"\nEXTRA: {f} is installed and has no source here. oh-my-pi still {verb} it.\n"
         f"       To remove it:  rm '{f}'"
-        for kind, suffixes in (("rules", (".md", ".mdc")), ("agents", (".md",)))
+        for kind, pattern, suffixes, verb in (
+            ("rules", "*", (".md", ".mdc"), "lists"),
+            ("agents", "*", (".md",), "lists"),
+            ("extensions", "**/*", (".ts", ".js"), "loads"),
+        )
         for f in sorted(
             f
-            for f in (agent / kind).glob("*")
-            if f.is_file() and f.suffix in suffixes and install.fold(f"{kind}/{f.name}") not in ours
+            for f in (agent / kind).glob(pattern)
+            if f.is_file()
+            and f.suffix in suffixes
+            and install.fold(f"{kind}/{f.relative_to(agent / kind).as_posix()}") not in ours
         )
     ]
     extra += [
@@ -737,11 +739,17 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
         for d in sorted((agent / "skills").glob("*"))
         if d.is_dir() and install.fold(f"skills/{d.name}") not in skills
     ]
+    # mcp.json always holds the Kaimon server, which reads the token when oh-my-pi connects.
+    warnings: list[tuple[str, ...]] = [
+        *overlay_warning(agent),
+        *env_warning(agent),
+        *frontends.kaimon_token_warnings("mcp.json"),
+    ]
     # models.yml can hold the user's own providers, so a replaced one is backed up first.
     return frontends.Plan(
         files=[(agent / rel, data, mode, f"omp/{rel}", rel == "models.yml") for rel, data, mode in files],
         extra=extra,
-        warnings=overlay_warning(agent) + env_warning(agent),
+        warnings=warnings,
     )
 
 
@@ -784,17 +792,13 @@ def overlay_warning(agent):
 
 
 def env_warning(agent):
-    """[(line, …)]: a warning when a variable of the settings template's `env`, except one that
-    configures Claude Code itself (`CLAUDE_CODE_*`), is set neither in the environment of the install
+    """[(line, …)]: a warning when a variable of frontends.template_env, the settings template's
+    `env` less the variables of Claude Code itself, is set neither in the environment of the install
     nor in the `.env` of the agent directory `agent`, with the lines that the `.env` needs; [] when
     each is set. oh-my-pi has no `env` setting, and its `bash` calls inherit the environment into
     which it loads the `.env`. The `.env` is read for those keys, and no value of it is printed."""
     env = agent / ".env"
-    want = {
-        k: v
-        for k, v in json_value(SETTINGS.read_text(), str(SETTINGS))["env"].items()
-        if not k.startswith("CLAUDE_CODE_")
-    }
+    want = frontends.template_env()
     try:
         text = env.read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError:
@@ -1256,6 +1260,48 @@ def omp_cases(case, fresh, run):
     for f in (stale, stale_mdc, *others):
         f.unlink()
 
+    # An installed extension with no source is EXTRA too: oh-my-pi loads each `.ts` and `.js` file
+    # below extensions/. The path list and a file of another suffix are no extension.
+    extensions = cast("pathlib.Path", agent) / "extensions"
+    stale_ext = [extensions / "old.ts", extensions / "sub" / "index.js"]
+    other_ext = [extensions / "notes.txt"]
+    for p in (*stale_ext, *other_ext):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("export default {};\n")
+    ext_code, ext_text = cast("tuple[int | None, str]", run(base))
+    case(
+        lambda: (
+            ext_code == 0
+            and all(f"EXTRA: {p} " in ext_text and f"rm '{p}'" in ext_text and p.is_file() for p in stale_ext)
+            and not any(f"EXTRA: {extensions / n} " in ext_text for n in ("guards.ts", "guard-paths.json"))
+            and not any(f"EXTRA: {p} " in ext_text for p in other_ext)
+        ),
+        f"an installed oh-my-pi extension (.ts or .js, also in a subdirectory) with no source is EXTRA, with "
+        f"its removal, and guards.ts, the path list and a file of another suffix are not: {ext_code}, "
+        f"{[l for l in ext_text.splitlines() if 'EXTRA' in l]}",
+    )
+    for p in (*stale_ext, *other_ext):
+        p.unlink()
+    (extensions / "sub").rmdir()
+
+    # mcp.json's Kaimon server reads the token file when oh-my-pi connects: a missing one is a
+    # warning that names mcp.json, as OpenCode's names opencode.jsonc; a regular file ends it.
+    token = cast("pathlib.Path", base) / "home" / ".config" / "kaimon" / "auth-token"
+    missing = "auth-token does not exist, and the Kaimon entry of mcp.json reads it"
+    token_code, token_text = cast("tuple[int | None, str]", run(base))
+    case(
+        lambda: token_code == 0 and missing in token_text,
+        f"with no Kaimon token, a warning names mcp.json: {tail(token_text)}",
+    )
+    token.parent.mkdir(parents=True)
+    token.write_text("token\n")
+    token_code, token_text = cast("tuple[int | None, str]", run(base))
+    case(
+        lambda: token_code == 0 and missing not in token_text and "cannot be checked" not in token_text,
+        f"a regular token file ends the warning: {tail(token_text)}",
+    )
+    token.unlink()
+
     # oh-my-pi uses a rule whose `description` YAML reads as a non-blank string. The renderer reads
     # a closed grammar: line 1 `---`, then only `paths: ["…", …]` and `description: <text>` lines,
     # up to the first `---` line, with no `<!--`, no tab, no control character and no whitespace at
@@ -1700,7 +1746,6 @@ def omp_agent_cases(case, fresh, run, agent):
         if "skills" in meta:
             want["autoloadSkills"] = meta["skills"]
         worktree = meta.get("isolation") == "worktree" or "isolation" in fm.body
-        kaimon = any(t.startswith("mcp/kaimon/") for t in meta["tools"])
         council = src.stem in tables.councils
         opens = re.search(r"(?i)open the pull request", fm.body) is not None
         uses = (
@@ -1708,13 +1753,15 @@ def omp_agent_cases(case, fresh, run, agent):
             or "agent" in meta["tools"]
             or "shell" in meta["tools"]
             or worktree
-            or kaimon
             or council
             or "write" in meta["tools"]
             or opens
         )
-        # The body names oh-my-pi's copies of the shared paths.
-        body = frontends.relocate(fm.body.lstrip("\n").encode(), str(agent)).decode()
+        # The body names oh-my-pi's copies of the shared paths, and each Kaimon tool by oh-my-pi's name.
+        body = frontends.relocate(
+            fm.body.lstrip("\n").replace("mcp__kaimon__", "mcp__kaimon_").encode(),
+            str(cast("pathlib.Path", agent)),
+        ).decode()
         # The text before the body: the Under oh-my-pi section, which the body cannot stand in for.
         under = rest.removesuffix(body)
         comment = f"<!-- Generated by `harness install` from agents/{src.name} of the harness repository."
@@ -1758,7 +1805,10 @@ def omp_agent_cases(case, fresh, run, agent):
                     "write" in meta["tools"] and "`agent://" not in under,
                 ),
                 ("no rule that hands `gh pr create` to the caller", opens != ("gh pr create" in under)),
-                ("no `mcp__kaimon_` name for a Kaimon tool", kaimon and "`mcp__kaimon_ex`" not in under),
+                (
+                    "a Kaimon tool named as Claude Code names it, not as oh-my-pi does",
+                    "mcp__kaimon__" in rest,
+                ),
             ]
             if bad
         ]
@@ -1778,6 +1828,19 @@ def omp_agent_cases(case, fresh, run, agent):
         "its effort as thinking-level from [omp], its skills as autoloadSkills, and its body, with an Under "
         "oh-my-pi section where it uses a Claude Code mechanism: "
         + "; ".join(f"{s.stem} {differences(s)}" for s in sources if differences(s))[:1500],
+    )
+    # A body that names a Kaimon tool names it as oh-my-pi does, as OpenCode's names it as OpenCode does.
+    named = [s.stem for s in sources if "mcp__kaimon__" in s.read_text()]
+    case(
+        lambda: (
+            named != []
+            and all(
+                "mcp__kaimon_ex" in (cast("pathlib.Path", agent) / "agents" / f"{n}.md").read_text()
+                and "mcp__kaimon__" not in (cast("pathlib.Path", agent) / "agents" / f"{n}.md").read_text()
+                for n in named
+            )
+        ),
+        f"each body that names a Kaimon tool names it `mcp__kaimon_<tool>`, oh-my-pi's name: {named}",
     )
     by_stem = {s.stem: s for s in sources}
     case(

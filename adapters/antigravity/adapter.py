@@ -151,7 +151,7 @@ import types
 from collections.abc import Callable
 from typing import Any, cast
 
-from harness import REPO, HarnessError, frontends, frontmatter, fsutil, install, sources, units
+from harness import REPO, HarnessError, frontends, frontmatter, fsutil, install, units
 from harness import jsonio, ownedjson
 from harness import profile as profile_module
 from harness.jsonio import JsonValue
@@ -769,20 +769,13 @@ def load_models(
     return {t: table[t] for t in tiers}, dict(overrides)
 
 
-def sections(text):
-    """{name: text} of each level-2 section `## <name>` of `text`, its text stripped."""
-    return {
-        m.group(1): m.group(2).strip() for m in re.finditer(r"(?m)^## (\w+)\n(.*?)(?=^## |\Z)", text, re.S)
-    }
-
-
 def under_antigravity(meta, body, text=None):
     """The "Under Antigravity" section of an agent with frontmatter `meta` and `body`: the intro and
     the rule of `text`, UNDER's text by default, for each Claude Code mechanism that it uses — a
     preloaded skill, worktree isolation (`isolation: worktree` in its frontmatter or its body), the
     `Agent` tool, a background run, a Kaimon tool, opening a pull request; "" when it uses none. A
-    section that it needs and that `text` lacks exits 2."""
-    rules = sections(UNDER.read_text() if text is None else text)
+    section that it needs and that `text` lacks exits 2 (frontends.under, which writes OpenCode's and
+    oh-my-pi's sections too)."""
     tools, skills = meta.get("tools", []), meta.get("skills", [])
     used = [
         key
@@ -800,14 +793,8 @@ def under_antigravity(meta, body, text=None):
         ]
         if uses
     ]
-    if not used:
-        return ""
-    if missing := [k for k in ["intro", *used] if k not in rules]:
-        raise HarnessError(f"{UNDER}: no section `## {missing[0]}`")
-    named = f"{sources.code_list(skills)} skill{'s' * (len(skills) > 1)}" if skills else ""
-    lines = [rules[k].replace("{skills}", named) for k in used]
-    return (
-        "## Under Antigravity\n\n" + rules["intro"] + "\n\n" + "\n".join("- " + line for line in lines) + "\n"
+    return frontends.under(
+        "Antigravity", UNDER, used, cast("list[str]", skills), text=cast("str | None", text)
     )
 
 
@@ -3229,7 +3216,7 @@ def agent_cases(scratch):
     )
 
     text = UNDER.read_text()
-    rules = sections(text)
+    rules = frontends.sections(text)
     mechanisms = {
         "skills": ("skills:\n  - build-part\n", "Do the work.\n"),
         "worktree": ("isolation: worktree\n", "Do the work.\n"),

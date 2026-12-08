@@ -56,10 +56,15 @@
     // THE TOKEN IS NOT IN THIS FILE. This file is under version control, thus it must
     // contain no secret. Put the token alone in ~/.config/kaimon/auth-token, with
     // mode 600. OpenCode substitutes {file:...} when it reads the configuration.
+    //
+    // OpenCode cuts an MCP request after `timeout` milliseconds, 5,000 when none is set. Kaimon
+    // moves an eval that takes longer than 150 s to the background and answers with its id, so a
+    // call ends inside 300,000 ms: the timeout of oh-my-pi's mcp.json (KAIMON_TIMEOUT_MS).
     "kaimon": {
       "type": "remote",
       "url": "http://127.0.0.1:2828/",
       "headers": { "Authorization": "Bearer {file:~/.config/kaimon/auth-token}" },
+      "timeout": 300000,
       "enabled": true
     }
   },

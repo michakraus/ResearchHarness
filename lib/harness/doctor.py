@@ -14,7 +14,8 @@ The checks, in this order:
   not choose the `julia` component; the Python environment of the harness, whose interpreter must
   start at or above the minimum of Python, and which is a WARN when it lags uv.lock;
 - the profile: it loads, the `tree_agents` directory and OpenCode's configuration directory exist,
-  the latter SKIP where `[setup]` does not choose `opencode`, and its `autocommit_branch`;
+  the latter SKIP where `[setup]` does not choose `opencode`, `PI_CONFIG_FILES` names oh-my-pi's
+  overlay, SKIP where `[setup]` does not choose `omp`, and its `autocommit_branch`;
 - the install: the dry run of `harness install`, and each of its warnings, every line of it, the
   further lines indented below its WARN line; and a WARN for each
   frontend that `[setup]` does not choose and whose layer is still installed or whose plan
@@ -541,6 +542,7 @@ class Doctor:
                 self.fail("profile", self.profile_error, "profile"),
                 Result("SKIP", "tree_agents", skip),
                 self.opencode(),
+                self.omp_overlay(),
                 Result("SKIP", "autocommit_branch", skip),
             ]
         tree = self.profile.tree_agents
@@ -552,6 +554,7 @@ class Doctor:
             Result("PASS", "profile", f"{where} (home {self.profile.home})"),
             agents,
             self.opencode(),
+            self.omp_overlay(),
             Result("PASS", "autocommit_branch", self.profile.autocommit_branch),
         ]
 
@@ -564,6 +567,25 @@ class Doctor:
         if os.path.isdir(directory):
             return Result("PASS", "OpenCode directory", directory)
         return self.fail("OpenCode directory", f"{directory} is not a directory", "install")
+
+    def omp_overlay(self) -> Result:
+        """oh-my-pi's overlay, which carries its layer's settings, as OpenCode's directory carries
+        its layer: a SKIP where `[setup]` does not choose `omp`, else a FAIL when neither the
+        environment nor the agent directory's `.env` sets `PI_CONFIG_FILES` to a list that names
+        it (the oh-my-pi adapter's overlay_warning); a `.env` that cannot be read is `refused`."""
+        name = "oh-my-pi overlay"
+        if self.profile is not None and "omp" not in self.profile.setup.frontends:
+            return Result("SKIP", name, "[setup] does not choose omp")
+        omp = frontends.adapter("omp")
+        agent = cast("pathlib.Path", omp.agent_dir())
+        overlay = agent / cast("str", omp.OVERLAY)
+        warned = cast("list[tuple[str, ...]]", omp.overlay_warning(agent))
+        if not warned:
+            return Result("PASS", name, f"PI_CONFIG_FILES names {overlay}")
+        detail = " ".join(line.strip() for line in warned[0][:2])
+        if "cannot be checked" in warned[0][0]:
+            return self.refused(name, detail, "install")
+        return self.fail(name, detail, "install")
 
     def install(self):
         """The dry run of `harness install`: its count, and a WARN for each warning, with every line
@@ -1150,6 +1172,9 @@ class Fixture:
         self.omp_config = self.home / OMP_CONFIG
         self.omp_config.parent.mkdir(parents=True)
         self.omp_config.write_text("{}\n")
+        # The `.env` that names the overlay, as setup-reference.md has the user write it.
+        self.omp_env = self.omp_config.parent / ".env"
+        self.omp_env.write_text("PI_CONFIG_FILES=~/.omp/agent/harness.yml\n")
         shutil.copytree(claude, self.home / ".claude", symlinks=True)
         self.julia.mkdir()
         (self.julia / "Manifest.toml").write_text(manifest(PACKAGES))
@@ -1178,7 +1203,14 @@ class Fixture:
             k: v
             for k, v in os.environ.items()
             if k
-            not in (SANDBOX, "OPENCODE_CONFIG_DIR", "RESEARCH_HARNESS_PROFILE", "RESEARCH_HARNESS_MODELS")
+            not in (
+                SANDBOX,
+                "OPENCODE_CONFIG_DIR",
+                "PI_CODING_AGENT_DIR",
+                "PI_CONFIG_FILES",
+                "RESEARCH_HARNESS_PROFILE",
+                "RESEARCH_HARNESS_MODELS",
+            )
             and not k.startswith("GIT_")
         }
         env.update(
@@ -1986,6 +2018,48 @@ def status_cases(check, root, system_name):
         {"OpenCode directory": "FAIL"},
         sections=("profile_checks",),
         extra={"OPENCODE_CONFIG_DIR": str(root / "no-such-directory")},
+    )
+    # oh-my-pi's overlay, as OpenCode's directory: named by PI_CONFIG_FILES in the agent directory's
+    # `.env`, or a FAIL; a SKIP without `omp`; a `.env` that cannot be read is a SKIP in a sandbox.
+    case("PI_CONFIG_FILES names the overlay", {"oh-my-pi overlay": "PASS"}, sections=("profile_checks",))
+
+    def no_env(f: Fixture) -> None:
+        f.omp_env.unlink()
+
+    def other_overlay(f: Fixture) -> None:
+        f.omp_env.write_text("PI_CONFIG_FILES=~/elsewhere.yml\n")
+
+    def unreadable_env(f: Fixture) -> None:
+        f.omp_env.unlink()
+        f.omp_env.mkdir()
+
+    def no_omp_frontend(f: Fixture) -> None:
+        f.omp_env.unlink()
+        text = f.profile.read_text()
+        f.profile.write_text(text.replace('"opencode", "omp", "antigravity"', '"opencode", "antigravity"'))
+
+    overlay = case("no ~/.omp/agent/.env", {"oh-my-pi overlay": "FAIL"}, no_env, ("profile_checks",))[0]
+    detail = cast("str", overlay["oh-my-pi overlay"][2])
+    check(
+        "PI_CONFIG_FILES=~/.omp/agent/harness.yml" in detail,
+        f"{system_name}: the line gives the line of the .env -> {detail!r}",
+    )
+    case(
+        "a .env whose PI_CONFIG_FILES names another file",
+        {"oh-my-pi overlay": "FAIL"},
+        other_overlay,
+        ("profile_checks",),
+    )
+    case("a .env that cannot be read", {"oh-my-pi overlay": "FAIL"}, unreadable_env, ("profile_checks",))
+    case(
+        "a .env that cannot be read, in a session's sandbox",
+        {"oh-my-pi overlay": "SKIP"},
+        unreadable_env,
+        ("profile_checks",),
+        sandbox=True,
+    )
+    case(
+        "[setup] without omp, and no .env", {"oh-my-pi overlay": "SKIP"}, no_omp_frontend, ("profile_checks",)
     )
 
     def branch_first(f: Fixture) -> None:

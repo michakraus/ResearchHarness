@@ -97,6 +97,11 @@ tokens. Do not probe the boundary; read `opencode.jsonc`.
 `AGENTS.md` in a directory of the tree, in any letter case, takes the place of that directory's
 `CLAUDE.md` with no message. Write none.
 
+## Skills
+
+The skills are OpenCode's own copies in `~/.config/opencode/skills/`. Load one with the `skill`
+tool.
+
 ## Agents
 
 Every agent is rendered from its source in `agents/` of the harness by `harness install`. Each of those starts with an *Under OpenCode* section that replaces
