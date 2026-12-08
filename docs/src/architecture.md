@@ -156,7 +156,9 @@ oh-my-pi gets the agents, the models and the MCP entry too. Each agent of `agent
 - `thinking-level`, its effort from the model tables;
 - `skills`, as `autoloadSkills`;
 - the body, after an "Under oh-my-pi" section from `adapters/omp/UNDER-OMP.md` for an agent that
-  uses a Claude Code mechanism.
+  uses a Claude Code mechanism, with each `mcp__kaimon__<tool>` written as `mcp__kaimon_<tool>`.
+  The OpenCode adapter writes its "Under OpenCode" section from
+  `adapters/opencode/UNDER-OPENCODE.md` by the same rule (`frontends.under`).
 
 A council is a set of copies of an agent on other models, and each copy is a seat; each seat gets
 its own file. The model tables of

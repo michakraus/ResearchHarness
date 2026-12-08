@@ -64,7 +64,7 @@ Remove one with `harness worktree remove <path> --apply`.
 ## Nothing runs in the background
 
 There is no `run_in_background`, `Monitor` or `Workflow`. A long command holds the turn until it
-ends, so give it a timeout that covers it.
+ends, so give it a timeout that covers it, or delegate it to `julia-test-runner`.
 
 ## Read a directory's `CLAUDE.md` yourself
 
@@ -76,6 +76,11 @@ under Claude Code after a read. Before you work in a directory below the working
 each `CLAUDE.md` on the path down to it.
 
 `~/.claude/CLAUDE.md` does not load: this file takes its place.
+
+## This is the one `AGENTS.md`
+
+Write no `AGENTS.md` in a directory of the tree: OpenCode reads it in place of that directory's
+`CLAUDE.md`, with no message.
 
 ## Read the matching rule yourself
 

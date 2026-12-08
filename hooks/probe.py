@@ -5178,6 +5178,17 @@ def rendered_list(frontend: str, home: str, python: str | None) -> str:
     return json.dumps(listed if python is None else {**listed, "python": python}, indent=2) + "\n"
 
 
+def rendered_plugin(source: str) -> str:
+    """The text of the plugin or extension at `source`, relative to the repository, as `harness
+    install` installs it: OpenCode's plugins through the adapter's render_plugin, which fills the
+    variables of env.ts."""
+    if not source.startswith("adapters/opencode/"):
+        return pathlib.Path(REPO, source).read_text(encoding="utf-8")
+    sys.path.insert(0, REPO + "/lib")
+    frontends = importlib.import_module("harness.frontends")
+    return bytes(frontends.adapter("opencode").render_plugin(pathlib.Path(REPO, source))).decode()
+
+
 def plugin_home(
     frontend: str, name: str, *, listed: str | None = "", timeout: int | None = None, rtk: str | None = None
 ) -> str:
@@ -5197,7 +5208,7 @@ def plugin_home(
     own_profile(str(home))
     shutil.copytree(GUARD, home / "hooks" / "guard", ignore=shutil.ignore_patterns("__pycache__"))
     for plugin, source in sources.items():
-        text = pathlib.Path(REPO, source).read_text(encoding="utf-8")
+        text = rendered_plugin(source)
         line = "const TIMEOUT_MS = 10_000;"
         if timeout is not None and plugin == "guards":
             if line not in text:
@@ -5995,17 +6006,19 @@ def oc_cases():
         line=f"exp 'git status' got {got!r}  [oc-rtk   ]  rtk rewrites, a bash event: git status",
     )
 
-    # The environment of a shell command.
+    # The environment of a shell command: the `env` of the settings template, less the variables of
+    # Claude Code itself, which the install writes into the plugin.
     event = {"command": "true", "cwd": CWD, "timeout": 0, "shell": "/bin/zsh", "env": {"A": "1"}}
     answer = drive(good, "env", event, kind="shell", name="create.before")
     got = answer if isinstance(answer, str) else answer["event"]["env"]
-    expected = {
-        "A": "1",
-        "JULIA_PKG_USE_CLI_GIT": "true",
-        "JULIA_NUM_THREADS": "2",
-        "OPENBLAS_NUM_THREADS": "2",
-    }
-    report(ok=got == expected, line=f"exp {expected} got {got}  [oc-env   ]  create.before")
+    template_text = pathlib.Path(REPO, "settings", "settings.proposal.json").read_text(encoding="utf-8")
+    template = cast("dict[str, dict[str, str]]", json_value(template_text, "the settings template"))["env"]
+    expected = {"A": "1", **{k: v for k, v in template.items() if not k.startswith("CLAUDE_CODE_")}}
+    report(
+        ok=got == expected
+        and {"JULIA_PKG_USE_CLI_GIT", "JULIA_NUM_THREADS", "OPENBLAS_NUM_THREADS"} <= set(got),
+        line=f"exp {expected} got {got}  [oc-env   ]  create.before",
+    )
     return report.total, report.wrong
 
 

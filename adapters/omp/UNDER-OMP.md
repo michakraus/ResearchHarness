@@ -25,7 +25,3 @@ There is no sandbox here. Where the text below gives a rule that exists only bec
 ## pr
 
 **Your caller opens the pull request.** Where the text below says to open the pull request, do everything before it: stage, commit, push the branch, and write the body file. Then return the `gh pr create` command, with `--repo <owner>/<repo>` first and `--body-file` with the body file's absolute path, to your caller in your report, name `gh pr create for the caller` as the blocker of your verdict, and stop. The caller runs it and has the approval prompt that you do not have.
-
-## mcp
-
-A Kaimon tool is named `mcp__kaimon_<tool>` here, with one underscore after the server: `mcp__kaimon__ex` in the text below is `mcp__kaimon_ex`.

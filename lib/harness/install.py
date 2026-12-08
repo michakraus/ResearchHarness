@@ -180,7 +180,7 @@ def hidden(name):
     return name.startswith(".") or name == "__pycache__"
 
 
-def fold(dst):
+def fold(dst: str) -> str:
     """`dst` with case and Unicode form folded, on every platform, as the default macOS volume
     compares names."""
     return unicodedata.normalize("NFC", dst).casefold()

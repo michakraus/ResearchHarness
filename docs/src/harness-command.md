@@ -294,7 +294,8 @@ setup pages that fixes it. The checks are, in this order: the machine; the tools
 [dependencies.md](dependencies.md), each with its minimum version; the profile; the dry run of
 `install` and its warnings; and the jobs (Kaimon, the update job, the autocommit job, the
 worktree-sweep job). Where the
-profile's `[setup]` does not choose `opencode`, the OpenCode directory check is a `SKIP`, and
+profile's `[setup]` does not choose `opencode`, the OpenCode directory check is a `SKIP`; where it
+does not choose `omp`, so is the oh-my-pi overlay check; and
 without the `julia` component so are the Julia packages. A layer of a frontend that `[setup]`
 does not choose and that is still on disk is a `WARN` that names `[setup]` and the frontend, and
 so is such a frontend whose plan refuses, with the refusal; `doctor` removes nothing.
@@ -1770,8 +1771,10 @@ It checks, in this order:
   `harness install`, so the same run gives a `FAIL` on the install line, and `doctor` exits 1;
   `harness install --apply` fixes both.
 - the profile: it loads, the `tree_agents` directory and the OpenCode configuration directory
-  exist, and the line `autocommit_branch` prints the value. The OpenCode directory is a `SKIP`
-  where `[setup]` does not choose `opencode`.
+  exist, `PI_CONFIG_FILES` in the environment or in the `.env` of oh-my-pi's agent directory names
+  the overlay `harness.yml`, and the line `autocommit_branch` prints the value. The OpenCode
+  directory is a `SKIP` where `[setup]` does not choose `opencode`, and the oh-my-pi overlay where
+  it does not choose `omp`. A `.env` that cannot be read is a `SKIP` in a session's sandbox.
 - the install: the dry run of `harness install` reports `0 change(s)`, otherwise a `FAIL` with
   the count. Each warning of the dry run is a `WARN` line, with each further line of the warning
   indented below it (`indented`). Each frontend that `[setup]` does not

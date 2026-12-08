@@ -56,7 +56,7 @@
 
 ### K22 · Under OpenCode, a verify critic carries the round-1 rule of the council.
 
-- location: `adapters/opencode/adapter.py:261-269`
+- location: `lib/harness/frontends.py:130`
 - evidence: `preamble` adds "Round 1 has three critics here, `1a`, `1b` and `1c` … your probe
   directory is `round-1a/`, `round-1b/` or `round-1c/`" to the agent that a council is keyed on.
   The council of `examples/models.toml` and the draft `models.toml` is keyed on `julia-critic`,
@@ -183,7 +183,7 @@
 
 ### K76 · Under OpenCode v2 an agent with `bash: deny` still has the `execute` tool, and no probe shows that a `permission` rule binds a tool called inside it.
 
-- location: `adapters/opencode/adapter.py:455`
+- location: `adapters/opencode/adapter.py:419`
 - evidence: v2 (2.0.30) gives an agent the `execute` tool of Code Mode. In a decoy probe of
   2026-10-16, agents with `bash`, `edit`, `task`, `webfetch` and `websearch` denied still had it.
   Its catalog listed 14 of Kaimon's 33 MCP tools, and `search` inside `execute` finds the rest. The
@@ -194,7 +194,7 @@
 
 ### K77 · Under OpenCode v2 no rule of the generated block stops the `read` tool on a credential file inside the session's project root.
 
-- location: `adapters/opencode/adapter.py:176`
+- location: `adapters/opencode/adapter.py:177`
 - evidence: v2 (2.0.30) binds a `read` deny only in project-relative form: an absolute or `~/`
   pattern, in an agent or in `opencode.jsonc`, did not stop the `read` tool on a decoy in decoy
   probes of 2026-10-16, and a project-relative one did. The credential denies are absolute, so
@@ -206,13 +206,13 @@
 
 ### K78 · Under OpenCode v2 a `**/` `edit` deny probably does not stop the `edit` tool on a file in the project root.
 
-- location: `adapters/opencode/adapter.py:436`
+- location: `adapters/opencode/adapter.py:400`
 - evidence: v2 (2.0.30) matches a `read` pattern against the path relative to the project root,
   with `*` crossing `/` and both ends anchored: `**/*.pem` did not stop a read of `x.pem` in the
   root, and its root form `*.pem` did, in decoy probes of 2026-10-16. `with_root_forms` adds the
   root form to the `read` rules only, so the `edit` denies `**/.git/**`, `**/.mcp.json`,
   `**/.claude/settings.json` and `**/.claude/settings.local.json` have none
-  (`adapters/opencode/opencode.jsonc:165`), and `.git/` and `.mcp.json` of the project root
+  (`adapters/opencode/opencode.jsonc:178-181`), and `.git/` and `.mcp.json` of the project root
   are the cases that matter. That the `edit` tool uses the same match is not probed. A root form
   `.git/**` must also not stop an edit that a session needs.
 - kind: not verified
@@ -256,9 +256,9 @@
 
 ### K82 · `harness doctor` reads an unreadable `unprivileged_userns_clone` as absent.
 
-- location: `lib/harness/doctor.py:697`
+- location: `lib/harness/doctor.py:916`
 - evidence: `read()` returns None on any `OSError`, a `PermissionError` too, and `namespaces()`
-  (`lib/harness/doctor.py:272-282`) reads None as a missing key. So a file that holds `0` and
+  (`lib/harness/doctor.py:298-313`) reads None as a missing key. So a file that holds `0` and
   cannot be read gives `PASS  userns clone  absent: no limit`, not the `FAIL` of a file that
   holds `0`. procfs makes the file mode 0644, so no real machine is known to give this input.
 - kind: defect
@@ -267,7 +267,7 @@
 ### K83 · `harness doctor` counts a pre-release as its release.
 
 - location: `lib/harness/doctor.py:135`
-- evidence: `VERSION` reads the numbers only, and `tool()` (`lib/harness/doctor.py:329`) compares
+- evidence: `VERSION` reads the numbers only, and `tool()` (`lib/harness/doctor.py:418`) compares
   them with the minimum. `meets(numbers_of('julia version 1.13.0-rc1'), ('1.13',))` and
   `meets(numbers_of('8.21.0-rc1'), ('8.21',))` both give `True`, so a release candidate passes
   Julia ≥ 1.13 and gitleaks ≥ 8.21.
@@ -320,19 +320,19 @@
 
 ### K96 · The worktree rule of the OpenCode and oh-my-pi agents fires on the bare word `isolation`.
 
-- location: `adapters/omp/adapter.py:506`
+- location: `adapters/omp/adapter.py:507`
 - evidence: `"isolation" in body` is true for any body that holds the word, so an agent that says
   "the caller spawned you without isolation" (`agents/julia-builder.md:101`) gets the worktree rule
   of its "Under OpenCode" or "Under oh-my-pi" section. The same test is at
-  `adapters/omp/adapter.py:1672` and `adapters/opencode/adapter.py:288`.
+  `adapters/omp/adapter.py:1748` and `adapters/opencode/adapter.py:278`.
 - kind: defect
 - found: #78
 
 ### K97 · The OpenCode skill rule says "Claude Code loads them for you" for a single skill.
 
-- location: `adapters/opencode/adapter.py:284`
+- location: `adapters/opencode/UNDER-OPENCODE.md:7`
 - evidence: the rule writes "Claude Code loads them for you" whatever the number of skills.
-  `adapters/opencode/fixtures/expected/judge.md:23` shows it for the one skill `which-model`.
+  `adapters/opencode/fixtures/expected/judge.md:22` shows it for the one skill `which-model`.
 - kind: docs
 - found: #78
 
@@ -345,15 +345,6 @@
   app's dialog, as a call of the main agent does. No run of either agent under Antigravity has
   measured `gh pr review`, and no run has measured a subagent's prompt under `agy`.
 - kind: not verified
-- found: #78
-
-### K99 · `sections()` of the Antigravity adapter repeats the section parser of the oh-my-pi adapter.
-
-- location: `adapters/antigravity/adapter.py:716`
-- evidence: `sections(text)` returns `{m.group(1): m.group(2).strip() for m in
-  re.finditer(r"(?m)^## (\w+)\n(.*?)(?=^## |\Z)", text, re.S)}`, the same expression that
-  `adapters/omp/adapter.py:496` writes inline for `UNDER-OMP.md`.
-- kind: dead code
 - found: #78
 
 ### K103 · The Antigravity guard answers `ask`, not `deny`, to a command that writes `config.json` or an installed agent.
@@ -975,7 +966,7 @@
 
 ### K170 · `harness doctor` does not count `~/.config/claudex/settings.json` as a file of an unchosen Claude Code layer.
 
-- location: `lib/harness/doctor.py:555`
+- location: `lib/harness/doctor.py:650`
 - evidence: `unchosen` lists the destinations of the Claude Code layer by hand, as
   `root / "settings.json"`, `root / install.STAMP` and the files of `copies`, with `root` the
   home's `.claude`. The adapter's `plan` also writes `~/.config/claudex/settings.json`, which that

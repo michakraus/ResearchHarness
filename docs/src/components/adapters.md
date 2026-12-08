@@ -155,11 +155,14 @@ OpenCode reads that directory too.
 
 The port of an agent maps the model tier through the model tables of `models.toml`, which
 OpenCode shares with oh-my-pi, with the keys of `[opencode]` over them. It turns `tools:` and
-`skills:` into a `permission:` block, and adds an "Under OpenCode" section before the body. A
+`skills:` into a `permission:` block, writes each `mcp__kaimon__<tool>` of the body as
+`kaimon_<tool>`, and adds the section of `UNDER-OPENCODE.md` before the body. A
 council is a set of copies of an agent on other models, and a seat is one of these copies. The
 description of a seat with `verify = true` says that it also judges each verify round, a later
 critic round that checks only the fix. The install refuses to replace an `opencode.jsonc` that
-holds a literal `Authorization` value, unless you give `--force`.
+holds a literal `Authorization` value, unless you give `--force`. It warns when the Kaimon token
+file does not exist, as the oh-my-pi adapter does. An installed agent, plugin, rule or skill with
+no copy in the repository is an EXTRA line.
 
 `harness permissions [--apply]` writes the permission block of `opencode.jsonc` and
 `plugins/guard-paths.json` from the `ask` and `deny` rules of the settings template. Its report
@@ -184,7 +187,9 @@ Before them, the install writes one entry for each provider of the `context_limi
 `models.toml`, with that limit. When a provider is in both, the install stops with exit status 2.
 The `mcp` block connects to the Kaimon server at `http://127.0.0.1:2828/`, which
 `launchagents/kaimon.plist` starts. The token comes from `~/.config/kaimon/auth-token` when
-OpenCode reads the file, so no secret is in the repository. When `[setup]` chooses `lean` and
+OpenCode reads the file, so no secret is in the repository. Its request timeout is 300 s, the
+timeout of oh-my-pi's `mcp.json`, above Kaimon's own move of a slow eval to the background after
+150 s; OpenCode's default is 5 s. When `[setup]` chooses `lean` and
 `lean_project` is set, the install adds the local `lean-lsp` server to `mcp`.
 `experimental.subagent_depth` is 2,
 so that a builder that the dispatcher starts can start `julia-branch-verifier`,
@@ -218,7 +223,12 @@ It states the facts of OpenCode:
 - pass `workdir` and absolute paths, and do not `cd` inside a command;
 - there is no session scratchpad, no worktree hook and no background run;
 - the plugins `rtk.ts` and `guards.ts` take the place of the hooks;
+- write no `AGENTS.md` in a directory of the tree;
+- the skills are OpenCode's copies, loaded with the `skill` tool;
 - how to call the agents.
+
+OpenCode reads a directory-scoped `CLAUDE.md` itself when an agent reads a file below it, so the
+file has no rule to read one, as `OMP-DELTA.md` has.
 
 The file loads into every session, so keep it small. `opencode.jsonc` gives its budget as 5,632
 bytes, and a case of `harness test` fails when the file is larger. `OMP-DELTA.md` and
@@ -229,22 +239,39 @@ council of critics, in its *Under OpenCode* section.
 `opencode --auto` approves each `ask` rule, `gh pr merge` and `gh release create` among them. Do
 not start OpenCode with `--auto` for work that pushes, merges or releases.
 
+## `opencode/UNDER-OPENCODE.md`
+
+The text of the "Under OpenCode" section that the OpenCode adapter puts before the body of an
+agent. The section replaces each Claude Code mechanism that the agent uses.
+
+The file has one level-2 section for each mechanism: `intro`, `skills`, `worktree`, `agent` and
+`bash`. The adapter takes `intro`, then the section of a council, then the section of each
+mechanism that the agent uses: preloaded skills, worktree isolation, the `Agent` tool and the
+shell tool. `bash` also says that no sandbox runs, so an agent without a shell does not get that
+line. The council rule is the same text under oh-my-pi, from `lib/harness/frontends.py`, which
+also assembles the sections of `UNDER-OMP.md` and `UNDER-ANTIGRAVITY.md`. An agent that uses none
+of these mechanisms gets no section.
+
+Edit this file to change what every ported agent reads under OpenCode. When a section that the
+adapter needs is missing, the install exits with status 2.
+
 ## `opencode/plugins/env.ts`
 
 An OpenCode plugin that sets environment variables for every shell command. OpenCode has no
 `env` key in its configuration, so the plugin sets the variables in the hook `create.before` of
 the shell.
 
-It sets the variables of the `env` of the Claude Code settings:
+It sets the variables of the `env` of the settings template, less each `CLAUDE_CODE_*` variable,
+which has no meaning for OpenCode. These are the variables that oh-my-pi's `.env` needs too:
 
 - `JULIA_PKG_USE_CLI_GIT=true`: Pkg uses the `git` program and not libgit2.
 - `JULIA_NUM_THREADS=2` and `OPENBLAS_NUM_THREADS=2`: a part runs up to three critics and a suite
   at the same time, and without a limit each Julia process starts one BLAS thread per core.
 
-It does not port `CLAUDE_CODE_MAX_OUTPUT_TOKENS`, which has no meaning for OpenCode.
-
-`harness install` copies the plugin to `plugins/env.ts` in OpenCode's configuration directory. The
-hook probe `hooks/probe.py` loads it under `node`, so it holds JavaScript syntax only.
+The source names no variable. `harness install` writes them into the line `const ENV = {};` of
+the copy in `plugins/env.ts` of OpenCode's configuration directory, so a change of the template
+reaches OpenCode at the next install. The hook probe `hooks/probe.py` loads the rendered copy
+under `node`, so the source holds JavaScript syntax only.
 
 ## `opencode/plugins/guards.ts`
 
@@ -327,7 +354,9 @@ it is not set:
   move of a slow eval to the background after 150 s, plus `lean-lsp` when `[setup]` chooses `lean`
   and `lean_project` is set;
 - `agents/<name>.md` for each agent of `agents/`, with its model and its `thinking-level` from the
-  model tables and the section of `UNDER-OMP.md`, and a copy for each seat of its council;
+  model tables, the section of `UNDER-OMP.md`, and each `mcp__kaimon__<tool>` of the body written
+  as oh-my-pi's `mcp__kaimon_<tool>`, as the OpenCode adapter writes OpenCode's name; and a copy
+  for each seat of its council;
 - its own copies of `RTK.md`, `instructions/`, the guard hooks in `hooks/` and the skills in
   `skills/`. In each text except `AGENTS.md`, a path below `~/.claude/` names the same path in
   oh-my-pi's directory. A file `skill-sections/<skill>.md` adds an "Under oh-my-pi" section to
@@ -340,16 +369,19 @@ of the settings template as `bash.patterns`: every `deny`, then every `ask` as `
 matches no pattern runs under `yolo`; the guard extension refuses a
 `gh pr create` that names no repository and blocks one outside the own organisations. oh-my-pi
 reads the file when `PI_CONFIG_FILES` in
-`~/.omp/agent/.env` names it, and the install warns until it does. oh-my-pi has no `env` setting
-either, so the install also warns, with the lines, until the `.env` or the environment sets each
-variable of the template's `env` except the `CLAUDE_CODE_*` variables.
+`~/.omp/agent/.env` names it, and the install warns until it does; `harness doctor` has the check
+`oh-my-pi overlay` for it, as it has `OpenCode directory` for OpenCode. oh-my-pi has no `env`
+setting either, so the install also warns, with the lines, until the `.env` or the environment
+sets each variable of the template's `env` except the `CLAUDE_CODE_*` variables: the variables
+that OpenCode's `plugins/env.ts` gets. It warns when the Kaimon token file does not exist, as the
+OpenCode adapter does.
 
 oh-my-pi takes the first pattern that matches, so this order keeps the precedence of Claude Code.
 The model tables are the ones that OpenCode reads, with the keys of `[omp]` over them, so the
 agents of both frontends run on the same models. The install exits with status 2 when a rule
 source is outside the grammar of `render_rule` or in a subdirectory of `rules/`, and when the
-table `TOOLS` does not map a tool. An installed rule, agent or skill with no source is an EXTRA
-line.
+table `TOOLS` does not map a tool. An installed rule, agent, extension (a `.ts` or `.js` file
+below `extensions/`) or skill with no source is an EXTRA line.
 
 The adapter has no `fixtures/` directory. Its cases run the install on a scratch `HOME`.
 
@@ -366,8 +398,10 @@ It states the facts of oh-my-pi:
 - oh-my-pi runs no RTK rewrite, so a command runs as typed;
 - the approval mode is `yolo`, and the `eval` tool is denied;
 - what the guard extension refuses;
-- there is no session scratchpad, no worktree hook and no background run;
+- there is no session scratchpad, no worktree hook and no background run, and a long run can go
+  to `julia-test-runner`;
 - read a `CLAUDE.md` below the working directory yourself;
+- write no `AGENTS.md` in a directory of the tree, which OpenCode would read;
 - read a rule through `rule://<name>` before work on a file that its globs match;
 - the skills are oh-my-pi's copies in `~/.omp/agent/skills/`, read through `skill://<name>`;
 - each agent's model is in its frontmatter, and a council seat needs its provider's credentials;
@@ -384,9 +418,11 @@ The text of the "Under oh-my-pi" section that the oh-my-pi adapter puts before t
 agent. The section replaces each Claude Code mechanism that the agent uses.
 
 The file has one level-2 section for each mechanism: `intro`, `skills`, `worktree`, `agent`,
-`bash`, `write`, `pr` and `mcp`. `render_agent` takes `intro`, then the section of each mechanism
-that the agent uses: preloaded skills, worktree isolation, the `Agent` tool, the shell tool, the
-write tool, a body that opens the pull request, or a Kaimon tool. `bash` has a sub-agent return a
+`bash`, `write` and `pr`. `render_agent` takes `intro`, then the council rule that OpenCode's
+section has too, then the section of each mechanism that the agent uses: preloaded skills,
+worktree isolation, the `Agent` tool, the shell tool, the write tool, or a body that opens the
+pull request. A Kaimon tool needs no section: the body names it by oh-my-pi's name. `bash` says
+that no sandbox runs, as OpenCode's does, and has a sub-agent return a
 command that needs approval to its caller; `write` forbids a write to another agent; `pr` has the
 builder return `gh pr create` to its caller. In
 `skills`, `{skills}` becomes the names of the agent's skills. An agent that uses none of these

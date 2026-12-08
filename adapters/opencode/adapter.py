@@ -10,7 +10,9 @@ the permission block.
   adapters/opencode/opencode.jsonc -> opencode.jsonc       (REPLACED, after a backup; rendered)
   adapters/opencode/OPENCODE-DELTA.md -> AGENTS.md         (OpenCode's global instruction file)
   agents/*.md                      -> agents/               (rendered with the model tables, below)
-  adapters/opencode/plugins/*.ts   -> plugins/              (added; other plugins untouched)
+  adapters/opencode/plugins/*.ts   -> plugins/              (added; other plugins untouched;
+                                                             env.ts with the template's `env`,
+                                                             render_plugin)
   adapters/opencode/plugins/guard-paths.json -> plugins/    (the path guard's deny list; rendered,
                                                              with the environment's interpreter
                                                              as `python`, which runs the guard)
@@ -35,7 +37,7 @@ keys of [opencode] over them (profile.model_tables). OpenCode reads
 AGENTS.md of its configuration directory in place of ~/.claude/CLAUDE.md, and its copies of RTK.md,
 the core and the tree instructions through `instructions` in opencode.jsonc. Every text but
 AGENTS.md names OpenCode's copies, not Claude Code's (frontends.relocate). An installed agent,
-plugin or skill with no copy here is reported, with the command that removes it.
+plugin, rule or skill with no copy here is reported, with the command that removes it.
 
 The installed opencode.jsonc can hold a secret that the repository's copy must never contain. If
 it holds a literal `Authorization` value, the install refuses to replace it, unless `--force`,
@@ -59,9 +61,10 @@ copy has one source, so it cannot drift from it. What changes in the port, and n
    OpenCode equivalent and are dropped; the last one becomes a rule in the preamble.
 2. MCP tool names. OpenCode names an MCP tool `<server>_<tool>`, so `mcp__kaimon__ex` in the body
    becomes `kaimon_ex`.
-3. A preamble, "Under OpenCode", before the body. It replaces each Claude Code mechanism the agent
-   depends on: preloaded skills, worktree isolation, the `Agent` tool and background runs. An
-   agent that uses none of them gets only the sandbox line.
+3. A preamble, "Under OpenCode", before the body, from the sections of UNDER-OPENCODE.md as
+   oh-my-pi's adapter writes its own (frontends.under). It replaces each Claude Code mechanism
+   the agent depends on: a council, preloaded skills, worktree isolation, the `Agent` tool and the
+   shell, whose rule also says that no sandbox runs. An agent that uses none of them gets none.
 
 THE PERMISSION BLOCK translates the `deny` and `ask` rules of the settings template. A
 hand-copied list is where a typo becomes a silent hole, so the translation round-trips: every
@@ -89,7 +92,6 @@ import os
 import pathlib
 import re
 import shutil
-import stat
 import tempfile
 import tomllib
 import types
@@ -118,11 +120,10 @@ EDIT_OVERRIDES = {
     "changelog-scribe": [("*", "deny"), ("**/CHANGELOG.md", "allow")],
 }
 
-MCP_PREFIX = "mcp__kaimon__"
+# The "Under OpenCode" section of the agents: one `## <mechanism>` rule each (preamble).
+UNDER = SOURCE / "UNDER-OPENCODE.md"
 
-# The number of critics of a council, its agent and its seats, as the preamble writes it; a
-# council has one to eight seats (profile.COUNCIL_SEATS).
-NUMBER_WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
+MCP_PREFIX = "mcp__kaimon__"
 
 # MCP servers configured for OpenCode. A rule naming any other server is dropped: the tool
 # cannot be called, so a permission for it is dead weight in every prompt.
@@ -263,65 +264,27 @@ def permission_block(name, meta):
     return "\n".join(lines)
 
 
-def council_rule(seats):
-    """The rule of the preamble of an agent with a council of `seats` seats: round 1 has one more
-    critic than seats."""
-    critics = [f"1{chr(ord('a') + i)}" for i in range(seats + 1)]
-    dirs = [f"`round-{c}/`" for c in critics]
-    return (
-        f"**Round 1 has {NUMBER_WORDS[len(critics)]} critics here, {sources.code_list(critics)}**, each on a "
-        f"different model, and your probe directory is {', '.join(dirs[:-1])} or {dirs[-1]}. Judge "
-        "as the text below says; the text names only two because Claude Code runs two."
-    )
-
-
 def preamble(name: str, meta: dict[str, Any], body: str, models: profile_module.ModelTables) -> str:
-    tools = set(meta.get("tools", []))
-    rules = [
-        "There is no sandbox here. Where the text below gives a rule that exists only because of "
-        "the Claude Code sandbox or its permission matcher, the global `AGENTS.md` overrides it.",
+    """The "Under OpenCode" section of the agent `name` with frontmatter `meta` and `body`: the
+    rules of UNDER for each Claude Code mechanism that it uses, as oh-my-pi's adapter writes its own
+    (frontends.under); "" when it uses none."""
+    tools, skills = meta.get("tools", []), meta.get("skills", [])
+    seats = len(models.councils.get(name, ()))
+    used = [
+        key
+        for key, uses in [
+            ("council", bool(seats)),
+            ("skills", bool(skills)),
+            ("worktree", meta.get("isolation") == "worktree" or "isolation" in body),
+            ("agent", "agent" in tools),
+            # Every agent with `shell`, not only those whose text names `run_in_background`: the
+            # default `timeout` is short, and a full suite under julia-test-runner runs for 20-100
+            # minutes. Only a command runs outside a sandbox, so the sandbox rule goes here too.
+            ("bash", "shell" in tools),
+        ]
+        if uses
     ]
-    if name in models.councils:
-        rules.append(council_rule(len(models.councils[name])))
-    skills = meta.get("skills", [])
-    if skills:
-        rules.append(
-            f"**Load the {sources.code_list(skills)} skill{'s' if len(skills) > 1 else ''} with the "
-            "`skill` tool before you start.** Claude Code loads them for you; OpenCode does not. "
-            "You may load no other skill."
-        )
-    if meta.get("isolation") == "worktree" or "isolation" in body:
-        rules.append(
-            "**Nothing makes a worktree for you.** OpenCode has no `isolation: worktree`. If your "
-            "caller names an existing worktree, work in it and make none. Otherwise ask for it "
-            "before anything else, in the repository your caller names, with a hex slug of your "
-            "own:\n\n"
-            "  ```bash\n"
-            "  cd ~/Research/<Packages or Experiments>/<Repository>\n"
-            "  harness worktree add agent-<hex> --apply\n"
-            "  ```\n\n"
-            "  It makes a worktree detached at the base and prints its path. Then pass the worktree "
-            "as `workdir` on every command. Where the text below says that your "
-            "caller made the worktree, or that `pwd` is already in it, read it as the worktree that "
-            "you made. Report its path."
-        )
-    if "agent" in tools:
-        rules.append(
-            "The `Agent` tool is the `task` tool here. A `task` call returns when the child returns. "
-            "Ignore each instruction about `run_in_background` for an agent call."
-        )
-    # Every agent with `shell`, not only those whose text names `run_in_background`: the default
-    # `timeout` is short, and a full suite under julia-test-runner runs for 20–100 minutes.
-    if "shell" in tools:
-        rules.append(
-            "The `bash` tool has no background mode, and its default `timeout` is short. Every "
-            "command runs in the foreground until it ends or its `timeout` expires, so give a "
-            "test suite, a precompile or any other long run a `timeout` that covers it."
-        )
-    return (
-        "## Under OpenCode\n\nThis agent is ported from Claude Code. Where the text below names "
-        "a Claude Code mechanism, these rules replace it:\n\n" + "\n".join("- " + r for r in rules) + "\n"
-    )
+    return frontends.under("OpenCode", UNDER, used, skills, seats=seats)
 
 
 def port(
@@ -340,8 +303,9 @@ def port(
         raise HarnessError(f"{path}: no `description:` line")
     model = profile_module.agent_model(source, meta.get("model"), models, path)
     body = fm.body.replace(MCP_PREFIX, "kaimon_")
+    section = preamble(source, meta, body, models)
     rest = frontends.relocate(
-        (preamble(source, meta, body, models) + "\n" + body.lstrip("\n")).encode(), root
+        ((section + "\n" if section else "") + body.lstrip("\n")).encode(), root
     ).decode()
 
     def render(name: str, description: str, model: str | None, *, hidden: bool) -> str:
@@ -676,6 +640,23 @@ def interpreted(text: str) -> bytes:
     return (json.dumps(listed, indent=2, ensure_ascii=False) + "\n").encode()
 
 
+# The line of plugins/env.ts that render_plugin replaces with the variables of the settings template.
+ENV_LINE = "const ENV = {};"
+
+
+def render_plugin(path: pathlib.Path) -> bytes:
+    """The installed bytes of the plugin at `path`: env.ts with its ENV_LINE holding the variables
+    of frontends.template_env, which oh-my-pi's `.env` must hold too; any other plugin as it is. An
+    env.ts without ENV_LINE exits 2."""
+    data = path.read_bytes()
+    if path.name != "env.ts":
+        return data
+    text = data.decode()
+    if text.count(ENV_LINE) != 1:
+        raise HarnessError(f"{path}: no line {ENV_LINE!r}, which the install fills from {frontends.SETTINGS}")
+    return text.replace(ENV_LINE, f"const ENV = {json.dumps(frontends.template_env())};").encode()
+
+
 def with_lean_mcp(text: str, profile: profile_module.Profile) -> str:
     """`text`, the rendered opencode.jsonc, with the local `lean-lsp` MCP entry added inside `mcp`
     when `[setup]` chooses `lean` and `lean_project` is set, else `text` unchanged."""
@@ -725,7 +706,8 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     root = frontends.home_form(dest)
     models = load_models(ctx.models)
     agents = sorted(render_agents(ctx.agents, models, root))
-    files, refused, warnings = [], [], []
+    files, refused = [], []
+    warnings: list[tuple[str, ...]] = []
 
     config = dest / "opencode.jsonc"
     if literal_secret(config) and not ctx.args.force:
@@ -788,33 +770,14 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
 
     # The token file must exist before Kaimon is enabled, or OpenCode sends an empty bearer and
     # every request is refused with 401.
-    token = pathlib.Path.home() / ".config" / "kaimon" / "auth-token"
     if '"enabled": true' in (SOURCE / "opencode.jsonc").read_text():
-        try:
-            missing = not stat.S_ISREG(token.stat().st_mode)
-        except FileNotFoundError:
-            missing = True
-        except OSError as e:  # a sandbox that denies the path; `is_file` would hide it on Python 3.14
-            missing = False
-            warnings.append(
-                (
-                    f"{token} cannot be checked: {e}",
-                    "The Kaimon entry is enabled; if the file does not exist, Kaimon will answer 401.",
-                )
-            )
-        if missing:
-            warnings.append(
-                (
-                    "~/.config/kaimon/auth-token does not exist, and the Kaimon entry is",
-                    "enabled. Create it (mode 600, the token alone) or Kaimon will answer 401.",
-                )
-            )
+        warnings.extend(frontends.kaimon_token_warnings("opencode.jsonc"))
 
     files += [
         (dest / "agents" / f"{name}.md", text.encode(), None, f"agents/{name}.md") for name, text in agents
     ]
     files += [
-        (dest / "plugins" / f.name, f.read_bytes(), None, f"plugins/{f.name}")
+        (dest / "plugins" / f.name, render_plugin(f), None, f"plugins/{f.name}")
         for f in sorted((SOURCE / "plugins").glob("*.ts"))
     ]
     guard_list = interpreted(profile_module.render_file(SOURCE / "plugins" / "guard-paths.json", ctx.profile))
@@ -838,18 +801,20 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     warnings += drift_checks()
 
     # An installed agent, plugin or skill with no copy here is left in place, and OpenCode still
-    # loads it.
+    # loads it; so is a rule, which AGENTS.md sends the model to read.
     ours = {
         "agents": {f"{name}.md" for name, _ in agents},
         "plugins": {f.name for f in (SOURCE / "plugins").glob("*.ts")},
+        "rules": {dst.split("/", 1)[1] for dst, _, _ in copies if dst.startswith("rules/")},
     }
     skills = {dst.split("/")[1] for dst, _, _ in copies if dst.startswith("skills/")}
     extra = [
-        f"\nEXTRA: {f} is installed and has no copy here. OpenCode still loads it.\n"
+        f"\nEXTRA: {f} is installed and has no copy here. "
+        f"{'A model can still read it' if kind == 'rules' else 'OpenCode still loads it'}.\n"
         f"       To remove it:  rm '{f}'"
-        for kind, ext in (("agents", "md"), ("plugins", "ts"))
-        for f in sorted((dest / kind).glob(f"*.{ext}"))
-        if f.name not in ours[kind]
+        for kind, pattern in (("agents", "*.md"), ("plugins", "*.ts"), ("rules", "**/*.md"))
+        for f in sorted((dest / kind).glob(pattern))
+        if f.is_file() and f.relative_to(dest / kind).as_posix() not in ours[kind]
     ]
     extra += [
         f"\nEXTRA: {d} is installed and has no copy here. OpenCode still loads it.\n"
@@ -1292,6 +1257,39 @@ def selftest():
         "relocate rewrites the shared paths and leaves the others",
     )
 
+    # The Kaimon entry has oh-my-pi's request timeout: Kaimon answers a slow eval within it.
+    try:
+        rendered_config = jsonio.loads(
+            re.sub(
+                r"(?m)^\s*//.*$",
+                "",
+                profile_module.render_file(
+                    SOURCE / "opencode.jsonc", profile_module.context(dummy, providers={})
+                ),
+            ),
+            where="opencode.jsonc",
+        )
+        timeout = cast("dict[str, Any]", rendered_config["mcp"])["kaimon"].get("timeout")
+    except (HarnessError, KeyError) as e:
+        timeout = f"no Kaimon entry: {e}"
+    check(
+        timeout == frontends.adapter("omp").KAIMON_TIMEOUT_MS,
+        f"the Kaimon entry's timeout is oh-my-pi's, "
+        f"{frontends.adapter('omp').KAIMON_TIMEOUT_MS} ms: {timeout}",
+    )
+
+    # The deltas of OpenCode and oh-my-pi state the same topics where both frontends share them.
+    deltas = {
+        p.name: p.read_text()
+        for p in (SOURCE / "OPENCODE-DELTA.md", REPO / "adapters" / "omp" / "OMP-DELTA.md")
+    }
+    topics = ["## There is no sandbox", "## Skills", "## This is the one `AGENTS.md`", "`julia-test-runner`"]
+    check(
+        all(t in text for t in topics for text in deltas.values()),
+        f"both deltas hold {topics}: "
+        f"{[(n, t) for n, text in deltas.items() for t in topics if t not in text]}",
+    )
+
     # OPENCODE-DELTA.md loads into every session: it holds at most frontends.DELTA_BUDGET bytes,
     # the budget of oh-my-pi's and Antigravity's delta too. A file of exactly the budget passes,
     # and one of a byte more fails.
@@ -1307,6 +1305,51 @@ def selftest():
                 ok == (size == budget) and f"{size:,} bytes" in label and f"{budget:,}" in label,
                 f"a delta of {size:,} bytes {'passes' if size == budget else 'fails'}: {label}",
             )
+
+    # OpenCode and oh-my-pi write the agent section by one rule: an agent with no mechanism gets
+    # none, the sandbox line goes to an agent with a shell only, and a council's rule is the same.
+    omp = frontends.adapter("omp")
+    sections = {
+        label: (preamble("x", meta, "", council), omp.under_omp(meta, "", seats))
+        for label, meta, council, seats in [
+            ("read", {"tools": ["read"]}, models, 0),
+            ("shell", {"tools": ["read", "shell"]}, models, 0),
+            (
+                "council",
+                {"tools": ["read"]},
+                dataclasses.replace(models, councils={"x": models.councils["critic"]}),
+                2,
+            ),
+        ]
+    }
+    sandbox = "There is no sandbox here."
+    rule = frontends.council_rule(2)
+    check(
+        sections["read"] == ("", "")
+        and all(sandbox in s for s in sections["shell"])
+        and all(sandbox not in s for s in sections["council"])
+        and all(f"- {rule}\n" in s for s in sections["council"])
+        and sections["shell"][0].startswith("## Under OpenCode\n")
+        and sections["shell"][1].startswith("## Under oh-my-pi\n"),
+        f"OpenCode and oh-my-pi give a read-only agent no section, the sandbox line to a shell agent only, "
+        f"and a council the same rule: {sections}",
+    )
+
+    # An env.ts without the line that the install fills exits 2, naming it; another plugin is copied
+    # as it is.
+    with tempfile.TemporaryDirectory() as tmp:
+        fixed = pathlib.Path(tmp) / "env.ts"
+        fixed.write_text("const ENV = {A: '1'};\n")
+        other = pathlib.Path(tmp) / "rtk.ts"
+        other.write_text(ENV_LINE + "\n")
+        try:
+            got = render_plugin(fixed).decode()
+        except HarnessError as e:
+            got = str(e)
+        check(
+            str(fixed) in got and ENV_LINE in got and render_plugin(other) == other.read_bytes(),
+            f"an env.ts without {ENV_LINE!r} exits 2, and another plugin is copied as it is: {got}",
+        )
 
     # A section goes after the closing `---` of the skill's frontmatter; a SKILL.md without a
     # frontmatter that opens and closes has no place for it.
@@ -1626,6 +1669,46 @@ def install_cases(check, tmp):
         "hold no `Under OpenCode` section: "
         f"{[p.relative_to(base).as_posix() for p in copies]}",
     )
+    # The installed env.ts holds the variables of the settings template's `env`, less Claude Code's
+    # own, which oh-my-pi's `.env` needs too; its source holds none.
+    env_ts = (base / "opencode" / "plugins" / "env.ts").read_text()
+    template = cast("dict[str, str]", jsonio.load(SETTINGS)["env"])
+    want = {k: v for k, v in template.items() if not k.startswith("CLAUDE_CODE_")}
+    case(
+        lambda: (
+            f"const ENV = {json.dumps(want)};" in env_ts
+            and ENV_LINE not in env_ts
+            and {"JULIA_PKG_USE_CLI_GIT", "JULIA_NUM_THREADS", "OPENBLAS_NUM_THREADS"} <= set(want)
+            and (SOURCE / "plugins" / "env.ts").read_text().count(ENV_LINE) == 1
+            and "JULIA" not in (SOURCE / "plugins" / "env.ts").read_text()
+        ),
+        f"the installed plugins/env.ts sets the template's variables, less CLAUDE_CODE_*, and its source "
+        f"names none: {want}",
+    )
+    # An installed rule with no copy here is EXTRA, with its removal, and stays, as an agent, a
+    # plugin or a skill is; a rule the install writes and a file of another suffix are not.
+    stale_rules = [base / "opencode" / "rules" / "old.md", base / "opencode" / "rules" / "sub" / "deep.md"]
+    strays = [base / "opencode" / "rules" / "notes.txt"]
+    for p in (*stale_rules, *strays):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("stale\n")
+    code, text = run(base)
+    written = sorted((base / "opencode" / "rules").glob("*.md"))
+    case(
+        lambda: (
+            code == 0
+            and all(f"EXTRA: {p} " in text and f"rm '{p}'" in text and p.is_file() for p in stale_rules)
+            and len(written) > len(stale_rules)
+            and not any(f"EXTRA: {p} " in text for p in written if p not in stale_rules)
+            and not any(f"EXTRA: {p} " in text for p in strays)
+        ),
+        f"an installed OpenCode rule with no copy here is EXTRA, with its removal, and the installed "
+        f"rules and a file of another suffix are not: {code}, "
+        f"{[line for line in text.splitlines() if 'EXTRA' in line]}",
+    )
+    for p in (*stale_rules, *strays):
+        p.unlink()
+    (base / "opencode" / "rules" / "sub").rmdir()
     # A hand-made AGENTS.md that differs from the source is replaced, not merged.
     installed.write_text("mine\n")
     code, text = run(base)

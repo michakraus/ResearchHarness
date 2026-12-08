@@ -28,11 +28,13 @@ import contextlib
 import importlib.util
 import io
 import pathlib
+import re
+import stat
 import sys
 import traceback
 import types
 
-from . import REPO, HarnessError
+from . import REPO, HarnessError, jsonio, sources
 
 FRONTENDS = ("claude", "opencode", "omp", "antigravity")
 MEMBERS = ("NAME", "TEMPLATES", "register", "plan", "selftest", "RESTART")
@@ -111,6 +113,99 @@ def delta_budget(path: pathlib.Path) -> tuple[bool, str]:
     """Whether the delta at `path` holds at most DELTA_BUDGET bytes, and the line that says so."""
     size = len(path.read_bytes())
     return size <= DELTA_BUDGET, f"{path.name} has {size:,} bytes, and its budget is {DELTA_BUDGET:,}"
+
+
+def sections(text: str) -> dict[str, str]:
+    """{name: text} of each level-2 section `## <name>` of `text`, its text stripped."""
+    return {
+        m.group(1): m.group(2).strip() for m in re.finditer(r"(?m)^## (\w+)\n(.*?)(?=^## |\Z)", text, re.S)
+    }
+
+
+# The number of critics of a council, its agent and its seats, as council_rule writes it; a
+# council has one to eight seats (profile.COUNCIL_SEATS).
+NUMBER_WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
+
+
+def council_rule(seats: int) -> str:
+    """The rule of the agent section of an agent with a council of `seats` seats, the same for
+    OpenCode and oh-my-pi: round 1 has one more critic than seats."""
+    critics = [f"1{chr(ord('a') + i)}" for i in range(seats + 1)]
+    dirs = [f"`round-{c}/`" for c in critics]
+    return (
+        f"**Round 1 has {NUMBER_WORDS[len(critics)]} critics here, {sources.code_list(critics)}**, each on a "
+        f"different model, and your probe directory is {', '.join(dirs[:-1])} or {dirs[-1]}. Judge "
+        "as the text below says; the text names only two because Claude Code runs two."
+    )
+
+
+def under(  # noqa: PLR0913 -- the three adapters pass their own file; Antigravity's cases its text
+    title: str,
+    path: pathlib.Path,
+    used: list[str],
+    skills: list[str],
+    *,
+    text: str | None = None,
+    seats: int = 0,
+) -> str:
+    """The "Under <title>" section of an agent that uses the Claude Code mechanisms `used`, in that
+    order, and preloads `skills`: the `## intro` of `text`, the text of the frontend's file at
+    `path` by default, then the section of each key of `used` as one list item, `{skills}` in it the
+    skills named; `council` is council_rule of `seats`. "" when `used` is empty. A section that
+    `used` names and `text` lacks exits 2, naming `path`."""
+    if not used:
+        return ""
+    rules = sections(path.read_text() if text is None else text)
+    if seats:
+        rules["council"] = council_rule(seats)
+    if missing := [k for k in ["intro", *used] if k not in rules]:
+        raise HarnessError(f"{path}: no section `## {missing[0]}`")
+    named = f"{sources.code_list(skills)} skill{'s' * (len(skills) > 1)}" if skills else ""
+    lines = [rules[k].replace("{skills}", named) for k in used]
+    return f"## Under {title}\n\n" + rules["intro"] + "\n\n" + "\n".join("- " + line for line in lines) + "\n"
+
+
+# The file that holds the bearer token of Kaimon, which OpenCode's opencode.jsonc and oh-my-pi's
+# mcp.json read when they connect.
+KAIMON_TOKEN = "~/.config/kaimon/auth-token"  # noqa: S105 -- the path of the token, not a token
+
+
+def kaimon_token_warnings(where: str) -> list[tuple[str, ...]]:
+    """[(line, …)]: a warning when KAIMON_TOKEN is no regular file, or cannot be checked; [] when it
+    is one. `where` names the frontend's file whose Kaimon entry reads the token: without the file,
+    the frontend sends an empty bearer, and Kaimon answers every request with 401."""
+    token = pathlib.Path(KAIMON_TOKEN).expanduser()
+    try:
+        if stat.S_ISREG(token.stat().st_mode):
+            return []
+    except FileNotFoundError:
+        pass
+    except OSError as e:  # a sandbox that denies the path; `is_file` would hide it on Python 3.14
+        return [
+            (
+                f"{token} cannot be checked: {e}",
+                f"The Kaimon entry of {where} reads it; if the file does not exist, Kaimon will answer 401.",
+            )
+        ]
+    return [
+        (
+            f"{KAIMON_TOKEN} does not exist, and the Kaimon entry of {where} reads it.",
+            "Create it (mode 600, the token alone), or Kaimon will answer 401.",
+        )
+    ]
+
+
+SETTINGS = REPO / "settings" / "settings.proposal.json"
+
+
+def template_env() -> dict[str, str]:
+    """{name: value} of the `env` of the settings template, except each variable that configures
+    Claude Code itself (`CLAUDE_CODE_*`): the variables that OpenCode's plugins/env.ts and oh-my-pi's
+    `.env` give every shell command."""
+    env = jsonio.loads(SETTINGS.read_text(), where=str(SETTINGS)).get("env")
+    if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
+        raise HarnessError(f"{SETTINGS}: `env` is no object of strings")
+    return {k: v for k, v in env.items() if isinstance(v, str) and not k.startswith("CLAUDE_CODE_")}
 
 
 def skill_sections[M](

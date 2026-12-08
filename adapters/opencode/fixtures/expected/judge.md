@@ -19,7 +19,6 @@ permission:
 
 This agent is ported from Claude Code. Where the text below names a Claude Code mechanism, these rules replace it:
 
-- There is no sandbox here. Where the text below gives a rule that exists only because of the Claude Code sandbox or its permission matcher, the global `AGENTS.md` overrides it.
 - **Load the `which-model` skill with the `skill` tool before you start.** Claude Code loads them for you; OpenCode does not. You may load no other skill.
 - **Nothing makes a worktree for you.** OpenCode has no `isolation: worktree`. If your caller names an existing worktree, work in it and make none. Otherwise ask for it before anything else, in the repository your caller names, with a hex slug of your own:
 
