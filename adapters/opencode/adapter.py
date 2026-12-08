@@ -314,8 +314,8 @@ def port(
             head.append("hidden: true")
         if model is not None:
             head.append(f"model: {model}")
-        # One effort, in oh-my-pi's order (profile.agent_effort); a `reasoning_effort` entry names a
-        # model that has no variant for it, so it is written as reasoningEffort, any other as variant.
+        # One effort, in oh-my-pi's order (profile.agent_effort). A `reasoning_effort` entry serves a
+        # model that has no variant for its level: it is written as reasoningEffort, any other as variant.
         effort = profile_module.agent_effort(name, model, models)
         if effort is not None:
             key = (
