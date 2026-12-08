@@ -314,11 +314,16 @@ def port(
             head.append("hidden: true")
         if model is not None:
             head.append(f"model: {model}")
-        variant = models.variants.get(name, None if model is None else models.model_variants.get(model))
-        if variant is not None:
-            head.append(f"variant: {variant}")
-        if name in models.reasoning_effort:
-            head.append(f"reasoningEffort: {models.reasoning_effort[name]}")
+        # One effort, in oh-my-pi's order (profile.agent_effort); a `reasoning_effort` entry names a
+        # model that has no variant for it, so it is written as reasoningEffort, any other as variant.
+        effort = profile_module.agent_effort(name, model, models)
+        if effort is not None:
+            key = (
+                "reasoningEffort"
+                if name in models.reasoning_effort and name not in models.variants
+                else "variant"
+            )
+            head.append(f"{key}: {effort}")
         head += [permission_block(source, meta), "---"]
         return "\n".join(head) + "\n\n" + generated_comment(source) + "\n\n" + rest
 
@@ -866,6 +871,25 @@ def selftest():
             "critic-c": "the council copy",
         }.get(name, "the fixture")
         check(rendered.get(name) == expected[name], f"{what} {name}.md")
+
+    # One effort per agent, in oh-my-pi's order: a `variants` entry over a `reasoning_effort` entry
+    # over the model's `model_variants` entry; a `reasoning_effort` level is reasoningEffort alone.
+    for variants, reasoning, want in [
+        ({}, {"judge": "max"}, ["reasoningEffort: max"]),
+        ({"judge": "low"}, {"judge": "max"}, ["variant: low"]),
+        ({}, {}, ["variant: medium"]),
+    ]:
+        tables = dataclasses.replace(models, variants=variants, reasoning_effort=reasoning)
+        try:
+            text = dict(render_agents(FIXTURES / "agents", tables)).get("judge", "")
+        except HarnessError as e:
+            text = str(e)
+        got = [
+            line
+            for line in text.split("\n---\n", 1)[0].splitlines()
+            if line.startswith(("variant:", "reasoningEffort:"))
+        ]
+        check(got == want, f"one effort on the model with variant medium, {variants} {reasoning}: {got}")
 
     # The council preamble counts its seats; each expected line is written by hand.
     for seats, line in [

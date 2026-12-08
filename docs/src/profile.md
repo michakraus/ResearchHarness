@@ -176,6 +176,11 @@ the model of each frontend.
 OpenCode and oh-my-pi share every table but `[claude]` and `[antigravity]`, Antigravity's table of
 the tiers, so that their agents run on the same models.
 
+Each agent or council seat gets one effort, in this order: its `[variants]` entry, else its
+`[reasoning_effort]` entry, else its model's `[model_variants]` entry. oh-my-pi writes it as
+`thinking-level`, where it names one of oh-my-pi's levels. OpenCode writes a level from
+`[reasoning_effort]` as `reasoningEffort:` and any other as `variant:`, never both.
+
 A table that names a tier by an old name, `opus`, `sonnet` or `haiku`, stops `harness install`
 with exit status 2, an error, and the message names the rename. `install` then checks the whole
 file before it plans any frontend: a table that no frontend reads, a key that a table does not
