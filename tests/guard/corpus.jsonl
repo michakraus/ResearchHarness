@@ -1010,6 +1010,11 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "julia -e 'println(\"metal\")'"}, "env": {"AGENTBOX": "1"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "julia -e 'Cube(1)'"}, "env": {"AGENTBOX": "1"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "grep -n Metal Manifest.toml && julia --version"}, "env": {"AGENTBOX": "1"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "julia -e 'using Metal; MtlArray(Float32[1, 2, 3])'"}, "env": {"AGENTBOX": "1"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "rtk timeout 90 julia -e 'CUDA.functional()'"}, "env": {"AGENTBOX": "1"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "julia -e 'using Metal'"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "julia --version"}, "env": {"AGENTBOX": "1"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "grep -n Metal Manifest.toml"}, "env": {"AGENTBOX": "1"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove --force @@R@@/.worktrees/Own-unpushed"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove --force @@R@@/.worktrees/Own-modified"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove -f @@R@@/.worktrees/Own-staged"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
@@ -1503,6 +1508,9 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git archive -o x.tar HEAD"}, "decision": "deny", "bypass": null}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git push --force origin x"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "sed -i s/a/b/ f"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "sed -i s/a/b/ f"}, "cwd": "@@FIXTURE@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "perl -pi -e s/a/b/ f"}, "cwd": "@@FIXTURE@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "sed -n 1p f"}, "cwd": "@@FIXTURE@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat ~/.local/share/opencode/auth.json"}, "covers": ["refusedCommand"], "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git status"}, "covers": ["refusedCommand", "refusedWords"], "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "ls -la", "cwd": "~/.ssh"}, "covers": ["refusedAt"], "decision": "deny"}
@@ -1756,6 +1764,12 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat hosts", "workdir": "/etc"}, "local": {"deny": ["/etc/**"]}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat /etc/hosts 2>/dev/null"}, "local": {"allow": ["/etc/hosts"]}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat /etc/passwd"}, "local": {"allow": ["/etc/hosts"]}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git status"}, "local": {"allow": "x"}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat /etc/hosts"}, "local": {"deny": ["/etc/**"]}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git status"}, "local": {"deny": ["/etc/**"]}, "decision": "pass"}
+{"frontend": "omp", "tool": "read", "input": {"path": "/etc/hosts"}, "local": {"deny": ["/etc/**"]}, "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat /etc/hosts 2>/dev/null"}, "local": {"allow": ["/etc/hosts"]}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cat /etc/passwd"}, "local": {"allow": ["/etc/hosts"]}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat ~/.netrc"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cd ~ && ls"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "grep -r token ~"}, "decision": "deny"}

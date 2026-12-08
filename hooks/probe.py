@@ -5103,6 +5103,8 @@ OMP_PATTERNS = [
     ("git cherry-pick abc123", "none"),
     ("git worktree remove --force /r/.worktrees/x", "allow"),
     ("sed -i s/a/b/ f", "deny"),
+    ("kill 4242", "prompt"),
+    ("pkill -f node", "prompt"),
     ("cat ~/.local/share/opencode/auth.json", "allow"),
     ("git status", "allow"),
     ("ls -la", "allow"),
@@ -5234,11 +5236,13 @@ def omp_reply(
 ) -> PluginReply:
     """The extension's answer in the home `home` to one event of the call (tool, input), in the
     working directory `cwd`, the driver in the mode `mode`; `path`, the `PATH` of `node`; `extra`,
-    further variables of its environment; `drop`, the variables of this process that it lacks."""
+    further variables of its environment, `PI_CODING_AGENT_DIR` among them, which this process's
+    does not give; `drop`, the variables of this process that it lacks."""
     node = shutil.which("node") or "node"
     tool, data = call
     event = json.dumps({"type": "tool_call", "toolCallId": "probe", "toolName": tool, "input": data})
-    env = {**{k: v for k, v in CLEAN.items() if k not in drop}, "HOME": home, **(extra or {})}
+    kept = {k: v for k, v in CLEAN.items() if k not in drop and k != "PI_CODING_AGENT_DIR"}
+    env = {**kept, "HOME": home, **(extra or {})}
     if path is not None:
         env["PATH"] = path
     start = time.monotonic()
@@ -5388,21 +5392,36 @@ def omp_cases():
     except (ImportError, OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError) as e:
         report(ok=False, line=f"exp fixture got {type(e).__name__}  [omp-guard]  {e}")
         return report.total, report.wrong
-    for record in plugin_records("omp"):
+    # Each oh-my-pi record of the corpus; a `local` list goes to a directory of its own, which
+    # `$PI_CODING_AGENT_DIR` names.
+    for number, record in enumerate(plugin_records("omp")):
         cwd = str(record.get("cwd", CWD))
+        extra = profile_env(record)
+        if "local" in record:
+            local = pathlib.Path(FIXTURE.name, "omp-local", str(number))
+            local.mkdir(parents=True)
+            (local / "guard-paths.json").write_text(json.dumps(record["local"]), encoding="utf-8")
+            extra["PI_CODING_AGENT_DIR"] = str(local)
         got = omp_reply(
             good,
             (record["tool"], record["input"]),
             cwd=cwd,
             mode=str(record.get("agent", "")),
-            extra=profile_env(record),
+            extra=extra,
         )
         report(
             ok=got.decision == record["decision"],
             line=f"exp {record['decision']} got {got.decision}  [omp-guard]  {record['tool']} "
             f"{json.dumps(record['input'])[:160]} in {cwd} {record.get('agent', '')}"
+            + (f" with the local list {record['local']}" if "local" in record else "")
             + (f" with the profile {record['profile']}" if "profile" in record else ""),
         )
+    omp_local_cases(report, good)
+    # The ask that OpenCode's permission block holds for its own sources: an edit of the harness's
+    # oh-my-pi sources asks.
+    source = f"{dummy.harness}/adapters/omp/guards.ts"
+    got = omp_reply(good, ("edit", {"path": source, "old_string": "a", "new_string": "b"}))
+    report(ok=got.decision == "ask", line=f"exp ask got {got.decision}  [omp-guard]  edit {source}")
     gpu_script_cases(report, good)
     for command, expected in OMP_PATTERNS:
         got = omp_pattern(command, patterns)
@@ -5481,6 +5500,47 @@ def omp_cases():
         lambda command: {"event": {"toolName": "bash", "input": {"command": command}}, "cwd": CWD},
     )
     return report.total, report.wrong
+
+
+def omp_local_cases(report: AgyReport, home: str) -> None:
+    """The optional path list in oh-my-pi's agent directory, as OpenCode's in `$OPENCODE_CONFIG_DIR`,
+    in the home `home`: one that is no JSON or holds an `allow` that is no list refuses every call,
+    a tool that the table does not name too; a directory with no list adds no rule; and with no
+    `$PI_CODING_AGENT_DIR` the guard reads the list in `~/.omp/agent`."""
+    calls = (
+        ("bash", {"command": "git status"}),
+        ("read", {"path": "src/Foo.jl"}),
+        ("lsp", {"action": "hover"}),
+    )
+    for label, text in (("is no JSON", '{"allow": ['), ("holds an allow that is no list", '{"allow": "x"}')):
+        local = pathlib.Path(FIXTURE.name, "omp-local", label.replace(" ", "-"))
+        local.mkdir(parents=True)
+        (local / "guard-paths.json").write_text(text, encoding="utf-8")
+        for call in calls:
+            got = omp_reply(home, call, extra={"PI_CODING_AGENT_DIR": str(local)})
+            report(
+                ok=got.decision == "deny" and "so the call is blocked" in got.reason,
+                line=f"exp deny got {got.decision}  [omp-guard]  a local list that {label}: {call[0]}",
+            )
+    empty = pathlib.Path(FIXTURE.name, "omp-local", "empty")
+    empty.mkdir(parents=True)
+    got = omp_reply(home, calls[0], extra={"PI_CODING_AGENT_DIR": str(empty)})
+    report(
+        ok=got.decision == "pass",
+        line=f"exp pass got {got.decision}  [omp-guard]  an agent directory with no list: git status",
+    )
+    default = plugin_home("omp", "omp-agent-list")
+    (pathlib.Path(default, ".omp", "agent")).mkdir(parents=True)
+    pathlib.Path(default, ".omp", "agent", "guard-paths.json").write_text(
+        '{"deny": ["/etc/**"]}', encoding="utf-8"
+    )
+    for command, expected in (("cat /etc/hosts", "deny"), ("git status", "pass")):
+        got = omp_reply(default, ("bash", {"command": command}))
+        report(
+            ok=got.decision == expected,
+            line=f"exp {expected} got {got.decision}  [omp-guard]  the list in ~/.omp/agent denies /etc/**: "
+            f"{command}",
+        )
 
 
 def gpu_script_cases(report: AgyReport, home: str) -> None:
@@ -5803,6 +5863,14 @@ def oc_cases():
             + (f" with the local list {record['local']}" if "local" in record else "")
             + (f" with the profile {record['profile']}" if "profile" in record else ""),
         )
+
+    # Under `agentbox`, the GPU shell check names OpenCode's Kaimon tools, not oh-my-pi's commands.
+    got = reply(good, oc_event("julia -e 'using Metal'"), extra={"AGENTBOX": "1"})
+    report(
+        ok=got.decision == "deny" and "`kaimon_ex`" in got.reason and "mcp__kaimon_" not in got.reason,
+        line=f"exp deny naming kaimon_ex got {got.decision}  [oc-guards]  the GPU shell check's route: "
+        f"{got.reason[-200:]!r}",
+    )
 
     # The launcher check: in a home whose `.ssh` the guard can list, a call that the corpus passes is
     # refused on macOS, also with the entrypoint and the settings of Claude Code's Code tab, which

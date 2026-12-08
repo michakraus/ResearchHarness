@@ -104,8 +104,8 @@ far as that frontend's grammar can say the same:
 
 | frontend | gets |
 |:--|:--|
-| OpenCode | the `ask` and `deny` rules, as its permission block; `ask` first, because OpenCode takes the last match. The `allow` list is not ported: OpenCode allows by default, and the guard plugin checks the rest |
-| oh-my-pi | the `Bash` rules of all three lists as `deny`, `prompt` and `allow` patterns, and the path list `guard-paths.json`, with `approvalMode: yolo`. Its guard extension refuses the paths of the `Edit` denies and of the `Edit` asks, which it cannot ask for, and runs the guard checks |
+| OpenCode | the `ask` and `deny` rules, as its permission block; `ask` first, because OpenCode takes the last match. The `allow` list is not ported: OpenCode allows by default, and the guard plugin checks the rest. Its own asks: `kill *`, `pkill *`, and an edit of the harness's `adapters/opencode/**` |
+| oh-my-pi | the `Bash` rules of all three lists as `deny`, `prompt` and `allow` patterns, and the path list `guard-paths.json`, with `approvalMode: yolo`. Its guard extension refuses the paths of the `Edit` denies and of the `Edit` asks, which it cannot ask for, and runs the guard checks. Its own asks: `kill *` and `pkill *` as `prompt` patterns, and an edit of the harness's `adapters/omp/**` in the `ask` list of `guard-paths.json` |
 | Antigravity | all three lists, where its grammar can state the rule |
 
 [`harness permissions`](../harness-command.md#permissions) regenerates the OpenCode block and the

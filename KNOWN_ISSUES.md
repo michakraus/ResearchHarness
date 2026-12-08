@@ -1149,9 +1149,9 @@
 - kind: defect
 - found: 2026-11-22, a critic of part G3d of the sandbox plan
 
-### K192 · Under `agentbox`, oh-my-pi's GPU shell check passes a shell `Pkg.test`, or a `test/runtests.jl` run, of a package whose `[deps]` hold a GPU package.
+### K192 · Under `agentbox`, the GPU shell check of oh-my-pi and OpenCode passes a shell `Pkg.test`, or a `test/runtests.jl` run, of a package whose `[deps]` hold a GPU package.
 
-- location: `hooks/guard/gpu_shell.py:75`
+- location: `hooks/guard/gpu_shell.py:83`
 - evidence: with `AGENTBOX=1`, in a package whose `Project.toml` lists `Metal` under `[deps]` and
   whose `test/runtests.jl` includes a file that holds `using Metal`, `gpu_shell.check` gives `pass`
   for `julia --project=. -e 'using Pkg; Pkg.test()'` and for `julia --project=. test/runtests.jl`.
@@ -1160,9 +1160,9 @@
 - kind: defect
 - found: 2026-11-24, the spec of part M5 of the sandbox plan
 
-### K193 · Under `agentbox`, oh-my-pi's GPU shell check follows no `include` in a script or in `-e`, and no `cd` before a relative script path.
+### K193 · Under `agentbox`, the GPU shell check of oh-my-pi and OpenCode follows no `include` in a script or in `-e`, and no `cd` before a relative script path.
 
-- location: `hooks/guard/gpu_shell.py:66`
+- location: `hooks/guard/gpu_shell.py:74`
 - evidence: with `AGENTBOX=1` and the call's working directory a package directory `P`, where
   `P/test/gpu.jl` and `P/sub/probe.jl` hold `using Metal`, `gpu_shell.check` gives `pass` for
   `julia -e 'include("test/gpu.jl")'` and for `cd sub && julia probe.jl`: the first names no `.jl`
