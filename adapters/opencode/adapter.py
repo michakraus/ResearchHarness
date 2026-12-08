@@ -209,6 +209,9 @@ RESTART = "Restart OpenCode: its installed files changed, and it reads its confi
 # The `output` of a model's `limit` that a context limit writes: OpenCode's schema needs
 # one, and OpenCode caps a request's output at 32,000 tokens by default.
 OUTPUT_LIMIT = 32000
+# The tiers of models.toml whose models become the session's `model` and the background
+# `small_model` of opencode.jsonc; DEFAULT_TIER is oh-my-pi's too (`modelRoles.default`).
+DEFAULT_TIER, SMALL_TIER = "medium", "small"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -695,6 +698,24 @@ def with_lean_mcp(text: str, profile: profile_module.Profile) -> str:
     )
 
 
+def with_models(text: str, models: profile_module.ModelTables) -> str:
+    """`text`, the rendered opencode.jsonc, with its `model` the model of DEFAULT_TIER and its
+    `small_model` the model of SMALL_TIER in `models`; exit 2 when `models` maps neither tier, or
+    when the template holds either key other than once."""
+    for key, tier in (("model", DEFAULT_TIER), ("small_model", SMALL_TIER)):
+        if tier not in models.tiers:
+            raise HarnessError(
+                f"{models.path}: [models] with [opencode.models] has no {tier} model, which is "
+                f"OpenCode's `{key}`"
+            )
+        found = list(re.finditer(rf'^  "{key}": "[^"\n]*",$', text, re.M))
+        if len(found) != 1:
+            raise HarnessError(f'opencode.jsonc: no single `  "{key}": "…",` line to set')
+        start, end = found[0].span()
+        text = f"{text[:start]}  {json.dumps(key)}: {json.dumps(models.tiers[tier])},{text[end:]}"
+    return text
+
+
 def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     """OpenCode's part of `harness install`, as the docstring of this module says."""
     dest = destination()
@@ -732,11 +753,14 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
                 f"which {path} defines too; put the limit there, as the model's `context`"
             )
         # The rendered file names OpenCode's copies of the instructions, not Claude Code's.
-        text = with_lean_mcp(
-            profile_module.render_file(
-                SOURCE / "opencode.jsonc", profile_module.context(ctx.profile, providers=limits | own)
+        text = with_models(
+            with_lean_mcp(
+                profile_module.render_file(
+                    SOURCE / "opencode.jsonc", profile_module.context(ctx.profile, providers=limits | own)
+                ),
+                ctx.profile,
             ),
-            ctx.profile,
+            models,
         ).encode()
         files.append((config, frontends.relocate(text, root), None, "opencode.jsonc", True))
     # OpenCode loads the first that exists of AGENTS.md in its configuration directory and
@@ -1172,6 +1196,40 @@ def selftest():
         == {"org/model:7b": {"name": "M", "limit": {"context": 1000, "output": 100}}},
         f"the providers render after the context limits, a quoted model id intact: {provider}",
     )
+
+    # The session's `model` is the medium model and `small_model` the small model of models.toml,
+    # [opencode.models] over [models], as oh-my-pi's default model is the medium one.
+    with tempfile.TemporaryDirectory() as tmp:
+        tiered = pathlib.Path(tmp) / "models.toml"
+        tiered.write_text(
+            '[models]\nlarge = "a/l"\nmedium = "a/m"\nsmall = "a/s"\n[opencode.models]\nmedium = "b/m:1"\n'
+        )
+        try:
+            set_text = with_models(text, load_models(tiered))
+            set_config: dict[str, Any] = jsonio.loads(
+                re.sub(r"(?m)^\s*//.*$", "", set_text), where="opencode.jsonc"
+            )
+            chosen = (set_config["model"], set_config["small_model"])
+        except HarnessError as e:
+            chosen = f"no JSON: {e}"
+        check(
+            chosen == ("b/m:1", "a/s"),
+            f"model is the medium model, [opencode.models] over [models], small_model the small one: {chosen}",
+        )
+        tiered.write_text('[models]\nlarge = "a/l"\nmedium = "a/m"\n')
+        try:
+            with_models(text, load_models(tiered))
+            check(False, "a models.toml with no small model exits 2")
+        except HarnessError as e:
+            check(
+                "no small model" in str(e) and "small_model" in str(e),
+                f"a models.toml with no small model exits 2: {e}",
+            )
+        try:
+            with_models(text.replace('  "model": ', '  "model": "x",\n  "model": ', 1), load_models(tiered))
+            check(False, "a template with two model lines exits 2")
+        except HarnessError as e:
+            check('"model"' in str(e), f"a template with two model lines exits 2: {e}")
 
     # A context limit on a provider that providers.toml defines too exits 2 before anything renders.
     with tempfile.TemporaryDirectory() as tmp:
