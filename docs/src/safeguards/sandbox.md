@@ -82,7 +82,7 @@ outer sandbox:
 | frontend | argument | why |
 |:--|:--|:--|
 | `claude` | `--settings …/claude-inner-off.json` | Claude Code's own sandbox fails inside `srt`, so the inner one is off |
-| `opencode` | `--standalone` | its server runs as its own child, inside the sandbox |
+| `opencode` | `--standalone`, after a subcommand | its server runs as its own child, inside the sandbox |
 | `omp` | `--approval-mode yolo` | no prompts; the sandbox is the boundary |
 
 The launcher sets `AGENTBOX=1` and refuses to start inside a launcher. It gives each run new cache

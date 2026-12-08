@@ -2064,6 +2064,30 @@ for a in "$@"; do printf '%s\\0' "$a"; done > "$HOME/program-args"
 """
 
 
+def standalone_cases(check: Check, root: pathlib.Path) -> None:
+    """sandbox/agentbox opencode puts --standalone after the first argument where it starts with no
+    -, a subcommand such as run, a directory or an empty argument, and before the arguments where
+    the first starts with - or there is none: OpenCode refuses the flag before a subcommand."""
+    for k, (args, want) in enumerate(
+        [
+            (["run", "--auto", "hi there"], ["run", "--standalone", "--auto", "hi there"]),
+            (["mcp", "list"], ["mcp", "--standalone", "list"]),
+            (["", "x"], ["", "--standalone", "x"]),
+            (["--print-logs", "run", "x"], ["--standalone", "--print-logs", "run", "x"]),
+            (["-c"], ["--standalone", "-c"]),
+            ([], ["--standalone"]),
+        ]
+    ):
+        box = Box.fresh(root / str(k), "opencode")
+        p = box.run("opencode", *args)
+        got = box.argv() or []
+        check(
+            p.returncode == 0 and got[3:] == [f"{box.home}/path/opencode", *want],
+            f"agentbox opencode {args}: the program gets {want}: "
+            f"{p.returncode}, {got[3:]}, {p.stderr.strip()!r}",
+        )
+
+
 def relay_cases(check: Check, root: pathlib.Path) -> None:
     """sandbox/agentbox where `uname -s` gives Linux: srt gets the settings file of the session,
     `<base>-box.json`, --, /bin/sh -c, the relay, agentbox-relay, the policy name, the program, its
@@ -2165,13 +2189,16 @@ def agentbox_cases(check: Check, root: pathlib.Path) -> None:
     ]:
         box = Box.fresh(settings, name)
         p = box.run(name, *tail)
+        # opencode's flag follows the first argument, which here starts with no -
+        lead = tail[:1] if name == "opencode" else []
         want = [
             "--settings",
             f"{box.base()}-box.json",
             "--",
             f"{box.home}/path/{name}",
+            *lead,
             *(e.replace("<home>", str(box.home)) for e in extra),
-            *tail,
+            *tail[len(lead) :],
         ]
         got = box.argv()
         check(
@@ -2204,6 +2231,7 @@ def agentbox_cases(check: Check, root: pathlib.Path) -> None:
     cache_cases(check, root / "caches")
     forge_cases(check, root / "forge")
     relay_cases(check, root / "relay")
+    standalone_cases(check, root / "standalone")
     broker_cases(check, root / "broker")
 
     box = Box.fresh(root, "status")
