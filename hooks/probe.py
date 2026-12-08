@@ -2747,11 +2747,12 @@ def broker_read_cases(hook: types.ModuleType, report: Callable[[object, str], No
     """`staged_profile` on the fixture home `split`: a read path above the staging directory gives
     way, in its place, to the entries of its directory off the staging path, sorted by name,
     recursively down to the staging directory's parent, with the staging directory in its sorted
-    place and without a stale profile of its own; a read path or an entry that only shares a string prefix with an
-    ancestor, such as `.loc` and `.local/sta`, is no ancestor; a read path at or below the staging
-    directory, beside it, or no ancestor stays in its order; settings with no `allowRead` give a
-    profile with none; an `allowRead` that is no list of strings refuses before the staging
-    directory is made."""
+    place and without a stale profile of its own; a read path or an entry that only shares a string
+    prefix with an ancestor, such as `.loc` and `.local/sta`, is no ancestor; a read path at or
+    below the staging directory, beside it, or no ancestor stays in its order; read paths with no
+    ancestor of the staging directory and without it, or none, stay as they are; settings with no
+    `allowRead` give a profile with none; an `allowRead` that is no list of strings refuses before
+    the staging directory is made."""
     home = pathlib.Path(FIXTURE.name, "split")
     stages = home / ".local" / "state" / "research-harness" / "worktree-stage"
     stage, profile = stages / "5", stages / "5.json"
@@ -2804,9 +2805,9 @@ def broker_read_cases(hook: types.ModuleType, report: Callable[[object, str], No
         and reads == [str(home / ".loc"), *off, research]
         and not [r for r in cast("list[str]", reads or []) if above(r)]
         and cast("dict[str, Any]", got)["allowWrite"][-1] == str(stage),
-        f"a read path above the staging directory gives way to the entries off the staging path, sorted, "
-        f"down to its parent, with the staging directory and without a stale profile, and <home>/.loc "
-        f"stays: {outcome}, {reads}",
+        f"a read path above the staging directory gives way to the entries off the staging path, "
+        f"sorted, down to its parent, with the staging directory and without a stale profile, and "
+        f"<home>/.loc stays: {outcome}, {reads}",
     )
     outcome, got = made([f"{home}/.local/", research])
     reads = cast("dict[str, Any]", got or {}).get("allowRead")
@@ -2822,6 +2823,14 @@ def broker_read_cases(hook: types.ModuleType, report: Callable[[object, str], No
         f"read paths at, below or beside the staging directory, and no ancestor, stay in their order: "
         f"{outcome}, {reads}",
     )
+    for bare in (["/x", research], []):
+        outcome, got = made(bare)
+        reads = cast("dict[str, Any]", got or {}).get("allowRead")
+        report(
+            outcome == "made" and reads == bare,
+            f"read paths with no ancestor of the staging directory and without it stay as they "
+            f"are, the staging directory not added: {bare!r}, {outcome}, {reads}",
+        )
     outcome, got = made(None)
     report(
         outcome == "made" and got == profiled(stage)["filesystem"],

@@ -1422,9 +1422,9 @@ def off_stage(reads: list[str], stage: Path) -> list[str]:
     ancestor, down to the parent of `stage`; every other entry stays in its order. `stage` itself
     is listed in its sorted place, once for each entry that splits: srt on macOS reads below a
     denied path only on the read paths, and a write path gives write but not read, so without the
-    entry the boxed git cannot read back what it writes there. srt on Linux skips a read path at or below a
-    write path, so the entry binds nothing read-only there. A link is listed by its name, and an
-    entry made after the listing is not readable in the box."""
+    entry the boxed git cannot read back what it writes there. srt on Linux skips a read path at or
+    below a write path, so the entry binds nothing read-only there. A link is listed by its name,
+    and an entry made after the listing is not readable in the box."""
     split: list[str] = []
     for entry in reads:
         top = Path(entry)
