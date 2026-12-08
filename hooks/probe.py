@@ -6011,8 +6011,8 @@ def oc_cases():
     event = {"command": "true", "cwd": CWD, "timeout": 0, "shell": "/bin/zsh", "env": {"A": "1"}}
     answer = drive(good, "env", event, kind="shell", name="create.before")
     got = answer if isinstance(answer, str) else answer["event"]["env"]
-    with open(REPO + "/settings/settings.proposal.json", encoding="utf-8") as f:
-        template = cast("dict[str, dict[str, str]]", json_value(f.read(), "the settings template"))["env"]
+    template_text = pathlib.Path(REPO, "settings", "settings.proposal.json").read_text(encoding="utf-8")
+    template = cast("dict[str, dict[str, str]]", json_value(template_text, "the settings template"))["env"]
     expected = {"A": "1", **{k: v for k, v in template.items() if not k.startswith("CLAUDE_CODE_")}}
     report(
         ok=got == expected

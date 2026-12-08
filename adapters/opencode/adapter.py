@@ -278,7 +278,7 @@ def preamble(name: str, meta: dict[str, Any], body: str, models: profile_module.
             ("worktree", meta.get("isolation") == "worktree" or "isolation" in body),
             ("agent", "agent" in tools),
             # Every agent with `shell`, not only those whose text names `run_in_background`: the
-            # default `timeout` is short, and a full suite under julia-test-runner runs for 20–100
+            # default `timeout` is short, and a full suite under julia-test-runner runs for 20-100
             # minutes. Only a command runs outside a sandbox, so the sandbox rule goes here too.
             ("bash", "shell" in tools),
         ]
@@ -1274,7 +1274,8 @@ def selftest():
         timeout = f"no Kaimon entry: {e}"
     check(
         timeout == frontends.adapter("omp").KAIMON_TIMEOUT_MS,
-        f"the Kaimon entry's timeout is oh-my-pi's, {frontends.adapter('omp').KAIMON_TIMEOUT_MS} ms: {timeout}",
+        f"the Kaimon entry's timeout is oh-my-pi's, "
+        f"{frontends.adapter('omp').KAIMON_TIMEOUT_MS} ms: {timeout}",
     )
 
     # The deltas of OpenCode and oh-my-pi state the same topics where both frontends share them.
@@ -1285,7 +1286,8 @@ def selftest():
     topics = ["## There is no sandbox", "## Skills", "## This is the one `AGENTS.md`", "`julia-test-runner`"]
     check(
         all(t in text for t in topics for text in deltas.values()),
-        f"both deltas hold {topics}: {[(n, t) for n, text in deltas.items() for t in topics if t not in text]}",
+        f"both deltas hold {topics}: "
+        f"{[(n, t) for n, text in deltas.items() for t in topics if t not in text]}",
     )
 
     # OPENCODE-DELTA.md loads into every session: it holds at most frontends.DELTA_BUDGET bytes,
@@ -1700,8 +1702,9 @@ def install_cases(check, tmp):
             and not any(f"EXTRA: {p} " in text for p in written if p not in stale_rules)
             and not any(f"EXTRA: {p} " in text for p in strays)
         ),
-        f"an installed OpenCode rule with no copy here is EXTRA, with its removal, and the installed rules and "
-        f"a file of another suffix are not: {code}, {[l for l in text.splitlines() if 'EXTRA' in l]}",
+        f"an installed OpenCode rule with no copy here is EXTRA, with its removal, and the installed "
+        f"rules and a file of another suffix are not: {code}, "
+        f"{[line for line in text.splitlines() if 'EXTRA' in line]}",
     )
     for p in (*stale_rules, *strays):
         p.unlink()

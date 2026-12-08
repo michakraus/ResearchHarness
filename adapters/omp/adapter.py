@@ -1278,7 +1278,7 @@ def omp_cases(case, fresh, run):
         ),
         f"an installed oh-my-pi extension (.ts or .js, also in a subdirectory) with no source is EXTRA, with "
         f"its removal, and guards.ts, the path list and a file of another suffix are not: {ext_code}, "
-        f"{[l for l in ext_text.splitlines() if 'EXTRA' in l]}",
+        f"{[line for line in ext_text.splitlines() if 'EXTRA' in line]}",
     )
     for p in (*stale_ext, *other_ext):
         p.unlink()

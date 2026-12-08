@@ -104,8 +104,8 @@ tool.
 
 ## Agents
 
-Every agent is rendered from its source in `agents/` of the harness by `harness install`. Each of those starts with an *Under OpenCode* section that replaces
-the Claude Code mechanisms it uses. Its skills do not load by themselves; the section names them.
+Every agent is rendered from its source in `agents/` of the harness by `harness install`. Each that uses a Claude Code mechanism starts with an *Under OpenCode*
+section that replaces it. Its skills do not load by themselves; the section names them.
 
 **Each agent's model is in its own frontmatter**, so a spawn passes no `model:` and names no tier.
 To `SendMessage` an agent, call `task` again with the `task_id` that its first call returned.

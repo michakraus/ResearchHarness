@@ -56,7 +56,7 @@
 
 ### K22 · Under OpenCode, a verify critic carries the round-1 rule of the council.
 
-- location: `adapters/opencode/adapter.py:261-269`
+- location: `lib/harness/frontends.py:126`
 - evidence: `preamble` adds "Round 1 has three critics here, `1a`, `1b` and `1c` … your probe
   directory is `round-1a/`, `round-1b/` or `round-1c/`" to the agent that a council is keyed on.
   The council of `examples/models.toml` and the draft `models.toml` is keyed on `julia-critic`,
@@ -320,19 +320,19 @@
 
 ### K96 · The worktree rule of the OpenCode and oh-my-pi agents fires on the bare word `isolation`.
 
-- location: `adapters/omp/adapter.py:506`
+- location: `adapters/omp/adapter.py:497`
 - evidence: `"isolation" in body` is true for any body that holds the word, so an agent that says
   "the caller spawned you without isolation" (`agents/julia-builder.md:101`) gets the worktree rule
   of its "Under OpenCode" or "Under oh-my-pi" section. The same test is at
-  `adapters/omp/adapter.py:1672` and `adapters/opencode/adapter.py:288`.
+  `adapters/omp/adapter.py:1727` and `adapters/opencode/adapter.py:274`.
 - kind: defect
 - found: #78
 
 ### K97 · The OpenCode skill rule says "Claude Code loads them for you" for a single skill.
 
-- location: `adapters/opencode/adapter.py:284`
+- location: `adapters/opencode/UNDER-OPENCODE.md:7`
 - evidence: the rule writes "Claude Code loads them for you" whatever the number of skills.
-  `adapters/opencode/fixtures/expected/judge.md:23` shows it for the one skill `which-model`.
+  `adapters/opencode/fixtures/expected/judge.md:22` shows it for the one skill `which-model`.
 - kind: docs
 - found: #78
 
