@@ -174,7 +174,8 @@ The configuration template of OpenCode. `harness install` renders it with the pr
 it to `opencode.jsonc` in OpenCode's configuration directory.
 
 It sets the default model and the model for background work: the install writes the `medium` and
-the `small` model of `models.toml` into them, as [profile.md](../profile.md) says. Its `instructions` list `RTK.md`,
+the `small` model of `models.toml` into them, as [profile.md](../profile.md) says.
+Its `instructions` list `RTK.md`,
 `instructions/core.md` and `instructions/research-tree.md`, because OpenCode does not follow a
 file reference in an instruction file. The template names them below `~/.claude/`, and the
 install writes the paths of OpenCode's own copies. The `provider` entries come from
