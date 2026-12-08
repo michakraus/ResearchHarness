@@ -296,7 +296,6 @@ a `deny` or an `allow` that is no list of strings. A check that would ask refuse
 
 The path list checks text only. A path that a command builds at run time passes it.
 
-
 ## `opencode/plugins/rtk.ts`
 
 The OpenCode plugin of RTK. RTK has no hook of its own for OpenCode, so this plugin does the
