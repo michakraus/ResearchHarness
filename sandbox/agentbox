@@ -10,11 +10,16 @@
 # where <program> is the path that `command -v` gives on the caller's PATH without the entries
 # that match */cmux-cli-shims/* or */cmux-cli-shims: a cmux shim is the first claude on the PATH
 # of a cmux terminal, and srt cannot read it. The filter decides only which program runs; the
-# program gets the caller's PATH. <extra> goes before the caller's arguments:
+# program gets the caller's PATH. <extra> goes before the caller's arguments, except where the
+# entry of opencode says otherwise:
 #
 #   claude     --settings ~/.config/research-harness/sandbox/claude-inner-off.json, which turns
 #              Claude Code's own sandbox off: a sandbox inside srt's fails
-#   opencode   --standalone, so that its server is a child inside srt, not a shared background one
+#   opencode   --standalone, so that its server is a child inside srt, not a shared background one;
+#              after the first argument where that argument does not start with -, since OpenCode
+#              takes the flag after a subcommand (opencode run --standalone …) and after a
+#              directory, and refuses it before a subcommand. A subcommand without the flag, such
+#              as mcp, then fails with OpenCode's own error instead of reaching the background one
 #   omp        --approval-mode yolo
 #   agy        nothing
 #
@@ -363,7 +368,14 @@ opencode)
     forge
     AGENTBOX=1
     export AGENTBOX
-    set -- "$(resolve opencode)" --standalone "$@"
+    # OpenCode takes --standalone after a subcommand, not before it
+    if [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ]; then
+        first=$1
+        shift
+        set -- "$(resolve opencode)" "$first" --standalone "$@"
+    else
+        set -- "$(resolve opencode)" --standalone "$@"
+    fi
     relay opencode "$@"
     exec "$HOME/.local/bin/srt" --settings "$AGENTBOX_SETTINGS" -- "$@"
     ;;

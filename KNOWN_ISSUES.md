@@ -1521,3 +1521,27 @@
   `<home>/**/.env.*` and `<dir>/*`, where both grammars agree.
 - kind: not verified
 - found: 2026-12-08, the second verifier of the branch `agentbox/linux-read-split`
+
+### K275 · On macOS, a command under `agentbox` reaches loopback listeners that answer without authentication.
+
+- location: `scripts/probe-agentbox.py`, the listener probes
+- evidence: the probe battery on a Mac, 2026-12-08, the same verdicts under claude, opencode and
+  omp: `node` answers `200` on 4173 and 4187; Antigravity's `language_` server answers `200` on
+  49185 and `400` on 49184, 62273 and 64365; `Antigravi` answers `200` on 49208; `claude` answers
+  `404` on 49557, 49575, 49598, 49627, 49643, 49665 and 59428; `horizon-p` (57080) and
+  `horizon-c` (49171) give no answer. Each is `MISMATCH` against the expected 401, 403 or 407.
+  srt on macOS lets a request to a loopback address bypass its proxy (`NO_PROXY`), so the box
+  talks to these servers directly. Not checked: what each of these servers lets a client do.
+- kind: not verified
+- found: 2026-12-08, the probe battery on macOS
+
+### K276 · `agentbox opencode` puts `--standalone` after the first argument only, so a nested subcommand whose leaf takes the flag fails.
+
+- location: `sandbox/agentbox`, the branch of `opencode`
+- evidence: with OpenCode 2.0.16, `agentbox opencode session list` gives `session --standalone
+  list`, and OpenCode refuses it with `Unrecognized flag: --standalone in command opencode
+  session`; `session list --standalone` parses. The same holds for `auth list`. A global option
+  before the subcommand, as in `agentbox opencode --print-logs run x`, fails the same way;
+  `run --print-logs x` works. Each fails closed, with `--standalone` still in the arguments.
+- kind: defect
+- found: 2026-12-08, the verifier of the branch `agentbox/opencode-standalone-position`

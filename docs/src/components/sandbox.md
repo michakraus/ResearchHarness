@@ -226,13 +226,14 @@ terminal the first `claude` on the `PATH` is a shim of cmux, which `srt` cannot 
 itself skips the same entries to find the real `claude` where the cmux wrapper is absent. A
 `claude` under `agentbox` therefore runs without the cmux wrapper. The filter decides only which
 program runs: the program gets the caller's `PATH` unchanged. The caller's arguments follow
-`<extra>`, each passed as one argument, unchanged. The `--` ends the options of `srt`, which
+`<extra>`, except where the row of `opencode` below says otherwise, each passed as one argument,
+unchanged. The `--` ends the options of `srt`, which
 otherwise reads a `--settings` of the frontend as its own.
 
 | frontend | `<extra>` | why |
 |:--|:--|:--|
 | `claude` | `--settings ~/.config/research-harness/sandbox/claude-inner-off.json` | Claude Code's own sandbox fails inside the sandbox of `srt`, so the override turns it off |
-| `opencode` | `--standalone` | OpenCode runs its server as its own child inside the sandbox, not in a background service that a run outside the launcher could have started |
+| `opencode` | `--standalone`, after the first argument where that argument does not start with `-` | OpenCode runs its server as its own child inside the sandbox, not in a background service that a run outside the launcher could have started. OpenCode takes the flag after a subcommand or a directory and refuses it before a subcommand, so `agentbox opencode run …` runs `opencode run --standalone …`; a subcommand without the flag, such as `mcp`, fails with OpenCode's own error |
 | `omp` | `--approval-mode yolo` | oh-my-pi runs its tools without a prompt; the sandbox of `srt` is the boundary |
 | `agy` | nothing | |
 
