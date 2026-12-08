@@ -772,9 +772,12 @@ def stray_warnings():
     found, warnings = [], []
     for path in paths:
         # stat() in the try, because Path.is_file() raises on Python 3.11 where a directory cannot
-        # be searched, and returns False on 3.12 and later.
+        # be searched, and returns False on 3.12 and later. An empty file holds no rule: on Linux,
+        # Claude Code's sandbox puts an empty read-only file at each missing settings path while a
+        # sandboxed command runs, and such a placeholder is no settings file to warn about.
         try:
-            if not stat.S_ISREG(path.stat().st_mode):
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
                 continue
             permissions = json_value(path.read_text(encoding="utf-8"), str(path)).get("permissions", {})
             for kind in ("allow", "ask", "deny"):
@@ -2922,6 +2925,7 @@ def layer_cases(check, tmp):
         ("Research/.claude/settings.local.json", '{"permissions": {"allow": ["Bash(gh issue *)"]}}\n'),
         ("Research/Knowledge/.claude/settings.json", '{"permissions": {"deny": ["Read(x)"]}}\n'),
         ("Research/Broken/.claude/settings.local.json", "{\n"),
+        ("Research/Empty/.claude/settings.json", ""),
     ]:
         (base / "home" / rel).parent.mkdir(parents=True)
         (base / "home" / rel).write_text(data)
@@ -2937,6 +2941,12 @@ def layer_cases(check, tmp):
             in text
         ),
         f"`harness install` warns about the permission rules outside ~/.claude/settings.json: {code}, {tail(text)}",
+    )
+    # An empty settings file, such as the placeholder that Claude Code's sandbox puts at a missing
+    # settings path on Linux, holds no rule and is no warning.
+    case(
+        lambda: str(research / "Empty" / ".claude" / "settings.json") not in text,
+        f"an empty settings file is no warning of `harness install`: {tail(text)}",
     )
     # A directory of ~/Research that cannot be searched is a warning too, on every Python.
     base, claude, tree = fresh()
