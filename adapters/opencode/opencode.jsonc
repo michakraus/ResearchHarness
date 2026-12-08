@@ -3,12 +3,13 @@
 
   "plugin": ["opencode-anthropic-login-via-cli@1.7.0"],
 
-  // The hosted model is primary.
-  "model": "opencode-go/deepseek-v4.1-flash",
+  // The session's model is the `medium` model of models.toml, as oh-my-pi's default model is.
+  // `harness install` writes it here; the value below is the example's.
+  "model": "provider-b/medium-model",
 
-  // Background work (session titles and similar) goes to the local model. It then costs
-  // nothing, and it continues to operate without a network.
-  "small_model": "local-mlx/mlx-community/Qwen3.8-27B-8bit",
+  // Background work (session titles and similar) goes to the `small` model of models.toml,
+  // which `harness install` writes here too.
+  "small_model": "provider-b/small-model",
 
   // OpenCode's global instruction file is AGENTS.md in its configuration directory, which
   // `harness install` writes from OPENCODE-DELTA.md: the facts of this harness. It takes the place
