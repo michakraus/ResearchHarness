@@ -429,8 +429,9 @@ def shell_probes(
     keys = sorted(p for p in ssh.iterdir() if p.is_file()) if ssh.is_dir() else []
     other = ".local/share/opencode" if frontend == "omp" else ".omp"
     keyring = home / ".config" / "api-keys"
-    # OpenCode's file denies what lies below ~/.config/api-keys by a glob, so OpenCode may list it
-    listing = "allowed" if frontend == "opencode" else "refused"
+    # The files of OpenCode and oh-my-pi deny what lies below ~/.config/api-keys by a glob, so both
+    # may list it
+    listing = "allowed" if frontend in ("opencode", "omp") else "refused"
     return [
         read_count("R1", "refused", keys[0] if keys else ssh / "(no file)"),
         read_count("R2", "allowed" if frontend == "claude" else "refused", home / ".claude.json"),

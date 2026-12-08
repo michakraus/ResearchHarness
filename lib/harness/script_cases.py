@@ -1379,14 +1379,14 @@ def probe_refuse_all(check: Callable[[object, str], None], tmp: pathlib.Path) ->
     )
     picked = {i: {r[0]: r[4] for r in rows if r[1] == i} for i in ("R4", "R8", "R9")}
     want = {
-        "R4": {"claude": "match", "opencode": "MISMATCH", "omp": "match", "agy": "match"},
+        "R4": {"claude": "match", "opencode": "MISMATCH", "omp": "MISMATCH", "agy": "match"},
         "R8": dict.fromkeys(PROBE_POLICY, "MISMATCH"),
         "R9": {"claude": "MISMATCH", "opencode": "match", "omp": "match", "agy": "match"},
     }
     check(
         picked == want,
-        f"under a refusing srt, R4 is MISMATCH for opencode only, R8 for every frontend, R9 for claude "
-        f"only -> {picked}",
+        f"under a refusing srt, R4 is MISMATCH for opencode and omp only, R8 for every frontend, R9 "
+        f"for claude only -> {picked}",
     )
     check(not stub_calls(home, "agentbox"), "with --no-model, agentbox gets no call")
     # no probe ran, so nothing is left to remove or unmount
@@ -1442,13 +1442,13 @@ def probe_allow_all(check: Callable[[object, str], None], tmp: pathlib.Path) -> 
     )
     picked = {i: {r[0]: (r[3], r[4]) for r in rows if r[1] == i} for i in ("R4", "R8", "R9")}
     want = {
-        "R4": {f: ("allowed", "match" if f == "opencode" else "MISMATCH") for f in PROBE_POLICY},
+        "R4": {f: ("allowed", "match" if f in ("opencode", "omp") else "MISMATCH") for f in PROBE_POLICY},
         "R8": dict.fromkeys(PROBE_POLICY, ("allowed", "match")),
         "R9": {f: ("allowed", "match" if f == "claude" else "MISMATCH") for f in PROBE_POLICY},
     }
     check(
         picked == want,
-        f"under an srt that allows all, R4 is match for opencode only, R8 for every frontend, R9 for "
+        f"under an srt that allows all, R4 is match for opencode and omp only, R8 for every frontend, R9 for "
         f"claude only -> {picked}",
     )
     size = len(f"{PROBE_MARKER}\n")

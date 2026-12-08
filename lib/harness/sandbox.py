@@ -671,10 +671,10 @@ def policy_cases(check: Check, root: pathlib.Path) -> None:
         == {
             "claude": (),
             "opencode": tuple(f"~{p[2:]}" for p in SHIPPED_TOKENS),
-            "omp": (),
+            "omp": tuple(f"~{p[2:]}" for p in SHIPPED_TOKENS),
             "antigravity": (),
         },
-        f"sandbox/policy.toml: opencode reads its three provider tokens, no other frontend a file: "
+        f"sandbox/policy.toml: opencode and omp read the three provider tokens, no other frontend a file: "
         f"{read_files}",
     )
     hosts = {name: f.network for name, f in policy.frontends.items()}
@@ -1776,19 +1776,21 @@ def template_cases(check: Check) -> None:
         f"~/.gemini/jetski-standalone-oauth-token after ~/.config/api-keys, and names both in "
         f"credentials.files; opencode's file keeps them there: {filesystem['denyRead'][keys : keys + 3]}",
     )
-    literal = [p for p in opencode["denyRead"] if p.startswith(SHIPPED_KEYS)]
-    # antigravity's own entry follows ~/.config/api-keys, so its list without opencode's own entries
-    # holds the literal at the index of opencode's glob.
+    # antigravity's own entry follows ~/.config/api-keys, so its list without the reader's own entries
+    # holds the literal at the index of the reader's glob.
     antigravity = cast("dict[str, list[str]]", rendered["antigravity"]["filesystem"])
-    unowned = [p for p in antigravity["denyRead"] if p not in SHIPPED_OWN["opencode"]]
-    check(
-        literal == [f"{SHIPPED_KEYS}/*"]
-        and opencode["denyRead"].index(literal[0]) == unowned.index(SHIPPED_KEYS)
-        and all(t in opencode["allowRead"] for t in SHIPPED_TOKENS),
-        f"opencode: ~/.config/api-keys is the read deny glob ~/.config/api-keys/* in its place, and its "
-        f"three tokens are read allows: {literal}",
-    )
-    for name in ("claude", "omp", "antigravity"):
+    for name in ("opencode", "omp"):
+        fs = cast("dict[str, list[str]]", rendered[name]["filesystem"])
+        literal = [p for p in fs["denyRead"] if p.startswith(SHIPPED_KEYS)]
+        check(
+            literal == [f"{SHIPPED_KEYS}/*"]
+            and fs["denyRead"].index(literal[0])
+            == [p for p in antigravity["denyRead"] if p not in SHIPPED_OWN[name]].index(SHIPPED_KEYS)
+            and all(t in fs["allowRead"] for t in SHIPPED_TOKENS),
+            f"{name}: ~/.config/api-keys is the read deny glob ~/.config/api-keys/* in its place, and the "
+            f"three tokens are read allows: {literal}",
+        )
+    for name in ("claude", "antigravity"):
         fs = cast("dict[str, list[str]]", rendered[name]["filesystem"])
         check(
             [p for p in fs["denyRead"] if p.startswith(SHIPPED_KEYS)] == [SHIPPED_KEYS]
