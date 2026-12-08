@@ -31,8 +31,8 @@ the rule files (the rule tests run in the Julia workflow), and `changelog.d/` fo
 directories of `omp`, `opencode` and `antigravity` also select the probe group of the same name,
 which loads their guard files. `settings/guard-paths.json`, the guards' shared deny list, selects
 those three adapters, their probe groups and `sandbox`. A path that no part owns selects every
-part. `docs` and `sweep` run
-in every selection, and `--changed` prints on stderr which path selects which parts. `--changed`
+part. `docs` and `sweep` run in every selection, and `--changed` prints on stderr which path
+selects which parts. `--changed`
 reads the commits only, so an edit that is not committed selects no part beyond `docs` and
 `sweep`. While you work on one module, commit and run
 `harness test --changed origin/main`; run the whole suite once before you push. The hook probe is

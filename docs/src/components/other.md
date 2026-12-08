@@ -256,9 +256,9 @@ the `read` denies of OpenCode's permission block: the `Read` denies of the setti
 one deny that only OpenCode needs, its own data directory.
 
 `harness permissions --apply` writes the file from the settings template. Do not edit it by hand:
-OpenCode asks before an edit of it. The paths hold `{home}`, so `harness install` renders the file with the profile and writes it to
-`plugins/guard-paths.json` in OpenCode's configuration directory, with the environment's
-interpreter under `python`.
+OpenCode asks before an edit of it. The paths hold `{home}`, so `harness install` renders the
+file with the profile and writes it to `plugins/guard-paths.json` in OpenCode's configuration
+directory, with the environment's interpreter under `python`.
 
 A `read` deny binds only the file tools of OpenCode. With this list, the guard refuses a shell
 command that names the same path, for example a `cat` of a credential file.

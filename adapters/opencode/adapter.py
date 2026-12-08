@@ -176,6 +176,10 @@ CLAUDE_TO_OPENCODE_TOOL = {
 #
 # `kill` and `pkill` ask here and in oh-my-pi, and not in Claude Code (frontends.SIGNAL_ASKS).
 #
+# An edit of the harness's OpenCode sources, adapters/opencode/**, and of the guards' shared deny
+# list, settings/guard-paths.json, asks here. Claude Code reads neither; oh-my-pi asks for its own
+# sources (OMP_EDIT_ASKS of its adapter).
+#
 # `external_directory` allows the paths outside the session root that the instructions send an
 # agent to: ~/Research for a session rooted in a worktree, the rule, skill and agent files, the
 # installed OpenCode configuration, the installed Julia package sources, and /tmp. Edits there
