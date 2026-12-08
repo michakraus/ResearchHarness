@@ -324,7 +324,7 @@
 - evidence: `"isolation" in body` is true for any body that holds the word, so an agent that says
   "the caller spawned you without isolation" (`agents/julia-builder.md:101`) gets the worktree rule
   of its "Under OpenCode" or "Under oh-my-pi" section. The same test is at
-  `adapters/omp/adapter.py:1727` and `adapters/opencode/adapter.py:274`.
+  `adapters/omp/adapter.py:1727` and `adapters/opencode/adapter.py:279`.
 - kind: defect
 - found: #78
 
