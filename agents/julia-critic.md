@@ -108,9 +108,9 @@ Judge `cd <worktree> && git diff origin/main...HEAD`.
 2. **Run every check yourself.** A result that you did not produce is not evidence. Run
    `run-tests.jl <worktree> select` first. Where it lists test files, run
    `run-tests.jl <worktree> affected` once. Where it says `full suite, Pkg.test()`, do not run
-   `affected`: run the test files that your clauses reach and the files under `test/quality/` as
-   units, `run-tests.jl <worktree> <unit> ...`, and write *the dispatcher's suite run* in the
-   suite's row. Quote the counts per test file.
+   `affected`: run the test files that it lists below that line, those that your clauses reach
+   and the files under `test/quality/` as units, `run-tests.jl <worktree> <unit> ...`, and write
+   *the dispatcher's suite run* in the suite's row. Quote the counts per test file.
    **No test ran is not a pass.** Where the test environment does not resolve or does not load,
    quote the error line in your table. Run the tests in a scratch environment where the bundle
    says how. Otherwise a clause whose evidence is a test is not met, unless the bundle defers it;

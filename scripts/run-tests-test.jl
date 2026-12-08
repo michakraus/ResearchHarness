@@ -160,6 +160,25 @@ end
     @test selected("test/Project.toml") === :full
 end
 
+@testset "select lists the reached files beside a changed Project.toml" begin
+    # a repository whose uncommitted diff against origin/main changes Project.toml and a source file
+    repo = mktempdir()
+    cp(DIR, repo; force = true)
+    g(args...) = run(`git -C $repo -c user.name=t -c user.email=t@t.invalid $args`)
+    g("init", "-q")
+    g("add", ".")
+    g("commit", "-qm", "base")
+    g("update-ref", "refs/remotes/origin/main", "HEAD")
+    write(joinpath(repo, "Project.toml"), FIXTURE["Project.toml"] * "version = \"0.1.0\"\n")
+    write(joinpath(repo, "src/base/options.jl"), "g() = 2\n\n")
+    code, out = script(RUNTESTS, repo, "select")
+    @test code == 0
+    @test occursin("full suite, Pkg.test()", out)
+    # the units of the src/ path, which mutate.jl and pins.jl take as their default units
+    @test sort(M.default_units(repo)) ==
+          ["base/common.jl", "base/options.jl", "integration/solve.jl", "quality/aqua.jl"]
+end
+
 @testset "a unit is a group, a path or a label" begin
     names(args...) = sort([relpath(e.path, joinpath(DIR, "test"))
                            for e in R.named(R.units(DIR), collect(args))])

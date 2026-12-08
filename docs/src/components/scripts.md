@@ -60,8 +60,10 @@ julia --startup-file=no run-tests.jl <package> [--jobs <n>] [affected [<base>] |
 - `affected`, the default, runs the `core` test files that the diff against `<base>` (default
   `origin/main`) can reach, and the quality files. With a `test/ci-groups.toml`, it selects from
   every group of that file but `slow`. A changed `Project.toml` runs `full`.
-- `select` prints what `affected` runs, and runs nothing. `list` prints the test files, their
-  groups and their labels. `full` runs `Pkg.test()`.
+- `select` prints what `affected` runs, and runs nothing. Where that is `full`, it also lists the
+  test files that the rest of the diff reaches, which `mutate.jl` and `pins.jl` take as their
+  default units. `list` prints the test files, their groups and their labels. `full` runs
+  `Pkg.test()`.
 - A `<unit>` is a group, a path relative to `test/`, or a part of a testset label.
 - `--jobs <n>` runs the selection in n worker processes.
 
