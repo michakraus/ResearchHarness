@@ -162,7 +162,7 @@ Antigravity deny reads of the token: each keeps Kaimon's bearer in its own confi
 `~/.claude.json` and `~/.gemini/config/mcp_config.json`, which the frontend and its commands
 can read. OpenCode and oh-my-pi also read the provider tokens `gwdg-token`, `opendesign-token`
 and `tokenharbor-token` below `~/.config/api-keys`, and a command that either frontend runs can
-read them too ([The frontend policy](../components/sandbox.md)).
+read them too ([The policy file](../components/sandbox.md#the-policy-file)).
 
 **A frontend can read every forge token.** git and the gh wrapper read the token store
 `~/.config/research-harness/forge` inside the sandbox, so each frontend's settings allow its
