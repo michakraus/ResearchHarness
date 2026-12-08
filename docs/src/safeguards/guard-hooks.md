@@ -1100,12 +1100,12 @@ and copy the files into it. The broker writes the profile `worktree-stage/<pid>.
 place by the entries of that directory off the staging path, sorted by name, down to the staging
 directory's parent. srt on Linux binds each read path read-only over the write paths below it
 (K230), so `~/.local` as a read path would leave the boxed `git` a read-only staging directory.
-The broker lists the entries when it starts: a directory made below `~/.local` later is not
-readable by the boxed `git`. An `allowRead` that is no list of strings refuses the start. The
-broker removes the profile and the staging directory when it exits, the staging directory only
-when it is empty. Each child `worktree.py --boxed <profile>`
-runs every `git`, the config check included, as `~/.local/bin/srt --settings <profile> -- git …`,
-so a config that the box chose runs with the rights of the box's settings and the staging
+The broker lists the entries when it starts: an entry made later in `~/.local`, or in a directory
+between it and the staging directory, is not readable by the boxed `git`. An `allowRead` that is
+no list of strings refuses the start. The broker removes the profile and the staging directory
+when it exits, the staging directory only when it is empty. Each child
+`worktree.py --boxed <profile>` runs every `git`, the config check included, as
+`~/.local/bin/srt --settings <profile> -- git …`, so a config that the box chose runs with the rights of the box's settings and the staging
 directory, not on the host. A child refuses a request where `~/.local/bin/srt` is not an
 executable file.
 
