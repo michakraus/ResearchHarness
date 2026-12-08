@@ -5,4 +5,7 @@
   cases, the hook probe and `harness permissions`. The installed lists keep their paths, and their
   contents do not change: `plugins/guard-paths.json` in OpenCode's configuration directory,
   `extensions/guard-paths.json` in oh-my-pi's agent directory and `config/guard-paths.json` in
-  Antigravity's.
+  Antigravity's. OpenCode's permission block gets the edit ask
+  `{harness}/settings/guard-paths.json`, so OpenCode still asks before an edit of the list, as
+  `{harness}/adapters/opencode/**` made it ask at the old path. A change of the list selects the
+  three adapters' parts, their probe groups and `sandbox` in `harness test --changed`.

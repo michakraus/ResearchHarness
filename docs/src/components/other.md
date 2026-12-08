@@ -255,8 +255,8 @@ The deny list of the guard's path check, shared by OpenCode, oh-my-pi and Antigr
 the `read` denies of OpenCode's permission block: the `Read` denies of the settings template, and
 one deny that only OpenCode needs, its own data directory.
 
-`harness permissions --apply` writes the file from the settings template. Do not edit it by hand.
-The paths hold `{home}`, so `harness install` renders the file with the profile and writes it to
+`harness permissions --apply` writes the file from the settings template. Do not edit it by hand:
+OpenCode asks before an edit of it. The paths hold `{home}`, so `harness install` renders the file with the profile and writes it to
 `plugins/guard-paths.json` in OpenCode's configuration directory, with the environment's
 interpreter under `python`.
 

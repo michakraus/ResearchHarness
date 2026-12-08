@@ -16,6 +16,4 @@
 - **oh-my-pi's guard reads an optional local path list, `guard-paths.json` in its agent
   directory, as OpenCode's reads the one in `$OPENCODE_CONFIG_DIR`.** The agent directory is
   `$PI_CODING_AGENT_DIR`, else `~/.omp/agent`. The list adds a `deny` and an `allow`; one that is
-  present and cannot be used refuses every call. The shared deny list stays at
-  `adapters/opencode/plugins/guard-paths.json`: `harness permissions` writes it there, and the
-  oh-my-pi and Antigravity adapters, the sandbox cases and the probe read it from that path.
+  present and cannot be used refuses every call.

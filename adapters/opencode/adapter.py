@@ -191,6 +191,7 @@ OPENCODE_ONLY_RULES = [
         "edit",
         [
             ("{harness}/adapters/opencode/**", "ask"),
+            ("{harness}/settings/guard-paths.json", "ask"),
             *((p, "ask") for p in frontends.EDIT_SCOPE_ASKS),
             ("{home}/.julia/packages/**", "deny"),
         ],

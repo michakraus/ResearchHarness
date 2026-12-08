@@ -73,6 +73,11 @@ OWNERS = [
     # Antigravity adapter's cases read the path-list check.
     (r"hooks/guard/.+", ["antigravity", "omp", "opencode", "probe:*"]),
     (r"hooks/.+", ["probe:*"]),
+    # The guards' shared deny list: the three adapters, the sandbox cases and the probe read it.
+    (
+        r"settings/guard-paths\.json",
+        ["antigravity", "omp", "opencode", "sandbox", "probe:antigravity", "probe:omp", "probe:opencode"],
+    ),
     (r"launchagents/.+", ["autocommit", "units"]),
     (r"lib/harness/doctor\.py", ["doctor:*"]),
     (r"lib/harness/([^/]+)\.py", [r"\1"]),
@@ -615,6 +620,11 @@ def selftest():
         ),
         ("adapters/omp/guards.ts", ["omp", "probe:omp"]),
         ("adapters/opencode/plugins/guards.ts", ["opencode", "probe:opencode"]),
+        (
+            "settings/guard-paths.json",
+            ["antigravity", "omp", "opencode", "probe:antigravity", "probe:omp", "probe:opencode", "sandbox"],
+        ),
+        ("settings/settings.proposal.json", []),
         ("adapters/claude/adapter.py", ["claude"]),
         ("docs/src/dependencies.md", ["docs", "doctor:minimum"]),
         ("docs/src/development.md", ["docs"]),
