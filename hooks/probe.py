@@ -2779,12 +2779,15 @@ def broker_read_cases(hook: types.ModuleType, report: Callable[[object, str], No
         str(home / ".local" / "state" / "zz"),
     ]
 
-    def made(reads: object) -> tuple[str, object]:
+    def made(reads: object, denies: object = None) -> tuple[str, object]:
         """The outcome of `staged_profile` on WT_SETTINGS_VALUE with `reads` as its `allowRead`, or
-        with none where `reads` is None, and the profile's `filesystem` object."""
+        with none where `reads` is None, and `denies` as its `denyRead` where it is not None, and
+        the profile's `filesystem` object."""
         filesystem = {**WT_SETTINGS_VALUE["filesystem"]}
         if reads is not None:
             filesystem["allowRead"] = reads
+        if denies is not None:
+            filesystem["denyRead"] = denies
         writes = [*filesystem["allowWrite"]]
         try:
             hook.staged_profile({**WT_SETTINGS_VALUE, "filesystem": filesystem}, writes, stage, profile)
@@ -2809,6 +2812,13 @@ def broker_read_cases(hook: types.ModuleType, report: Callable[[object, str], No
         f"sorted, down to its parent, with the staging directory and without a stale profile, and "
         f"<home>/.loc stays: {outcome}, {reads}",
     )
+    outcome, got = made([str(home / ".local"), research], [str(home), str(home / ".local" / "bin")])
+    reads = cast("dict[str, Any]", got or {}).get("allowRead")
+    report(
+        outcome == "made" and reads == [*off[1:], research],
+        f"the split off the staging path leaves out an entry that denyRead names: {outcome}, {reads}",
+    )
+    profile.unlink(missing_ok=True)
     outcome, got = made([f"{home}/.local/", research])
     reads = cast("dict[str, Any]", got or {}).get("allowRead")
     report(
@@ -2857,7 +2867,10 @@ def box_read_cases(hook: types.ModuleType, report: Callable[[object, str], None]
     name, so that no write path lies strictly below a read path; a read path above two write paths
     splits once; a read path above a missing write path, or one that only shares a string prefix,
     stays; the other keys of `filesystem` stay. On macOS, and with no `allowRead`, the settings stay
-    as they are."""
+    as they are. A directory of the split that cannot be listed refuses. The split leaves out a
+    directory that a literal deny inside a read path names and the files that a glob deny matches,
+    so that no entry lies at or below such a deny, and keeps the entries below a deny at or above
+    the read path, such as the home directory; a `denyRead` that is no list of strings refuses."""
     home = pathlib.Path(FIXTURE.name, "box")
     for name in (".loc", ".local/bin", ".local/share/app", ".local/share/other", ".cache/y", ".config"):
         (home / name).mkdir(parents=True)
@@ -2900,6 +2913,46 @@ def box_read_cases(hook: types.ModuleType, report: Callable[[object, str], None]
     for platform, settings in (("darwin", value), ("linux", WT_SETTINGS_VALUE)):
         kept = hook.box_reads(settings, writes, platform)
         report(kept == settings, f"on {platform}, box_reads keeps {settings}: {kept}")
+    (home / ".local").chmod(0o300)
+    try:
+        hook.box_reads(value, writes, "linux")
+        refused = "no refusal"
+    except hook.Refusal as err:
+        refused = str(err)
+    finally:
+        (home / ".local").chmod(0o755)
+    report(
+        "cannot split" in refused and str(home / ".local") in refused,
+        f"on linux, a directory of the split that cannot be listed refuses with one line: {refused}",
+    )
+    (home / ".local" / "share" / "secret" / "deep").mkdir(parents=True)
+    (home / ".local" / "share" / ".env").write_text("", encoding="utf-8")
+    (home / ".cache" / "z.key").write_text("", encoding="utf-8")
+    # the home directory and .local are denies that the read paths allow again, so the entries of
+    # the split keep that allow; the other three lie inside a read path
+    kept = [str(home), str(home / ".local")]
+    inner = [str(home / ".local" / "share" / "secret"), f"{home}/**/.env", f"{home}/**/*.key"]
+    denies = ["/y", *kept, *inner]
+    fenced = {**value, "filesystem": {**value["filesystem"], "denyRead": denies}}
+    got = hook.box_reads(fenced, writes, "linux")
+    reads = cast("list[str]", got["filesystem"]["allowRead"])
+    lifted = [r for r in reads if hook.denied(pathlib.Path(r), inner)]
+    report(
+        reads == split and not lifted,
+        f"on linux, the split leaves out a denied directory and the files that a glob deny matches "
+        f"beside a write path, and lifts no deny: {reads}, {lifted}",
+    )
+    for wrong in ("/y", ["/y", 7]):
+        bad = {**value, "filesystem": {**value["filesystem"], "denyRead": wrong}}
+        try:
+            hook.box_reads(bad, writes, "linux")
+            refused = "no refusal"
+        except hook.Refusal as err:
+            refused = str(err)
+        report(
+            "denyRead" in refused,
+            f"on linux, a denyRead {wrong!r} that is no list of strings refuses: {refused}",
+        )
     shutil.rmtree(home)
 
 
