@@ -15,8 +15,10 @@
 # change under `ext/` selects the last two. A changed test file selects itself, a changed helper
 # the test files that include it, and a changed `runtests.jl` its whole groups. The quality files
 # run with any selection. A changed `Project.toml` or `test/Project.toml` runs `full`.
-# `select` prints what `affected` would run, and runs nothing. `full` runs `Pkg.test()`. `list`
-# prints the test files, their groups and their labels.
+# `select` prints what `affected` would run, and runs nothing; where that is `full`, it also lists
+# the test files that the rest of the diff reaches, which `mutate.jl` and `pins.jl` take as their
+# default units. `full` runs `Pkg.test()`. `list` prints the test files, their groups and their
+# labels.
 # A `<unit>` is a group (`core`, `slow`, `doctests`, `metal`, `cuda`, `broken`, or a group of
 # `test/ci-groups.toml`), the path of a test file, or a substring of a testset label. The path is
 # relative to `test/` (`utils.jl`), to the package root (`test/utils.jl`), or absolute. A unit
@@ -133,12 +135,21 @@ The groups that `affected` selects from: `core`, or every group of `test/ci-grou
 """
 affected_groups(pkg) = setdiff(default_groups(pkg), ["slow"])
 
+"A changed `Project.toml` or `test/Project.toml` can break any test file."
+project_changed(paths) = any(p -> p in ("Project.toml", "test/Project.toml"), paths)
+
 """
 The test files of `groups` that a change of `paths`, relative to `pkg`, can reach, and why each
 is chosen; or `:full` where a `Project.toml` changed.
 """
-function affected(pkg, entries, paths; groups = affected_groups(pkg))
-    any(p -> p in ("Project.toml", "test/Project.toml"), paths) && return :full
+affected(pkg, entries, paths; groups = affected_groups(pkg)) =
+    project_changed(paths) ? :full : reached(pkg, entries, paths; groups)
+
+"""
+The test files of `groups` that a change of `paths`, relative to `pkg`, can reach by the mirror,
+and why each is chosen, whatever else changed.
+"""
+function reached(pkg, entries, paths; groups = affected_groups(pkg))
     t, src = joinpath(pkg, "test"), joinpath(pkg, "src")
     runnable = filter(e -> e.group in groups, entries)
     rel(e) = relpath(e.path, t)
@@ -349,10 +360,11 @@ function main(args)
         end
         return 0
     end
+    paths = mode in ("affected", "select") ? changed(pkg, length(rest) >= 2 ? rest[2] : "origin/main") : String[]
     sel, why = if mode == "full"
         :full, ["requested"]
     elseif mode in ("affected", "select")
-        a = affected(pkg, entries, changed(pkg, length(rest) >= 2 ? rest[2] : "origin/main"))
+        a = affected(pkg, entries, paths)
         a === :full ? (:full, ["Project.toml changed"]) : a
     else
         none = filter(a -> isempty(named(entries, [a]; groups = group_names(pkg))), rest)
@@ -400,6 +412,12 @@ function main(args)
         call = isempty(test_args) ? "Pkg.test()" : "Pkg.test(; test_args = $(repr(test_args)))"
         cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root -e "using Pkg; $call"`
         println("$name: full suite, $call — ", join(why, "; "))
+        # the files that the rest of the diff reaches: the default units of mutate.jl and pins.jl
+        if mode == "select"
+            pick, reasons = reached(pkg, entries, paths)
+            isempty(pick) || println("$name: the rest of the diff reaches $(length(pick)) test files")
+            foreach(w -> println("  ", w), reasons)
+        end
     elseif isempty(sel)
         println("$name: no test file is reachable from the diff. Nothing ran.")
         return 0
