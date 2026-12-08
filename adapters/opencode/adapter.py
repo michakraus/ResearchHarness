@@ -27,7 +27,9 @@ After the files, the links that an earlier install wrote to ~/.agents/skills/ ar
 
 opencode.jsonc and guard-paths.json hold {home} and {providers}, rendered with the
 private profile and the providers of providers.toml beside it (harness.providers); each model of
-the context limits becomes a provider entry before those (`context_providers`). The agents are rendered from their neutral source in agents/,
+the context limits becomes a provider entry before those (`context_providers`), and the `model`
+and `small_model` of opencode.jsonc are the models of the `medium` and the `small` tier
+(`with_models`). The agents are rendered from their neutral source in agents/,
 not from the installed copies, with the model tables that OpenCode shares with oh-my-pi and the
 keys of [opencode] over them (profile.model_tables). OpenCode reads
 AGENTS.md of its configuration directory in place of ~/.claude/CLAUDE.md, and its copies of RTK.md,
@@ -209,6 +211,9 @@ RESTART = "Restart OpenCode: its installed files changed, and it reads its confi
 # The `output` of a model's `limit` that a context limit writes: OpenCode's schema needs
 # one, and OpenCode caps a request's output at 32,000 tokens by default.
 OUTPUT_LIMIT = 32000
+# The tiers of models.toml whose models become the session's `model` and the background
+# `small_model` of opencode.jsonc; DEFAULT_TIER is oh-my-pi's too (`modelRoles.default`).
+DEFAULT_TIER, SMALL_TIER = "medium", "small"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -695,6 +700,24 @@ def with_lean_mcp(text: str, profile: profile_module.Profile) -> str:
     )
 
 
+def with_models(text: str, models: profile_module.ModelTables) -> str:
+    """`text`, the rendered opencode.jsonc, with its `model` the model of DEFAULT_TIER and its
+    `small_model` the model of SMALL_TIER in `models`; exit 2 when `models` lacks either tier, or
+    when the template holds either key other than once."""
+    for key, tier in (("model", DEFAULT_TIER), ("small_model", SMALL_TIER)):
+        if tier not in models.tiers:
+            raise HarnessError(
+                f"{models.path}: [models] with [opencode.models] has no {tier} model, which is "
+                f"OpenCode's `{key}`"
+            )
+        found = list(re.finditer(rf'^  "{key}": "[^"\n]*",$', text, re.M))
+        if len(found) != 1:
+            raise HarnessError(f'opencode.jsonc: no single `  "{key}": "…",` line to set')
+        start, end = found[0].span()
+        text = f"{text[:start]}  {json.dumps(key)}: {json.dumps(models.tiers[tier])},{text[end:]}"
+    return text
+
+
 def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     """OpenCode's part of `harness install`, as the docstring of this module says."""
     dest = destination()
@@ -732,11 +755,14 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
                 f"which {path} defines too; put the limit there, as the model's `context`"
             )
         # The rendered file names OpenCode's copies of the instructions, not Claude Code's.
-        text = with_lean_mcp(
-            profile_module.render_file(
-                SOURCE / "opencode.jsonc", profile_module.context(ctx.profile, providers=limits | own)
+        text = with_models(
+            with_lean_mcp(
+                profile_module.render_file(
+                    SOURCE / "opencode.jsonc", profile_module.context(ctx.profile, providers=limits | own)
+                ),
+                ctx.profile,
             ),
-            ctx.profile,
+            models,
         ).encode()
         files.append((config, frontends.relocate(text, root), None, "opencode.jsonc", True))
     # OpenCode loads the first that exists of AGENTS.md in its configuration directory and
@@ -1172,6 +1198,40 @@ def selftest():
         == {"org/model:7b": {"name": "M", "limit": {"context": 1000, "output": 100}}},
         f"the providers render after the context limits, a quoted model id intact: {provider}",
     )
+
+    # The session's `model` is the medium model and `small_model` the small model of models.toml,
+    # [opencode.models] over [models], as oh-my-pi's default model is the medium one.
+    with tempfile.TemporaryDirectory() as tmp:
+        tiered = pathlib.Path(tmp) / "models.toml"
+        tiered.write_text(
+            '[models]\nlarge = "a/l"\nmedium = "a/m"\nsmall = "a/s"\n[opencode.models]\nmedium = "b/m:1"\n'
+        )
+        try:
+            set_text = with_models(text, load_models(tiered))
+            set_config: dict[str, Any] = jsonio.loads(
+                re.sub(r"(?m)^\s*//.*$", "", set_text), where="opencode.jsonc"
+            )
+            chosen = (set_config["model"], set_config["small_model"])
+        except HarnessError as e:
+            chosen = f"no JSON: {e}"
+        check(
+            chosen == ("b/m:1", "a/s"),
+            f"model is the medium model, [opencode.models] over [models], small_model the small one: {chosen}",
+        )
+        tiered.write_text('[models]\nlarge = "a/l"\nmedium = "a/m"\n')
+        try:
+            with_models(text, load_models(tiered))
+            check(False, "a models.toml with no small model exits 2")
+        except HarnessError as e:
+            check(
+                "no small model" in str(e) and "small_model" in str(e),
+                f"a models.toml with no small model exits 2: {e}",
+            )
+        try:
+            with_models(text.replace('  "model": ', '  "model": "x",\n  "model": ', 1), load_models(tiered))
+            check(False, "a template with two model lines exits 2")
+        except HarnessError as e:
+            check('"model"' in str(e), f"a template with two model lines exits 2: {e}")
 
     # A context limit on a provider that providers.toml defines too exits 2 before anything renders.
     with tempfile.TemporaryDirectory() as tmp:
@@ -1625,6 +1685,25 @@ def install_cases(check, tmp):
             and mode(installed) == 0o644
         ),
         f"an AGENTS.md with the source's bytes at mode 0600 is MODE 0600 -> 0644: {code}, {applied}, {tail(text)}",
+    )
+    # The installed `model` and `small_model` are the medium and the small model of the model
+    # tables, which [opencode.models] sets here to models that the template does not hold.
+    tiered = cast("pathlib.Path", tmp) / "tiered-models.toml"
+    tiered.write_text(
+        (REPO / "examples" / "models.toml").read_text()
+        + '\n[opencode.models]\nmedium = "provider-e/medium-model"\nsmall = "provider-e/small-model"\n'
+    )
+    applied, text2 = run(base, "--apply", models=tiered)
+
+    def installed_models() -> tuple[object, object]:
+        jsonc = re.sub(r"(?m)^\s*//.*$", "", (base / "opencode" / "opencode.jsonc").read_text())
+        config = cast("dict[str, object]", jsonio.loads(jsonc, where="opencode.jsonc"))
+        return config["model"], config["small_model"]
+
+    case(
+        lambda: applied == 0 and installed_models() == ("provider-e/medium-model", "provider-e/small-model"),
+        f"the installed model and small_model are the medium and the small model of [opencode.models]: "
+        f"{applied}, {tail(text2)}",
     )
 
 

@@ -164,7 +164,7 @@ the model of each frontend.
 | table | what it holds | read by |
 |:--|:--|:--|
 | `[claude]` | the Claude Code model of each tier, written as the `model:` of the installed agent or skill; all three tiers are required | `install` |
-| `[models]` | the OpenCode and oh-my-pi model of each tier, as `provider/model`; the `medium` model is also oh-my-pi's default model, in `harness.yml`, and oh-my-pi needs all three tiers | `install` |
+| `[models]` | the OpenCode and oh-my-pi model of each tier, as `provider/model`; the `medium` model is also the default model of both, oh-my-pi's in `harness.yml` and OpenCode's `model` in `opencode.jsonc`, and the `small` model is OpenCode's `small_model`, for background work; oh-my-pi needs all three tiers, OpenCode `medium` and `small` | `install` |
 | `[model_overrides]` | an agent whose model is not the model of its tier | `install` |
 | `[model_variants]` | the [effort](concepts.md#effort) of every agent on one model: OpenCode's `variant:`, oh-my-pi's `thinking-level` | `install` |
 | `[variants]` | the effort of one agent or council seat, over the effort of its model | `install` |

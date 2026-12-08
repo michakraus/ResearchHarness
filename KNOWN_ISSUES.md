@@ -145,8 +145,8 @@
 
 ### K73 · A public file cites a task file that the repository does not hold.
 
-- location: `adapters/opencode/opencode.jsonc:30`
-- evidence: `adapters/opencode/opencode.jsonc:30` cites `Tasks/Migrate the Claude Code project
+- location: `adapters/opencode/opencode.jsonc:31`
+- evidence: `adapters/opencode/opencode.jsonc:31` cites `Tasks/Migrate the Claude Code project
   memory.md`; `git ls-files` lists no `Tasks/` file. A reader of the
   public repository cannot open it. The harness's own `Tasks/` convention (`Tasks/CLAUDE.md`,
   `Board.base`, the test fixtures) is not such a citation.

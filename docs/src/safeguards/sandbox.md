@@ -160,7 +160,9 @@ through Kaimon's `ex` under [Kaimon's profile](#the-daemon-profiles), which allo
 connection but to the loopback address and to Kaimon's own sockets. The files of Claude Code and
 Antigravity deny reads of the token: each keeps Kaimon's bearer in its own configuration,
 `~/.claude.json` and `~/.gemini/config/mcp_config.json`, which the frontend and its commands
-can read.
+can read. OpenCode and oh-my-pi also read the provider tokens `gwdg-token`, `opendesign-token`
+and `tokenharbor-token` below `~/.config/api-keys`, and a command that either frontend runs can
+read them too ([The policy file](../components/sandbox.md#the-policy-file)).
 
 **A frontend can read every forge token.** git and the gh wrapper read the token store
 `~/.config/research-harness/forge` inside the sandbox, so each frontend's settings allow its
