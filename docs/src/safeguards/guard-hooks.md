@@ -1105,8 +1105,9 @@ readable by the boxed `git`. An `allowRead` that is no list of strings refuses t
 broker removes the profile and the staging directory when it exits, the staging directory only
 when it is empty. Each child `worktree.py --boxed <profile>`
 runs every `git`, the config check included, as `~/.local/bin/srt --settings <profile> -- git …`,
-so a config that the box chose runs with the box's own rights and the staging directory, not on
-the host. A child refuses a request where `~/.local/bin/srt` is not an executable file.
+so a config that the box chose runs with the rights of the box's settings and the staging
+directory, not on the host. A child refuses a request where `~/.local/bin/srt` is not an
+executable file.
 
 A boxed create adds the worktree in the staging directory, because the box may not write
 `.githooks` below `~/Research`. The staging directory and `~/Research/.worktrees` must lie on one

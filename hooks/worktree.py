@@ -1362,16 +1362,16 @@ def staged_profile(
 ) -> None:
     """Make the staging directory `stage` with mode 700 and write `profile` with mode 600: the srt
     settings `value` with `stage` appended to `writes`, its `filesystem.allowWrite`, so that the
-    boxed git can write there and nowhere else that the box cannot, and with its
-    `filesystem.allowRead`, where it has one, split off the staging path (`off_stage`). srt on
-    Linux binds each read path read-only over the write paths below it, so a read path above
-    `stage` would leave the boxed git a read-only staging directory. An `allowRead` that is no list
-    of strings refuses before anything is made. A link or any other file at `stage` refuses. A
-    stale directory there is removed where it is empty; one that holds anything, such as a worktree
-    that an earlier broker could not move back, is never deleted: it moves aside to
-    `<stage>.stale-<now()>`, a path that must not exist, and one line on standard error names both
-    paths. A stale `profile` is removed before the read paths are listed, so that it is never one
-    of them."""
+    boxed git can write there and otherwise only where the settings' own `filesystem.allowWrite`
+    lets it; and with its `filesystem.allowRead`, where it has one, split off the staging path
+    (`off_stage`). srt on Linux binds each read path read-only over the write paths below it, so a
+    read path above `stage` would leave the boxed git a read-only staging directory. An
+    `allowRead` that is no list of strings refuses before anything is made. A link or any other
+    file at `stage` refuses. A stale directory there is removed where it is empty; one that holds
+    anything, such as a worktree that an earlier broker could not move back, is never deleted: it
+    moves aside to `<stage>.stale-<now()>`, a path that must not exist, and one line on standard
+    error names both paths. A stale `profile` is removed before the read paths are listed, so that
+    it is never one of them."""
     filesystem = value.get("filesystem")
     fields = filesystem if isinstance(filesystem, dict) else {}
     reads = fields.get("allowRead")
