@@ -61,7 +61,7 @@ antigravity/, the app's per-project grants in config/projects/ and plugins/ amon
 listed nor touched. The other files:
 
   config/guard-paths.json        the guard's path list (guard_paths): under `deny` that of
-                                 adapters/opencode/plugins/guard-paths.json, MCP_CONFIG and the
+                                 settings/guard-paths.json, MCP_CONFIG and the
                                  files of this layer, LAYER; under `edit` and `ask` the template's
                                  Edit denies and asks, then the same rules for this layer's copies
                                  of the files that frontends.SHARED_ROOTS names (relocate), and
@@ -162,7 +162,7 @@ TEMPLATES = []
 RESTART = "Restart Antigravity and agy: their hooks and permission settings changed."
 
 SOURCE = REPO / "adapters" / "antigravity"
-GUARD_PATHS = REPO / "adapters" / "opencode" / "plugins" / "guard-paths.json"
+GUARD_PATHS = REPO / "settings" / "guard-paths.json"
 HOOK = "harness-guards"
 HOOK_TIMEOUT = 15
 # The guard package of the Claude Code layer, by the label of its files in that layer's plan.

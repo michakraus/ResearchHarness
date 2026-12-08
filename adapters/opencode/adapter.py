@@ -13,9 +13,11 @@ the permission block.
   adapters/opencode/plugins/*.ts   -> plugins/              (added; other plugins untouched;
                                                              env.ts with the template's `env`,
                                                              render_plugin)
-  adapters/opencode/plugins/guard-paths.json -> plugins/    (the path guard's deny list; rendered,
-                                                             with the environment's interpreter
-                                                             as `python`, which runs the guard)
+  settings/guard-paths.json        -> plugins/              (the path guard's deny list, which
+                                                             oh-my-pi and Antigravity read too;
+                                                             rendered, with the environment's
+                                                             interpreter as `python`, which runs
+                                                             the guard)
   the Claude Code layer's rules/, RTK.md, instructions/, hooks/ and skills/
                                    -> the same paths        (OpenCode's own copies; frontends.shared:
                                                              the guard package among them)
@@ -44,7 +46,7 @@ it holds a literal `Authorization` value, the install refuses to replace it, unl
 and exits 2: replacing it would remove a working credential.
 
 `harness install` renders the agents on every run; none of them is committed. The permission
-block and `plugins/guard-paths.json` hold no profile value, so they stay committed, and
+block and `settings/guard-paths.json` hold no profile value, so they stay committed, and
 `harness permissions` regenerates them from the settings template.
 
 THE AGENTS. Each agent of agents/ becomes an OpenCode agent; a rendered
@@ -105,10 +107,12 @@ from harness import sources
 from harness import profile as profile_module
 
 NAME = "opencode"
-TEMPLATES = ["adapters/opencode/opencode.jsonc", "adapters/opencode/plugins/guard-paths.json"]
+TEMPLATES = ["adapters/opencode/opencode.jsonc", "settings/guard-paths.json"]
 
 SOURCE = REPO / "adapters" / "opencode"
 SETTINGS = REPO / "settings" / "settings.proposal.json"
+# The deny list of the guard's path check, which the adapters of oh-my-pi and Antigravity read too.
+GUARD_PATHS = REPO / "settings" / "guard-paths.json"
 FIXTURES = SOURCE / "fixtures"
 # Each file <skill>.md here is the "Under OpenCode" section of OpenCode's copy of
 # skills/<skill>/SKILL.md (frontends.skill_sections).
@@ -466,7 +470,7 @@ def render_block(emitted):
 
 
 def guard(emitted):
-    """`plugins/guard-paths.json`: the `read` denies, for the path check of the guard that
+    """`settings/guard-paths.json`: the `read` denies, for the path check of the guard that
     `plugins/guards.ts` runs, which applies them to the paths of a `shell` call. A root form is left
     out: the guard tests absolute paths, where its `**/X` already matches."""
     denies = [p for p, a in emitted["read"] if a == "deny"]
@@ -506,12 +510,12 @@ BLOCK = re.compile(r'^  "permission": \{\n.*?^  \}\n', re.M | re.S)
 
 
 def permission_files(emitted, source=SOURCE):
-    """[(path, committed text, generated text)] of opencode.jsonc and plugins/guard-paths.json."""
+    """[(path, committed text, generated text)] of opencode.jsonc and settings/guard-paths.json."""
     config = source / "opencode.jsonc"
     text = config.read_text()
     if not BLOCK.search(text):
         raise HarnessError(f'no `  "permission": {{` block in {config}')
-    guard_path = source / "plugins" / "guard-paths.json"
+    guard_path = GUARD_PATHS
     return [
         (config, text, BLOCK.sub(lambda m: render_block(emitted), text)),
         (guard_path, guard_path.read_text(), guard(emitted)),
@@ -785,7 +789,7 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
         (dest / "plugins" / f.name, render_plugin(f), None, f"plugins/{f.name}")
         for f in sorted((SOURCE / "plugins").glob("*.ts"))
     ]
-    guard_list = interpreted(profile_module.render_file(SOURCE / "plugins" / "guard-paths.json", ctx.profile))
+    guard_list = interpreted(profile_module.render_file(GUARD_PATHS, ctx.profile))
     files.append((dest / "plugins" / "guard-paths.json", guard_list, None, "plugins/guard-paths.json"))
 
     # The links that an earlier install wrote to ~/.agents/skills/ go, after every frontend's files.
@@ -1819,7 +1823,7 @@ def register(sub):
             "permissions",
             help="regenerate the OpenCode permission block and guard list",
             description="Regenerate the permission block of adapters/opencode/opencode.jsonc "
-            "and adapters/opencode/plugins/guard-paths.json in this repository from "
+            "and settings/guard-paths.json in this repository from "
             "the `deny` and `ask` rules of the settings template. Without --apply it "
             "prints the report and the diff, and exits 1 when a file would change; "
             "--apply writes the files.",

@@ -1532,7 +1532,7 @@ def forge_guard_cases(check: Check) -> None:
     check(rule in template["permissions"]["deny"], f"the template's permissions.deny holds {rule}")
     profile = profile_module.load(profile_module.DUMMY, home=profile_module.DUMMY_HOME)
     path = f"{profile_module.DUMMY_HOME}/.config/research-harness/forge/**"
-    opencode = REPO / "adapters" / "opencode" / "plugins" / "guard-paths.json"
+    opencode = REPO / "settings" / "guard-paths.json"
     lists = {
         "opencode": profile_module.render_file(opencode, profile),
         "omp": frontends.adapter("omp").guard_paths(profile),
@@ -1564,7 +1564,7 @@ def dotfiles_guard_cases(check: Check) -> None:
     )
     profile = profile_module.load(profile_module.DUMMY, home=profile_module.DUMMY_HOME)
     path = f"{profile_module.DUMMY_HOME}/.config/dotfiles-credentials/**"
-    opencode = REPO / "adapters" / "opencode" / "plugins" / "guard-paths.json"
+    opencode = REPO / "settings" / "guard-paths.json"
     lists = {
         "opencode": profile_module.render_file(opencode, profile),
         "omp": frontends.adapter("omp").guard_paths(profile),
@@ -1616,7 +1616,7 @@ def sealed_guard_cases(check: Check) -> None:
     )
     profile = profile_module.load(profile_module.DUMMY, home=profile_module.DUMMY_HOME)
     path = f"{profile_module.DUMMY_HOME}/.config/research-harness/sealed/**"
-    opencode = REPO / "adapters" / "opencode" / "plugins" / "guard-paths.json"
+    opencode = REPO / "settings" / "guard-paths.json"
     lists = {
         "opencode": profile_module.render_file(opencode, profile),
         "omp": frontends.adapter("omp").guard_paths(profile),

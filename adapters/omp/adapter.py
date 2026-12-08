@@ -20,7 +20,7 @@ leaves it:
   extensions/guards.ts        adapters/omp/guards.ts: each tool call to the guard package in hooks/
                               with `--from omp`, which checks it
   extensions/guard-paths.json the path list (`guard_paths`): the `deny` of
-                              adapters/opencode/plugins/guard-paths.json, the template's Edit
+                              settings/guard-paths.json, the template's Edit
                               denies, its Edit asks, frontends.EDIT_SCOPE_ASKS and
                               OMP_EDIT_ASKS; and under `python` the environment's
                               interpreter (install.python_interpreter), which runs the guard
@@ -128,7 +128,7 @@ RESTART = "Restart oh-my-pi: its installed files changed, and a running session 
 
 SOURCE = REPO / "adapters" / "omp"
 SETTINGS = REPO / "settings" / "settings.proposal.json"
-GUARD_PATHS = REPO / "adapters" / "opencode" / "plugins" / "guard-paths.json"
+GUARD_PATHS = REPO / "settings" / "guard-paths.json"
 # Each file <skill>.md here is the "Under oh-my-pi" section of oh-my-pi's copy of
 # skills/<skill>/SKILL.md (frontends.skill_sections).
 SKILL_SECTIONS = SOURCE / "skill-sections"

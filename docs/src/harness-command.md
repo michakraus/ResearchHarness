@@ -883,7 +883,7 @@ harness permissions [--apply]
 ```
 
 Regenerates the permission block of `adapters/opencode/opencode.jsonc` and
-`adapters/opencode/plugins/guard-paths.json` in the harness repository from the `deny` and `ask`
+`settings/guard-paths.json` in the harness repository from the `deny` and `ask`
 rules of the settings template. The dry run prints the report and the diff.
 
 **Exit status:** 0 when the files are current, or after `--apply`; 1 when the dry run has a diff.
