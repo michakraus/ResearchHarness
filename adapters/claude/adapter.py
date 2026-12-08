@@ -773,8 +773,9 @@ def stray_warnings():
     for path in paths:
         # stat() in the try, because Path.is_file() raises on Python 3.11 where a directory cannot
         # be searched, and returns False on 3.12 and later. An empty file holds no rule: on Linux,
-        # Claude Code's sandbox puts an empty read-only file at each missing settings path while a
-        # sandboxed command runs, and such a placeholder is no settings file to warn about.
+        # Claude Code's sandbox puts an empty read-only file at a missing settings path that it
+        # protects while a sandboxed command runs, and such a placeholder is no settings file to
+        # warn about.
         try:
             info = path.stat()
             if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
