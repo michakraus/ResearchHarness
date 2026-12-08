@@ -845,7 +845,8 @@ column `out_complete` is near 1.
 ## `probe-agentbox.py`
 
 `probe-agentbox.py` is the probe battery of the CLI frontends under `agentbox`. The user runs it
-from a plain terminal on macOS; a session never runs it:
+from a plain terminal on macOS, or on Linux, where it runs only F1 and F4; a session never runs
+it:
 
 ```bash
 python3.14 ~/Research/Harness/scripts/probe-agentbox.py [--out DIR] [--timeout S] [--no-model] [FRONTEND ...]

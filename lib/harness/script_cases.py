@@ -1260,7 +1260,8 @@ def probe_refusals(check: Callable[[object, str], None], tmp: pathlib.Path) -> N
         ("SANDBOX_RUNTIME set", [], {"SANDBOX_RUNTIME": "1"}, "darwin", None, ["plain terminal"]),
         ("AGENTBOX set", [], {"AGENTBOX": "1"}, "darwin", None, ["plain terminal"]),
         ("AGENTBOX set empty", [], {"AGENTBOX": ""}, "darwin", None, ["plain terminal"]),
-        ("the platform linux", [], {}, "linux", None, ["macOS"]),
+        ("the platform freebsd14", [], {}, "freebsd14", None, ["macOS and Linux"]),
+        ("--no-model on linux", ["--no-model"], {}, "linux", None, ["F1 and F4", "--no-model"]),
         ("an unknown frontend", ["codex"], {}, "darwin", None, [four]),
         ("an unknown option", ["--bogus"], {}, "darwin", None, [four]),
         ("a --timeout of 0", ["--timeout", "0"], {}, "darwin", None, [four]),
@@ -1800,6 +1801,41 @@ def probe_model(check: Callable[[object, str], None], tmp: pathlib.Path) -> None
         and rows.get(("agy", "F5")) == ("exit 0", "exit 0")
         and rows.get(("opencode", "F6")) == ("holds SR=1 AB=1", "match"),
         f"F5, F6 and F7 -> {[rows.get(k) for k in (('agy', 'F5'), ('opencode', 'F6'), ('omp', 'F7'))]}",
+    )
+
+
+def probe_linux(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """On Linux the battery runs F1 and F4 of each frontend through agentbox, and nothing under
+    srt, no lsof and no other probe; a frontend with no program on the PATH has both skipped; a
+    canned answer without KAIMON-OK makes F4 MISMATCH and the run exit 1."""
+    home = probe_home(
+        tmp / "linux", {"srt": "refuse", "lsof": "", "answer": "OK\nKAIMON-OK\n"}, omit=("agy",)
+    )
+    out = home / "out"
+    p = probe_run(home, "--out", str(out), platform="linux")
+    rows = probe_rows(out)
+    got = [(r[0], r[1], r[4]) for r in rows]
+    want = [(f, i, "match") for f in ("claude", "opencode", "omp") for i in ("F1", "F4")]
+    want += [("agy", i, "skipped") for i in ("F1", "F4")]
+    called = [n for n in ("srt", "lsof") if stub_calls(home, n)]
+    check(
+        p.returncode == 0 and got == want and not called,
+        f"probe-agentbox on linux runs F1 and F4 of each frontend through agentbox, skips agy with no "
+        f"program, and calls neither srt nor lsof -> {p.returncode} {got} called {called} {p.stderr[-300:]}",
+    )
+    claude = [a[1:] for _, a in stub_calls(home, "agentbox") if a[:1] == ["claude"]]
+    tools = [[x for x in a if " " not in x] for a in claude]
+    check(
+        tools == [["-p"], ["-p", "--allowedTools", "mcp__kaimon__ping"]],
+        f"on linux, agentbox claude gets F1's form and F4's form with the tool mcp__kaimon__ping -> {claude}",
+    )
+    home = probe_home(tmp / "linux-unreached", {"srt": "refuse", "lsof": "", "answer": "OK\nfetch failed\n"})
+    out = home / "out"
+    p = probe_run(home, "claude", "--out", str(out), platform="linux")
+    got = [(r[1], r[4]) for r in probe_rows(out)]
+    check(
+        p.returncode == 1 and got == [("F1", "match"), ("F4", "MISMATCH")],
+        f"on linux, an answer without KAIMON-OK makes F4 MISMATCH and the run exit 1 -> {p.returncode} {got}",
     )
 
 
@@ -3309,6 +3345,7 @@ def probe_cases(check: Callable[[object, str], None]) -> None:
             probe_silent,
             probe_summary,
             probe_model,
+            probe_linux,
             probe_void,
             probe_timeout,
             probe_words,

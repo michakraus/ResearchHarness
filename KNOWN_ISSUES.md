@@ -1296,17 +1296,7 @@
 - kind: not verified
 - found: 2026-12-01, the verifier of the branch `setup/linux-ripgrep`
 
-### K229 · No probe checks on Linux that a frontend under `agentbox` reaches Kaimon.
-
-- location: `scripts/probe-agentbox.py:276`
-- evidence: `admitted` refuses every platform but `darwin`, so probe F4, which calls Kaimon's
-  `ping` from each frontend under `agentbox`, runs on macOS only. The relay of `sandbox/agentbox`
-  on Linux has its cases in `harness test` with a stub `socat` and a stub `uname`; a real
-  `socat` through srt's proxy was run by hand on a DGX Spark, outside the launcher.
-- kind: missing test
-- found: 2026-12-01, the branch `agentbox/linux-kaimon-relay`
-
-### K230 · On Linux, srt mounts a read-allowed directory read-only over each write-allowed path below it, so `agentbox opencode` stops and the caches of Claude Code and RTK are read-only.
+### K230 · On Linux, srt mounts a read-allowed directory read-only over each write-allowed path below it, so where the worktree broker gives `agentbox` no address, `agentbox opencode` stops and the caches of Claude Code and RTK are read-only.
 
 - location: `sandbox/policy.toml:10`
 - evidence: `pushReadDenyDirMounts` (`dist/sandbox/linux-sandbox-utils.js:1600-1675` of
@@ -1317,7 +1307,10 @@
   `claude` gave `touch: cannot touch '…/.cache/claude/.probe': Read-only file system`, and the same
   for `~/.local/share/rtk` and `~/.local/share/opencode`. `agentbox opencode` stopped with `EROFS:
   read-only file system, open '…/.local/share/opencode/log/opencode.log'`. On macOS, Seatbelt has
-  no mount order, and the paths are writable.
+  no mount order, and the paths are writable. The broker's session file `<pid>-box.json` splits
+  each such read path off the write paths below it (`box_reads` in `hooks/worktree.py`); where
+  the broker gives no address, `agentbox` runs srt with the frontend's own settings file, which
+  `harness install` writes without the split.
 - kind: upstream
 - found: 2026-12-01, the branch `agentbox/linux-omp-opencode`
 
@@ -1516,3 +1509,15 @@
   follow the collation of the locale.
 - kind: not verified
 - found: 2026-12-07, the critic of the branch `agentbox/broker-tcp`
+
+### K274 · The read split of the worktree broker matches a glob deny with Python's grammar, which differs from srt's for `[!x]` and for a `**` inside a name.
+
+- location: `hooks/worktree.py`, `denied`
+- evidence: `denied` uses `PurePath.full_match`. srt 0.0.81 (`read-deny-glob.js`) does not
+  negate `[!x]`, so it also matches `!`, and reads `**` inside a name, such as `a**`, as a match
+  across `/`. In both forms srt can deny a path that `denied` does not, and the split would then
+  list that path as an `allowRead` entry and lift the deny. No settings file that
+  `harness install` writes holds either form: their globs are `<home>/**/.env`,
+  `<home>/**/.env.*` and `<dir>/*`, where both grammars agree.
+- kind: not verified
+- found: 2026-12-08, the second verifier of the branch `agentbox/linux-read-split`

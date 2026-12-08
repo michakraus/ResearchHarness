@@ -77,7 +77,8 @@ directory and refusing a link or any other file there, and writes the profile `S
 with mode 600: `<file>` with the staging directory appended to `filesystem.allowWrite`, and each
 entry of its `filesystem.allowRead` that lies above the staging directory replaced, in its place,
 by the entries of that directory off the staging path, sorted by name, down to the staging
-directory's parent, the staging directory itself among them (`off_stage`). srt on Linux binds each
+directory's parent, the staging directory itself among them and each entry that its
+`filesystem.denyRead` covers left out (`off_stage`). srt on Linux binds each
 read path read-only over the write paths below it (K230), so `~/.local` in `allowRead` would leave
 the boxed git a read-only staging directory; srt on macOS reads a write path only where a read path
 lists it, so the split lists the staging directory. An `allowRead` that is no list of strings
@@ -85,7 +86,11 @@ refuses. It binds
 `127.0.0.1` at a port that the system picks, makes a token of 32 random bytes in hex, and writes
 two files with mode 600, each opened with O_CREAT, O_EXCL and O_NOFOLLOW after removing a stale
 regular file there, a link or any other file refused: `<base>-box.json`, `<file>` with
-`127.0.0.1:<port>` appended to `network.allowedDomains`, and last, in one write,
+`127.0.0.1:<port>` appended to `network.allowedDomains` and, on Linux, each entry of its
+`filesystem.allowRead` that lies above an existing path of its `filesystem.allowWrite` split in
+the same way off those paths (`box_reads`), so that the frontend can write there (K230), each
+entry that its `filesystem.denyRead` covers left out, so that no deny is lifted, and a directory
+of the split that cannot be listed refused; and last, in one write,
 `<base>.addr`, the line `127.0.0.1:<port> <token>`.
 
 It serves one connection at a time, runs each create or remove as this script in a process of its
@@ -1237,7 +1242,8 @@ def listen(base: Path, parent: int, settings: Path) -> None:
     `allowed_domains`), make the staging directory and profile (`staged_profile`), bind a TCP
     listener at 127.0.0.1 on a port that the system picks, and make a token of 32 random bytes.
     Then write `<base>-box.json`, the settings with `127.0.0.1:<port>` appended to
-    `network.allowedDomains`, and last `<base>.addr`, one line `127.0.0.1:<port> <token>`, each
+    `network.allowedDomains` and, on Linux, their `filesystem.allowRead` split off the write paths
+    (`box_reads`), and last `<base>.addr`, one line `127.0.0.1:<port> <token>`, each
     with mode 600 (`private_file`), so that a reader that finds a whole line in `.addr` finds a
     broker that accepts and a settings file that srt can read. Answer each connection in turn
     (`connections`) while `parent` is this process's parent; then remove the files that it wrote,
@@ -1269,7 +1275,10 @@ def listen(base: Path, parent: int, settings: Path) -> None:
                 raise Refusal(f"the broker cannot listen at 127.0.0.1: {err}") from None
             port = listener.getsockname()[1]
             token = secrets.token_hex(32)
-            box_value = {**value, "network": {**network, "allowedDomains": [*domains, f"127.0.0.1:{port}"]}}
+            box_value = {
+                **box_reads(value, writes, sys.platform),
+                "network": {**network, "allowedDomains": [*domains, f"127.0.0.1:{port}"]},
+            }
             private_file(box, json.dumps(box_value) + "\n")
             made.append(box)
             private_file(addr, f"127.0.0.1:{port} {token}\n")
@@ -1369,8 +1378,9 @@ def staged_profile(
     (`off_stage`), with `stage` among the entries of the split. srt on Linux binds each read path
     read-only over the write paths below it, so a read path above `stage` would leave the boxed git
     a read-only staging directory; srt on macOS reads a write path only where a read path lists it,
-    so the split lists `stage` itself. An
-    `allowRead` that is no list of strings refuses before anything is made. A link or any other
+    so the split lists `stage` itself, and leaves out each entry that its `filesystem.denyRead`
+    covers. An `allowRead` or a `denyRead` that is no list of strings refuses before anything is
+    made. A link or any other
     file at `stage` refuses. A stale directory there is removed where it is empty; one that holds
     anything, such as a worktree that an earlier broker could not move back, is never deleted: it
     moves aside to `<stage>.stale-<now()>`, a path that must not exist, and one line on standard
@@ -1383,6 +1393,7 @@ def staged_profile(
         raise Refusal(
             f"the broker's settings hold no filesystem.allowRead that is a list of strings: {reads!r}"
         )
+    denies = read_denies(fields)
     try:
         stage.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if stage.is_symlink() or (stage.exists() and not stage.is_dir()):
@@ -1404,7 +1415,7 @@ def staged_profile(
         profile.unlink(missing_ok=True)
         staged: dict[str, JsonValue] = {**fields, "allowWrite": [*writes, str(stage)]}
         if isinstance(reads, list):
-            staged["allowRead"] = [*off_stage([r for r in reads if isinstance(r, str)], stage)]
+            staged["allowRead"] = [*off_stage([r for r in reads if isinstance(r, str)], stage, denies)]
         text = json.dumps({**value, "filesystem": staged}) + "\n"
         descriptor = os.open(profile, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as f:
@@ -1415,36 +1426,112 @@ def staged_profile(
         ) from None
 
 
-def off_stage(reads: list[str], stage: Path) -> list[str]:
-    """`reads` with each entry that is a strict ancestor of `stage`, compared by whole path
-    components, replaced in its place by the entries of its directory that are not strictly above
-    `stage`, sorted by name, as absolute paths, and the same again for the entry that is an
-    ancestor, down to the parent of `stage`; every other entry stays in its order. `stage` itself
-    is listed in its sorted place, once for each entry that splits: srt on macOS reads below a
-    denied path only on the read paths, and a write path gives write but not read, so without the
-    entry the boxed git cannot read back what it writes there. srt on Linux skips a read path at or
-    below a write path, so the entry binds nothing read-only there. A link is listed by its name,
-    and an entry made after the listing is not readable in the box."""
+def off_stage(reads: list[str], stage: Path, denies: list[str]) -> list[str]:
+    """`reads` split off the one path `stage` (`off_writes`), the read denies `denies` left out.
+    `stage` itself is listed in its sorted place, once for each entry that splits: srt on macOS
+    reads below a denied path only on the read paths, and a write path gives write but not read,
+    so without the entry the boxed git cannot read back what it writes there. srt on Linux skips a
+    read path at or below a write path, so the entry binds nothing read-only there."""
+    return off_writes(reads, [stage], denies)
+
+
+def off_writes(reads: list[str], writes: list[Path], denies: list[str]) -> list[str]:
+    """`reads` with each entry that is a strict ancestor of a path of `writes`, compared by whole
+    path components, replaced in its place by the entries of its directory, sorted by name, as
+    absolute paths, each entry that is again a strict ancestor of one of those paths replaced in
+    the same way; every other entry stays in its order. An entry of a split directory that a read
+    deny inside the split read path covers (`inside`, `denied`) is left out: srt binds a read path
+    at or below a denied path back over the deny, so listing it would lift a deny that the read
+    path above it kept. A literal deny at or above the read path, such as the home directory, is
+    the deny that the read path itself allows again, and the entries keep that allow. Each path of
+    `writes` must exist, so
+    that every directory above it can be listed. The paths of `writes` below a split entry are
+    listed in their sorted places, unless denied. A link is listed by its name, and an entry made
+    after the listing is not readable in the box."""
     split: list[str] = []
     for entry in reads:
         top = Path(entry)
-        if top != stage and stage.is_relative_to(top):
-            split.extend(entries_off(top, stage))
+        below = [w for w in writes if w != top and w.is_relative_to(top)]
+        if below:
+            split.extend(entries_off(top, below, inside(denies, top)))
         else:
             split.append(entry)
     return split
 
 
-def entries_off(directory: Path, stage: Path) -> list[str]:
-    """The entries of `directory`, an ancestor of `stage`, sorted by name, each that lies above
-    `stage` replaced by its own entries in the same way, and `stage` listed in its sorted place."""
+def inside(denies: list[str], top: Path) -> list[str]:
+    """The entries of `denies` that can cover an entry below the read path `top`: each glob entry,
+    one that holds `*`, `?` or `[`, and each literal entry strictly below `top`, compared by whole
+    path components."""
+    return [d for d in denies if is_glob(d) or (Path(d) != top and Path(d).is_relative_to(top))]
+
+
+def is_glob(deny: str) -> bool:
+    return any(c in deny for c in "*?[")
+
+
+def entries_off(directory: Path, writes: list[Path], denies: list[str]) -> list[str]:
+    """The entries of `directory`, an ancestor of each path of `writes`, sorted by name, each that
+    `denies` covers left out, and each that lies above one of `writes` replaced by its own entries
+    in the same way."""
     found: list[str] = []
     for child in sorted(directory.iterdir(), key=lambda p: p.name):
-        if child != stage and stage.is_relative_to(child):
-            found.extend(entries_off(child, stage))
+        if denied(child, denies):
+            continue
+        below = [w for w in writes if w != child and w.is_relative_to(child)]
+        if below:
+            found.extend(entries_off(child, below, denies))
         else:
             found.append(str(child))
     return found
+
+
+def denied(path: Path, denies: list[str]) -> bool:
+    """True where `path` lies at or below a literal entry of `denies`, compared by whole path
+    components, or where a glob entry, one that holds `*`, `?` or `[`, matches the whole of `path`
+    (`PurePath.full_match`, where `**` spans any number of components). The entries are absolute,
+    as `harness install` writes them."""
+    for deny in denies:
+        if is_glob(deny):
+            if path.full_match(deny):
+                return True
+        elif path.is_relative_to(deny):
+            return True
+    return False
+
+
+def read_denies(fields: dict[str, JsonValue]) -> list[str]:
+    """The `denyRead` list of the srt settings' `filesystem` object `fields`, empty where it has
+    none, each entry with a trailing `/**` removed, as srt reads it before it tells a glob from a
+    literal: `D/**` denies the literal `D`. Refused where it is no list of strings."""
+    denies = fields.get("denyRead", [])
+    if not isinstance(denies, list) or not all(isinstance(d, str) for d in denies):
+        raise Refusal(
+            f"the broker's settings hold no filesystem.denyRead that is a list of strings: {denies!r}"
+        )
+    return [d.removesuffix("/**") or "/" for d in denies if isinstance(d, str)]
+
+
+def box_reads(value: dict[str, JsonValue], writes: list[str], platform: str) -> dict[str, JsonValue]:
+    """The srt settings `value` for the box. Where `platform` starts with `linux` and `value` has a
+    `filesystem.allowRead` list, that list is split off each path of `writes` that exists
+    (`off_writes`): srt on Linux binds each read path read-only after the write paths, so a read
+    path above a write path would leave the write path read-only (K230). A write path that does
+    not exist binds nothing. The split leaves out each entry that `filesystem.denyRead` covers
+    (`denied`), so that it lifts no deny. Elsewhere, and with no `allowRead`, `value` stays as it
+    is. A directory of the split that cannot be listed, or a `denyRead` that is no list of strings,
+    refuses."""
+    filesystem = value.get("filesystem")
+    reads = filesystem.get("allowRead") if isinstance(filesystem, dict) else None
+    if not platform.startswith("linux") or not isinstance(filesystem, dict) or not isinstance(reads, list):
+        return value
+    present = [Path(w) for w in writes if Path(w).exists()]
+    denies = read_denies(filesystem)
+    try:
+        split = off_writes([r for r in reads if isinstance(r, str)], present, denies)
+    except OSError as err:
+        raise Refusal(f"the broker cannot split the read paths of its box settings: {err}") from None
+    return {**value, "filesystem": {**filesystem, "allowRead": [*split]}}
 
 
 def ended(signum: int, frame: FrameType | None) -> None:

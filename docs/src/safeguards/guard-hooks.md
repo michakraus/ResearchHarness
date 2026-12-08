@@ -1052,7 +1052,21 @@ address, and makes a token of 32 random bytes, written as 64 hex digits. Then it
 with mode 600:
 
 - `<base>-box.json`: `<file>` with `127.0.0.1:<port>` appended to `network.allowedDomains`, the
-  `srt` settings file of a box that may reach the broker;
+  `srt` settings file of a box that may reach the broker. On Linux each entry of its
+  `filesystem.allowRead` that lies above an existing path of its `filesystem.allowWrite`, such as
+  `~/.local` above `~/.local/share/opencode`, gives way to the entries of its directory, sorted by
+  name, split again down to each such write path (`box_reads`). srt on Linux binds each read
+  path read-only over the write paths below it (K230), so without the split the frontend could
+  not write its own state. The split leaves out each entry that a deny of the file's `denyRead`
+  inside the split read path covers, an entry at or below a literal path or one that a glob
+  matches whole, such as `~/.claude/backups` below `~/.claude`; a deny `D/**` is the literal `D`,
+  as srt reads it. srt binds a read path at or below
+  a denied path back over the deny. A deny at or above the read path, such as the home directory,
+  is the one that the read path allows again, and its entries keep that allow. An entry made later in a
+  split directory is not readable in the box until the frontend starts again, and a new entry
+  that the frontend makes there, outside the write paths, lands in srt's tmpfs over the home
+  directory and is gone when the box ends. A directory of the
+  split that cannot be listed, or a `denyRead` that is no list of strings, refuses the start;
 - `<base>.addr`, last and in one write: the line `127.0.0.1:<port> <token>`. A whole line in it
   says that the broker accepts connections and that `<base>-box.json` exists.
 
@@ -1098,7 +1112,8 @@ and copy the files into it. The broker writes the profile `worktree-stage/<pid>.
 600: `<file>` with the staging directory added to `filesystem.allowWrite`, and with each entry of
 `filesystem.allowRead` that lies above the staging directory, such as `~/.local`, replaced in its
 place by the entries of that directory off the staging path, sorted by name, down to the staging
-directory's parent, with the staging directory itself in its sorted place. srt on Linux binds each
+directory's parent, with the staging directory itself in its sorted place and without each entry
+that `filesystem.denyRead` covers, as for `<base>-box.json` above. srt on Linux binds each
 read path read-only over the write paths below it (K230), so `~/.local` as a read path would leave
 the boxed `git` a read-only staging directory. srt on macOS reads below a denied path only on the
 read paths, and a write path gives write but not read, so the split lists the staging directory:
@@ -1106,7 +1121,7 @@ without it, the boxed `git worktree add` writes the worktree's `.git` file and c
 srt on Linux skips a read path at or below a write path, so that entry binds nothing read-only
 there. The broker lists the entries when it starts: an entry made later in `~/.local`, or in a
 directory between it and the staging directory, is not readable by the boxed `git`. An
-`allowRead` that is no list of strings refuses the start. The broker removes the profile and the
+`allowRead` or a `denyRead` that is no list of strings refuses the start. The broker removes the profile and the
 staging directory when it exits, the staging directory only when it is empty. Each child
 `worktree.py --boxed <profile>` runs every `git`, the config check included, as
 `~/.local/bin/srt --settings <profile> -- git …`, so a config that the box chose runs with the rights of the box's settings and the staging
