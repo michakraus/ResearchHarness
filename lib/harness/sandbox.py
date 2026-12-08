@@ -2075,6 +2075,7 @@ def standalone_cases(check: Check, root: pathlib.Path) -> None:
             (["", "x"], ["", "--standalone", "x"]),
             (["--print-logs", "run", "x"], ["--standalone", "--print-logs", "run", "x"]),
             (["-c"], ["--standalone", "-c"]),
+            (["--", "run"], ["--standalone", "--", "run"]),
             ([], ["--standalone"]),
         ]
     ):

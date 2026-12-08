@@ -226,7 +226,8 @@ terminal the first `claude` on the `PATH` is a shim of cmux, which `srt` cannot 
 itself skips the same entries to find the real `claude` where the cmux wrapper is absent. A
 `claude` under `agentbox` therefore runs without the cmux wrapper. The filter decides only which
 program runs: the program gets the caller's `PATH` unchanged. The caller's arguments follow
-`<extra>`, each passed as one argument, unchanged. The `--` ends the options of `srt`, which
+`<extra>`, except where the row of `opencode` below says otherwise, each passed as one argument,
+unchanged. The `--` ends the options of `srt`, which
 otherwise reads a `--settings` of the frontend as its own.
 
 | frontend | `<extra>` | why |
