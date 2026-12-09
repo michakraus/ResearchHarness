@@ -43,6 +43,13 @@ under the header row DISPATCH_HEADER: the first row whose condition holds names 
 `harness test` reads that table for a part whose spec names its language, and for repositories
 with each set of manifests, and checks the pair that each gets.
 
+Known issues. An entry of `KNOWN_ISSUES.md` cites a place in a file of the repository by the
+file's path in one code span and, after a space or a line break, an anchor in the next: a text
+that occurs exactly once in that file, as in "`hooks/guard/shell.py` `def readings(`".
+`harness test` checks that the file of each such citation is tracked and that its anchor occurs
+exactly once in it, and that no `path:line` citation names a tracked file. Since `docs` runs in
+every selection, a change of a cited file runs the check too.
+
 Site build. `harness test` runs the two steps of the docs workflow, `npm run docs:build` into
 `docs/build/` and `npm run docs:check` on it, and checks that both pass: the Vue compiler of the
 build and the checks of the built site refuse pages that the checks above pass. Where
@@ -95,6 +102,11 @@ DISPATCH_HEADER = "| the part | builder | critic |"
 MANIFESTS = ("pyproject.toml", "Project.toml")
 LANGUAGE = re.compile(r"\*\*Language:\*\* ([a-z]+)")
 TICKED = re.compile(r"`([^`]+)`")
+# The known-issues file; an anchor citation in it, a path span that holds a `/` or a `.` and the
+# anchor span after it; and a line citation, a path, a colon and digits.
+KNOWN_ISSUES = REPO / "KNOWN_ISSUES.md"
+ANCHORED = re.compile(r"`(?=[^`]*[/.])([\w.-]+(?:/[\w.-]+)*)`\s+`([^`\n]+)`")
+LINE_CITED = re.compile(r"(?<![\w./~-])([\w.-]+(?:/[\w.-]+)*):[0-9]+")
 VITEPRESS = REPO / "docs" / "node_modules" / ".bin" / "vitepress"
 SITE_BUILD_TIMEOUT = 240  # seconds per npm script; the two take about 15 s together
 
@@ -296,6 +308,26 @@ def tracked():
         [program, "ls-files"], cwd=REPO, capture_output=True, text=True, check=True, timeout=60
     ).stdout
     return out.splitlines()
+
+
+def citation_problems(text: str, read: Callable[[str], str | None]) -> tuple[int, list[str]]:
+    """The anchor citations of the known-issues text `text` and what is wrong with its citations, one
+    phrase each: (the number of anchor citations, the problems). `read(path)` gives the text of a
+    file of the repository, None for any other path. A first span with neither a `/` nor a `.` is
+    no path, so "`cd` `x`" cites nothing."""
+    cited, problems = 0, list[str]()
+    for m in ANCHORED.finditer(text):
+        path, anchor = m[1], m[2]
+        cited += 1
+        body = read(path)
+        if body is None:
+            problems.append(f"`{path}` `{anchor}`: {path} is no file of the repository")
+        elif (n := body.count(anchor)) != 1:
+            problems.append(f"`{path}` `{anchor}`: the anchor occurs {n} times in the file, not once")
+    problems += [
+        f"{m[0]} cites a line; cite an anchor" for m in LINE_CITED.finditer(text) if read(m[1]) is not None
+    ]
+    return cited, problems
 
 
 def call_sources(paths):
@@ -540,6 +572,47 @@ def selftest():
         "docs/src/research-tree.md: every code span of a component's shape names a component"
         + (f": not {', '.join(found)}" if found else ""),
     )
+
+    # The citations of the known-issues file on fixed inputs, then the file of this checkout.
+    fixture = {"a/b.py": "def f():\n    return g()\n\n\ndef g():\n    pass\n"}
+    citations: list[tuple[str, str, tuple[int, list[str]]]] = [
+        ("an anchor that occurs once", "- location: `a/b.py` `def f(`", (1, [])),
+        ("an anchor on the next line", "`a/b.py`\n  `return g()`", (1, [])),
+        ("a whole file", "- location: `a/b.py`", (0, [])),
+        ("a first span that is no path", "`cd` `x` and `b.py:3`", (0, [])),
+        (
+            "a stale anchor after a span that is no path",
+            "`cd` `a/b.py` `def h(`",
+            (1, ["`a/b.py` `def h(`: the anchor occurs 0 times in the file, not once"]),
+        ),
+        ("a line of a file outside the repository", "`base/asyncevent.jl:164`, `127.0.0.1:0`", (0, [])),
+        (
+            "a stale anchor",
+            "`a/b.py` `def h(`",
+            (1, ["`a/b.py` `def h(`: the anchor occurs 0 times in the file, not once"]),
+        ),
+        (
+            "an anchor that occurs twice",
+            "`a/b.py` `g()`",
+            (1, ["`a/b.py` `g()`: the anchor occurs 2 times in the file, not once"]),
+        ),
+        (
+            "a missing file",
+            "`a/c.py` `def f(`",
+            (1, ["`a/c.py` `def f(`: a/c.py is no file of the repository"]),
+        ),
+        ("a line citation", "(`a/b.py:5`)", (0, ["a/b.py:5 cites a line; cite an anchor"])),
+    ]
+    for label, text, expected in citations:
+        found = citation_problems(text, fixture.get)
+        check(found == expected, f"citation_problems: {label}: {found}")
+    paths = set(tracked())
+    cited, problems = citation_problems(
+        KNOWN_ISSUES.read_text(), lambda p: (REPO / p).read_text(errors="replace") if p in paths else None
+    )
+    for problem in problems:
+        check(False, f"KNOWN_ISSUES.md: {problem}")
+    check(cited > 0, f"KNOWN_ISSUES.md cites {cited} places by an anchor")
 
     # The rules of the dependencies page on fixed inputs, then the page of this checkout.
     def dependencies_page(

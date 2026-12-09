@@ -83,6 +83,8 @@ branch fixes it. A limit of a form that the plan decided goes in, because a clau
 prescribes the form; its `found` field names the clause. The file exists only when it has an entry.
 Each entry has a stable ID that is never used again, a heading `### <ID> · <problem>`, and the
 fields `location`, `evidence`, `kind` and `found`. The rule gives the values of `kind`. An entry
+cites a place in the code by the file's path and an anchor, a text that occurs once in the file,
+not by a line number, so that the citation does not move when the file grows. An entry
 leaves the file when its fix merges, and the changelog entry of the fix names its ID. Every agent
 reads the file before it adds an entry.
 

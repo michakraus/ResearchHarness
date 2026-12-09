@@ -32,12 +32,24 @@ fixed, in the present tense.
 
 | field | holds |
 |:--|:--|
-| location | `file:line`; the first `file:line` or path the text names, else `—` |
+| location | the first place in the code that the text cites, as a code citation (below); else the first path it names; else `—` |
 | problem | one sentence, in the present tense; for a longer entry, its bold lead sentence or its `####` heading, word for word |
 | evidence | a command and its output, or a short snippet that reproduces it; the rest of a longer entry, word for word; else `—` |
 | kind | defect · missing test · dead code · docs · upstream · not verified · found late |
 | found | a pull-request number or a date, never a `Tasks/…` path; else the date of the commit that added the lead sentence (`git log -S`); for the later entry of one issue, also the earlier ID |
 
+- **A code citation names an anchor, not a line:** the file's path in one code span, a space or a
+  line break, then the anchor in the next code span, as in
+  `` `hooks/guard/shell.py` `def readings(` ``. The anchor is a literal text that occurs exactly
+  once in the file and holds no backtick: a definition, such as `def name(`, `class Name` or a
+  constant's assignment, a key of a TOML, JSON or YAML file, or a heading; else a distinctive
+  fragment of the cited line. A whole file is cited by its path alone. The form holds in the
+  `location` field and in the evidence, so no citation holds a line number or a line range. A
+  citation of a file outside the repository, such as a file of a released package, names its
+  version and keeps its line. An entry with a `file:line` citation takes the anchor form when it
+  is next edited. In the harness's own repository, `harness test` fails on an anchor that occurs
+  zero times or more than once, on a cited file that git does not track, and on a `file:line`
+  citation of a tracked file.
 - **Prose around the entries:** each fact about one entry goes into its `found` field or its
   `problem`. A paragraph that holds a general lesson goes into the pull-request body for the user
   to place, for example in `Knowledge/`. Nothing is dropped in silence.
