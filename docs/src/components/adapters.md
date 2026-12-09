@@ -142,7 +142,8 @@ directory must exist. The adapter writes:
 - `opencode.jsonc`, rendered with the profile, with a backup of a file that it replaces;
 - `AGENTS.md`, from `OPENCODE-DELTA.md`;
 - `agents/<name>.md` for each agent of `agents/`;
-- the plugins `plugins/*.ts` and the rendered `plugins/guard-paths.json`;
+- the plugins `plugins/*.ts` and `plugins/guard-paths.json`, rendered from
+  [`settings/guard-paths.json`](other.md#guard-paths-json);
 - its own copies of the files of the Claude Code layer that OpenCode reads: `RTK.md`,
   `instructions/`, `rules/`, the guard hooks in `hooks/` and the skills in `skills/`.
 
@@ -165,7 +166,7 @@ file does not exist, as the oh-my-pi adapter does. An installed agent, plugin, r
 no copy in the repository is an EXTRA line.
 
 `harness permissions [--apply]` writes the permission block of `opencode.jsonc` and
-`plugins/guard-paths.json` from the `ask` and `deny` rules of the settings template. Its report
+`settings/guard-paths.json` from the `ask` and `deny` rules of the settings template. Its report
 shows that every rule is emitted or dropped with a reason.
 
 `fixtures/` holds the input agents, their expected rendered output, a settings file, and the
@@ -202,7 +203,7 @@ The `permission` block is generated. Do not edit it by hand: run `harness permis
 which writes it from the settings template. OpenCode takes the last rule that matches, so each
 `ask` comes before each `deny`. The `allow` rules of the template are not ported. OpenCode matches
 a path pattern against the path relative to the project root, so each `**/X` read rule is followed
-by its root form `X`, which `plugins/guard-paths.json` leaves out. `external_directory` starts with
+by its root form `X`, which `settings/guard-paths.json` leaves out. `external_directory` starts with
 `"*": "deny"`: OpenCode's built-in rules allow every path, and a file tool is refused outside the
 allow entries that follow.
 
@@ -294,22 +295,6 @@ refuses the call. The guard refuses every call when its list cannot be used, and
 a `deny` or an `allow` that is no list of strings. A check that would ask refuses too, and the model must ask the user in chat.
 
 The path list checks text only. A path that a command builds at run time passes it.
-
-## `opencode/plugins/guard-paths.json`
-
-The deny list of the guard's path check under OpenCode. It holds the `read` denies of OpenCode's
-permission block: the `Read` denies of the settings template, and one deny that only OpenCode
-needs, its own data directory.
-
-`harness permissions --apply` writes the file from the settings template. Do not edit it by hand.
-The paths hold `{home}`, so `harness install` renders the file with the profile and writes it to
-`plugins/guard-paths.json` in OpenCode's configuration directory, with the environment's
-interpreter under `python`.
-
-A `read` deny binds only the file tools of OpenCode. With this list, the guard refuses a shell
-command that names the same path, for example a `cat` of a credential file.
-
-The oh-my-pi adapter reads the list too. Its `deny` becomes the `deny` of oh-my-pi's path list.
 
 ## `opencode/plugins/rtk.ts`
 

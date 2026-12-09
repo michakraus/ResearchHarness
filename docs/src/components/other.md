@@ -11,7 +11,8 @@ The sections follow the purpose of the files:
 - the launch agents of macOS, in `launchagents/`, and their `systemd --user` units for Linux, in
   `systemd/`;
 - the agent workflow `agent-workflows/repo-drift.js`;
-- the settings template, the example profile and the example model tables;
+- the settings template, the guard's shared path list, the example profile and the example model
+  tables;
 - the Julia environment of the scripts, `Project.toml`;
 - the linter configuration: `fatou.toml` and the files of `ast-grep/`;
 - the leak check, `.gitleaks.toml`;
@@ -218,7 +219,8 @@ keys of `settings.json`. These components read it:
   `~/.claude/settings.json`. It keeps every other key of that file, and adds each other key of the
   template that the file does not have;
 - `harness settings surface`, `compare` and `twins` measure and check it;
-- `harness permissions` writes the OpenCode permission block from its `ask` and `deny` rules;
+- `harness permissions` writes the OpenCode permission block and `guard-paths.json` from its
+  `ask` and `deny` rules;
 - `harness install` writes the `bash.patterns` and the path list of oh-my-pi from it;
 - `harness install` writes the permission rules of Antigravity's CLI, the grants of its desktop
   app and the path list of its guard hook from it;
@@ -246,6 +248,23 @@ file wins over an `allow`, `fetch` or `infrastructure` entry of either file. Ope
 do not read the file; for Antigravity, `harness install` writes the `allow` and `fetch` hosts as
 `read_url(<host>)` rules. [Adapting the profile](../profile.md#the-network-overlay) gives the
 rules of each key.
+
+## `guard-paths.json`
+
+The deny list of the guard's path check, shared by OpenCode, oh-my-pi and Antigravity. It holds
+the `read` denies of OpenCode's permission block: the `Read` denies of the settings template, and
+one deny that only OpenCode needs, its own data directory.
+
+`harness permissions --apply` writes the file from the settings template. Do not edit it by hand:
+OpenCode asks before an edit of it. The paths hold `{home}`, so `harness install` renders the
+file with the profile and writes it to `plugins/guard-paths.json` in OpenCode's configuration
+directory, with the environment's interpreter under `python`.
+
+A `read` deny binds only the file tools of OpenCode. With this list, the guard refuses a shell
+command that names the same path, for example a `cat` of a credential file.
+
+The oh-my-pi and Antigravity adapters read the list too. Its `deny` becomes the `deny` of the path
+list of each.
 
 ## `profile.toml`
 

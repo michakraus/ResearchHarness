@@ -5173,7 +5173,7 @@ def rendered_list(frontend: str, home: str, python: str | None) -> str:
     if frontend == "omp":
         text = str(frontends.adapter("omp").guard_paths(dummy))
     else:
-        text = str(profile.render_file(REPO + "/adapters/opencode/plugins/guard-paths.json", dummy))
+        text = str(profile.render_file(REPO + "/settings/guard-paths.json", dummy))
     listed = cast("dict[str, object]", json_value(text, "the rendered path list"))
     return json.dumps(listed if python is None else {**listed, "python": python}, indent=2) + "\n"
 
