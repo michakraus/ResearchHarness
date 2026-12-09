@@ -107,8 +107,10 @@ TICKED = re.compile(r"`([^`]+)`")
 KNOWN_ISSUES = REPO / "KNOWN_ISSUES.md"
 ANCHORED = re.compile(r"`(?=[^`]*[/.])([\w.-]+(?:/[\w.-]+)*)`\s+`([^`\n]+)`")
 LINE_CITED = re.compile(r"(?<![\w./~-])([\w.-]+(?:/[\w.-]+)*):[0-9]+")
-# A fenced block, indented or not, from its opening ``` or ~~~ line to the matching closing line.
-FENCED = re.compile(r"(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1[ \t]*$")
+# A fenced block, indented or not, from its opening ``` or ~~~ line to the matching closing line:
+# a fence of the same character, at least as long. A ``` line whose rest holds a backtick opens no
+# block, as in CommonMark, so "```x``` y" at the start of a line is a code span.
+FENCED = re.compile(r"(?m)^[ \t]*(?:(`{3,})[^`\n]*|(~{3,}).*)$(?s:.*?)^[ \t]*(?:\1`*|\2~*)[ \t]*$")
 VITEPRESS = REPO / "docs" / "node_modules" / ".bin" / "vitepress"
 SITE_BUILD_TIMEOUT = 240  # seconds per npm script; the two take about 15 s together
 
@@ -318,7 +320,7 @@ def citation_problems(text: str, read: Callable[[str], str | None]) -> tuple[int
     file of the repository, None for any other path. A first span with neither a `/` nor a `.` is
     no path, so "`cd` `x`" cites nothing. A fenced block is quoted output, kept as the tool printed
     it, so it cites nothing either."""
-    text = FENCED.sub("", text)
+    text = FENCED.sub("(fenced)", text)  # a word, so that no citation spans the removed block
     cited, problems = 0, list[str]()
     for m in ANCHORED.finditer(text):
         path, anchor = m[1], m[2]
@@ -612,6 +614,14 @@ def selftest():
             (0, ["a/b.py:6 cites a line; cite an anchor"]),
         ),
         ("a stale anchor in a tilde fence", "~~~text\n`a/b.py` `def h(`\n~~~", (0, [])),
+        ("a ``` line inside a ```` fence", "````\n```\nx\n```\n`a/b.py` `def h(`\n````", (0, [])),
+        ("a ~~~ fence that a ``` line does not close", "~~~\n```\na/b.py:5\n~~~", (0, [])),
+        (
+            "a code span at the start of a line opens no fence",
+            "```x``` (`a/b.py:5`)\n```\nout\n```",
+            (0, ["a/b.py:5 cites a line; cite an anchor"]),
+        ),
+        ("a path before a fence and a span after it", "`a/b.py`\n```\nout\n```\n`def h(`", (0, [])),
     ]
     for label, text, expected in citations:
         found = citation_problems(text, fixture.get)
