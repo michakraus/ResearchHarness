@@ -84,6 +84,8 @@ OWNERS = [
     (r"docs/src/dependencies\.md", ["docs", "doctor:minimum"]),
     (r"docs/.+", ["docs"]),
     (r"changelog\.d/.+", ["changelog"]),
+    # The docs part checks the anchors of the known-issues file.
+    (r"KNOWN_ISSUES\.md", ["docs"]),
     # The docs map ast-grep/ to a component page; its rule tests run in the Julia workflow.
     (r"ast-grep/.+", ["docs"]),
 ]
@@ -629,6 +631,7 @@ def selftest():
         ("docs/src/dependencies.md", ["docs", "doctor:minimum"]),
         ("docs/src/development.md", ["docs"]),
         ("changelog.d/topic.md", ["changelog"]),
+        ("KNOWN_ISSUES.md", ["docs"]),
         ("ast-grep/rules/parse-error.yml", ["docs"]),
         ("ast-grep/rule-tests/scope/Project.toml", ["docs"]),
         ("launchagents/claude-autocommit", ["autocommit", "units"]),

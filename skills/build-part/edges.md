@@ -1681,7 +1681,8 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   the verifier as fixed text, and run the clause's grep again after the verifier (NI2d finish,
   *Port the solver consumers to the solver package*)
 - **a docstring or comment edit that changes a file's line count:** every `file:line` that
-  `KNOWN_ISSUES.md` or another document cites below the edit moves. A one-line growth of a
+  a document cites below the edit moves, also in a `KNOWN_ISSUES.md` entry that does not yet cite
+  an anchor, as the known-issues rule asks. A one-line growth of a
   docstring made four citations of one file stale, and a later rewrap moved them again. After the
   last edit to a cited file, print each cited line with `sed -n '<line>p' <file>` and compare it
   with the entry's claim (NI2c, *Port the solver consumers to the solver package*)
