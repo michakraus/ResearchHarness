@@ -179,7 +179,9 @@ the tiers, so that their agents run on the same models.
 Each agent or council seat gets one effort, in this order: its `[variants]` entry, else its
 `[reasoning_effort]` entry, else its model's `[model_variants]` entry. oh-my-pi writes it as
 `thinking-level`, where it names one of oh-my-pi's levels. OpenCode writes a level from
-`[reasoning_effort]` as `reasoningEffort:` and any other as `variant:`, never both.
+`[reasoning_effort]` as `reasoningEffort:` and any other as `variant:`, never both. A key of
+`[model_overrides]`, `[variants]` or `[reasoning_effort]` that names neither an agent of `agents/`
+nor a council seat is a warning of `install`, one for each frontend, because no agent uses it.
 
 A table that names a tier by an old name, `opus`, `sonnet` or `haiku`, stops `harness install`
 with exit status 2, an error, and the message names the rename. `install` then checks the whole

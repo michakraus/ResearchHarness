@@ -721,7 +721,7 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     models = load_models(ctx.models)
     agents = sorted(render_agents(ctx.agents, models, root))
     files, refused = [], []
-    warnings: list[tuple[str, ...]] = []
+    warnings: list[tuple[str, ...]] = profile_module.unused_agent_keys(models, ctx.agents, "OpenCode")
 
     config = dest / "opencode.jsonc"
     if literal_secret(config) and not ctx.args.force:
@@ -1571,6 +1571,12 @@ def install_cases(check, tmp):
         ),
         f"the OpenCode agents render from the {len(stems)} agents of agents/, not from ~/.claude/agents/: "
         f"{code}, {tail(text)}",
+    )
+    # A key of the model tables that names no agent and no seat, `judge` of examples/models.toml, is a
+    # warning of OpenCode's plan (profile.unused_agent_keys).
+    case(
+        lambda: "[variants] 'judge' names no agent and no council seat, so OpenCode's install" in text,
+        f"a [variants] key that names no agent is a warning of the dry run: {tail(text)}",
     )
 
     # OpenCode's global instruction file is OPENCODE-DELTA.md, installed as AGENTS.md in its

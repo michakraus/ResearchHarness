@@ -744,6 +744,7 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
         *overlay_warning(agent),
         *env_warning(agent),
         *frontends.kaimon_token_warnings("mcp.json"),
+        *profile_module.unused_agent_keys(models, ctx.agents, "oh-my-pi"),
     ]
     # models.yml can hold the user's own providers, so a replaced one is backed up first.
     return frontends.Plan(
@@ -890,6 +891,12 @@ def omp_cases(case, fresh, run):
             and f"PI_CONFIG_FILES={base / 'omp' / OVERLAY}" in dry
         ),
         f"with no PI_CONFIG_FILES, the dry run warns and gives the line for the .env: {tail(dry)}",
+    )
+    # A key of the model tables that names no agent and no seat, `judge` of examples/models.toml, is a
+    # warning of oh-my-pi's plan (profile.unused_agent_keys).
+    case(
+        lambda: "[variants] 'judge' names no agent and no council seat, so oh-my-pi's install" in dry,
+        f"a [variants] key that names no agent is a warning of the dry run: {tail(cast('str', dry))}",
     )
     delta = REPO / "adapters" / "omp" / "OMP-DELTA.md"
     imports = [
