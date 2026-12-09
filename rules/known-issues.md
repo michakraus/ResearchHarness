@@ -44,12 +44,13 @@ fixed, in the present tense.
   once in the file and holds no backtick: a definition, such as `def name(`, `class Name` or a
   constant's assignment, a key of a TOML, JSON or YAML file, or a heading; else a distinctive
   fragment of the cited line. A whole file is cited by its path alone. The form holds in the
-  `location` field and in the evidence, so no citation holds a line number or a line range. A
-  citation of a file outside the repository, such as a file of a released package, names its
-  version and keeps its line. An entry with a `file:line` citation takes the anchor form when it
+  `location` field and in the evidence, so no citation holds a line number or a line range. Tool
+  output quoted in a fenced block stays as the tool printed it, line numbers included: it cites
+  nothing. A citation of a file outside the repository, such as a file of a released package,
+  names its version and keeps its line. An entry with a `file:line` citation takes the anchor form when it
   is next edited. In the harness's own repository, `harness test` fails on an anchor that occurs
   zero times or more than once, on a cited file that git does not track, and on a `file:line`
-  citation of a tracked file.
+  citation of a tracked file, outside fenced blocks.
 - **Prose around the entries:** each fact about one entry goes into its `found` field or its
   `problem`. A paragraph that holds a general lesson goes into the pull-request body for the user
   to place, for example in `Knowledge/`. Nothing is dropped in silence.
