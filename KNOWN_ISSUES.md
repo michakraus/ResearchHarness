@@ -864,10 +864,10 @@
   "Runs the seven-point pass", and the output shape (`agents/julia-branch-verifier.md`
   `Scope: full seven points`) says "Scope: full seven points". The table of points
   (`agents/julia-branch-verifier.md` `| **1 · correctness, quality, concision** |` and the five
-  rows after it) has the rows
-  **1 · correctness, quality, concision**, **3 · type piracy and ambiguities**, **4 · type
-  instability**, **5 · avoidable allocations**, **6 · stale comments, present tense** and
-  **7 · history only in `CHANGELOG.md`**; no point 2 is defined anywhere in the file.
+  rows after it) has the rows **1 · correctness, quality, concision**, **3 · type piracy and
+  ambiguities**, **4 · type instability**, **5 · avoidable allocations**, **6 · stale comments,
+  present tense** and **7 · history only in `CHANGELOG.md`**; no point 2 is defined anywhere in
+  the file.
   `docs/src/components/agents.md` `seven-point pass on the diff only, for example` repeats
   "seven-point pass". A fix says six, or renumbers the points 1–6; a renumbering also changes
   "points 1,3,6,7 only" of the output shape (`agents/julia-branch-verifier.md`
@@ -982,9 +982,8 @@
 - evidence: the comment `scripts/test-layout.jl` `# the groups that an empty ARGS runs`, the
   docstring of `ci_groups` (`scripts/test-layout.jl` `function ci_groups(`) and the docstring of
   `default_groups` (`scripts/test-layout.jl` `default_groups(repo) = something(`) say "an empty
-  `ARGS`". In the parallel form an `ARGS` of
-  only `--` arguments, such as `["--jobs=3"]`, gives an empty `SELECTED` and runs the same
-  default groups. The rest of the file says "an empty selection".
+  `ARGS`". In the parallel form an `ARGS` of only `--` arguments, such as `["--jobs=3"]`, gives an
+  empty `SELECTED` and runs the same default groups. The rest of the file says "an empty selection".
 - kind: docs
 - found: #328
 

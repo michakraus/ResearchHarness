@@ -102,10 +102,10 @@ DISPATCH_HEADER = "| the part | builder | critic |"
 MANIFESTS = ("pyproject.toml", "Project.toml")
 LANGUAGE = re.compile(r"\*\*Language:\*\* ([a-z]+)")
 TICKED = re.compile(r"`([^`]+)`")
-# The known-issues file; an anchor citation in it, a path span and the anchor span after it; and a
-# line citation, a path, a colon and digits.
+# The known-issues file; an anchor citation in it, a path span that holds a `/` or a `.` and the
+# anchor span after it; and a line citation, a path, a colon and digits.
 KNOWN_ISSUES = REPO / "KNOWN_ISSUES.md"
-ANCHORED = re.compile(r"`([\w.-]+(?:/[\w.-]+)*)`\s+`([^`\n]+)`")
+ANCHORED = re.compile(r"`(?=[^`]*[/.])([\w.-]+(?:/[\w.-]+)*)`\s+`([^`\n]+)`")
 LINE_CITED = re.compile(r"(?<![\w./~-])([\w.-]+(?:/[\w.-]+)*):[0-9]+")
 VITEPRESS = REPO / "docs" / "node_modules" / ".bin" / "vitepress"
 SITE_BUILD_TIMEOUT = 240  # seconds per npm script; the two take about 15 s together
@@ -318,8 +318,6 @@ def citation_problems(text: str, read: Callable[[str], str | None]) -> tuple[int
     cited, problems = 0, list[str]()
     for m in ANCHORED.finditer(text):
         path, anchor = m[1], m[2]
-        if "/" not in path and "." not in path:
-            continue
         cited += 1
         body = read(path)
         if body is None:
@@ -582,6 +580,11 @@ def selftest():
         ("an anchor on the next line", "`a/b.py`\n  `return g()`", (1, [])),
         ("a whole file", "- location: `a/b.py`", (0, [])),
         ("a first span that is no path", "`cd` `x` and `b.py:3`", (0, [])),
+        (
+            "a stale anchor after a span that is no path",
+            "`cd` `a/b.py` `def h(`",
+            (1, ["`a/b.py` `def h(`: the anchor occurs 0 times in the file, not once"]),
+        ),
         ("a line of a file outside the repository", "`base/asyncevent.jl:164`, `127.0.0.1:0`", (0, [])),
         (
             "a stale anchor",

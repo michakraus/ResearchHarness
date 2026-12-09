@@ -27,7 +27,8 @@ With no argument, `harness test` runs every part. Part names select those parts,
 paths of a rename count. The table `OWNERS` of `lib/harness/testrun.py` gives the owners: a
 module's own file, an adapter's directory, `hooks/` for the probe's groups, `docs/` for `docs`,
 `docs/src/dependencies.md` also for `doctor:minimum`, `ast-grep/` for `docs`, whose cases read
-the rule files (the rule tests run in the Julia workflow), and `changelog.d/` for `changelog`. The
+the rule files (the rule tests run in the Julia workflow), `changelog.d/` for `changelog`, and
+`KNOWN_ISSUES.md` for `docs`, whose cases check the file's anchor citations. The
 directories of `omp`, `opencode` and `antigravity` also select the probe group of the same name,
 which loads their guard files. `settings/guard-paths.json`, the guards' shared deny list, selects
 those three adapters, their probe groups and `sandbox`. A path that no part owns selects every
