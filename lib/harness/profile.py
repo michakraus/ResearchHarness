@@ -2525,16 +2525,17 @@ def models_schema_cases() -> tuple[int, int]:
         unused = ModelTables(
             path=tmp / "models.toml",
             model_overrides={"judge": "a/m", "gone": "a/m"},
-            variants={"judge": "high"},
+            variants={"judge": "high", "stale": "high"},
             reasoning_effort={"seat": "max", "old-seat": "max"},
             councils={"judge": (Seat("seat", "b/m"),)},
         )
         lines = [w[0] for w in unused_agent_keys(unused, tmp / "agents", "OpenCode")]
         check(
-            len(lines) == 2
+            len(lines) == 3
             and "[model_overrides] 'gone' names no agent and no council seat" in lines[0]
-            and "[reasoning_effort] 'old-seat'" in lines[1]
-            and "OpenCode's install ignores it" in lines[1],
+            and "[variants] 'stale'" in lines[1]
+            and "[reasoning_effort] 'old-seat'" in lines[2]
+            and "OpenCode's install ignores it" in lines[2],
             f"unused_agent_keys warns once for each key that names no agent and no seat -> {lines}",
         )
         got = models_loaded(models_example)
