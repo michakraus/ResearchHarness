@@ -721,7 +721,7 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     models = load_models(ctx.models)
     agents = sorted(render_agents(ctx.agents, models, root))
     files, refused = [], []
-    warnings: list[tuple[str, ...]] = []
+    warnings: list[tuple[str, ...]] = profile_module.unused_agent_keys(models, ctx.agents, "OpenCode")
 
     config = dest / "opencode.jsonc"
     if literal_secret(config) and not ctx.args.force:

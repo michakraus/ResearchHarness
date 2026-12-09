@@ -744,6 +744,7 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
         *overlay_warning(agent),
         *env_warning(agent),
         *frontends.kaimon_token_warnings("mcp.json"),
+        *profile_module.unused_agent_keys(models, ctx.agents, "oh-my-pi"),
     ]
     # models.yml can hold the user's own providers, so a replaced one is backed up first.
     return frontends.Plan(

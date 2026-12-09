@@ -827,6 +827,30 @@ def agent_effort(name: str, model: str | None, models: ModelTables) -> str | Non
     return models.variants.get(name, models.reasoning_effort.get(name, fallback))
 
 
+def unused_agent_keys(
+    models: ModelTables, agents: str | pathlib.Path, frontend: str
+) -> list[tuple[str, ...]]:
+    """[(line, …)]: a warning for each key of `model_overrides`, `variants` or `reasoning_effort`
+    that names neither an agent of `agents` nor a council seat, so that `frontend`'s install uses
+    no such key; [] when every key names one."""
+    names = {p.stem for p in pathlib.Path(agents).glob("*.md")}
+    names |= {seat.name for seats in models.councils.values() for seat in seats}
+    tables = (
+        ("model_overrides", models.model_overrides),
+        ("variants", models.variants),
+        ("reasoning_effort", models.reasoning_effort),
+    )
+    return [
+        (
+            f"{models.path}: [{table}] {key!r} names no agent and no council seat, "
+            f"so {frontend}'s install ignores it.",
+        )
+        for table, keys in tables
+        for key in sorted(keys)
+        if key not in names
+    ]
+
+
 def council_description(source: str, seat: Seat, frontend: str) -> str:
     """The description of the council seat `seat` of the agent `source` under `frontend`."""
     verify = " It also judges each verify round, alone." if seat.verify else ""
@@ -2493,6 +2517,25 @@ def models_schema_cases() -> tuple[int, int]:
         check(
             got_efforts == ["high", "low", "medium", None],
             f"agent_effort: variants, then reasoning_effort, then model_variants -> {got_efforts}",
+        )
+        # A key of model_overrides, variants or reasoning_effort that names neither an agent nor a
+        # council seat is one warning each; an agent's key and a seat's key are none.
+        (tmp / "agents").mkdir()
+        (tmp / "agents" / "judge.md").write_text("---\nname: judge\n---\n")
+        unused = ModelTables(
+            path=tmp / "models.toml",
+            model_overrides={"judge": "a/m", "gone": "a/m"},
+            variants={"judge": "high"},
+            reasoning_effort={"seat": "max", "old-seat": "max"},
+            councils={"judge": (Seat("seat", "b/m"),)},
+        )
+        lines = [w[0] for w in unused_agent_keys(unused, tmp / "agents", "OpenCode")]
+        check(
+            len(lines) == 2
+            and "[model_overrides] 'gone' names no agent and no council seat" in lines[0]
+            and "[reasoning_effort] 'old-seat'" in lines[1]
+            and "OpenCode's install ignores it" in lines[1],
+            f"unused_agent_keys warns once for each key that names no agent and no seat -> {lines}",
         )
         got = models_loaded(models_example)
         check(
