@@ -663,6 +663,53 @@ end
     @test !occursin("SURVIVED", out)
 end
 
+@testset "a unit that fails unmutated gives its cold mutants no verdict" begin
+    dir = mktempdir(mkpath(expanduser("~/Research/.scratch/run-tests-test")))
+    list = joinpath(dir, "mutants.toml")
+    # a mutant of the code and one of the failing test file, as a part's test-only mutant is
+    write(list, """
+    [[mutant]]
+    name = "g is wrong"
+    file = "src/base/options.jl"
+    from = "g() = 2"
+    to = "g() = 3"
+
+    [[mutant]]
+    name = "the test checks less"
+    file = "test/base/common.jl"
+    from = "Fixture.h() == 5"
+    to = "Fixture.h() >= 0"
+    """)
+    # common.jl fails on the unmutated tree, in an assertion that no mutant touches, so it fails on
+    # every mutant, and a cold run read each one as CAUGHT
+    pkg = fixture(Dict{String, Union{String, Nothing}}(
+        "test/base/common.jl" => "using Test, Fixture\n@test Fixture.g() + Fixture.h() == 5\n@test Fixture.k() == 5\n"))
+    code, out = script(MUTATE, pkg, "--list", list, "base/common.jl")
+    @test code == 3
+    @test occursin(r"UNKNOWN: g is wrong — the units fail on the unmutated tree; log: \S+; ", out)
+    @test occursin(r"UNKNOWN: the test checks less — the units fail on the unmutated tree; ", out)
+    @test occursin("0 CAUGHT, 0 SURVIVED, 2 UNKNOWN, 0 INVALID, of 2 mutants", out)
+    # the gate reads an UNKNOWN as no verdict
+    @test occursin(r"^UNKNOWN: g is wrong — "m, out)
+    # a failing baseline is not kept
+    @test !isfile(M.baseline_path(pkg, ["base/common.jl"]))
+    # the single edit
+    code, out = script(MUTATE, pkg, "src/base/options.jl", "g() = 2", "g() = 3", "base/common.jl")
+    @test code == 3
+    @test occursin("\nUNKNOWN — the units fail on the unmutated tree; log: ", out)
+    @test !occursin("CAUGHT", out)
+    # the warm mode's short list runs cold, the smoke mutant first, as the observed sweep did
+    code, out = withenv(() -> script(MUTATE, pkg, "--warm", list, "base/common.jl"), "MUTATE_WARM_MIN" => nothing)
+    @test code == 3
+    @test occursin("smoke: UNKNOWN", out)
+    @test occursin("0 CAUGHT, 0 SURVIVED, 2 UNKNOWN, 0 INVALID, of 2 mutants", out)
+    # a unit that passes unmutated still gives its verdicts, and its baseline is kept for the tree
+    code, out = script(MUTATE, pkg, "--list", list, "base/options.jl")
+    @test occursin("CAUGHT: g is wrong", out)
+    @test occursin("SURVIVED: the test checks less", out)
+    @test isfile(M.baseline_path(pkg, ["base/options.jl"]))
+end
+
 # The sandbox refuses a new `.claude` directory, so no fixture can hold one; the command is checked.
 @testset "mutate.jl copies no .claude directory" begin
     cmd = M.copy_command("/a/pkg", "/b/copy")

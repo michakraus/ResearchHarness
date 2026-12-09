@@ -64,6 +64,12 @@
 # that passes its limit is killed with SIGKILL, with the julia that run-tests.jl starts, and is
 # UNKNOWN: the time limit of N s. pins.jl's run on the base has no limit.
 #
+# Before the first cold run of a mutant, the units run once on an unmutated copy, the cold
+# baseline (`cold_baseline`). When they do not pass, a unit fails whatever the mutant does, so no
+# mutant runs cold and each is UNKNOWN: the units fail on the unmutated tree, with the log of the
+# baseline. A passing baseline is kept under ~/Research/.scratch/mutants/baselines/ for the tree
+# hash, the units and the Julia version, so a later run on the same tree does not repeat it.
+#
 # A run of mutants prints a `start:` line first: the mode, the mutants, the jobs and the units.
 # The list modes print a `progress:` line when the run of a mutant ends: the phase (warm or cold in
 # warm mode), the count, the seconds since the start, the verdict and the name. Each line is
@@ -353,8 +359,51 @@ function run_units(copy, units; quiet = false, limit = cold_limit())
     return timed_out ? nothing : p.termsignal == 0 ? p.exitcode : 128 + p.termsignal, String(take!(out))
 end
 
-"Run a checked mutant cold, in a copy and a new process of its own: its verdict and the detail."
+"""
+The file that records a passing cold baseline of `units` on the tree of `pkg` with this Julia:
+under ~/Research/.scratch/mutants/baselines/, named by the hash of the package's path, its tree
+hash, the sorted units and the Julia version.
+"""
+function baseline_path(pkg, units)
+    key = join([abspath(pkg); tree_hash(pkg); sort(units); string(VERSION)], "\0")
+    name = "$(basename(rstrip(abspath(pkg), '/')))-$(bytes2hex(SHA.sha256(key))[1:16]).log"
+    return joinpath(mkpath(expanduser("~/Research/.scratch/mutants/baselines")), name)
+end
+
+# the cold baselines of this process, by package and units: each runs once, also when cold runs
+# that run at once ask for it together
+const BASELINES = Dict{Tuple{String, Vector{String}}, Task}()
+
+"""
+The cold baseline of `units` on `pkg`: `nothing` when the units pass on an unmutated copy, else
+why no mutant of them has a verdict, with the log of the run. A unit that fails unmutated fails
+every mutant, so a cold CAUGHT on it says nothing. A pass is kept on disk for the tree
+(`baseline_path`), so a later run on the same tree does not run it again; a failure is not kept.
+"""
+function cold_baseline(pkg, units)
+    task = get!(BASELINES, (abspath(pkg), sort(units))) do
+        @async begin
+            path = baseline_path(pkg, units)
+            isfile(path) && return nothing
+            code, out = run_units(fresh_copy(pkg), units; quiet = true)
+            log = match(r"log: (\S+)", out)
+            where = log === nothing ? "" : "; log: $(log.captures[1])"
+            code == 0 && (write(path, log === nothing ? "" : log.captures[1]); return nothing)
+            code === nothing && return "the units on the unmutated tree passed the time limit of $(round(Int, cold_limit())) s" * where
+            code == 1 && return "the units fail on the unmutated tree" * where
+            return "run-tests.jl exited $code on the unmutated tree" * where
+        end
+    end
+    return fetch(task)
+end
+
+"""
+Run a checked mutant cold, in a copy and a new process of its own: its verdict and the detail.
+When the units do not pass unmutated (`cold_baseline`), the mutant does not run and is UNKNOWN.
+"""
 function cold(pkg, edits, units)
+    why = cold_baseline(pkg, units)
+    why === nothing || return "UNKNOWN", why * "; " * describe(edits)
     copy = fresh_copy(pkg)
     apply!(copy, edits)
     code, out = run_units(copy, units; quiet = true)
@@ -799,7 +848,8 @@ survivor and a sample of the kills again cold, `n` at a time. The rules:
     fails, every verdict since the last baseline that passed is UNKNOWN.
   * A warm mutant that passes its time limit, max(60 s, 10 × the baseline) or MUTATE_TIME_LIMIT,
     is UNKNOWN, and a new worker goes on. A cold run that passes its time limit, 600 s or
-    MUTATE_TIME_LIMIT (`cold_limit`), is UNKNOWN too.
+    MUTATE_TIME_LIMIT (`cold_limit`), is UNKNOWN too. So is every cold run, the smoke mutant's
+    included, when the units fail on the unmutated tree (`cold_baseline`).
   * Every SURVIVED runs again cold, and the cold verdict counts. So do COLD_SAMPLE (10) of the
     CAUGHT, at even steps. If one of those is not caught cold, every other warm kill is UNKNOWN.
   * A mutant of several files, of a file that defines a module, or that deletes a top-level
@@ -1010,9 +1060,11 @@ function main(args)
     edits = Edit[(args[2], args[3], args[4], nothing)]
     why = invalid(pkg, edits)
     why === nothing || (say("\nINVALID — $why"); return 3)
+    what = describe(edits)
+    base = cold_baseline(pkg, units)
+    base === nothing || (say("\nUNKNOWN — $base, so no verdict: $what"); return 3)
     copy = fresh_copy(pkg)
     apply!(copy, edits)
-    what = describe(edits)
     code, _ = run_units(copy, units)
     code === nothing && (say("\nUNKNOWN — the time limit of $(round(Int, cold_limit())) s, so no verdict: $what"); return 3)
     code in (0, 1) || (say("\nUNKNOWN — run-tests.jl exited $code, so no verdict: $what"); return 3)
