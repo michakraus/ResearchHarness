@@ -878,6 +878,10 @@ def ci_cases(check: Check) -> None:
         and any('.githooks/check.jl range "$BASE" "$HEAD"' in r for r in runs),
         f"CI.yml: static runs check.jl range on the base and the head of a pull request alone -> {static}",
     )
+    check(
+        any('Pkg.add(name = "JuliaFormatter", version = "2.14 - 2")' in r for r in runs),
+        f"CI.yml: static installs JuliaFormatter in the range of the harness's [compat] -> {runs}",
+    )
     other = jobs.get("test-other", {})
     conditions = [str(other.get("if", "")), *(str(s.get("if", "")) for s in job_steps(other))]
     after = [c for c in conditions if any(w in c for w in ("always()", "failure()", "cancelled()"))]

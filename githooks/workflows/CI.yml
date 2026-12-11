@@ -373,10 +373,15 @@ jobs:
 
     static:
         # The stages of .githooks/check.jl on the diff of a pull request, which block here: a
-        # change of src/, ext/ or Project.toml outside [compat] needs a CHANGELOG entry, and no
-        # added line of a comment, a docstring or a docs page dates its text. The pre-commit hook
-        # runs the same file on the staged diff, where its stages only warn. A pull request only:
-        # a push to `main` has no base to compare with.
+        # change of src/, ext/ or Project.toml outside [compat] needs a CHANGELOG entry, no added
+        # line of a comment, a docstring or a docs page dates its text, and each .jl file that the
+        # pull request adds or changes is formatted to the .JuliaFormatter.toml of the repository.
+        # The pre-commit hook runs the same file on the staged diff, where its stages only warn, and
+        # checks the formatting in a stage of its own. A pull request only: a push to `main` has no
+        # base to compare with.
+        #
+        # JuliaFormatter goes into the default environment, in the range of the harness's own
+        # [compat] entry, so CI and the pre-commit hook format alike.
         #
         # The whole history is fetched, because the merge base of the two commits decides what the
         # pull request changes. The commits come through the environment, never into the script.
@@ -394,6 +399,8 @@ jobs:
             - uses: julia-actions/setup-julia@v3
               with:
                   version: "1"
+            - name: Install JuliaFormatter
+              run: julia --startup-file=no -e 'using Pkg; Pkg.add(name = "JuliaFormatter", version = "2.14 - 2")'
             - name: Static checks
               env:
                   BASE: ${{ github.event.pull_request.base.sha }}

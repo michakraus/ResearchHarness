@@ -166,6 +166,7 @@ julia --startup-file=no .githooks/check.jl range BASE HEAD    # the diff of BASE
 |:--|:--|:--|:--|
 | `changelog` | a change below `src/` or `ext/`, or of `Project.toml` outside `[compat]`, adds a CHANGELOG entry | — | blocks |
 | `tense` | no added line dates its text or narrates its history | warns | blocks |
+| `format` | each `.jl` file that the diff adds or changes is formatted to the repository's `.JuliaFormatter.toml` | — | blocks |
 
 The `changelog` stage runs on a range only, because a pull request can add its entry in a later
 commit. `Project.toml` changes when its tables differ once `[compat]` is dropped, or when it does
@@ -186,8 +187,18 @@ not read `test/`, whose comments name the regression that a test guards against,
 `they` or `there`, `has been changed to`, `as of` before a version or a month, and `since` before
 a year or a month. It does not find `now`, `currently`, `recently`, `no longer`, `originally` or a
 bare `used to`: in comments and docs they describe a state, or are a participle, as often as they
-narrate a history. Both stages read the files of the commit, or of the index for `staged`, never
-the working tree.
+narrate a history.
+
+The `format` stage runs on a range only, because the `pre-commit` hook checks the staged files in
+a stage of its own. It writes each `.jl` file that the range adds or changes, and the
+`.JuliaFormatter.toml` of the head commit, to a temporary directory at their paths in the
+repository, so the `ignore` patterns of the configuration apply. A file that JuliaFormatter cannot
+parse fails. It loads JuliaFormatter 2.14 or later from the harness Julia environment, or from the
+default environment, where the `static` job of `CI.yml` installs it in the range of the harness's
+own `[compat]` entry. A file that the range does not change is not checked, so a repository that
+is not yet formatted throughout passes until a pull request touches the file.
+
+Every stage reads the files of the commit, or of the index for `staged`, never the working tree.
 
 The exit status is 1 when a stage that blocks fails, 2 for a call that names no diff, and 0
 otherwise. `check-test.jl` builds a repository per case and runs both modes on it
@@ -343,7 +354,7 @@ on a pull request, by hand, and weekly on Monday at 03:17 UTC. It reads the pack
 | `test-other` | the tests on macOS and Windows, one job per row of `groups`; it starts only after every job of `test` passes |
 | `prerelease` | the tests on Julia `pre` and `nightly` on Ubuntu, the whole suite, on every event; information only |
 | `doctest` | `doctest` of the package on Julia `1` on Ubuntu, where `docs/Project.toml` exists |
-| `static` | `check.jl range` on the base and the head of a pull request, on Julia `1` on Ubuntu; a pull request only. Its check is `Static checks` |
+| `static` | `check.jl range` on the base and the head of a pull request, on Julia `1` on Ubuntu, after it installs JuliaFormatter; a pull request only. Its check is `Static checks` |
 
 So a pull request runs Ubuntu on `min` and `1`, and macOS and Windows on `1` once Ubuntu is green.
 The weekly run and a tag run the full matrix. One concurrency group holds one ref and one event, so
