@@ -700,9 +700,14 @@ repository of another host or owner than the one that the wrapper finds, compare
 the wrapper refuses. Such an argument whose value names no repository, as `elease` of
 `-tRelease`, counts for nothing: gh would refuse that value as the value of `-R`.
 
-It reads `~/.config/research-harness/forge/github.com/<owner>.store`, the name compared without
-case, as GitHub compares it, else `default.store`, sets `GH_TOKEN` to the password of the file's
-line and removes `GITHUB_TOKEN`. Then it runs the first `gh` on the `PATH` that is an executable
+Where `AGENTBOX_GITHUB_TOKENS` is set, as `agentbox` sets it, the wrapper reads no store file. The
+value holds items `<owner>=<token>` joined by white space, and the token is that of the owner's
+item, the owner compared without case, else that of the item `default`, else none; an empty value
+holds no item, and of two items of one owner the first counts. Where the variable is not set, it
+reads `~/.config/research-harness/forge/github.com/<owner>.store`, the name compared without
+case, as GitHub compares it, else `default.store`, and the token is the password of the file's
+line. It sets `GH_TOKEN` to the token and removes `GITHUB_TOKEN`. Then it runs the first `gh` on
+the `PATH` that is an executable
 file, whose resolved file is not the wrapper, and whose bytes are not the wrapper's, with the same
 arguments, and exits with its status. A host other than `github.com` gets no token: in
 `--hostname` in any argument, also after a `--`, in a non-empty `GH_HOST`, in the command's own
@@ -713,8 +718,9 @@ reads no stored login either, and removes the directory when gh ends. With a tok
 the wrapper then reads no owner and refuses nothing.
 
 It exits with status 2 and one line on stderr, and runs nothing, on the refusal above, on a store
-file that it cannot read or whose line holds no password, and when the `PATH` holds no gh but the
-wrapper. It uses the standard library only, and runs on Python 3.9 or later, the `python3` of
+file that it cannot read or whose line holds no password, on an item of `AGENTBOX_GITHUB_TOKENS`
+that is not `<owner>=<token>` with both not empty, with a line that names the variable and no
+value, and when the `PATH` holds no gh but the wrapper. It uses the standard library only, and runs on Python 3.9 or later, the `python3` of
 macOS. The `gh_token` cases of `lib/harness/script_cases.py` run it with a stub gh in scratch homes.
 
 ## `sealed.py`

@@ -29,10 +29,15 @@ another host or owner than the one the wrapper finds, compared without case, it 
 argument whose value names no repository, as `elease` of `-tRelease`, counts for nothing: gh
 would refuse that value as `-R`'s.
 
-It reads the token store `~/.config/research-harness/forge/github.com/`: the file `<owner>.store`,
-the name compared without case, as GitHub compares it, else `default.store`; each file holds the
-one line `https://<user>:<token>@github.com` of git's `credential-store`. It sets GH_TOKEN to the
-line's password, removes GITHUB_TOKEN, and runs the real gh with the same arguments: the first
+Where AGENTBOX_GITHUB_TOKENS is set, as sandbox/agentbox sets it, the wrapper reads no store file:
+the value holds items `<owner>=<token>` joined by white space, and the token is that of the item
+whose owner is the repository's owner, compared without case, else that of the item `default`,
+else none; an empty value holds no item. Where the variable is not set, it reads the token store
+`~/.config/research-harness/forge/github.com/`: the file `<owner>.store`, the name compared
+without case, as GitHub compares it, else `default.store`; each file holds the one line
+`https://<user>:<token>@github.com` of git's `credential-store`, and the token is the line's
+password. It sets GH_TOKEN to the token, removes GITHUB_TOKEN, and runs the real gh with the same
+arguments: the first
 `gh` on the PATH that is an executable file, whose resolved file is not this script, and whose
 bytes are not this script's, so that a second copy of the wrapper is skipped too. It exits with
 gh's status, 128 and the signal's number where a signal ends gh; a Ctrl-C goes to gh, and the
@@ -47,7 +52,9 @@ github.com in `--hostname` or GH_HOST comes first: then the wrapper reads no own
 nothing.
 
 It exits 2 with one line on stderr, and runs nothing, on the refusal above, on a store file that it
-cannot read or whose line holds no password, and when the PATH holds no gh but this script. The
+cannot read or whose line holds no password, on an item of AGENTBOX_GITHUB_TOKENS that is not
+`<owner>=<token>`, both not empty, with a line that names the variable and no value, and when the
+PATH holds no gh but this script. The
 standard library only, and Python 3.9 or later, the python3 of macOS.
 """
 
@@ -68,6 +75,8 @@ STORE = pathlib.Path(".config", "research-harness", "forge", "github.com")
 GITHUB = "github.com"
 DEFAULT = "default"
 SUFFIX = ".store"
+# The variable of the tokens that sandbox/agentbox exports, read in place of the store.
+VARIABLE = "AGENTBOX_GITHUB_TOKENS"
 # The endpoint of `gh api` that names an owner, and an owner's name.
 ENDPOINT = re.compile(r"/?(?:repos|orgs|users)/([^/?#]*)")
 OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
@@ -243,11 +252,33 @@ def other_host(args: list[str], env: dict[str, str]) -> bool:
     return any(h.lower() != GITHUB for h in hosts)
 
 
-def token(home: pathlib.Path, found: tuple[str, str] | None) -> str | None:
-    """The token of the store file of `found`'s owner, or of `default.store`, or None: none for a
-    host other than github.com, and none where neither file exists."""
+def given(env: dict[str, str]) -> dict[str, str] | None:
+    """The tokens of AGENTBOX_GITHUB_TOKENS by owner in lower case, the first of an owner counting,
+    or None where the variable is not set; an empty value holds none. Raises RefusedError where an
+    item is not `<owner>=<token>`, both not empty; its message names the variable and no value."""
+    value = env.get(VARIABLE)
+    if value is None:
+        return None
+    tokens: dict[str, str] = {}
+    for item in value.split():
+        name, _, secret = item.partition("=")
+        if not name or not secret:
+            raise RefusedError(f"{VARIABLE} holds an item that is not <owner>=<token>")
+        tokens.setdefault(name.lower(), secret)
+    return tokens
+
+
+def token(home: pathlib.Path, found: tuple[str, str] | None, tokens: dict[str, str] | None) -> str | None:
+    """The token of `found`'s owner, else the default, or None: none for a host other than
+    github.com. Where `tokens`, the entries of AGENTBOX_GITHUB_TOKENS, is not None, the token is
+    its entry of the owner, compared without case, else its entry `default`, and no store file is
+    read; otherwise it is that of the store file of the owner, or of `default.store`, and none
+    where neither file exists."""
     if found is not None and found[0] != GITHUB:
         return None
+    if tokens is not None:
+        mine = tokens.get(found[1].lower()) if found is not None else None
+        return mine or tokens.get(DEFAULT)
     store = home / STORE
     files = sorted(store.glob(f"*{SUFFIX}")) if store.is_dir() else []
     name = found[1].lower() if found is not None else None
@@ -302,7 +333,8 @@ def main(args: list[str]) -> None:
     """Run the real gh with `args` and the token of the owner, and exit with its status."""
     env = dict(os.environ)
     try:
-        found = None if other_host(args, env) else token(pathlib.Path.home(), owner(args, env))
+        tokens = given(env)
+        found = None if other_host(args, env) else token(pathlib.Path.home(), owner(args, env), tokens)
         program = real_gh(env.get("PATH", ""))
     except RefusedError as e:
         print(f"gh-token: {e}", file=sys.stderr)

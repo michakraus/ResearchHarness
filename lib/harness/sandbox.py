@@ -61,6 +61,7 @@ Claude Code outside `agentbox`, with its own sandbox, in the configuration direc
 The module has no subcommand; its cases run in `harness test`.
 """
 
+import base64
 import copy
 import json
 import os
@@ -1816,11 +1817,17 @@ exit "${STUB_STATUS:-0}"
 BOX_PYTHON = pathlib.PurePosixPath(".local", "share", "research-harness", "python", "bin", "python")
 BOX_HOOK = pathlib.PurePosixPath(".claude", "hooks", "worktree.py")
 # The script of an interpreter of the cases that writes its arguments, each ended by a NUL, to
-# broker-args in the home directory that holds it at BOX_PYTHON, and nothing else.
+# broker-args in the home directory that holds it at BOX_PYTHON, and GIT_CONFIG_COUNT and
+# AGENTBOX_GITHUB_TOKENS of its environment, each as a line <name>=<value> where it is set, to
+# broker-env, and nothing else.
 STUB_IDLE = """\
 #!/bin/sh
 home=${0%/.local/share/research-harness/python/bin/python}
 for a in "$@"; do printf '%s\\0' "$a"; done > "$home/broker-args"
+{
+    [ -z "${GIT_CONFIG_COUNT+set}" ] || printf 'GIT_CONFIG_COUNT=%s\\n' "$GIT_CONFIG_COUNT"
+    [ -z "${AGENTBOX_GITHUB_TOKENS+set}" ] || printf 'AGENTBOX_GITHUB_TOKENS=%s\\n' "$AGENTBOX_GITHUB_TOKENS"
+} > "$home/broker-env"
 """
 # The address and the token that the cases' interpreter STUB_PYTHON writes into the broker's
 # address file; the token is made at run time.
@@ -1844,6 +1851,8 @@ def stub_broker(line: str, *, newline: bool = True) -> str:
 STUB_PYTHON = stub_broker(f"{BROKER_ADDRESS} {BROKER_TOKEN}")
 # The variables of the worktree broker that sandbox/agentbox exports.
 BROKER_VARIABLES = ("AGENTBOX_BROKER", "AGENTBOX_BROKER_TOKEN", "AGENTBOX_SETTINGS")
+# The variables of the forges that the stub interpreter records.
+BROKER_FORGE = ("GIT_CONFIG_COUNT", "AGENTBOX_GITHUB_TOKENS")
 # The line that makes STUB_PYTHON exit before it writes anything where the broker's address file or
 # settings file of its base is there when it starts.
 STALE_EXIT = 'if [ -e "$3.addr" ] || [ -e "$3-box.json" ]; then exit 0; fi\n'
@@ -1876,12 +1885,89 @@ CACHES = {"npm_config_cache": "npm", "UV_CACHE_DIR": "uv", "TEXMFVAR": "texmf-va
 # empty.
 FALLBACK_TMPDIR = pathlib.PurePosixPath("/", "tmp")
 # The forge token store, relative to the home directory, and the GitLab host and the token of the
-# store that each `Box` holds, beside a `github.com` directory; the token is made at run time.
+# store that each `Box` holds, beside a `github.com` directory with a default and the file of the
+# owner BOX_OWNER, whose token is BOX_OWNER_TOKEN; the tokens are made at run time.
 FORGE_STORE = pathlib.PurePosixPath(".config", "research-harness", "forge")
 BOX_GITLAB = "gitlab.example.org"
 BOX_TOKEN = f"T-g-{secrets.token_hex(4)}"
+BOX_OWNER = "Owner-b"
+BOX_OWNER_TOKEN = f"T-o-{secrets.token_hex(4)}"
 # The variables of glab that sandbox/agentbox removes from the caller's environment.
 GITLAB_REMOVED = ("GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN")
+# The most store files that sandbox/agentbox gives a git header entry, and the forms of a host
+# directory's name, an owner's name before .store, and a store file's first line that it takes.
+GIT_ENTRIES = 16
+HOST_DIRECTORY = re.compile(r"[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*")
+OWNER_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
+STORE_LINE = re.compile(rb"https://([^:/@%\s]+):([A-Za-z0-9_.-]+)@(.*)")
+DEFAULT_STORE = "default.store"
+# Owner names whose byte order, capitals first, differs from the order of a locale that sorts by
+# letter first; no two are one name in another case, which a file system without case would merge.
+ORDER_NAMES = ("c", "B", "a", "D", "Z-1", "0")
+# Host directories whose names are no host name in lower case.
+BAD_HOSTS = ("GitHub.com", "-gh.example", "a..example", "example.", "a.-example", "a_b.example")
+# The length in bytes of the <user>:<token> of the long credential of `limit_cases`: its base64 is
+# 160 characters, past the 76 at which GNU base64 wraps its output.
+LONG_CREDENTIAL = 120
+
+
+def header_value(credential: bytes) -> str:
+    """The value of git's header entry for `credential`, `<user>:<token>`."""
+    return f"Authorization: Basic {base64.b64encode(credential).decode()}"
+
+
+def store_files(store: pathlib.Path) -> list[pathlib.Path]:
+    """The host directories of `store` in byte order, and in each its *.store files whose names
+    do not start with a dot, those other than default.store in byte order, then default.store."""
+    found: list[pathlib.Path] = []
+    for host in sorted(store.iterdir() if store.is_dir() else [], key=lambda p: os.fsencode(p.name)):
+        if not host.is_dir():
+            continue
+        if not HOST_DIRECTORY.fullmatch(host.name):
+            found.append(host)
+            continue
+        names = sorted(
+            (p for p in host.glob("*.store") if not p.name.startswith(".")), key=lambda p: os.fsencode(p.name)
+        )
+        found += [p for p in names if p.name != DEFAULT_STORE] + [p for p in names if p.name == DEFAULT_STORE]
+    return found
+
+
+def git_headers(home: pathlib.Path) -> tuple[dict[str, str], list[pathlib.Path]]:
+    """The git header entries and AGENTBOX_GITHUB_TOKENS that sandbox/agentbox exports for the token
+    store of `home`, and the paths that it skips, each with a line on stderr, in its order: a host
+    directory whose name is no host name in lower case, a store file whose name before .store is
+    no owner's name or whose first line is not https://<user>:<token>@<host> as STORE_LINE takes
+    it, <host> the directory's name, and every file after the first GIT_ENTRIES taken."""
+    variables: dict[str, str] = {}
+    github: list[str] = []
+    skipped: list[pathlib.Path] = []
+    count = 0
+    for path in store_files(home / FORGE_STORE):
+        name = path.name.removesuffix(".store")
+        try:
+            first = path.read_bytes().split(b"\n")[0] if path.is_file() else b""
+        except OSError:
+            first = b""
+        line = STORE_LINE.fullmatch(first)
+        host = path.parent.name
+        if path.is_dir() or not OWNER_FILE.fullmatch(name) or not line or line[3] != host.encode():
+            skipped.append(path)
+            continue
+        if count == GIT_ENTRIES:
+            skipped.append(path)
+            continue
+        owner = "" if path.name == DEFAULT_STORE else f"{name}/"
+        variables[f"GIT_CONFIG_KEY_{count}"] = f"http.https://{host}/{owner}.extraHeader"
+        variables[f"GIT_CONFIG_VALUE_{count}"] = header_value(line[1] + b":" + line[2])
+        if host == "github.com":
+            github.append(f"{name}={line[2].decode()}")
+        count += 1
+    if count:
+        variables["GIT_CONFIG_COUNT"] = str(count)
+    if github:
+        variables["AGENTBOX_GITHUB_TOKENS"] = " ".join(github)
+    return variables, skipped
 
 
 def stub(path: pathlib.Path) -> None:
@@ -1899,7 +1985,8 @@ class Box:
     frontend's program in path/, a stub uname there that prints Darwin, so that srt runs the
     program itself on every system (`relay_cases` takes Linux), the empty directory tmpdir/ for
     $TMPDIR, and a forge token store
-    with the GitLab file of BOX_GITLAB and BOX_TOKEN and a `github.com` default."""
+    with the GitLab file of BOX_GITLAB and BOX_TOKEN, a `github.com` default with BOX_TOKEN, and the
+    `github.com` file of BOX_OWNER with BOX_OWNER_TOKEN."""
 
     home: pathlib.Path
 
@@ -1923,20 +2010,22 @@ class Box:
             stub(home / "path" / program)
         (home / "path" / "uname").write_text("#!/bin/sh\necho Darwin\n")
         (home / "path" / "uname").chmod(0o755)
-        for host, name, user in [
-            (BOX_GITLAB, "group-a", "oauth2"),
-            ("github.com", "default", "x-access-token"),
+        for host, name, user, token in [
+            (BOX_GITLAB, "group-a", "oauth2", BOX_TOKEN),
+            ("github.com", "default", "x-access-token", BOX_TOKEN),
+            ("github.com", BOX_OWNER, "x-access-token", BOX_OWNER_TOKEN),
         ]:
             (home / FORGE_STORE / host).mkdir(parents=True, exist_ok=True)
-            line = f"https://{user}:{BOX_TOKEN}@{host}\n".encode()
+            line = f"https://{user}:{token}@{host}\n".encode()
             fsutil.write_private(home / FORGE_STORE / host / f"{name}.store", line)
         return cls(home)
 
     def forge(self) -> dict[str, str]:
         """The variables of the forges that a run with the store of `fresh` exports: no prompt of
-        git, the GitLab host and token, and GLAB_CONFIG_DIR and GH_CONFIG_DIR, the glab and gh
-        subdirectories of the one directory in tmpdir/, or {} where tmpdir/ does not hold exactly
-        one directory."""
+        git, the GitLab host and token, GLAB_CONFIG_DIR and GH_CONFIG_DIR, the glab and gh
+        subdirectories of the one directory in tmpdir/, and the git header entries and
+        AGENTBOX_GITHUB_TOKENS of the store as it is now (`git_headers`); or {} where tmpdir/
+        does not hold exactly one directory."""
         made = self.made()
         if len(made) != 1:
             return {}
@@ -1946,6 +2035,7 @@ class Box:
             "GH_CONFIG_DIR": f"{made[0]}/gh",
             "GITLAB_HOST": BOX_GITLAB,
             "GITLAB_TOKEN": BOX_TOKEN,
+            **git_headers(self.home)[0],
         }
 
     def base(self) -> str | None:
@@ -1971,6 +2061,13 @@ class Box:
         """The arguments that the stub interpreter saw, or None where it did not run."""
         path = self.home / "broker-args"
         return path.read_text().split("\0")[:-1] if path.exists() else None
+
+    def broker_env(self) -> dict[str, str] | None:
+        """GIT_CONFIG_COUNT and AGENTBOX_GITHUB_TOKENS as the stub interpreter saw them, each where
+        it was set, or None where it did not run."""
+        path = self.home / "broker-env"
+        lines = path.read_text().splitlines() if path.exists() else None
+        return None if lines is None else {k: v for k, _, v in (line.partition("=") for line in lines)}
 
     def configs_empty(self) -> bool:
         """Whether the run directory's glab and gh subdirectories are empty directories."""
@@ -2228,6 +2325,13 @@ def agentbox_cases(check: Check, root: pathlib.Path) -> None:
             f"GH_CONFIG_DIR its empty subdirectories glab and gh, and the broker's AGENTBOX_BROKER, "
             f"AGENTBOX_BROKER_TOKEN and AGENTBOX_SETTINGS: "
             f"{box.made()}, { {k: v for k, v in seen.items() if box.env().get(k) != v} }",
+        )
+        headers = git_headers(box.home)[0]
+        heard = box.broker_env()
+        check(
+            heard == {k: headers.get(k) for k in BROKER_FORGE} and len(headers) == 2 * 3 + len(BROKER_FORGE),
+            f"agentbox {name}: the worktree broker starts with the store's GIT_CONFIG_COUNT=3 and "
+            f"AGENTBOX_GITHUB_TOKENS in its environment: {heard}",
         )
 
     resolution_cases(check, root / "resolution")
@@ -2803,7 +2907,9 @@ def forge_cases(check: Check, root: pathlib.Path) -> None:
     `github.com` directory, a GitLab directory with no store file, a store file whose line holds no
     token, names another host, holds a % in its token or ends in CR LF, a store file that cannot be
     read where the user is not root, or no store, neither GitLab variable, the caller's
-    GITLAB_TOKEN removed and one line on stderr that names the store."""
+    GITLAB_TOKEN removed and one line on stderr that names the store, beside one that names each
+    store file that git gets no header from. Each run's environment holds the git header entries
+    and AGENTBOX_GITHUB_TOKENS of `git_headers`; then `forge_header_cases`."""
     caller = {"GLAB_CONFIG_DIR": "/caller/glab", "GITLAB_TOKEN": "caller", "OAUTH_TOKEN": "caller"}
     caller |= {"GITLAB_ACCESS_TOKEN": "caller", "GH_CONFIG_DIR": "/caller/gh"}
     for name in ("claude", "opencode", "omp", "agy"):
@@ -2887,17 +2993,300 @@ def forge_cases(check: Check, root: pathlib.Path) -> None:
         seen = box.environment() if box.argv() is not None else {}
         forge = {k: v for k, v in box.forge().items() if k not in ("GITLAB_HOST", "GITLAB_TOKEN")}
         want = {**box.env(), "AGENTBOX": "1", **box.caches(), **forge, **box.broker()}
+        skipped = git_headers(box.home)[1]
         check(
             p.returncode == 0
             and forge
             and seen == want
-            and p.stderr.count("\n") == 1
+            and p.stderr.count("\n") == 1 + len(skipped)
             and p.stderr.endswith("\n")
-            and str(box.home / store) in p.stderr,
-            f"agentbox omp with {label}: no GITLAB_HOST, no GITLAB_TOKEN, and one line on stderr that names "
-            f"the store: {p.returncode}, {p.stderr!r}, "
+            and str(box.home / store) in p.stderr
+            and all(str(s) in p.stderr for s in skipped),
+            f"agentbox omp with {label}: no GITLAB_HOST, no GITLAB_TOKEN, one line on stderr that names "
+            f"the store, and one that names each file that git gets no header from, {skipped}: "
+            f"{p.returncode}, {p.stderr!r}, "
             f"{ {k: seen.get(k) for k in ('GITLAB_HOST', 'GITLAB_TOKEN', 'GLAB_CONFIG_DIR')} }",
         )
+    forge_header_cases(check, root / "headers")
+
+
+def header_cases(check: Check, root: pathlib.Path) -> None:
+    """The git header entries of a run of omp on the store of `Box`, in place of the caller's
+    GIT_CONFIG_COUNT, AGENTBOX_GITHUB_TOKENS and GITLAB_TOKEN: BOX_OWNER's file, then github.com's
+    default.store, then BOX_GITLAB's group-a.store, each value the base64 of its <user>:<token>;
+    GIT_CONFIG_COUNT=3, AGENTBOX_GITHUB_TOKENS the two github.com files' and the GitLab variables as
+    the store's; and the worktree broker starts with the same GIT_CONFIG_COUNT and
+    AGENTBOX_GITHUB_TOKENS."""
+    caller = {"GIT_CONFIG_COUNT": "5", "AGENTBOX_GITHUB_TOKENS": "caller", "GITLAB_TOKEN": "caller"}
+    box = Box.fresh(root, "store")
+    p = box.run("omp", variables=caller)
+    seen = box.environment() if box.argv() is not None else {}
+    keys = [seen.get(f"GIT_CONFIG_KEY_{i}") for i in range(4)]
+    values = [seen.get(f"GIT_CONFIG_VALUE_{i}") for i in range(4)]
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and keys
+        == [
+            f"http.https://github.com/{BOX_OWNER}/.extraHeader",
+            "http.https://github.com/.extraHeader",
+            f"http.https://{BOX_GITLAB}/group-a/.extraHeader",
+            None,
+        ]
+        and values
+        == [
+            header_value(f"x-access-token:{BOX_OWNER_TOKEN}".encode()),
+            header_value(f"x-access-token:{BOX_TOKEN}".encode()),
+            header_value(f"oauth2:{BOX_TOKEN}".encode()),
+            None,
+        ],
+        f"agentbox omp: git header entry 0 for github.com/{BOX_OWNER}.store, 1 for github.com/default.store "
+        f"and 2 for {BOX_GITLAB}/group-a.store, each value the base64 of the file's <user>:<token>: "
+        f"{p.returncode}, {p.stderr!r}, {keys}, {values}",
+    )
+    tokens = f"{BOX_OWNER}={BOX_OWNER_TOKEN} default={BOX_TOKEN}"
+    names = ("GIT_CONFIG_COUNT", "AGENTBOX_GITHUB_TOKENS", "GITLAB_HOST", "GITLAB_TOKEN")
+    check(
+        [seen.get(k) for k in names] == ["3", tokens, BOX_GITLAB, BOX_TOKEN],
+        f"agentbox omp with the caller's GIT_CONFIG_COUNT=5, AGENTBOX_GITHUB_TOKENS and GITLAB_TOKEN: srt "
+        f"sees GIT_CONFIG_COUNT=3, AGENTBOX_GITHUB_TOKENS of the two github.com files, owner first, and the "
+        f"store's GitLab host and token: {[seen.get(k) for k in names]}",
+    )
+    heard = box.broker_env()
+    check(
+        heard == {"GIT_CONFIG_COUNT": "3", "AGENTBOX_GITHUB_TOKENS": tokens},
+        f"agentbox omp: the worktree broker starts with GIT_CONFIG_COUNT=3 and the same "
+        f"AGENTBOX_GITHUB_TOKENS: {heard}",
+    )
+
+
+def skip_cases(check: Check, root: pathlib.Path) -> None:
+    """The store files that a run of omp skips: with a store of no host directory, or of only such
+    files, srt sees no GIT_CONFIG_COUNT, no AGENTBOX_GITHUB_TOKENS and no GITLAB_TOKEN, also where
+    the caller set all three, and stderr holds the line of the GitLab token beside one line per
+    skipped file. Beside the good github.com default.store: a file whose token holds = or a
+    space or is empty, whose user holds a % or a tab, whose line names another host, or whose
+    name is -x.store or a_b.store; and the host directories of BAD_HOSTS, GitHub.com among them,
+    in a Box of their own, since a file system without case would not tell GitHub.com from
+    github.com. Each gets no entry and one line on stderr that names it, and no line holds a
+    token. The host directories are more than one besides github.com, so their run also holds the
+    line of the GitLab token."""
+    store = FORGE_STORE
+    github = store / "github.com"
+    caller = {"GIT_CONFIG_COUNT": "5", "AGENTBOX_GITHUB_TOKENS": "caller", "GITLAB_TOKEN": "caller"}
+    secret = f"T-s-{secrets.token_hex(4)}"
+
+    def write(h: pathlib.Path, relative: pathlib.PurePosixPath, line: str) -> None:
+        (h / relative).parent.mkdir(parents=True, exist_ok=True)
+        fsutil.write_private(h / relative, line.encode())
+
+    def empty(h: pathlib.Path) -> None:
+        shutil.rmtree(h / store)
+        (h / store).mkdir()
+
+    def only_skipped(h: pathlib.Path) -> None:
+        (h / github / f"{BOX_OWNER}.store").unlink()
+        write(h, github / DEFAULT_STORE, f"https://x-access-token:{secret}%41@github.com\n")
+        write(h, store / BOX_GITLAB / "group-a.store", f"https://{BOX_GITLAB}\n")
+
+    for label, change, bad in [
+        ("a store of no host directory", empty, []),
+        (
+            "a store of only files that agentbox skips",
+            only_skipped,
+            [github / DEFAULT_STORE, store / BOX_GITLAB / "group-a.store"],
+        ),
+    ]:
+        box = Box.fresh(root, change.__name__)
+        change(box.home)
+        p = box.run("omp", variables=caller)
+        seen = box.environment() if box.argv() is not None else {}
+        lines = p.stderr.splitlines()
+        check(
+            p.returncode == 0
+            and box.argv() is not None
+            and not [k for k in (*BROKER_FORGE, "GITLAB_TOKEN", "GIT_CONFIG_KEY_0") if k in seen]
+            and len(lines) == 1 + len(bad)
+            and p.stderr.endswith("\n")
+            and len([x for x in lines if "glab gets no token" in x]) == 1
+            and all(len([x for x in lines if str(box.home / b) in x]) == 1 for b in bad)
+            and secret not in p.stderr
+            and box.broker_env() == {},
+            f"agentbox omp with {label}, and the caller's GIT_CONFIG_COUNT, AGENTBOX_GITHUB_TOKENS and "
+            f"GITLAB_TOKEN: srt and the broker see none of the three, and stderr holds the GitLab line and "
+            f"one line per skipped file, with no token: {p.returncode}, {p.stderr!r}, "
+            f"{ {k: seen.get(k) for k in (*BROKER_FORGE, 'GITLAB_TOKEN')} }, {box.broker_env()}",
+        )
+
+    def bad_files(h: pathlib.Path) -> None:
+        (h / github / f"{BOX_OWNER}.store").unlink()
+        write(h, github / "eq.store", f"https://x-access-token:{secret}=x@github.com\n")
+        write(h, github / "space.store", f"https://x-access-token:{secret} x@github.com\n")
+        write(h, github / "other.store", f"https://x-access-token:{secret}@{BOX_GITLAB}\n")
+        write(h, github / "-x.store", f"https://x-access-token:{secret}@github.com\n")
+        write(h, github / "a_b.store", f"https://x-access-token:{secret}@github.com\n")
+        write(h, github / "percent.store", f"https://x%41y:{secret}@github.com\n")
+        write(h, github / "tab.store", f"https://x\ty:{secret}@github.com\n")
+        write(h, github / "empty.store", "https://x-access-token:@github.com\n")
+
+    def capital_host(h: pathlib.Path) -> None:
+        shutil.rmtree(h / github)
+        for host in BAD_HOSTS:
+            write(h, store / host / DEFAULT_STORE, f"https://x-access-token:{secret}@{host}\n")
+
+    gitlab = (f"http.https://{BOX_GITLAB}/group-a/.extraHeader", header_value(f"oauth2:{BOX_TOKEN}".encode()))
+    default = ("http.https://github.com/.extraHeader", header_value(f"x-access-token:{BOX_TOKEN}".encode()))
+    # GitHub.com is a second host directory besides github.com, so glab gets no token and its line.
+    names = ("eq", "space", "other", "-x", "a_b", "percent", "tab", "empty")
+    for label, change, bad, entries, tokens, glab in [
+        (
+            "github.com files whose token holds = or a space, whose line names another host, -x.store, "
+            "a_b.store, a user with a % or a tab, and an empty token",
+            bad_files,
+            [github / f"{n}.store" for n in names],
+            [default, gitlab],
+            f"default={BOX_TOKEN}",
+            0,
+        ),
+        (
+            f"the host directories {', '.join(BAD_HOSTS)}",
+            capital_host,
+            [store / host for host in BAD_HOSTS],
+            [gitlab],
+            None,
+            1,
+        ),
+    ]:
+        box = Box.fresh(root, change.__name__)
+        change(box.home)
+        p = box.run("omp")
+        seen = box.environment() if box.argv() is not None else {}
+        lines = p.stderr.splitlines()
+        got = [
+            (seen.get(f"GIT_CONFIG_KEY_{i}"), seen.get(f"GIT_CONFIG_VALUE_{i}"))
+            for i in range(len(entries) + 1)
+        ]
+        named = [len([x for x in lines if str(box.home / b) in x]) for b in bad]
+        check(
+            p.returncode == 0
+            and got == [*entries, (None, None)]
+            and seen.get("GIT_CONFIG_COUNT") == str(len(entries))
+            and seen.get("AGENTBOX_GITHUB_TOKENS") == tokens
+            and len(lines) == len(bad) + glab
+            and len([x for x in lines if "glab gets no token" in x]) == glab
+            and named == [1] * len(bad)
+            and secret not in p.stderr,
+            f"agentbox omp with {label}: each gets no git header entry and one line on stderr that names it, "
+            f"with no token, and the good files get theirs: {p.returncode}, {got}, "
+            f"{seen.get('AGENTBOX_GITHUB_TOKENS')}, {named}, {p.stderr!r}",
+        )
+
+
+def limit_cases(check: Check, root: pathlib.Path) -> None:
+    """A run of omp with 17 owner files in github.com and no other store file: git header entries
+    0 to 15 for the first 16 in name order, GIT_CONFIG_COUNT=16, AGENTBOX_GITHUB_TOKENS of the same
+    16, and one line on stderr that names the 17th, beside the line of the GitLab token. Then a
+    store file whose <user>:<token> is 120 bytes: its header value is one line, and its base64
+    decodes to the 120 bytes; a stub srt records the value itself, since a line break would end
+    the line of srt-env."""
+    github = FORGE_STORE / "github.com"
+    box = Box.fresh(root, "seventeen")
+    shutil.rmtree(box.home / FORGE_STORE)
+    (box.home / github).mkdir(parents=True)
+    owners = {f"Owner-{k:02d}": f"T-{k:02d}-{secrets.token_hex(4)}" for k in range(GIT_ENTRIES + 1)}
+    for name, token in owners.items():
+        fsutil.write_private(
+            box.home / github / f"{name}.store", f"https://x-access-token:{token}@github.com\n".encode()
+        )
+    p = box.run("omp")
+    seen = box.environment() if box.argv() is not None else {}
+    first = list(owners.items())[:GIT_ENTRIES]
+    want = [f"http.https://github.com/{name}/.extraHeader" for name, _ in first]
+    got = [seen.get(f"GIT_CONFIG_KEY_{i}") for i in range(GIT_ENTRIES + 1)]
+    last = str(box.home / github / f"Owner-{GIT_ENTRIES:02d}.store")
+    others = [x for x in p.stderr.splitlines() if last not in x]
+    check(
+        p.returncode == 0
+        and seen.get("GIT_CONFIG_COUNT") == str(GIT_ENTRIES)
+        and got == [*want, None]
+        and seen.get("AGENTBOX_GITHUB_TOKENS") == " ".join(f"{name}={token}" for name, token in first)
+        and p.stderr.count("\n") == len(others) + 1
+        and len(others) == 1
+        and "glab gets no token" in others[0]
+        and not [t for t in owners.values() if t in p.stderr],
+        f"agentbox omp with 17 owner files in github.com: GIT_CONFIG_COUNT=16, entries for the first 16 "
+        f"in name order, AGENTBOX_GITHUB_TOKENS of the same 16, and one line on stderr that names the 17th: "
+        f"{p.returncode}, {seen.get('GIT_CONFIG_COUNT')}, {got[-2:]}, {p.stderr!r}",
+    )
+
+    box = Box.fresh(root, "long")
+    user = "x-access-token"
+    token = "T-" + "a" * (LONG_CREDENTIAL - len(f"{user}:T-"))
+    fsutil.write_private(
+        box.home / github / f"{BOX_OWNER}.store", f"https://{user}:{token}@github.com\n".encode()
+    )
+    srt = box.home / ".local" / "bin" / "srt"
+    srt.write_text(
+        STUB_SRT.replace("exit ", 'printf \'%s\' "$GIT_CONFIG_VALUE_0" > "$home/srt-value"\nexit ', 1)
+    )
+    p = box.run("omp")
+    path = box.home / "srt-value"
+    value = path.read_text() if path.exists() else ""
+    prefix = "Authorization: Basic "
+    try:
+        decoded = base64.b64decode(value.removeprefix(prefix), validate=True)
+    except ValueError:
+        decoded = b""
+    check(
+        p.returncode == 0
+        and len(f"{user}:{token}") == LONG_CREDENTIAL
+        and value.startswith(prefix)
+        and "\n" not in value
+        and decoded == f"{user}:{token}".encode(),
+        f"agentbox omp with a store file whose <user>:<token> is 120 bytes: GIT_CONFIG_VALUE_0 is one line, "
+        f"and its base64 decodes to the 120 bytes: {p.returncode}, {value!r}",
+    )
+
+
+def order_cases(check: Check, root: pathlib.Path) -> None:
+    """The order of the git header entries is byte order, also under a locale that sorts by letter
+    first: sandbox/agentbox omp, run by /bin/sh and by each of bash and dash on the PATH, with
+    LC_ALL=en_US.UTF-8, on a store whose github.com directory holds the owner files of
+    ORDER_NAMES. Where the system lacks that locale, the shell sorts in byte order anyway."""
+    want = [f"http.https://github.com/{name}/.extraHeader" for name in sorted(ORDER_NAMES)]
+    shells = ["/bin/sh", *(found for name in ("bash", "dash") if (found := shutil.which(name)))]
+    for k, shell in enumerate(shells):
+        box = Box.fresh(root, str(k))
+        shutil.rmtree(box.home / FORGE_STORE)
+        (box.home / FORGE_STORE / "github.com").mkdir(parents=True)
+        for name in ORDER_NAMES:
+            line = f"https://x-access-token:T-{name}@github.com\n".encode()
+            fsutil.write_private(box.home / FORGE_STORE / "github.com" / f"{name}.store", line)
+        p = subprocess.run(
+            [shell, str(REPO / "sandbox" / "agentbox"), "omp"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=box.env(LC_ALL="en_US.UTF-8"),
+            timeout=60,
+            check=False,
+        )
+        seen = box.environment() if box.argv() is not None else {}
+        got = [seen.get(f"GIT_CONFIG_KEY_{i}") for i in range(len(ORDER_NAMES))]
+        check(
+            p.returncode == 0 and got == want,
+            f"agentbox omp run by {shell} with LC_ALL=en_US.UTF-8: the owner files' entries in byte order, "
+            f"{sorted(ORDER_NAMES)}: {p.returncode}, {got}, {p.stderr.strip()!r}",
+        )
+
+
+def forge_header_cases(check: Check, root: pathlib.Path) -> None:
+    """The git header entries and AGENTBOX_GITHUB_TOKENS of sandbox/agentbox: `header_cases`,
+    `skip_cases`, `limit_cases` and `order_cases`."""
+    header_cases(check, root / "entries")
+    skip_cases(check, root / "skipped")
+    limit_cases(check, root / "limit")
+    order_cases(check, root / "order")
 
 
 def broker_edge_cases(check: Check, root: pathlib.Path) -> None:

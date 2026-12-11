@@ -406,7 +406,10 @@ list `guard-paths.json`, which oh-my-pi and Antigravity also render, holds its p
 
 **The gh wrapper** `~/.local/bin/gh` ([`gh-token.py`](scripts.md#gh-token-py)) finds the
 repository's owner, reads the owner's store file, else `default.store`, and runs the real gh with
-`GH_TOKEN` set and `GITHUB_TOKEN` removed. With no token, or for a host other than `github.com`,
+`GH_TOKEN` set and `GITHUB_TOKEN` removed. Where `AGENTBOX_GITHUB_TOKENS` is set, as `agentbox`
+sets it, the wrapper reads no store file: it takes the token of the owner's item there, the owner
+compared without case, else that of the item `default`, else none. With no token, or for a host
+other than `github.com`,
 it removes both and sets `GH_CONFIG_DIR` to an empty directory, so gh reads no stored login. It
 refuses a command, and runs nothing, where an argument that gh may read as `-R`, but that the
 wrapper cannot read as `-R` with certainty, names another owner or host.
@@ -421,6 +424,30 @@ directory's name, and the user and the token not empty and free of `%` and white
 `GITLAB_HOST` as the directory's name and `GITLAB_TOKEN` as the token; glab sends that token only
 to that host. Otherwise it removes the
 caller's `GITLAB_TOKEN`, prints one line on stderr that names the store, and starts the frontend.
+
+**git and gh tokens under `agentbox`.** The launcher also passes the store's tokens as variables.
+It removes the caller's `GIT_CONFIG_COUNT` and `AGENTBOX_GITHUB_TOKENS`. It reads the host
+directories in byte order, and in each the owners' store files in byte order, then
+`default.store`. It takes a file whose directory's name is a host name in lower case, whose
+`<name>` is in `[A-Za-z0-9-]+` and does not start with `-`, and whose first line is
+`https://<user>:<token>@<host>` with `<host>` the directory's name, the user free of `:`, `/`,
+`@`, `%` and white space, and the token of `[A-Za-z0-9_.-]` only; it skips any other with one line
+on stderr that names the file and no token. For each file taken, at most 16, it exports one entry
+of git's configuration through the environment, numbered from 0:
+
+```sh
+GIT_CONFIG_KEY_<i>=http.https://<host>/<name>/.extraHeader    # http.https://<host>/.extraHeader for default.store
+GIT_CONFIG_VALUE_<i>=Authorization: Basic <base64 of <user>:<token>>
+```
+
+and `GIT_CONFIG_COUNT` as the number of entries. git sends a header whose URL matches the request.
+With an owner's entry before its host's, git sends only the owner's header to that owner's
+repositories, and the host's header to every other owner. It exports `AGENTBOX_GITHUB_TOKENS` as
+`<name>=<token>` of each `github.com` file with an entry, in the same order, joined by one space,
+and the gh wrapper takes its token from there. No token is an argument of a program that the
+launcher starts. It exports these variables before it starts the worktree broker, so that the git
+that the broker runs inside srt inherits them. The store stays readable inside the box, as each
+frontend's `own` above allows.
 
 **The proxy's credentials and a credential manager.** srt's proxy URL carries a user name and a
 password, `http://<user>:<password>@<loopback host>:<port>`. After a request through the proxy
