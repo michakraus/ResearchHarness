@@ -92,9 +92,40 @@
 # Otherwise it removes the caller's GITLAB_TOKEN, writes one line on stderr that names the store,
 # and starts the program all the same.
 #
+# The git headers: the script removes the caller's GIT_CONFIG_COUNT and AGENTBOX_GITHUB_TOKENS,
+# always. It reads these entries of the token store, and no others: (a) each entry at the top of
+# the store, hidden ones included, that is a directory or a link to one; one whose name is a host
+# name in lower case (labels of a-z, 0-9 and -, each starting with a letter or a digit, joined by
+# dots) is a host directory, and a directory whose name is no host name in lower case gets one
+# line on stderr that names it; (b) in each host directory, each entry whose name ends in .store,
+# hidden ones included: the store files. A file, a FIFO or a dangling link at the top of the
+# store, an entry of a host directory whose name does not end in .store, and the entries of a
+# directory in a host directory are not read and get no line. It reads the host directories in
+# name order, and in each the store files other than default.store in name order, then
+# default.store; name order is byte order, as in the C locale, on every system. It takes a store
+# file where it is a regular file, its name before .store is an owner's name (letters, digits and
+# -, starting with a letter or a digit), its first line is https://<user>:<token>@<host>, <host>
+# the directory's name, <user> not empty and free of :, /, @, % and white space, and <token> not
+# empty and of letters, digits, _, . and - only, and base64 prints base64 for <user>:<token>. Each
+# store file that it does not take gets one line on stderr that names it and no value. For each
+# file taken, at most the first 16, it exports one entry of git's configuration, numbered from 0:
+# GIT_CONFIG_KEY_<i> is http.https://<host>/<owner>/.extraHeader, or
+# http.https://<host>/.extraHeader for default.store, and GIT_CONFIG_VALUE_<i> is
+# "Authorization: Basic <b>", <b> the base64 of <user>:<token> with no line break. A file after
+# the 16th gets no entry and one line on stderr. It exports GIT_CONFIG_COUNT as the number of
+# entries where that is at least 1. With the owner's entry before the host's, git sends only the
+# owner's header to a repository of that owner. It exports AGENTBOX_GITHUB_TOKENS as
+# <owner>=<token> of each github.com file with an entry, in the same order, joined by one space,
+# default the owner of default.store, where there is at least one; the gh wrapper,
+# scripts/gh-token.py, takes its token from there. No token is an argument of a program that the
+# script starts: base64 reads it from the shell's builtin printf. Each frontend's branch calls
+# forge before broker, so that the broker, and every git that it runs inside srt, inherit these
+# variables.
+#
 # Outside a subshell, the script assigns no shell variable other than AGENTBOX, the three cache
 # variables, GLAB_CONFIG_DIR, GH_CONFIG_DIR, AGENTBOX_BROKER, AGENTBOX_BROKER_TOKEN,
-# AGENTBOX_SETTINGS, GIT_TERMINAL_PROMPT, GITLAB_HOST and GITLAB_TOKEN, so that every other
+# AGENTBOX_SETTINGS, GIT_TERMINAL_PROMPT, GITLAB_HOST, GITLAB_TOKEN, GIT_CONFIG_COUNT,
+# GIT_CONFIG_KEY_<i>, GIT_CONFIG_VALUE_<i> and AGENTBOX_GITHUB_TOKENS, so that every other
 # variable of the caller but GITLAB_ACCESS_TOKEN and OAUTH_TOKEN, which it removes, reaches the
 # program unchanged; each value is a positional parameter. It exits 2 with one line on stderr, and
 # starts nothing, when no frontend or an unknown one is named, when AGENTBOX is set, when srt or a
@@ -300,13 +331,132 @@ gitlab() {
     esac
 }
 
-# forge: export GIT_TERMINAL_PROMPT=0, remove GITLAB_ACCESS_TOKEN and OAUTH_TOKEN, and export
-# GITLAB_HOST and GITLAB_TOKEN as gitlab prints them; with nothing printed, remove GITLAB_TOKEN
-# and write one line on stderr.
+# take <file> <host>: print the words of headers for the store file <file> of the host directory
+# <host> and count it in i, where it takes the file and fewer than 16 are taken; otherwise write
+# one line on stderr that names the file and no value. A store file is an entry of a host
+# directory whose name ends in .store, hidden ones included; headers passes each, and no other
+# entry. The header comment of this script, under "The git headers", lists the whole domain of
+# entries that the script reads. A <file> that does not exist and is no symbolic link, an
+# unmatched glob or a missing default.store, gets no line; a directory, a FIFO or a dangling link
+# gets its line and is not read. A first line with a NUL byte counts as empty, since a command
+# substitution drops the byte. sed's own error on a file that it cannot read goes nowhere. It
+# unsets its variables first, so that none of them is exported from the caller to its programs.
+# Call it from headers only: its variables then stay in that subshell.
+take() {
+    unset name line rest user token key github b
+    if [ ! -f "$1" ]; then
+        if [ -e "$1" ] || [ -L "$1" ]; then
+            printf 'agentbox: git gets no header from %s: it is no regular file\n' "$1" >&2
+        fi
+        return 0
+    fi
+    name=${1##*/}
+    name=${name%.store}
+    case $(sed -n 1p "$1" 2>/dev/null | tr -cd '\000' | wc -c) in
+    *[1-9]*) line= ;;
+    *) line=$(sed -n 1p "$1" 2>/dev/null) ;;
+    esac
+    rest=${line#https://}
+    user=${rest%%:*}
+    token=${rest#*:}
+    token=${token%%@*}
+    case $name in
+    "" | *[!A-Za-z0-9-]* | -*)
+        printf 'agentbox: git gets no header from %s: its name is no owner name before .store\n' "$1" >&2
+        return 0
+        ;;
+    esac
+    case $user in
+    "" | *[:/@%]* | *[[:space:]]*) user= ;;
+    esac
+    case $token in
+    "" | *[!A-Za-z0-9_.-]*) token= ;;
+    esac
+    if [ "$line" != "https://$user:$token@$2" ] || [ -z "$user" ] || [ -z "$token" ]; then
+        printf 'agentbox: git gets no header from %s: its first line is not https://<user>:<token>@%s with a token of letters, digits, _, . and -\n' \
+            "$1" "$2" >&2
+        return 0
+    fi
+    if [ "$i" -ge 16 ]; then
+        printf 'agentbox: git gets no header from %s: 16 store files have one already\n' "$1" >&2
+        return 0
+    fi
+    if [ "$name" = default ]; then
+        key=http.https://$2/.extraHeader
+    else
+        key=http.https://$2/$name/.extraHeader
+    fi
+    github=-
+    if [ "$2" = github.com ]; then
+        github=$name=$token
+    fi
+    b=$(printf '%s' "$user:$token" | base64 | tr -d '\n')
+    case $b in
+    "" | *[!A-Za-z0-9+/=]*)
+        printf 'agentbox: git gets no header from %s: base64 printed no base64\n' "$1" >&2
+        return 0
+        ;;
+    esac
+    printf '%s %s %s %s\n' "$i" "$key" "$b" "$github"
+    i=$((i + 1))
+}
+
+# headers: print, for each store file that git gets a header from, as the header says, the four
+# words <i> <key> <base64> <github>: <i> counts from 0, <key> is the name of the header entry,
+# <base64> the base64 of <user>:<token>, and <github> <owner>=<token> for a file of github.com and
+# - for any other. It passes to take each entry of a host directory whose name ends in .store,
+# hidden ones included, and writes one line on stderr for each directory at the top of the store,
+# hidden ones included, whose name is no host name in lower case. The globs */ .[!.]*/ ..?*/ list
+# each directory there and each link to one, but . and ..; a glob that matches nothing stays as
+# it is, which [ -d ] skips. No word holds white space or a glob character. The base64 reads
+# <user>:<token> from the builtin printf, and tr removes the line breaks that GNU base64 puts
+# after 76 characters. LC_ALL=C makes every glob list its names in byte order. Run it in a command
+# substitution: it assigns its own variables, which then stay in the subshell.
+headers() {
+    LC_ALL=C
+    i=0
+    store=$HOME/.config/research-harness/forge
+    for dir in "$store"/*/ "$store"/.[!.]*/ "$store"/..?*/; do
+        [ -d "$dir" ] || continue
+        host=${dir%/}
+        host=${host##*/}
+        case $host in
+        "" | *[!a-z0-9.-]* | [.-]* | *. | *..* | *.-*)
+            printf 'agentbox: git gets no header from %s: its name is no host name in lower case\n' "${dir%/}" >&2
+            continue
+            ;;
+        esac
+        for file in "$dir".store "$dir".*.store "$dir"*.store; do
+            [ "$file" = "${dir}default.store" ] || take "$file" "$host"
+        done
+        take "${dir}default.store" "$host"
+    done
+}
+
+# forge: export GIT_TERMINAL_PROMPT=0, remove GITLAB_ACCESS_TOKEN, OAUTH_TOKEN, GIT_CONFIG_COUNT and
+# AGENTBOX_GITHUB_TOKENS, export the git header entries and AGENTBOX_GITHUB_TOKENS as headers
+# prints them, and GITLAB_HOST and GITLAB_TOKEN as gitlab prints them; with nothing printed by
+# gitlab, remove GITLAB_TOKEN and write one line on stderr.
 forge() {
     GIT_TERMINAL_PROMPT=0
     export GIT_TERMINAL_PROMPT
-    unset GITLAB_ACCESS_TOKEN OAUTH_TOKEN
+    unset GITLAB_ACCESS_TOKEN OAUTH_TOKEN GIT_CONFIG_COUNT AGENTBOX_GITHUB_TOKENS
+    # shellcheck disable=SC2046 # headers prints words with no white space and no glob character
+    set -- $(headers)
+    while [ "$#" -ge 4 ]; do
+        case $1 in
+        [0-9] | 1[0-5]) ;;
+        *) break ;;
+        esac
+        export "GIT_CONFIG_KEY_$1=$2" "GIT_CONFIG_VALUE_$1=Authorization: Basic $3"
+        GIT_CONFIG_COUNT=$(($1 + 1))
+        export GIT_CONFIG_COUNT
+        if [ "$4" != - ]; then
+            AGENTBOX_GITHUB_TOKENS=${AGENTBOX_GITHUB_TOKENS:+$AGENTBOX_GITHUB_TOKENS }$4
+            export AGENTBOX_GITHUB_TOKENS
+        fi
+        shift 4
+    done
     set -- "$(gitlab)"
     if [ -z "$1" ]; then
         unset GITLAB_TOKEN
@@ -352,8 +502,8 @@ claude)
     shift
     check claude claude "$@"
     caches
-    broker claude
     forge
+    broker claude
     AGENTBOX=1
     export AGENTBOX
     set -- "$(resolve claude)" --settings "$HOME/.config/research-harness/sandbox/claude-inner-off.json" "$@"
@@ -364,8 +514,8 @@ opencode)
     shift
     check opencode opencode "$@"
     caches
-    broker opencode
     forge
+    broker opencode
     AGENTBOX=1
     export AGENTBOX
     # OpenCode takes --standalone after a subcommand, not before it
@@ -383,8 +533,8 @@ omp)
     shift
     check omp omp "$@"
     caches
-    broker omp
     forge
+    broker omp
     AGENTBOX=1
     export AGENTBOX
     set -- "$(resolve omp)" --approval-mode yolo "$@"
@@ -395,8 +545,8 @@ agy)
     shift
     check antigravity agy "$@"
     caches
-    broker antigravity
     forge
+    broker antigravity
     AGENTBOX=1
     export AGENTBOX
     set -- "$(resolve agy)" "$@"

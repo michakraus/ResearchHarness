@@ -167,7 +167,10 @@ read them too ([The policy file](../components/sandbox.md#the-policy-file)).
 **A frontend can read every forge token.** git and the gh wrapper read the token store
 `~/.config/research-harness/forge` inside the sandbox, so each frontend's settings allow its
 reads, and a command that a frontend runs can read each fine-grained token of it. `agentbox` also
-exports the one GitLab token as `GITLAB_TOKEN`. Each token reaches only its own owner's
+exports the one GitLab token as `GITLAB_TOKEN`, up to 16 tokens of the store as git's
+`http.<url>.extraHeader` in `GIT_CONFIG_VALUE_<i>`, and the `github.com` ones among them in
+`AGENTBOX_GITHUB_TOKENS`, which the gh wrapper reads in place of the store, so a command can read
+them in its environment too. Each token reaches only its own owner's
 repositories on its forge, and the forge enforces that limit; the sandbox does not filter the
 operations ([The forge tokens](../components/sandbox.md#the-forge-tokens)).
 

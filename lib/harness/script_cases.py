@@ -2636,11 +2636,72 @@ def gh_token_status_cases(check: Callable[[object, str], None], tmp: pathlib.Pat
     )
 
 
+def gh_token_variable_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """scripts/gh-token.py with AGENTBOX_GITHUB_TOKENS set, beside a store whose JuliaX.store and
+    default.store hold other tokens: the entry of the owner, compared without case, else the entry
+    `default`, named so exactly, else no token, the no-token GH_CONFIG_DIR, and no read of the
+    store; an empty value holds no entry, and of two items of one owner the first counts. A host
+    other than github.com gets no token. A value with an item that is not `<owner>=<token>`, both
+    not empty, exits 2 with one line on stderr that names the variable and no value, and runs no
+    gh."""
+    stored = {name: f"S-{name}-{secrets.token_hex(4)}" for name in ("JuliaX", "default")}
+    home = GhHome.fresh(tmp / "variable", stored)
+    owner, fallback = f"T1-{secrets.token_hex(4)}", f"T0-{secrets.token_hex(4)}"
+    both = f"juliax={owner} default={fallback}"
+    names = {**stored, "T1": owner, "T0": fallback}
+    for args, value, want, label in [
+        (["repo", "view", "JuliaX/r"], both, owner, "the owner's entry, compared without case"),
+        (["repo", "view", "other/r"], both, fallback, "another owner: the entry default"),
+        (["repo", "view", "other/r"], f"juliax={owner}", None, "another owner and no entry default: none"),
+        (["repo", "view", "JuliaX/r"], "", None, "an empty value: no entry, and no store file"),
+        (["repo", "view", "ghe.example.org/JuliaX/r"], both, None, "a host other than github.com: none"),
+        (
+            ["repo", "view", "JuliaX/r"],
+            f"JuliaX={owner} juliax={fallback}",
+            owner,
+            "two items of the owner in another case: the first",
+        ),
+        (
+            ["repo", "view", "other/r"],
+            f"Default={owner} default={fallback}",
+            fallback,
+            "another owner beside the owner Default: the entry named default exactly",
+        ),
+    ]:
+        seen = home.run(*args, variables={"AGENTBOX_GITHUB_TOKENS": value, "GITHUB_TOKEN": "caller"})
+        check(
+            seen.status == 0
+            and seen.runs == 1
+            and seen.token == want
+            and seen.github_token is None
+            and (want is not None or (seen.config_empty and seen.config_dir is not None))
+            and seen.args == args,
+            f"gh-token.py with AGENTBOX_GITHUB_TOKENS, {label}: the stub runs once with "
+            f"{'no token and an empty GH_CONFIG_DIR' if want is None else 'that token'}: {seen.status}, "
+            f"{seen.runs}, {[k for k, v in names.items() if v == seen.token]}, "
+            f"{seen.config_dir}, {seen.config_empty}, {seen.stderr.strip()!r}",
+        )
+    for value in ("juliax", f"={owner}", "juliax=", f"juliax={owner} default"):
+        seen = home.run("repo", "view", "JuliaX/r", variables={"AGENTBOX_GITHUB_TOKENS": value})
+        check(
+            seen.status == GH_REFUSED
+            and seen.runs == 0
+            and seen.stderr.count("\n") == 1
+            and seen.stderr.endswith("\n")
+            and "AGENTBOX_GITHUB_TOKENS" in seen.stderr
+            and owner not in seen.stderr,
+            f"gh-token.py with AGENTBOX_GITHUB_TOKENS={value.replace(owner, 'T1')!r}: exit 2, one line on "
+            f"stderr that names the variable and holds no token, and no gh: {seen.status}, {seen.runs}, "
+            f"{seen.stderr.replace(owner, 'T1')!r}",
+        )
+
+
 def gh_token_cases(check: Callable[[object, str], None]) -> None:
     """The cases of scripts/gh-token.py, each in a scratch home of its own."""
     with tempfile.TemporaryDirectory(prefix="harness-gh-token-") as name:
         tmp = pathlib.Path(name)
         gh_token_owner_cases(check, tmp)
+        gh_token_variable_cases(check, tmp)
         gh_token_refusal_cases(check, tmp)
         gh_token_no_token_cases(check, tmp)
         gh_token_path_cases(check, tmp)
