@@ -707,21 +707,21 @@ holds no item, and of two items of one owner the first counts. Where the variabl
 reads `~/.config/research-harness/forge/github.com/<owner>.store`, the name compared without
 case, as GitHub compares it, else `default.store`, and the token is the password of the file's
 line. It sets `GH_TOKEN` to the token and removes `GITHUB_TOKEN`. Then it runs the first `gh` on
-the `PATH` that is an executable
-file, whose resolved file is not the wrapper, and whose bytes are not the wrapper's, with the same
-arguments, and exits with its status. A host other than `github.com` gets no token: in
-`--hostname` in any argument, also after a `--`, in a non-empty `GH_HOST`, in the command's own
-argument, in `-R` or in `GH_REPO`; an `origin` of another host names no owner. With no token it
-removes `GH_TOKEN` and `GITHUB_TOKEN` and sets `GH_CONFIG_DIR` to a new empty directory, so gh
-reads no stored login either, and removes the directory when gh ends. With a token, the caller's
-`GH_CONFIG_DIR` stays. A host other than `github.com` in `--hostname` or `GH_HOST` comes first:
-the wrapper then reads no owner and refuses nothing.
+the `PATH` that is an executable file, whose resolved file is not the wrapper, and whose bytes are
+not the wrapper's, with the same arguments, and exits with its status. A host other than
+`github.com` gets no token: in `--hostname` in any argument, also after a `--`, in a non-empty
+`GH_HOST`, in the command's own argument, in `-R` or in `GH_REPO`; an `origin` of another host
+names no owner. With no token it removes `GH_TOKEN` and `GITHUB_TOKEN` and sets `GH_CONFIG_DIR` to
+a new empty directory, so gh reads no stored login either, and removes the directory when gh ends.
+With a token, the caller's `GH_CONFIG_DIR` stays. A host other than `github.com` in `--hostname`
+or `GH_HOST` comes first: the wrapper then reads no owner and refuses nothing.
 
 It exits with status 2 and one line on stderr, and runs nothing, on the refusal above, on a store
 file that it cannot read or whose line holds no password, on an item of `AGENTBOX_GITHUB_TOKENS`
 that is not `<owner>=<token>` with both not empty, with a line that names the variable and no
-value, and when the `PATH` holds no gh but the wrapper. It uses the standard library only, and runs on Python 3.9 or later, the `python3` of
-macOS. The `gh_token` cases of `lib/harness/script_cases.py` run it with a stub gh in scratch homes.
+value, and when the `PATH` holds no gh but the wrapper. It uses the standard library only, and
+runs on Python 3.9 or later, the `python3` of macOS. The `gh_token` cases of
+`lib/harness/script_cases.py` run it with a stub gh in scratch homes.
 
 ## `sealed.py`
 

@@ -37,11 +37,10 @@ else none; an empty value holds no item. Where the variable is not set, it reads
 without case, as GitHub compares it, else `default.store`; each file holds the one line
 `https://<user>:<token>@github.com` of git's `credential-store`, and the token is the line's
 password. It sets GH_TOKEN to the token, removes GITHUB_TOKEN, and runs the real gh with the same
-arguments: the first
-`gh` on the PATH that is an executable file, whose resolved file is not this script, and whose
-bytes are not this script's, so that a second copy of the wrapper is skipped too. It exits with
-gh's status, 128 and the signal's number where a signal ends gh; a Ctrl-C goes to gh, and the
-wrapper waits for it.
+arguments: the first `gh` on the PATH that is an executable file, whose resolved file is not this
+script, and whose bytes are not this script's, so that a second copy of the wrapper is skipped
+too. It exits with gh's status, 128 and the signal's number where a signal ends gh; a Ctrl-C goes
+to gh, and the wrapper waits for it.
 
 A host other than github.com gets no token: in `--hostname` (any command, any argument, also after
 a `--`), in a non-empty GH_HOST, in the command's own argument, in `-R` or in GH_REPO; an `origin`
@@ -54,8 +53,8 @@ nothing.
 It exits 2 with one line on stderr, and runs nothing, on the refusal above, on a store file that it
 cannot read or whose line holds no password, on an item of AGENTBOX_GITHUB_TOKENS that is not
 `<owner>=<token>`, both not empty, with a line that names the variable and no value, and when the
-PATH holds no gh but this script. The
-standard library only, and Python 3.9 or later, the python3 of macOS.
+PATH holds no gh but this script. The standard library only, and Python 3.9 or later, the python3
+of macOS.
 """
 
 from __future__ import annotations

@@ -356,8 +356,9 @@ A refused run makes no run directory.
 An agent's GitHub and GitLab operations use fine-grained tokens that you make, one for each
 GitHub owner and one group access token for the GitLab group. The forge then limits each token
 to its owner. The harness passes the tokens and does not filter the operations. git routes them
-with its own owner-scoped credential sections and its `credential-store`, glab gets one token from
-the environment, and only gh needs a wrapper, because gh reads one token for each host.
+with its own owner-scoped credential sections and its `credential-store`, and under `agentbox`
+also with owner-scoped header entries in its environment; glab gets one token from the
+environment, and only gh needs a wrapper, because gh reads one token for each host.
 
 **The token store** is `~/.config/research-harness/forge/<host>/<name>.store`, one file for each
 token, mode 600, in the format of git's `credential-store`: one line
@@ -409,10 +410,9 @@ repository's owner, reads the owner's store file, else `default.store`, and runs
 `GH_TOKEN` set and `GITHUB_TOKEN` removed. Where `AGENTBOX_GITHUB_TOKENS` is set, as `agentbox`
 sets it, the wrapper reads no store file: it takes the token of the owner's item there, the owner
 compared without case, else that of the item `default`, else none. With no token, or for a host
-other than `github.com`,
-it removes both and sets `GH_CONFIG_DIR` to an empty directory, so gh reads no stored login. It
-refuses a command, and runs nothing, where an argument that gh may read as `-R`, but that the
-wrapper cannot read as `-R` with certainty, names another owner or host.
+other than `github.com`, it removes both and sets `GH_CONFIG_DIR` to an empty directory, so gh
+reads no stored login. It refuses a command, and runs nothing, where an argument that gh may read
+as `-R`, but that the wrapper cannot read as `-R` with certainty, names another owner or host.
 
 **glab and gh under `agentbox`.** The launcher exports `GIT_TERMINAL_PROMPT=0`, and
 `GLAB_CONFIG_DIR` and `GH_CONFIG_DIR`, the empty directories `glab` and `gh` of the run directory,
@@ -430,10 +430,11 @@ It removes the caller's `GIT_CONFIG_COUNT` and `AGENTBOX_GITHUB_TOKENS`. It read
 directories in byte order, and in each the owners' store files in byte order, then
 `default.store`. It takes a file whose directory's name is a host name in lower case, whose
 `<name>` is in `[A-Za-z0-9-]+` and does not start with `-`, and whose first line is
-`https://<user>:<token>@<host>` with `<host>` the directory's name, the user free of `:`, `/`,
-`@`, `%` and white space, and the token of `[A-Za-z0-9_.-]` only; it skips any other with one line
-on stderr that names the file and no token. For each file taken, at most 16, it exports one entry
-of git's configuration through the environment, numbered from 0:
+`https://<user>:<token>@<host>` with `<host>` the directory's name, the user not empty and free of
+`:`, `/`, `@`, `%` and white space, and the token not empty and of `[A-Za-z0-9_.-]` only; it skips
+any other directory or file with one line on stderr that names it and no token. For each file
+taken, at most 16, it exports one entry of git's configuration through the environment, numbered
+from 0:
 
 ```sh
 GIT_CONFIG_KEY_<i>=http.https://<host>/<name>/.extraHeader    # http.https://<host>/.extraHeader for default.store
