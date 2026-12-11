@@ -11,9 +11,12 @@
 #   stage       staged   range
 #   changelog   —        BLOCKS   a change of src/, ext/ or Project.toml needs an entry; `changelog`
 #   tense       WARNS    BLOCKS   an added line that dates a text; see `tense`
+#   format      —        BLOCKS   a .jl file that the diff adds or changes is formatted; `format`
 #
-# Exit 1 when a stage that blocks fails, 2 for a call that names no diff, else 0. Neither stage
-# reads the working tree: each reads the files of the commit, or of the index for `staged`.
+# The pre-commit hook checks the formatting of the staged files in a stage of its own, so `staged`
+# runs no `format` stage. Exit 1 when a stage that blocks fails, 2 for a call that names no diff,
+# else 0. No stage reads the working tree: each reads the files of the commit, or of the index for
+# `staged`.
 #
 # Included rather than run as the program file, this file defines its functions and runs nothing.
 
@@ -362,14 +365,91 @@ function tense(d::Diff; blocking)
     return !blocking
 end
 
+# The stage `format`.
+
+"""
+The `format` function of JuliaFormatter 2.14 or later, the version that the pre-commit hook
+needs, or `nothing` with the reason on stdout. The harness Julia environment comes first in the
+load path, as in the hook; on a CI runner, which has none, the default environment provides it.
+"""
+function formatter()
+    env = get(ENV, "RESEARCH_HARNESS_JULIA",
+        joinpath(homedir(), ".local", "share", "research-harness", "julia"))
+    env in LOAD_PATH || pushfirst!(LOAD_PATH, env)
+    id = Base.identify_package("JuliaFormatter")
+    if id === nothing
+        println("$(RED)format: FAILED$(NC) — JuliaFormatter is in no environment of the load path.")
+        return nothing
+    end
+    package = Base.require(id)
+    version = pkgversion(package)
+    if version === nothing || version < v"2.14"
+        println("$(RED)format: FAILED$(NC) — JuliaFormatter $version is older than 2.14.")
+        return nothing
+    end
+    return package.format
+end
+
+"""
+Stage `format`, for a range. Each `.jl` file that the range adds or changes is formatted to the
+`.JuliaFormatter.toml` of the head commit, as the pre-commit hook checks the staged files. The file
+and the configuration are written from the commit to a temporary directory, at their paths in the
+repository, so the `ignore` patterns of the configuration apply as they do in the repository. A
+file that JuliaFormatter cannot parse, or that git cannot show, is not formatted: its path and the
+reason go to stderr. `showerror` runs in the latest world, so the method of JuliaFormatter's
+parser, which loads at run time, prints the error. Returns whether the stage passes.
+"""
+function format_stage(d::Diff)
+    pairs = changed(d)
+    if pairs === nothing
+        println("$(RED)format: FAILED$(NC) — git cannot list the changes of $(only(d.args)).")
+        return false
+    end
+    files = [p for (s, p) in pairs if s != "D" && endswith(p, ".jl")]
+    if isempty(files)
+        println("$(GREEN)format: no Julia file changes$(NC)")
+        return true
+    end
+    format = formatter()
+    format === nothing && return false
+    bad = mktempdir() do dir
+        config = show_new(d, ".JuliaFormatter.toml")
+        config === nothing || write(joinpath(dir, ".JuliaFormatter.toml"), config)
+        filter(files) do path
+            text = show_new(d, path)
+            if text === nothing
+                println(stderr, path, ": git cannot show the file of ", d.head)
+                return true
+            end
+            file = joinpath(dir, path)
+            mkpath(dirname(file))
+            write(file, text)
+            try
+                !Base.invokelatest(format, file; overwrite = false, throw_on_error = true)
+            catch e
+                println(stderr, path, ": ", Base.invokelatest(sprint, showerror, e))
+                true
+            end
+        end
+    end
+    if isempty(bad)
+        println("$(GREEN)format: ok$(NC)")
+        return true
+    end
+    println("$(RED)format: FAILED$(NC) — run JuliaFormatter over these files, then commit them:")
+    println(indent(bad))
+    return false
+end
+
 "The stages of the staged diff, for the pre-commit hook: the tense lint, as a warning."
 staged_stages() = tense(staged_diff(); blocking = false)
 
-"The stages of the range `base...head`, for CI: the changelog check and the tense lint."
+"The stages of the range `base...head`, for CI: changelog, tense and format."
 function range_stages(base, head)
     d = range_diff(base, head)
     ok = changelog(d)
     ok &= tense(d; blocking = true)
+    ok &= format_stage(d)
     return ok
 end
 

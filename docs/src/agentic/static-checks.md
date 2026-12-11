@@ -24,7 +24,7 @@ deleted, so that the instructions do not grow and nothing says the same thing tw
 | check | what it finds | where it runs | blocks |
 |:--|:--|:--|:--|
 | test layout | a test file outside the layout of the test groups | pre-commit, on a commit that touches `test/` | yes |
-| JuliaFormatter | code that is not in the repository's style | pre-commit, on the staged files; `gate.jl` step `format` | yes |
+| JuliaFormatter | code that is not in the repository's style | pre-commit, on the staged files; `gate.jl` step `format`; the `static` job of CI, on the files that a pull request adds or changes | yes |
 | NFC | a source that is not in Unicode normal form C | pre-commit, on the staged files | yes |
 | package load | a package that does not load | pre-commit, `using` in a fresh process | yes |
 | `fatou lint` | lint findings of the Fatou language server | pre-commit | no: advisory, with a time limit of 60 s |

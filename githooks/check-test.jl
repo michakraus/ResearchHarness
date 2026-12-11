@@ -44,14 +44,24 @@ const BASE = Dict(
     "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = x\n\nend\n",
     "docs/src/index.md" => "# Fixture\n",
     "changelog.d/README.md" => "The fragments.\n",
+    ".JuliaFormatter.toml" => "style = \"sciml\"\n",
 )
 
-"The environment of git in a fixture: no global or system configuration, a fixed identity."
+"The harness Julia environment, which holds JuliaFormatter for the stage `format`."
+const HARNESS_JULIA = get(ENV, "RESEARCH_HARNESS_JULIA",
+    joinpath(homedir(), ".local", "share", "research-harness", "julia"))
+
+"""
+The environment of git in a fixture: no global or system configuration, a fixed identity. The
+depot and the harness Julia environment of this process stay, so check.jl loads JuliaFormatter
+with HOME moved.
+"""
 environment(home) = [
     "HOME" => home, "GIT_CONFIG_NOSYSTEM" => "1", "GIT_CONFIG_GLOBAL" => joinpath(home, "none"),
     "GIT_AUTHOR_NAME" => "Fixture", "GIT_AUTHOR_EMAIL" => "fixture@example.invalid",
     "GIT_COMMITTER_NAME" => "Fixture", "GIT_COMMITTER_EMAIL" => "fixture@example.invalid",
-    "PATH" => ENV["PATH"],
+    "PATH" => ENV["PATH"], "JULIA_DEPOT_PATH" => join(DEPOT_PATH, ":"),
+    "RESEARCH_HARNESS_JULIA" => HARNESS_JULIA,
 ]
 
 "Write each `path => text` of `files` below `dir`; a `nothing` text deletes the file."
@@ -315,6 +325,57 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
             code, out = range_check([Dict("src/Fixture.jl" => src) => "f"])
             @test code == 1
             @test occursin("changelog: FAILED", out) && occursin("tense: FAILED", out)
+        end
+    end
+
+    @testset "format" begin
+        entry = "CHANGELOG.md" => unreleased("* `f` doubles.")
+        unformatted = "module Fixture\nf(x)=2x\nend\n"
+        @testset "a formatted change passes" begin
+            code, out = range_check([Dict(CODE, entry) => "f"])
+            @test code == 0
+            @test occursin("format: ok", out)
+        end
+        @testset "an unformatted file fails, naming the path" begin
+            code, out = range_check([Dict("src/Fixture.jl" => unformatted, entry) => "f"])
+            @test code == 1
+            @test occursin("format: FAILED", out)
+            @test occursin("    src/Fixture.jl", out)
+        end
+        @testset "an added file is checked" begin
+            code, out = range_check([Dict("test/g.jl" => "g(x)=x\n") => "g"])
+            @test code == 1
+            @test occursin("    test/g.jl", out)
+        end
+        @testset "the head's configuration decides: its ignore pattern skips the file" begin
+            config = "style = \"sciml\"\nignore = [\"src/Fixture.jl\"]\n"
+            code, out = range_check([Dict("src/Fixture.jl" => unformatted,
+                ".JuliaFormatter.toml" => config, entry) => "f"])
+            @test code == 0
+            @test occursin("format: ok", out)
+        end
+        @testset "an unformatted file that the range does not change passes" begin
+            code, out = range_check([Dict(CODE, entry) => "f"];
+                base = Dict("test/old.jl" => "g(x)=x\n"))
+            @test code == 0
+            @test occursin("format: ok", out)
+        end
+        @testset "a deletion is not checked" begin
+            code, out = range_check([Dict("test/old.jl" => nothing) => "rm"];
+                base = Dict("test/old.jl" => "g(x)=x\n"))
+            @test code == 0
+            @test occursin("format: no Julia file changes", out)
+        end
+        @testset "a file that does not parse fails" begin
+            code, out = range_check([Dict("test/broken.jl" => "g(x) = (\n") => "broken"])
+            @test code == 1
+            @test occursin("    test/broken.jl", out)
+        end
+        @testset "the staged diff runs no format stage" begin
+            repo, env = fixture([]; stage = Dict("src/Fixture.jl" => unformatted))
+            code, out = check(repo, env, "staged")
+            @test code == 0
+            @test !occursin("format", out)
         end
     end
 

@@ -29,7 +29,8 @@ a temporary directory. No subcommand of its own; `githooks.selftest` runs them.
   other templates, Downgrade.yml among them, and names neither file.
 - githooks/workflows/CI.yml: which job waits for which, so that test-other starts only after test
   and prerelease waits for nothing; that test-other runs after no failure; the matrix, the name and
-  the continue-on-error of each job; that static runs check.jl range on a pull request alone; the
+  the continue-on-error of each job; that static runs check.jl range on a pull request alone and
+  installs JuliaFormatter in the range of the harness's [compat]; the
   coverage of test alone; the triggers with the weekly cron, and the concurrency group with the
   event. The script of its `groups` job, run for each event
   without a group file and with groups, `split` and `once`: the groups of the downgrade job, and the
@@ -877,6 +878,10 @@ def ci_cases(check: Check) -> None:
         static.get("if") == "github.event_name == 'pull_request'"
         and any('.githooks/check.jl range "$BASE" "$HEAD"' in r for r in runs),
         f"CI.yml: static runs check.jl range on the base and the head of a pull request alone -> {static}",
+    )
+    check(
+        any('Pkg.add(name = "JuliaFormatter", version = "2.14 - 2")' in r for r in runs),
+        f"CI.yml: static installs JuliaFormatter in the range of the harness's [compat] -> {runs}",
     )
     other = jobs.get("test-other", {})
     conditions = [str(other.get("if", "")), *(str(s.get("if", "")) for s in job_steps(other))]
