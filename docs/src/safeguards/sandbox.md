@@ -184,6 +184,20 @@ limit; the sandbox does not filter the operations
 ([The forge tokens](../components/sandbox.md#the-forge-tokens),
 [The masked forge tokens](../components/sandbox.md#the-masked-forge-tokens)).
 
+**On Linux the provider keys are masked variables too.** On Linux `agentbox` exports each key
+file that a provider of the frontend names as `{file:PATH}` in the variable
+`AGENTBOX_KEY_<NAME>`, `<NAME>` from the file's name, `AGENTBOX_KEY_GWDG_TOKEN` for
+`~/.config/api-keys/gwdg-token`. It reads the key list `<frontend>.keys` that `harness install`
+writes beside the settings files, so a key file that a provider names after the install reaches
+no box until the next install. Each frontend's settings file masks these variables, and the
+`VAR` of each `{env:VAR}` key, after the forge tokens: inside the box each holds a sentinel, which
+`srt`'s proxy swaps for the key only in a request to the hosts of the key's `https://` providers
+that `allowedDomains` covers. A key with no such host, such as that of a provider at an `http://`
+URL, is of mode `deny` and unset in the box. The frontends still read their key files themselves,
+so a command that OpenCode or oh-my-pi runs can still read the three provider tokens. On macOS
+`agentbox` exports no key and the files mask none
+([The masked provider keys](../components/sandbox.md#the-masked-provider-keys)).
+
 **No frontend can read the dotfiles token.** The token of the dotfiles,
 `~/.config/dotfiles-credentials`, is denied where the forge token store is: the settings template
 holds `Read(/{home}/.config/dotfiles-credentials/**)` in `permissions.deny` and the path in

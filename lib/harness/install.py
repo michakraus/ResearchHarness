@@ -20,7 +20,8 @@ What it installs:
                                       `harness`; on every machine
   each chosen frontend's files     -> as the docstring of its adapters/<frontend>/adapter.py says
   sandbox/policy.toml and the      -> ~/.config/research-harness/sandbox/<frontend>.json, the srt
-  template's `sandbox` section        settings of each chosen frontend (lib/harness/sandbox.py)
+  template's `sandbox` section        settings of each chosen frontend (lib/harness/sandbox.py),
+                                      and on Linux its key list <frontend>.keys there
   sandbox/agentbox                 -> ~/.local/bin/agentbox, mode 755, the launcher that starts a
                                       frontend under srt, and with `claude` chosen
                                       ~/.config/research-harness/sandbox/claude-inner-off.json;

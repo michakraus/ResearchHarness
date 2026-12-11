@@ -37,11 +37,12 @@ profile adds the user's hosts to a frontend's `network` in a `[frontend.<name>]`
                              frontend's terminal user interface needs (macOS only)
 
 `srt_settings` renders for a `Machine`: its home directory, its `tmpdir`, its `platform`, a value
-of `sys.platform`, and its `forge_hosts`, the host names of its forge token store. On Linux
-(`platform` "linux") the frontend's `own` loses the forge token store
+of `sys.platform`, and its `forge_hosts`, the host names of its forge token store; and with the
+frontend's provider keys (`providers.frontend_keys`), which it gets on every platform and uses on
+Linux alone. On Linux (`platform` "linux") the frontend's `own` loses the forge token store
 `~/.config/research-harness/forge`, so `denyRead` holds it, as the template's does, and
-`allowRead` does not; and srt masks the forge tokens that sandbox/agentbox exports, with two more
-keys, for the store's host names:
+`allowRead` does not; and srt masks the forge tokens that sandbox/agentbox exports and the
+frontend's provider keys, with two more keys, for the store's host names and the keys' hosts:
 
   credentials.envVars        AGENTBOX_GITHUB_TOKENS, mode mask, `extract`
                              `[A-Za-z0-9-]+=([A-Za-z0-9_.-]+)`, for github.com, api.github.com
@@ -49,7 +50,10 @@ keys, for the store's host names:
                              other hosts, sorted; GIT_CONFIG_VALUE_0 to _15, each mode mask,
                              `extract` `^Authorization: Basic ([A-Za-z0-9+/=]+)$`, for github.com
                              and the store's other hosts, sorted. Each `extract` has
-                             `onExtractNoMatch` deny. Each variable keeps only the hosts that
+                             `onExtractNoMatch` deny. Then each provider key's variable, sorted by
+                             its name, mode mask without `extract`, for the hosts of the key's
+                             `https://` providers, sorted: AGENTBOX_KEY_<NAME> of a {file:} key,
+                             VAR of an {env:VAR} key. Each variable keeps only the hosts that
                              `allowedDomains` covers, and one with none is mode deny alone
   network.tlsTerminate       `excludeDomains`: each entry of `allowedDomains`, in order, without a
                              `:` and covering no inject host of `credentials.envVars`
@@ -71,7 +75,12 @@ whose host matches by `network.denies` a `fetch` host that no `deny` entry witho
 removes, because a command of that frontend would reach the host. Its `Machine` holds
 `sys.platform` and the names of the directories of the token store (`store_hosts`); it exits 2,
 as `forge.render` does, on a store that it cannot list and on a directory name that `forge.HOST`
-does not match.
+does not match. It gives each frontend the keys of providers.toml beside the overlay, in the
+profile's directory, as the adapters read it, and exits 2 where `providers.frontend_keys` refuses
+them, with FORGE_VARIABLES reserved. On Linux it plans, after the srt files and in the order of
+FRONTENDS, one key list per chosen frontend at `~/.config/research-harness/sandbox/<frontend>.keys`:
+a line `<variable> <path>` per {file:} key, the path with `~/` expanded, sorted by the variable,
+and an empty file for a frontend without one; sandbox/agentbox exports each key that it lists.
 
 With at least one frontend chosen, `plan_files` also plans the launcher sandbox/agentbox at
 `~/.local/bin/agentbox`, mode 755, which starts a frontend under `srt` with its file, the gh
@@ -108,7 +117,7 @@ from dataclasses import FrozenInstanceError, dataclass, replace
 from typing import Any, cast
 from unittest import mock
 
-from . import REPO, HarnessError, frontends, fsutil, install_cases, jsonio, network
+from . import REPO, HarnessError, frontends, fsutil, install_cases, jsonio, network, providers
 from . import forge as forge_module
 from . import profile as profile_module
 
@@ -329,10 +338,11 @@ def srt_settings(
     sandbox: Mapping[str, object],
     policy: Policy,
     machine: Machine,
+    keys: Sequence[providers.Key],
 ) -> dict[str, object]:
     """The `srt` settings of `frontend`, from `sandbox`, the `sandbox` object of the rendered
-    Claude Code settings, and `policy`, for `machine`; the rules are in the docstring of this
-    module."""
+    Claude Code settings, and `policy`, for `machine`, with the provider keys `keys` of the
+    frontend (`providers.frontend_keys`); the rules are in the docstring of this module."""
     home, tmpdir = machine.home, machine.tmpdir
 
     def expanded(entries: Sequence[str]) -> list[str]:
@@ -383,7 +393,7 @@ def srt_settings(
     }
     credentials: dict[str, object] = {}
     if linux:
-        env_vars = masked_variables(allowed, machine.forge_hosts)
+        env_vars = masked_variables(allowed, machine.forge_hosts, keys)
         injected = [h for v in env_vars for h in cast("list[str]", v.get("injectHosts", []))]
         # srt substitutes a sentinel only in a connection that it terminates, and refuses an
         # excluded entry with a port.
@@ -408,13 +418,16 @@ def srt_settings(
     }
 
 
-def masked_variables(allowed: Sequence[str], forge_hosts: Sequence[str]) -> list[dict[str, object]]:
+def masked_variables(
+    allowed: Sequence[str], forge_hosts: Sequence[str], keys: Sequence[providers.Key]
+) -> list[dict[str, object]]:
     """srt's `credentials.envVars` of the forge tokens that sandbox/agentbox exports, for a file
     whose `allowedDomains` is `allowed` and a token store whose host names are `forge_hosts`:
     AGENTBOX_GITHUB_TOKENS for the GitHub hosts of gh, GITLAB_TOKEN for the store's other hosts,
-    and git's header values for github.com and the store's other hosts. Each keeps only the hosts
-    that an entry of `allowed`, its `:port` cut off, covers, because srt refuses an inject host
-    that `allowedDomains` does not cover; an entry left with none is of mode deny."""
+    and git's header values for github.com and the store's other hosts; then each provider key of
+    `keys`, in its order, for its hosts, without `extract`. Each keeps only the hosts that an entry
+    of `allowed`, its `:port` cut off, covers, because srt refuses an inject host that
+    `allowedDomains` does not cover; an entry left with none is of mode deny."""
     patterns = [network.split_port(e)[0] for e in allowed]
     others = sorted(h for h in forge_hosts if h != forge_module.GITHUB)
 
@@ -437,7 +450,12 @@ def masked_variables(allowed: Sequence[str], forge_hosts: Sequence[str]) -> list
             )
             for i in range(GIT_HEADERS)
         ),
+        *(variable(key.variable, key.hosts, None) for key in keys),
     ]
+
+
+# The names of the forge variables of `masked_variables`, which no `{env:}` provider key may name.
+FORGE_VARIABLES = tuple(cast(str, v["name"]) for v in masked_variables([], (), ()))
 
 
 def strictly_above(entry: str, paths: Sequence[str], home: pathlib.Path) -> bool:
@@ -512,10 +530,14 @@ def plan_files(
     object of the Claude Code settings that `profile` and the network overlay `overlay` render,
     with each frontend's `network` of the policy followed by its table of the overlay, for the
     `Machine` of `home`, `tmpdir`, `sys.platform` and the host names of the token store below
-    `home` (`store_hosts`). It exits 2 on a `network` entry of any frontend that reaches a `fetch`
-    host that no `deny` entry without a port removes, and where `store_hosts` does. Each file is
-    JSON indented by 2, the keys in the order built, with a final newline, and mode None. Then,
-    where `chosen` holds claude, Claude Code's override INNER_OFF, mode None; then the launcher
+    `home` (`store_hosts`), and the frontend's keys of providers.toml beside `overlay`
+    (`providers.frontend_keys`, with FORGE_VARIABLES reserved). It exits 2 on a `network` entry of
+    any frontend that reaches a `fetch` host that no `deny` entry without a port removes, and where
+    `store_hosts`, `providers.load` or `providers.frontend_keys` does. Each file is JSON indented by
+    2, the keys in the order built, with a final newline, and mode None. Then, on Linux
+    (`sys.platform` "linux") only, in the same order, each frontend's key list `<frontend>.keys`
+    in the same directory, mode None, as the module's docstring says. Then, where `chosen` holds
+    claude, Claude Code's override INNER_OFF, mode None; then the launcher
     sandbox/agentbox at ~/.local/bin/agentbox, mode 755; then, where `chosen` holds claude, on
     every platform, the launcher sandbox/claudex at ~/.local/bin/claudex, mode 755; then the gh
     wrapper scripts/gh-token.py at ~/.local/bin/gh, mode 755; then, on macOS (`sys.platform`
@@ -550,15 +572,30 @@ def plan_files(
                     f"no sandboxed command may reach; remove one of them"
                 )
     machine = Machine(home, tmpdir, sys.platform, store_hosts(home))
+    # providers.toml lies beside the overlay, in the profile's directory, as the adapters read it.
+    found = providers.load(overlay.parent / "providers.toml")
+    keys = {name: providers.frontend_keys(found, name, FORGE_VARIABLES) for name in names}
     files: list[tuple[pathlib.Path, bytes, int | None, str]] = [
         (
             home / DIRECTORY / f"{name}.json",
-            (json.dumps(srt_settings(name, sandbox, policy, machine), indent=2) + "\n").encode(),
+            (json.dumps(srt_settings(name, sandbox, policy, machine, keys[name]), indent=2) + "\n").encode(),
             None,
             f"~/{DIRECTORY}/{name}.json",
         )
         for name in names
     ]
+    if sys.platform == "linux":
+        files.extend(
+            (
+                home / DIRECTORY / f"{name}.keys",
+                "".join(
+                    f"{k.variable} {expand(k.path, home)}\n" for k in keys[name] if k.path is not None
+                ).encode(),
+                None,
+                f"~/{DIRECTORY}/{name}.keys",
+            )
+            for name in names
+        )
     if "claude" in names:
         files.append((home / DIRECTORY / INNER_OFF_NAME, INNER_OFF, None, f"~/{DIRECTORY}/{INNER_OFF_NAME}"))
     files.append((home / LAUNCHER_PATH, LAUNCHER.read_bytes(), LAUNCHER_MODE, f"~/{LAUNCHER_PATH}"))
@@ -752,6 +789,8 @@ def selftest() -> tuple[int, int]:
         plan_wrapper_cases(check, root / "wrapper")
         forge_mask_cases(check, root / "mask")
         mask_cover_cases(check, root / "mask-cover")
+        provider_key_cases(check, root / "provider-keys")
+        plan_keys_cases(check, root / "plan-keys")
         plan_store_cases(check, root / "store")
         agentbox_cases(check, root / "agentbox")
         plan_claudex_cases(check, root / "plan-claudex")
@@ -999,7 +1038,7 @@ def mach_lookup_cases(check: Check, root: pathlib.Path) -> None:
     policy = load_policy(path)
     home = pathlib.Path("/h")
     fixture = {
-        name: srt_settings(name, fixture_sandbox(), policy, Machine(home, "/t", "darwin", ()))
+        name: srt_settings(name, fixture_sandbox(), policy, Machine(home, "/t", "darwin", ()), ())
         for name in frontends.FRONTENDS
     }
     check(
@@ -1023,7 +1062,7 @@ def mach_lookup_cases(check: Check, root: pathlib.Path) -> None:
     looked_up = {
         name: cast(
             "dict[str, object]",
-            srt_settings(name, template, shipped, Machine(home, "/t", "darwin", ()))["network"],
+            srt_settings(name, template, shipped, Machine(home, "/t", "darwin", ()), ())["network"],
         ).get("allowMachLookup")
         for name in frontends.FRONTENDS
     }
@@ -1076,7 +1115,7 @@ def broker_directory_cases(check: Check) -> None:
     home = pathlib.Path("/box-home")
     broker = f"{home}/{BROKER_DIR}"
     for name in frontends.FRONTENDS:
-        got = srt_settings(name, template, shipped, Machine(home, "/t", "darwin", ()))
+        got = srt_settings(name, template, shipped, Machine(home, "/t", "darwin", ()), ())
         writes = broker_writes(got, home)
         check(not writes, f"{name}: no entry of allowWrite is at, above or below {broker}: {writes}")
         filesystem = cast("dict[str, list[str]]", got["filesystem"])
@@ -1099,11 +1138,11 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
     home = pathlib.Path("/h")
     sandbox = fixture_sandbox()
     before = copy.deepcopy(sandbox)
-    claude = srt_settings("claude", sandbox, policy, Machine(home, "/t", "darwin", ()))
+    claude = srt_settings("claude", sandbox, policy, Machine(home, "/t", "darwin", ()), ())
     check(sandbox == before, "srt_settings leaves its sandbox object as it is")
     for name in frontends.FRONTENDS:
         check(
-            list(got := srt_settings(name, sandbox, policy, Machine(home, "/t", "darwin", ())))
+            list(got := srt_settings(name, sandbox, policy, Machine(home, "/t", "darwin", ()), ()))
             == ["network", "filesystem", "allowPty"]
             and got["allowPty"] is True,
             f"{name}'s keys are network, filesystem and allowPty, and allowPty is true: "
@@ -1126,7 +1165,7 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
     )
     opencode = cast(
         "dict[str, list[str]]",
-        srt_settings("opencode", sandbox, policy, Machine(home, "/t", "darwin", ()))["filesystem"],
+        srt_settings("opencode", sandbox, policy, Machine(home, "/t", "darwin", ()), ())["filesystem"],
     )
     for name, got, key, want in [
         (
@@ -1208,7 +1247,7 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
     equal = root / "equal-policy.toml"
     equal.write_text(FIXTURE_POLICY.replace('"~/.local/x/f"', '"~/.config/keys"', 1))
     message = refused(
-        lambda: srt_settings("opencode", sandbox, load_policy(equal), Machine(home, "/t", "darwin", ()))
+        lambda: srt_settings("opencode", sandbox, load_policy(equal), Machine(home, "/t", "darwin", ()), ())
     )
     check(
         message is not None
@@ -1231,7 +1270,9 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
     for spelling in ["~/.config/keys/", "~/.config//keys", "~/.config/./keys", "~/", "~/.", "~/.box*"]:
         equal.write_text(FIXTURE_POLICY.replace('"~/.local/x/f"', f'"{spelling}"', 1))
         message = refused(
-            lambda: srt_settings("opencode", sandbox, load_policy(equal), Machine(home, "/t", "darwin", ()))
+            lambda: srt_settings(
+                "opencode", sandbox, load_policy(equal), Machine(home, "/t", "darwin", ()), ()
+            )
         )
         check(
             message is not None and f"{spelling!r}" in message and "frontend.opencode.own" in message,
@@ -1241,7 +1282,7 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
     spelled["filesystem"]["denyRead"] = ["~/", "~/.config/keys/", "~/.config/key"]
     got = cast(
         "dict[str, list[str]]",
-        srt_settings("opencode", spelled, policy, Machine(home, "/t", "darwin", ()))["filesystem"],
+        srt_settings("opencode", spelled, policy, Machine(home, "/t", "darwin", ()), ())["filesystem"],
     )["denyRead"]
     check(
         got[:4] == ["/h", "/h/", "/h/.config/keys/*", "/h/.config/key"],
@@ -1250,7 +1291,7 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
     )
     equal.write_text(FIXTURE_POLICY.replace('"~/.local/x/f"', '"~/.config/keys"', 1))
     message = refused(
-        lambda: srt_settings("opencode", spelled, load_policy(equal), Machine(home, "/t", "darwin", ()))
+        lambda: srt_settings("opencode", spelled, load_policy(equal), Machine(home, "/t", "darwin", ()), ())
     )
     check(
         message is not None and "'~/.config/keys'" in message,
@@ -1263,7 +1304,7 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
     plain = fixture_sandbox()
     del plain["network"]["deniedDomains"]
     plain["network"]["allowLocalBinding"] = False
-    no_denied = srt_settings("omp", plain, policy, Machine(home, None, "darwin", ()))
+    no_denied = srt_settings("omp", plain, policy, Machine(home, None, "darwin", ()), ())
     check(
         no_denied["network"]
         == {
@@ -1281,9 +1322,9 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
         f"with no tmpdir, allowWrite ends with the last state path, and keeps a path below its own "
         f"state: {omp['allowWrite']}",
     )
-    spaced = srt_settings("claude", sandbox, policy, Machine(pathlib.Path("/home/u v"), "/t", "darwin", ()))[
-        "filesystem"
-    ]
+    spaced = srt_settings(
+        "claude", sandbox, policy, Machine(pathlib.Path("/home/u v"), "/t", "darwin", ()), ()
+    )["filesystem"]
     check(
         spaced
         == {
@@ -1316,7 +1357,9 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
         broken = fixture_sandbox()
         edit(broken)
         message = refused(
-            lambda broken=broken: srt_settings("claude", broken, policy, Machine(home, "/t", "darwin", ()))
+            lambda broken=broken: srt_settings(
+                "claude", broken, policy, Machine(home, "/t", "darwin", ()), ()
+            )
         )
         check(
             message is not None and word in message,
@@ -1363,7 +1406,9 @@ def state_cases(check: Check, root: pathlib.Path, home: pathlib.Path) -> None:
         sandbox["filesystem"]["denyWrite"] = [*STATE_DENY_WRITE, *extra]
         got = cast(
             "dict[str, list[str]]",
-            srt_settings(name, sandbox, load_policy(path), Machine(home, "/t", "darwin", ()))["filesystem"],
+            srt_settings(name, sandbox, load_policy(path), Machine(home, "/t", "darwin", ()), ())[
+                "filesystem"
+            ],
         )
         check(got["denyWrite"] == want, f"{name}'s denyWrite {label}: {got['denyWrite']}")
 
@@ -1385,7 +1430,7 @@ def network_cases(check: Check, root: pathlib.Path, home: pathlib.Path) -> None:
     sandbox = fixture_sandbox()
     sandbox["network"]["deniedDomains"] = ["x.org", "x.org", "*.y.org", "keep.z.org:22", "*.q.org"]
     got = {
-        name: srt_settings(name, sandbox, policy, Machine(home, "/t", "darwin", ()))["network"]
+        name: srt_settings(name, sandbox, policy, Machine(home, "/t", "darwin", ()), ())["network"]
         for name in frontends.FRONTENDS
     }
     domains = {name: cast("dict[str, list[str]]", n)["allowedDomains"] for name, n in got.items()}
@@ -1401,7 +1446,7 @@ def network_cases(check: Check, root: pathlib.Path, home: pathlib.Path) -> None:
         f"a frontend with an empty network has the template's allowedDomains alone: {domains}",
     )
     sandbox["network"]["deniedDomains"] = ["*"]
-    everything = srt_settings("opencode", sandbox, policy, Machine(home, "/t", "darwin", ()))["network"]
+    everything = srt_settings("opencode", sandbox, policy, Machine(home, "/t", "darwin", ()), ())["network"]
     check(
         cast("dict[str, list[str]]", everything)["allowedDomains"] == ["b.org", "a.org"],
         f"a deny * removes every frontend entry and leaves the template's: {everything}",
@@ -1723,7 +1768,7 @@ def render_all(sandbox: Mapping[str, object], platform: str, hosts: tuple[str, .
     home directory /h, the temporary directory /t, `platform` and the store's hosts `hosts`."""
     policy = load_policy(POLICY)
     return {
-        name: srt_settings(name, sandbox, policy, Machine(pathlib.Path("/h"), "/t", platform, hosts))
+        name: srt_settings(name, sandbox, policy, Machine(pathlib.Path("/h"), "/t", platform, hosts), ())
         for name in frontends.FRONTENDS
     }
 
@@ -1802,7 +1847,7 @@ def forge_mask_cases(check: Check, root: pathlib.Path) -> None:
     )
     fs = cast(
         "dict[str, list[str]]",
-        srt_settings("claude", template, slashed, Machine(pathlib.Path("/h"), "/t", "linux", MASK_HOSTS))[
+        srt_settings("claude", template, slashed, Machine(pathlib.Path("/h"), "/t", "linux", MASK_HOSTS), ())[
             "filesystem"
         ],
     )
@@ -1891,6 +1936,204 @@ def mask_cover_cases(check: Check, root: pathlib.Path) -> None:
                 f"covers, sorted, and excludeDomains holds {kept}: "
                 f"{[(e['name'], e.get('injectHosts')) for e in s['credentials']['envVars'][:3]]}, {exclude}",
             )
+
+
+# The host of the providers of `providers.KEYED` whose keys go over HTTPS, which the overlay of the
+# key cases allows; the others are uncovered or plain HTTP.
+KEY_HOST = "keys.example.org"
+
+
+def key_overlay(root: pathlib.Path, text: str | None) -> pathlib.Path:
+    """The overlay network.toml in the new directory `root` whose `allow` adds KEY_HOST, with
+    providers.toml beside it holding `text` where `text` is given."""
+    root.mkdir(parents=True)
+    (root / "network.toml").write_text(f'allow = ["{KEY_HOST}"]\n')
+    if text is not None:
+        (root / "providers.toml").write_text(text)
+    return root / "network.toml"
+
+
+def key_entry(name: str, hosts: list[str]) -> dict[str, object]:
+    """The `credentials.envVars` entry of the provider key `name` with the inject hosts `hosts`."""
+    return {"name": name, "mode": "mask", "injectHosts": hosts} if hosts else {"name": name, "mode": "deny"}
+
+
+def provider_key_cases(check: Check, root: pathlib.Path) -> None:
+    """The provider keys in `credentials.envVars`: `srt_settings` of each frontend for linux,
+    darwin and freebsd14 on the template whose overlay allows KEY_HOST, with the shipped policy and
+    the keys of `providers.KEYED`, against the same without keys."""
+    overlay = key_overlay(root, providers.KEYED)
+    claude: Any = frontends.adapter("claude")
+    template = cast(
+        "dict[str, Any]",
+        claude.settings_template(profile_module.load(profile_module.DUMMY), overlay)["sandbox"],
+    )
+    policy = load_policy(POLICY)
+    table = providers.load(overlay.parent / "providers.toml")
+
+    def render(platform: str, *, keyed: bool) -> dict[str, dict[str, Any]]:
+        return {
+            name: cast(
+                "dict[str, Any]",
+                srt_settings(
+                    name,
+                    template,
+                    policy,
+                    Machine(pathlib.Path("/h"), "/t", platform, ()),
+                    providers.frontend_keys(table, name, FORGE_VARIABLES) if keyed else (),
+                ),
+            )
+            for name in frontends.FRONTENDS
+        }
+
+    a_key, c, b_key, my = (
+        key_entry("AGENTBOX_KEY_A_KEY", [KEY_HOST]),
+        key_entry("AGENTBOX_KEY_C", []),
+        key_entry("AGENTBOX_KEY_B_KEY", []),
+        key_entry("MY_KEY", [KEY_HOST]),
+    )
+    wanted = {"claude": [], "opencode": [a_key, c, my], "omp": [a_key, b_key, c, my], "antigravity": []}
+    linux, bare = render("linux", keyed=True), render("linux", keyed=False)
+    for name, s in linux.items():
+        env, forge = s["credentials"]["envVars"], bare[name]["credentials"]["envVars"]
+        check(
+            len(forge) == len(FORGE_VARIABLES) and env == [*forge, *wanted[name]],
+            f"linux, {name}: credentials.envVars is the 18 forge entries, then each provider key, sorted by "
+            f"its variable, mode mask for its hosts that allowedDomains covers and mode deny with none, "
+            f"without extract: {env[len(forge) :]}",
+        )
+        exclude = s["network"]["tlsTerminate"]["excludeDomains"]
+        unkeyed = bare[name]["network"]["tlsTerminate"]["excludeDomains"]
+        keyed = name in ("opencode", "omp")
+        check(
+            KEY_HOST in unkeyed and exclude == [e for e in unkeyed if not (keyed and e == KEY_HOST)],
+            f"linux, {name}: excludeDomains is that of no key{', without ' + KEY_HOST if keyed else ''}: "
+            f"{[e for e in unkeyed if e not in exclude]}",
+        )
+        check(
+            {**s, "credentials": None, "network": {**s["network"], "tlsTerminate": None}}
+            == {
+                **bare[name],
+                "credentials": None,
+                "network": {**bare[name]["network"], "tlsTerminate": None},
+            },
+            f"linux, {name}: the keys change nothing but envVars and excludeDomains",
+        )
+    for platform in ("darwin", "freebsd14"):
+        got = render(platform, keyed=True)
+        check(
+            got == render(platform, keyed=False)
+            and not [name for name, s in got.items() if "credentials" in s],
+            f"{platform}: every frontend's object is the same with the keys and without, and has no "
+            f"credentials",
+        )
+
+
+def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
+    """The key lists of `plan_files` with all four frontends chosen, the home directory /h, and the
+    providers of `providers.KEYED` beside an overlay that allows KEY_HOST: on Linux, on macOS, on
+    Linux without providers.toml; and each refusal of a key, on Linux."""
+    profile = profile_module.load(profile_module.DUMMY)
+    home = pathlib.Path("/h")
+    count = 0
+
+    def planned(text: str | None, platform: str) -> list[tuple[pathlib.Path, bytes, int | None, str]]:
+        nonlocal count
+        count += 1
+        overlay = key_overlay(root / f"overlay-{count}", text)
+        with mock.patch("sys.platform", platform):
+            return plan_files(profile, overlay, frontends.FRONTENDS, home, None)
+
+    linux = planned(providers.KEYED, "linux")
+    labels = [label for _, _, _, label in linux]
+    want = [
+        *(f"~/{DIRECTORY}/{name}.json" for name in frontends.FRONTENDS),
+        *(f"~/{DIRECTORY}/{name}.keys" for name in frontends.FRONTENDS),
+        f"~/{DIRECTORY}/{INNER_OFF_NAME}",
+    ]
+    check(
+        labels[: len(want)] == want,
+        f"linux: plan_files plans the four srt files, then the four key lists in the order of FRONTENDS, "
+        f"then Claude Code's override: {labels[: len(want)]}",
+    )
+    lists = {dest.name: (dest, data, mode) for dest, data, mode, _ in linux if dest.suffix == ".keys"}
+    check(
+        all(dest == home / DIRECTORY / name and mode is None for name, (dest, _, mode) in lists.items()),
+        f"linux: each key list is <home>/{DIRECTORY}/<frontend>.keys, mode None: "
+        f"{[(str(d), m) for d, _, m in lists.values()]}",
+    )
+    got = {name: data for name, (_, data, _) in lists.items()}
+    a_key, b_key, c = (
+        b"AGENTBOX_KEY_A_KEY /h/k/a-key\n",
+        b"AGENTBOX_KEY_B_KEY /h/k/b.key\n",
+        b"AGENTBOX_KEY_C /h/k/c\n",
+    )
+    check(
+        got
+        == {
+            "claude.keys": b"",
+            "opencode.keys": a_key + c,
+            "omp.keys": a_key + b_key + c,
+            "antigravity.keys": b"",
+        },
+        f"linux: each key list holds VAR PATH of each file key, ~/ expanded, sorted by VAR, and is empty "
+        f"without one: {got}",
+    )
+    srt = {
+        dest.name: data
+        for dest, data, _, _ in linux
+        if dest.suffix == ".json" and dest.name != INNER_OFF_NAME
+    }
+    names = {
+        name: [
+            e["name"]
+            for e in cast("dict[str, Any]", jsonio.loads(data.decode(), where=name))["credentials"][
+                "envVars"
+            ][len(FORGE_VARIABLES) :]
+        ]
+        for name, data in srt.items()
+    }
+    check(
+        names["opencode.json"] == ["AGENTBOX_KEY_A_KEY", "AGENTBOX_KEY_C", "MY_KEY"]
+        and names["omp.json"] == ["AGENTBOX_KEY_A_KEY", "AGENTBOX_KEY_B_KEY", "AGENTBOX_KEY_C", "MY_KEY"]
+        and names["claude.json"] == names["antigravity.json"] == [],
+        f"linux: plan_files gives srt_settings each frontend's keys: {names}",
+    )
+    darwin = planned(providers.KEYED, "darwin")
+    check(
+        not [label for _, _, _, label in darwin if label.endswith(".keys")]
+        and darwin == planned(None, "darwin"),
+        f"darwin: plan_files plans no key list, and the same files as without providers.toml: "
+        f"{[label for _, _, _, label in darwin]}",
+    )
+    bare = {dest.name: data for dest, data, _, _ in planned(None, "linux") if dest.suffix == ".keys"}
+    check(
+        bare == {f"{name}.keys": b"" for name in frontends.FRONTENDS},
+        f"linux, no providers.toml: the four key lists are empty: {bare}",
+    )
+    for label, text, words in [
+        ("a relative path", providers.keyed("p", "{file:k/a}"), ["[p]"]),
+        ("a .. segment after ~/", providers.keyed("p", "{file:~/../a}"), ["[p]"]),
+        ("a .. segment after /", providers.keyed("p", "{file:/x/../a}"), ["[p]"]),
+        (
+            "two paths on one variable",
+            providers.keyed("p", "{file:~/k/a-key}") + providers.keyed("q", "{file:~/j/a.key}"),
+            ["[p]", "[q]"],
+        ),
+        ("{env:AGENTBOX_GITHUB_TOKENS}", providers.keyed("p", "{env:AGENTBOX_GITHUB_TOKENS}"), ["[p]"]),
+        ("{env:GIT_CONFIG_VALUE_3}", providers.keyed("p", "{env:GIT_CONFIG_VALUE_3}"), ["[p]"]),
+        ("{env:GITLAB_TOKEN}", providers.keyed("p", "{env:GITLAB_TOKEN}"), ["[p]"]),
+        (
+            "{env:AGENTBOX_KEY_X} beside {file:~/k/x}",
+            providers.keyed("p", "{env:AGENTBOX_KEY_X}") + providers.keyed("q", "{file:~/k/x}"),
+            ["[p]", "[q]"],
+        ),
+    ]:
+        message = refused(lambda text=text: planned(text, "linux"))
+        check(
+            message is not None and "\n" not in message and all(w in message for w in words),
+            f"linux, a key with {label}: plan_files exits 2 with one line that names {words}: {message!r}",
+        )
 
 
 def plan_store_cases(check: Check, root: pathlib.Path) -> None:
@@ -2031,7 +2274,7 @@ def dotfiles_guard_cases(check: Check) -> None:
     for name in frontends.FRONTENDS:
         fs = cast(
             "dict[str, list[str]]",
-            srt_settings(name, sandbox, policy, Machine(pathlib.Path("/h"), "/t", "darwin", ()))[
+            srt_settings(name, sandbox, policy, Machine(pathlib.Path("/h"), "/t", "darwin", ()), ())[
                 "filesystem"
             ],
         )
@@ -2087,7 +2330,7 @@ def sealed_guard_cases(check: Check) -> None:
         check(not own, f"{name}: the policy's own list does not name the sealed directory: {own}")
         fs = cast(
             "dict[str, list[str]]",
-            srt_settings(name, sandbox, policy, Machine(pathlib.Path("/h"), "/t", "darwin", ()))[
+            srt_settings(name, sandbox, policy, Machine(pathlib.Path("/h"), "/t", "darwin", ()), ())[
                 "filesystem"
             ],
         )
@@ -2108,7 +2351,7 @@ def template_cases(check: Check) -> None:
     home = pathlib.Path("/h")
     credentials = ["/h" + c["path"][1:] for c in template["credentials"]["files"]]
     rendered = {
-        name: srt_settings(name, template, policy, Machine(home, "/t", "darwin", ()))
+        name: srt_settings(name, template, policy, Machine(home, "/t", "darwin", ()), ())
         for name in frontends.FRONTENDS
     }
 
@@ -2176,7 +2419,7 @@ def template_cases(check: Check) -> None:
         check(all(len(set(v)) == len(v) for v in fs.values()), f"{name}: no list holds an entry twice")
         last = cast(
             "dict[str, list[str]]",
-            srt_settings(name, template, policy, Machine(home, None, "darwin", ()))["filesystem"],
+            srt_settings(name, template, policy, Machine(home, None, "darwin", ()), ())["filesystem"],
         )
         check(
             last["allowWrite"][-1] == "/h" + policy.frontends[name].state[-1][1:],
@@ -2201,7 +2444,7 @@ def template_cases(check: Check) -> None:
         template,
         rendered,
         {
-            name: srt_settings(name, template, policy, Machine(home, "/t", "linux", ()))
+            name: srt_settings(name, template, policy, Machine(home, "/t", "linux", ()), ())
             for name in frontends.FRONTENDS
         },
     )
@@ -2288,9 +2531,9 @@ exit "${STUB_STATUS:-0}"
 BOX_PYTHON = pathlib.PurePosixPath(".local", "share", "research-harness", "python", "bin", "python")
 BOX_HOOK = pathlib.PurePosixPath(".claude", "hooks", "worktree.py")
 # The script of an interpreter of the cases that writes its arguments, each ended by a NUL, to
-# broker-args in the home directory that holds it at BOX_PYTHON, and GIT_CONFIG_COUNT and
-# AGENTBOX_GITHUB_TOKENS of its environment, each as a line <name>=<value> where it is set, to
-# broker-env, and nothing else.
+# broker-args in the home directory that holds it at BOX_PYTHON, and GIT_CONFIG_COUNT,
+# AGENTBOX_GITHUB_TOKENS and AGENTBOX_KEY_A of its environment, each as a line <name>=<value> where
+# it is set, to broker-env, and nothing else.
 STUB_IDLE = """\
 #!/bin/sh
 home=${0%/.local/share/research-harness/python/bin/python}
@@ -2298,6 +2541,7 @@ for a in "$@"; do printf '%s\\0' "$a"; done > "$home/broker-args"
 {
     [ -z "${GIT_CONFIG_COUNT+set}" ] || printf 'GIT_CONFIG_COUNT=%s\\n' "$GIT_CONFIG_COUNT"
     [ -z "${AGENTBOX_GITHUB_TOKENS+set}" ] || printf 'AGENTBOX_GITHUB_TOKENS=%s\\n' "$AGENTBOX_GITHUB_TOKENS"
+    [ -z "${AGENTBOX_KEY_A+set}" ] || printf 'AGENTBOX_KEY_A=%s\\n' "$AGENTBOX_KEY_A"
 } > "$home/broker-env"
 """
 # The address and the token that the cases' interpreter STUB_PYTHON writes into the broker's
@@ -2552,8 +2796,8 @@ class Box:
         return path.read_text().split("\0")[:-1] if path.exists() else None
 
     def broker_env(self) -> dict[str, str] | None:
-        """GIT_CONFIG_COUNT and AGENTBOX_GITHUB_TOKENS as the stub interpreter saw them, each where
-        it was set, or None where it did not run."""
+        """GIT_CONFIG_COUNT, AGENTBOX_GITHUB_TOKENS and AGENTBOX_KEY_A as the stub interpreter saw
+        them, each where it was set, or None where it did not run."""
         path = self.home / "broker-env"
         lines = path.read_text().splitlines() if path.exists() else None
         return None if lines is None else {k: v for k, _, v in (line.partition("=") for line in lines)}
@@ -2748,6 +2992,162 @@ def relay_cases(check: Check, root: pathlib.Path) -> None:
     )
 
 
+def key_box(
+    root: pathlib.Path, label: str, system: str, files: Mapping[str, bytes | None], lines: str
+) -> Box:
+    """A fresh `Box` whose uname prints `system`, with each of `files` below keys/ of its home: a
+    file of the bytes given, or a directory for None; and the key list of opencode holding
+    `lines`, each <home> in them the home directory."""
+    box = Box.fresh(root, label)
+    (box.home / "path" / "uname").write_text(f"#!/bin/sh\necho {system}\n")
+    (box.home / "keys").mkdir()
+    for name, data in files.items():
+        if data is None:
+            (box.home / "keys" / name).mkdir()
+        else:
+            (box.home / "keys" / name).write_bytes(data)
+    (box.home / DIRECTORY / "opencode.keys").write_text(lines.replace("<home>", str(box.home)))
+    return box
+
+
+# The key files of `key_cases` below keys/ of the home directory, None for a directory, and the key
+# list that names them: a file with the key and a second line, a missing file, a first line with a
+# space, one with a NUL byte, a directory, an empty file, a variable in lower case and a relative
+# path. The caller sets KEY_CALLER.
+KEY_FILES: dict[str, bytes | None] = {"a": b"k-1\nx\n", "c": b"k 2\n", "d": b"k\x003\n", "e": None, "f": b""}
+KEY_LIST = "".join(f"AGENTBOX_KEY_{n.upper()} <home>/keys/{n}\n" for n in "abcdef") + (
+    "lower_case /x\nAGENTBOX_KEY_G relative\n"
+)
+KEY_CALLER = {"AGENTBOX_KEY_B": "caller", "AGENTBOX_KEY_Z": "caller"}
+
+
+def key_cases(check: Check, root: pathlib.Path) -> None:
+    """sandbox/agentbox opencode with the key list KEY_LIST and the key files KEY_FILES, the caller
+    setting KEY_CALLER: where `uname -s` gives Linux, the worktree broker's environment too, then
+    Darwin, then on Linux with no key list; then `key_edge_cases`."""
+    box = key_box(root, "linux", "Linux", KEY_FILES, KEY_LIST)
+    p = box.run("opencode", variables=KEY_CALLER)
+    seen = box.environment() if box.argv() is not None else {}
+    keys = {k: v for k, v in seen.items() if k.startswith("AGENTBOX_KEY_")}
+    check(
+        p.returncode == 0 and keys == {"AGENTBOX_KEY_A": "k-1", "AGENTBOX_KEY_Z": "caller"},
+        f"agentbox opencode on Linux exports the first line of each key file that it takes, unsets a "
+        f"refused file's variable, the caller's value too, and keeps another of the caller's: "
+        f"{p.returncode}, {keys}",
+    )
+    stderr = p.stderr.splitlines()
+    listed = f"{box.home}/{DIRECTORY}/opencode.keys"
+    refusals = [f"{box.home}/keys/{n}" for n in "bcdef"]
+    check(
+        len(stderr) == len(refusals) + 2
+        and all(len([e for e in stderr if f"{path}:" in e]) == 1 for path in refusals)
+        and len([e for e in stderr if f"line 7 of {listed}" in e]) == 1
+        and len([e for e in stderr if f"line 8 of {listed}" in e]) == 1
+        and "k-1" not in p.stderr,
+        f"agentbox opencode on Linux writes one line per refused key file that names it, one per refused "
+        f"line of the list that names the list and the line's number, and no key: {stderr}",
+    )
+    argv = box.argv() or []
+    check(
+        argv != [] and not [a for a in argv if "k-1" in a],
+        f"agentbox opencode on Linux passes no key as an argument of srt: {[a for a in argv if 'k-1' in a]}",
+    )
+    heard = box.broker_env() or {}
+    check(
+        heard.get("AGENTBOX_KEY_A") == "k-1",
+        f"agentbox opencode on Linux exports the keys before it starts the worktree broker: {sorted(heard)}",
+    )
+    box = key_box(root, "darwin", "Darwin", KEY_FILES, KEY_LIST)
+    p = box.run("opencode", variables=KEY_CALLER)
+    seen = box.environment() if box.argv() is not None else {}
+    keys = {k: v for k, v in seen.items() if k.startswith("AGENTBOX_KEY_")}
+    check(
+        p.returncode == 0 and keys == KEY_CALLER and p.stderr == "",
+        f"agentbox opencode on Darwin reads no key list: the caller's variables pass, and stderr is empty: "
+        f"{p.returncode}, {keys}, {p.stderr!r}",
+    )
+    box = key_box(root, "no-list", "Linux", KEY_FILES, KEY_LIST)
+    (box.home / DIRECTORY / "opencode.keys").unlink()
+    p = box.run("opencode", variables=KEY_CALLER)
+    seen = box.environment() if box.argv() is not None else {}
+    keys = {k: v for k, v in seen.items() if k.startswith("AGENTBOX_KEY_")}
+    check(
+        p.returncode == 0 and keys == KEY_CALLER and p.stderr == "",
+        f"agentbox opencode on Linux with no key list exports nothing and writes nothing: "
+        f"{p.returncode}, {keys}, {p.stderr!r}",
+    )
+    key_edge_cases(check, root)
+
+
+def key_edge_cases(check: Check, root: pathlib.Path) -> None:
+    """sandbox/agentbox opencode where `uname -s` gives Linux, with a key list that is a directory;
+    with the list of `odd`: a key with a glob character, a control character, a tab, a FIFO, a file
+    whose one line has no newline at the end of a list without one, a variable with nothing after
+    AGENTBOX_KEY_, one with a lower-case letter after it, and a path with a space; and each
+    frontend on Linux with a key list of each policy name."""
+    box = key_box(root, "list-directory", "Linux", KEY_FILES, KEY_LIST)
+    (box.home / DIRECTORY / "opencode.keys").unlink()
+    (box.home / DIRECTORY / "opencode.keys").mkdir()
+    p = box.run("opencode", variables=KEY_CALLER)
+    seen = box.environment() if box.argv() is not None else {}
+    keys = {k: v for k, v in seen.items() if k.startswith("AGENTBOX_KEY_")}
+    check(
+        p.returncode == 0
+        and keys == KEY_CALLER
+        and p.stderr.count("\n") == 1
+        and f"{box.home}/{DIRECTORY}/opencode.keys" in p.stderr,
+        f"agentbox opencode on Linux with a key list that is a directory exports nothing and writes one "
+        f"line that names it: {p.returncode}, {keys}, {p.stderr!r}",
+    )
+    odd: dict[str, bytes | None] = {"h": b"k*\n", "i": b"k\x01\n", "j": b"\tk\n", "k": b"k-k"}
+    lines = (
+        "AGENTBOX_KEY_H <home>/keys/h\nAGENTBOX_KEY_I <home>/keys/i\nAGENTBOX_KEY_J <home>/keys/j\n"
+        "AGENTBOX_KEY_ /x\nAGENTBOX_KEY_T <home>/keys/h <home>/keys/h\nAGENTBOX_KEY_a <home>/keys/h\n"
+        "AGENTBOX_KEY_P <home>/keys/p\nAGENTBOX_KEY_K <home>/keys/k"
+    )
+    box = key_box(root, "odd", "Linux", odd, lines)
+    os.mkfifo(box.home / "keys" / "p")
+    (box.home / "k1").write_text("")
+    p = box.run("opencode", cwd=box.home)
+    seen = box.environment() if box.argv() is not None else {}
+    keys = {k: v for k, v in seen.items() if k.startswith("AGENTBOX_KEY_")}
+    stderr = p.stderr.splitlines()
+    named = [
+        f"{box.home}/keys/i:",
+        f"{box.home}/keys/j:",
+        f"{box.home}/keys/p:",
+        "line 4 of ",
+        "line 5 of ",
+        "line 6 of ",
+    ]
+    check(
+        p.returncode == 0
+        and keys == {"AGENTBOX_KEY_H": "k*", "AGENTBOX_KEY_K": "k-k"}
+        and len(stderr) == len(named)
+        and all(len([e for e in stderr if words in e]) == 1 for words in named),
+        f"agentbox opencode on Linux exports a key with a glob character as it is, and the line of a file "
+        f"without a newline from a list without one; it refuses a control character, a tab, a FIFO, "
+        f"AGENTBOX_KEY_ alone, a lower-case letter after it and a path with a space: {p.returncode}, "
+        f"{keys}, {stderr}",
+    )
+    policies = {"claude": "claude", "opencode": "opencode", "omp": "omp", "agy": "antigravity"}
+    for name, policy in policies.items():
+        box = key_box(
+            root / "each", name, "Linux", {f"{q}-key": f"k-{q}\n".encode() for q in policies.values()}, ""
+        )
+        for other in policies.values():
+            path = box.home / "keys" / f"{other}-key"
+            (box.home / DIRECTORY / f"{other}.keys").write_text(f"AGENTBOX_KEY_{other.upper()} {path}\n")
+        p = box.run(name)
+        seen = box.environment() if box.argv() is not None else {}
+        keys = {k: v for k, v in seen.items() if k.startswith("AGENTBOX_KEY_")}
+        check(
+            p.returncode == 0 and keys == {f"AGENTBOX_KEY_{policy.upper()}": f"k-{policy}"},
+            f"agentbox {name} on Linux exports the keys of the list {policy}.keys alone: "
+            f"{p.returncode}, {keys}",
+        )
+
+
 def agentbox_cases(check: Check, root: pathlib.Path) -> None:
     """sandbox/agentbox, run as a program on a fresh `Box` below `root` per case: its mode; for each
     frontend, the arguments that srt sees, the settings file of the session first and the caller's
@@ -2829,6 +3229,7 @@ def agentbox_cases(check: Check, root: pathlib.Path) -> None:
     cache_cases(check, root / "caches")
     forge_cases(check, root / "forge")
     relay_cases(check, root / "relay")
+    key_cases(check, root / "keys")
     standalone_cases(check, root / "standalone")
     broker_cases(check, root / "broker")
 
@@ -4331,13 +4732,15 @@ class Installs:
         return (json.dumps(ordered, indent=2) + "\n").encode()
 
     def expected(self, base: pathlib.Path, name: str, tmpdir: str | None) -> bytes:
-        """The bytes of `name`'s srt file on `base`, on the platform that the install runs on."""
+        """The bytes of `name`'s srt file on `base`, with the keys of the providers.toml beside its
+        profile, on the platform that the install runs on."""
         home = base / "home"
         obj = srt_settings(
             name,
             self.template_sandbox(base),
             load_policy(POLICY),
             Machine(home, tmpdir, sys.platform, store_hosts(home)),
+            providers.frontend_keys(providers.load(base / "providers.toml"), name, FORGE_VARIABLES),
         )
         return (json.dumps(obj, indent=2) + "\n").encode()
 
@@ -4345,7 +4748,8 @@ class Installs:
 def install_file_cases(check: Check, root: pathlib.Path) -> None:
     """`real_tmpdir` on an unset, an empty and a linked $TMPDIR. Then `harness install` on scratch
     HOMEs whose profile chooses claude and opencode: one file each, of the bytes that
-    `srt_settings` gives, with the real path of $TMPDIR, Claude Code's override, the launcher of
+    `srt_settings` gives, with the real path of $TMPDIR, on Linux an empty key list each, since
+    examples/providers.toml holds no {file:} key, Claude Code's override, the launcher of
     mode 755 (`launcher_installed`), the launcher claudex of mode 755 and the gh wrapper of mode
     755, and none after the dry run; a second dry run with no change; the Claude Code settings.json
     byte for byte as `settings_bytes` gives it; and `install_change_cases` on that base. With
@@ -4369,16 +4773,21 @@ def install_file_cases(check: Check, root: pathlib.Path) -> None:
     base, codes, outs = installs.install('["claude", "opencode"]', str(installs.link))
     directory = base / "home" / DIRECTORY
     names = sorted(p.name for p in directory.iterdir()) if directory.is_dir() else []
+    # On Linux each chosen frontend gets its key list too; examples/providers.toml has no file key.
+    lists = ["claude.keys", "opencode.keys"] if sys.platform == "linux" else []
     labels = [
         *(f"~/{DIRECTORY}/{name}.json" for name in ("claude", "opencode", "claude-inner-off")),
+        *(f"~/{DIRECTORY}/{name}" for name in lists),
         "~/.local/bin/agentbox",
         "~/.local/bin/claudex",
         "~/.local/bin/gh",
     ]
     check(
-        codes[:2] == [1, 0] and names == ["claude-inner-off.json", "claude.json", "opencode.json"],
-        f"two chosen frontends with claude get two files and Claude Code's override: {codes}, {names}, "
-        f"{last_line(outs[1])!r}",
+        codes[:2] == [1, 0]
+        and names == sorted(["claude-inner-off.json", "claude.json", "opencode.json", *lists])
+        and all((directory / name).read_bytes() == b"" for name in lists),
+        f"two chosen frontends with claude get two files and Claude Code's override, and on Linux an empty "
+        f"key list each: {codes}, {names}, {last_line(outs[1])!r}",
     )
     check(
         names
@@ -4418,8 +4827,8 @@ def install_file_cases(check: Check, root: pathlib.Path) -> None:
         all(listed(outs[0], label, "INSTALL") for label in labels)
         and codes[2] == 0
         and all(listed(outs[2], label, "already identical") for label in labels),
-        f"the dry run lists the six files, and a second dry run reports no change for them: {codes[2]}, "
-        f"{last_line(outs[2])!r}",
+        f"the dry run lists the {len(labels)} files, and a second dry run reports no change for them: "
+        f"{codes[2]}, {last_line(outs[2])!r}",
     )
     check(
         (base / "home" / ".claude" / "settings.json").read_bytes() == installs.settings_bytes(base),
