@@ -306,6 +306,15 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   and the read, and a pin by path does not stop it. No check closes the race; read from a copy that
   the outside process owns, or deny the rename, and probe the rename inside the sandbox, never in a
   plain terminal (G3a verify 4, *Sandbox the agent frontends*)
+- **a setting rendered from a store at install time, for a launcher that reads the live store:**
+  a store entry added or replaced after the install reaches the launcher under the install's
+  snapshot, so a text's "at worst" case for a later entry can miss the worst. State what the stale
+  snapshot gives for an added and for a replaced entry, and test the renderer with fewer entries
+  than the launcher exports (K1b round 1a, *Sandbox the agent frontends*)
+- **one list of inject hosts shared by several credential variables:** a substitution keyed by
+  host swaps every variable whose list matches, so one forge's token reaches another forge. Give
+  each variable only its own hosts, or state the exposure where the limits are listed (K1b, the
+  verifier before round 1, *Sandbox the agent frontends*)
 
 ## A numerical method
 
@@ -1109,6 +1118,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
 - a file's first line read by a POSIX shell command substitution: `dash` drops a NUL byte in
   silence, so a line with a NUL byte reads as another value. Count the NUL bytes before the read
   and treat such a line as empty or malformed (K1a round 1, *Sandbox the agent frontends*)
+- a path named in a message that promises one line: a name that ends in or holds a newline splits
+  the message. Write the path with `!r`, and test a directory name with a newline (K1b round 1a,
+  *Sandbox the agent frontends*)
+- a path that is read as a directory and holds a regular file: `exists` and `is_dir` differ there,
+  and a case without such a file passes either test. Decide what a file at the path gives, and
+  test it (K1b round 1b, *Sandbox the agent frontends*)
 - a check run as the first stage of a shell pipe: the pipe's status is the last stage's, so a
   translator that reads no output as "all is well" turns a missing or failing check into a pass;
   run the check from the translator and turn its exit status into the answer (G2 round 1, *Add
