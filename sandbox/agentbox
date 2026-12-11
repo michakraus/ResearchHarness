@@ -545,7 +545,7 @@ keyfile() {
 
 # keys <policy name>: where `uname -s` gives Linux, export each key that keyfile prints for the key
 # list ~/.config/research-harness/sandbox/<policy name>.keys, and unset each variable that it
-# refuses; elsewhere return. The globs are off while the words are split, so a key with a glob
+# prints with -; elsewhere return. The globs are off while the words are split, so a key with a glob
 # character stays as it is; keyfile prints no word with white space. Its values are positional
 # parameters.
 keys() {

@@ -1903,7 +1903,7 @@ the forge tokens of `agentbox` for the store's host names, and the frontend's pr
 the hosts of their providers. The module exits with status 2 on a
 policy file that breaks its schema, on a frontend's `network` entry that covers a `fetch` host,
 on a token store that it cannot list or whose directory name is no host name in lower case, and
-on provider keys that `providers.frontend_keys` refuses.
+on a `providers.toml` that `providers.load` or `providers.frontend_keys` refuses.
 Its cases check the shipped policy, each refusal, each rendering rule on a fixture and on the
 settings template, the forge token store in the template and in each frontend's file
 (`forge_template_cases`) and in the frontends' guard lists (`forge_guard_cases`), the frontend
