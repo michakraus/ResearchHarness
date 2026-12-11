@@ -328,8 +328,8 @@ gitlab() {
 # take <file> <host>: print the words of headers for the store file <file> of the host directory
 # <host> and count it in i, where it takes the file and fewer than 16 are taken; otherwise write
 # one line on stderr that names the file and no value. A <file> that does not exist and is no
-# symbolic link is an unmatched glob and gets no line; a directory, a FIFO or a dangling link is
-# not read. A first line with a NUL byte counts as empty, since a command substitution drops the
+# symbolic link, an unmatched glob or a missing default.store, gets no line; a directory, a FIFO
+# or a dangling link gets its line and is not read. A first line with a NUL byte counts as empty, since a command substitution drops the
 # byte. sed's own error on a file that it cannot read goes nowhere. It unsets its variables first,
 # so that none of them is exported from the caller to its programs. Call it from headers only: its
 # variables then stay in that subshell.

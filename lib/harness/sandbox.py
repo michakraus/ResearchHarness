@@ -1933,11 +1933,12 @@ def store_files(store: pathlib.Path) -> list[pathlib.Path]:
 
 def git_headers(home: pathlib.Path) -> tuple[dict[str, str], list[pathlib.Path]]:
     """The git header entries and AGENTBOX_GITHUB_TOKENS that sandbox/agentbox exports for the token
-    store of `home`, and the paths that it skips, each with a line on stderr, in its order: a host
-    directory whose name is no host name in lower case, an entry that is no regular file, a store
-    file whose name before .store is no owner's name or whose first line holds a NUL byte or is
-    not https://<user>:<token>@<host> as STORE_LINE takes it, <host> the directory's name, and
-    every file after the first GIT_ENTRIES taken."""
+    store of `home`, and the paths that it skips, each with a line on stderr, in the order of
+    `store_files`, which agentbox follows but for the hidden files, which it reads first in each
+    host directory: a host directory whose name is no host name in lower case, an entry that is no
+    regular file, a store file whose name before .store is no owner's name or whose first line
+    holds a NUL byte or is not https://<user>:<token>@<host> as STORE_LINE takes it, <host> the
+    directory's name, and every file after the first GIT_ENTRIES taken."""
     variables: dict[str, str] = {}
     github: list[str] = []
     skipped: list[pathlib.Path] = []
@@ -3300,11 +3301,11 @@ def limit_cases(check: Check, root: pathlib.Path) -> None:
 
 def program_cases(check: Check, root: pathlib.Path) -> None:
     """The base64 that a run of omp starts for each store file of `Box`: where the caller exports
-    token, user, line, rest, key and github, the names that sandbox/agentbox reads a store file
-    into, no base64 sees a store token in them, and srt sees the caller's values; and a base64 that
-    exits 1 with no output, or that prints two words with a glob character, gives no file an entry,
-    each of the three files one line on stderr that names it, no GIT_CONFIG_COUNT and no
-    AGENTBOX_GITHUB_TOKENS."""
+    token, user, line, rest, key and github, the names that hold a store file's values in
+    sandbox/agentbox, no base64 sees a store token in them, and srt sees the caller's values; and a
+    base64 that exits 1 with no output, or that prints two words with a glob character, gives no
+    file an entry, each of the three files one line on stderr that names it, no GIT_CONFIG_COUNT
+    and no AGENTBOX_GITHUB_TOKENS."""
     real = shutil.which("base64", path="/usr/bin:/bin") or "base64"
     names = ("token", "user", "line", "rest", "key", "github")
     caller = {name: f"caller-{name}" for name in names}
