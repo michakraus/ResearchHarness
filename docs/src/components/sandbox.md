@@ -432,7 +432,8 @@ directories in byte order, and in each the owners' store files in byte order, th
 `<name>` is in `[A-Za-z0-9-]+` and does not start with `-`, and whose first line is
 `https://<user>:<token>@<host>` with `<host>` the directory's name, the user not empty and free of
 `:`, `/`, `@`, `%` and white space, and the token not empty and of `[A-Za-z0-9_.-]` only; it skips
-any other directory or file with one line on stderr that names it and no token. For each file
+any other directory or file, a hidden one, a FIFO and a dangling link among them, with one line
+on stderr that names it and no token. For each file
 taken, at most 16, it exports one entry of git's configuration through the environment, numbered
 from 0:
 
@@ -445,12 +446,12 @@ and `GIT_CONFIG_COUNT` as the number of entries, where there is at least one. gi
 whose URL matches the request. With an owner's entry before its host's, git sends only the
 owner's header to that owner's repositories, and the host's header to every other owner. git
 matches the path with case, as for the helpers above, so a remote that spells the owner with
-another case gets the host's header. It exports `AGENTBOX_GITHUB_TOKENS` as `<name>=<token>` of each `github.com` file with an entry, in
-the same order, joined by one space, where there is at least one, and the gh wrapper takes its
-token from there; with no such file, the wrapper reads the store. No token is an argument of a
-program that the launcher starts. It exports these variables before it starts the worktree
-broker, so that the git that the broker runs inside srt inherits them. The store stays readable
-inside the box, as each frontend's `own` above allows.
+another case gets the host's header. It exports `AGENTBOX_GITHUB_TOKENS` as `<name>=<token>` of
+each `github.com` file with an entry, in the same order, joined by one space, where there is at
+least one, and the gh wrapper takes its token from there; with no such file, the wrapper reads the
+store. No token is an argument of a program that the launcher starts. It exports these variables
+before it starts the worktree broker, so that the git that the broker runs inside srt inherits
+them. The store stays readable inside the box, as each frontend's `own` above allows.
 
 **The proxy's credentials and a credential manager.** srt's proxy URL carries a user name and a
 password, `http://<user>:<password>@<loopback host>:<port>`. After a request through the proxy

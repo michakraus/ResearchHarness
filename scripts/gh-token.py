@@ -32,9 +32,10 @@ would refuse that value as `-R`'s.
 Where AGENTBOX_GITHUB_TOKENS is set, as sandbox/agentbox sets it, the wrapper reads no store file:
 the value holds items `<owner>=<token>` joined by white space, and the token is that of the item
 whose owner is the repository's owner, compared without case, else that of the item `default`,
-else none; an empty value holds no item. Where the variable is not set, it reads the token store
-`~/.config/research-harness/forge/github.com/`: the file `<owner>.store`, the name compared
-without case, as GitHub compares it, else `default.store`; each file holds the one line
+named so exactly, else none; the first such item counts, and an empty value holds no item. Where
+the variable is not set, it reads the token store `~/.config/research-harness/forge/github.com/`:
+the file `<owner>.store`, the name compared without case, as GitHub compares it, else
+`default.store`; each file holds the one line
 `https://<user>:<token>@github.com` of git's `credential-store`, and the token is the line's
 password. It sets GH_TOKEN to the token, removes GITHUB_TOKEN, and runs the real gh with the same
 arguments: the first `gh` on the PATH that is an executable file, whose resolved file is not this
@@ -251,33 +252,36 @@ def other_host(args: list[str], env: dict[str, str]) -> bool:
     return any(h.lower() != GITHUB for h in hosts)
 
 
-def given(env: dict[str, str]) -> dict[str, str] | None:
-    """The tokens of AGENTBOX_GITHUB_TOKENS by owner in lower case, the first of an owner counting,
-    or None where the variable is not set; an empty value holds none. Raises RefusedError where an
-    item is not `<owner>=<token>`, both not empty; its message names the variable and no value."""
+def given(env: dict[str, str]) -> list[tuple[str, str]] | None:
+    """The items of AGENTBOX_GITHUB_TOKENS as (owner, token) in their order, or None where the
+    variable is not set; an empty value holds none. Raises RefusedError where an item is not
+    `<owner>=<token>`, both not empty; its message names the variable and no value."""
     value = env.get(VARIABLE)
     if value is None:
         return None
-    tokens: dict[str, str] = {}
+    tokens: list[tuple[str, str]] = []
     for item in value.split():
         name, _, secret = item.partition("=")
         if not name or not secret:
             raise RefusedError(f"{VARIABLE} holds an item that is not <owner>=<token>")
-        tokens.setdefault(name.lower(), secret)
+        tokens.append((name, secret))
     return tokens
 
 
-def token(home: pathlib.Path, found: tuple[str, str] | None, tokens: dict[str, str] | None) -> str | None:
+def token(
+    home: pathlib.Path, found: tuple[str, str] | None, tokens: list[tuple[str, str]] | None
+) -> str | None:
     """The token of `found`'s owner, else the default, or None: none for a host other than
-    github.com. Where `tokens`, the entries of AGENTBOX_GITHUB_TOKENS, is not None, the token is
-    its entry of the owner, compared without case, else its entry `default`, and no store file is
-    read; otherwise it is that of the store file of the owner, or of `default.store`, and none
-    where neither file exists."""
+    github.com. Where `tokens`, the items of AGENTBOX_GITHUB_TOKENS, is not None, the token is
+    that of its first item of the owner, compared without case, else that of its first item named
+    `default` exactly, and no store file is read; otherwise it is that of the store file of the
+    owner, or of `default.store`, and none where neither file exists."""
     if found is not None and found[0] != GITHUB:
         return None
     if tokens is not None:
-        mine = tokens.get(found[1].lower()) if found is not None else None
-        return mine or tokens.get(DEFAULT)
+        name = found[1].lower() if found is not None else None
+        mine = [s for n, s in tokens if n.lower() == name] + [s for n, s in tokens if n == DEFAULT]
+        return (mine or [None])[0]
     store = home / STORE
     files = sorted(store.glob(f"*{SUFFIX}")) if store.is_dir() else []
     name = found[1].lower() if found is not None else None

@@ -100,9 +100,10 @@
 # its name before .store is an owner's name (letters, digits and -, starting with a letter or a
 # digit), and its first line is https://<user>:<token>@<host>, <host> the directory's name,
 # <user> not empty and free of :, /, @, % and white space, and <token> not empty and of letters,
-# digits, _, . and - only. It skips every other directory and store file with one line on stderr
-# that names it and no value. For each file taken, at most the first 16, it exports one entry of
-# git's configuration, numbered from 0: GIT_CONFIG_KEY_<i> is
+# digits, _, . and - only. It skips every other directory and store file, a hidden one, a FIFO and
+# a dangling link among them, and a file where base64 prints for <user>:<token> nothing or no
+# base64, with one line on stderr that names it and no value. For each file taken, at most the
+# first 16, it exports one entry of git's configuration, numbered from 0: GIT_CONFIG_KEY_<i> is
 # http.https://<host>/<owner>/.extraHeader, or http.https://<host>/.extraHeader for default.store,
 # and GIT_CONFIG_VALUE_<i> is "Authorization: Basic <b>", <b> the base64 of <user>:<token> with no
 # line break. A file after the 16th gets no entry and one line on stderr. It exports
@@ -326,13 +327,26 @@ gitlab() {
 
 # take <file> <host>: print the words of headers for the store file <file> of the host directory
 # <host> and count it in i, where it takes the file and fewer than 16 are taken; otherwise write
-# one line on stderr that names the file and no value. sed's own error on a file that it cannot
-# read goes nowhere. Call it from headers only: its variables then stay in that subshell.
+# one line on stderr that names the file and no value. A <file> that does not exist and is no
+# symbolic link is an unmatched glob and gets no line; a directory, a FIFO or a dangling link is
+# not read. A first line with a NUL byte counts as empty, since a command substitution drops the
+# byte. sed's own error on a file that it cannot read goes nowhere. It unsets its variables first,
+# so that none of them is exported from the caller to its programs. Call it from headers only: its
+# variables then stay in that subshell.
 take() {
-    [ -e "$1" ] || return 0
+    unset name line rest user token key github b
+    if [ ! -f "$1" ]; then
+        if [ -e "$1" ] || [ -L "$1" ]; then
+            printf 'agentbox: git gets no header from %s: it is no regular file\n' "$1" >&2
+        fi
+        return 0
+    fi
     name=${1##*/}
     name=${name%.store}
-    line=$(sed -n 1p "$1" 2>/dev/null)
+    case $(sed -n 1p "$1" 2>/dev/null | tr -cd '\000' | wc -c) in
+    *[1-9]*) line= ;;
+    *) line=$(sed -n 1p "$1" 2>/dev/null) ;;
+    esac
     rest=${line#https://}
     user=${rest%%:*}
     token=${rest#*:}
@@ -367,7 +381,14 @@ take() {
     if [ "$2" = github.com ]; then
         github=$name=$token
     fi
-    printf '%s %s %s %s\n' "$i" "$key" "$(printf '%s' "$user:$token" | base64 | tr -d '\n')" "$github"
+    b=$(printf '%s' "$user:$token" | base64 | tr -d '\n')
+    case $b in
+    "" | *[!A-Za-z0-9+/=]*)
+        printf 'agentbox: git gets no header from %s: base64 printed no base64\n' "$1" >&2
+        return 0
+        ;;
+    esac
+    printf '%s %s %s %s\n' "$i" "$key" "$b" "$github"
     i=$((i + 1))
 }
 
@@ -392,7 +413,7 @@ headers() {
             continue
             ;;
         esac
-        for file in "$dir"*.store; do
+        for file in "$dir".store "$dir".*.store "$dir"*.store; do
             [ "$file" = "${dir}default.store" ] || take "$file" "$host"
         done
         take "${dir}default.store" "$host"

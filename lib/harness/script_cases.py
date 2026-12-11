@@ -2639,11 +2639,11 @@ def gh_token_status_cases(check: Callable[[object, str], None], tmp: pathlib.Pat
 def gh_token_variable_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
     """scripts/gh-token.py with AGENTBOX_GITHUB_TOKENS set, beside a store whose JuliaX.store and
     default.store hold other tokens: the entry of the owner, compared without case, else the entry
-    `default`, else no token, the no-token GH_CONFIG_DIR, and no read of the store; an empty value
-    holds no entry, and of two items of one owner the first counts. A host other than github.com
-    gets no token. A value with an item that is not
-    `<owner>=<token>`, both not empty, exits 2 with one line on stderr that names the variable and
-    no value, and runs no gh."""
+    `default`, named so exactly, else no token, the no-token GH_CONFIG_DIR, and no read of the
+    store; an empty value holds no entry, and of two items of one owner the first counts. A host
+    other than github.com gets no token. A value with an item that is not `<owner>=<token>`, both
+    not empty, exits 2 with one line on stderr that names the variable and no value, and runs no
+    gh."""
     stored = {name: f"S-{name}-{secrets.token_hex(4)}" for name in ("JuliaX", "default")}
     home = GhHome.fresh(tmp / "variable", stored)
     owner, fallback = f"T1-{secrets.token_hex(4)}", f"T0-{secrets.token_hex(4)}"
@@ -2660,6 +2660,12 @@ def gh_token_variable_cases(check: Callable[[object, str], None], tmp: pathlib.P
             f"JuliaX={owner} juliax={fallback}",
             owner,
             "two items of the owner in another case: the first",
+        ),
+        (
+            ["repo", "view", "other/r"],
+            f"Default={owner} default={fallback}",
+            fallback,
+            "another owner beside the owner Default: the entry named default exactly",
         ),
     ]:
         seen = home.run(*args, variables={"AGENTBOX_GITHUB_TOKENS": value, "GITHUB_TOKEN": "caller"})

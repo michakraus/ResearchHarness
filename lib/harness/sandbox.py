@@ -82,6 +82,7 @@ from typing import Any, cast
 from unittest import mock
 
 from . import REPO, HarnessError, frontends, fsutil, install_cases, jsonio, network
+from . import forge as forge_module
 from . import profile as profile_module
 
 POLICY = REPO / "sandbox" / "policy.toml"
@@ -1894,13 +1895,12 @@ BOX_OWNER = "Owner-b"
 BOX_OWNER_TOKEN = f"T-o-{secrets.token_hex(4)}"
 # The variables of glab that sandbox/agentbox removes from the caller's environment.
 GITLAB_REMOVED = ("GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN")
-# The most store files that sandbox/agentbox gives a git header entry, and the forms of a host
-# directory's name, an owner's name before .store, and a store file's first line that it takes.
+# The most store files that sandbox/agentbox gives a git header entry, and the form of a store
+# file's first line that it takes; the host directory's name and the owner's name before .store
+# take the forms of `forge_module.HOST` and `forge_module.OWNER`.
 GIT_ENTRIES = 16
-HOST_DIRECTORY = re.compile(r"[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*")
-OWNER_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 STORE_LINE = re.compile(rb"https://([^:/@%\s]+):([A-Za-z0-9_.-]+)@(.*)")
-DEFAULT_STORE = "default.store"
+DEFAULT_STORE = forge_module.DEFAULT + forge_module.SUFFIX
 # Owner names whose byte order, capitals first, differs from the order of a locale that sorts by
 # letter first; no two are one name in another case, which a file system without case would merge.
 ORDER_NAMES = ("c", "B", "a", "D", "Z-1", "0")
@@ -1917,18 +1917,16 @@ def header_value(credential: bytes) -> str:
 
 
 def store_files(store: pathlib.Path) -> list[pathlib.Path]:
-    """The host directories of `store` in byte order, and in each its *.store files whose names
-    do not start with a dot, those other than default.store in byte order, then default.store."""
+    """The host directories of `store` in byte order, and in each its *.store entries, those other
+    than default.store in byte order, then default.store."""
     found: list[pathlib.Path] = []
     for host in sorted(store.iterdir() if store.is_dir() else [], key=lambda p: os.fsencode(p.name)):
         if not host.is_dir():
             continue
-        if not HOST_DIRECTORY.fullmatch(host.name):
+        if not forge_module.HOST.fullmatch(host.name):
             found.append(host)
             continue
-        names = sorted(
-            (p for p in host.glob("*.store") if not p.name.startswith(".")), key=lambda p: os.fsencode(p.name)
-        )
+        names = sorted(host.glob("*.store"), key=lambda p: os.fsencode(p.name))
         found += [p for p in names if p.name != DEFAULT_STORE] + [p for p in names if p.name == DEFAULT_STORE]
     return found
 
@@ -1936,9 +1934,10 @@ def store_files(store: pathlib.Path) -> list[pathlib.Path]:
 def git_headers(home: pathlib.Path) -> tuple[dict[str, str], list[pathlib.Path]]:
     """The git header entries and AGENTBOX_GITHUB_TOKENS that sandbox/agentbox exports for the token
     store of `home`, and the paths that it skips, each with a line on stderr, in its order: a host
-    directory whose name is no host name in lower case, a store file whose name before .store is
-    no owner's name or whose first line is not https://<user>:<token>@<host> as STORE_LINE takes
-    it, <host> the directory's name, and every file after the first GIT_ENTRIES taken."""
+    directory whose name is no host name in lower case, an entry that is no regular file, a store
+    file whose name before .store is no owner's name or whose first line holds a NUL byte or is
+    not https://<user>:<token>@<host> as STORE_LINE takes it, <host> the directory's name, and
+    every file after the first GIT_ENTRIES taken."""
     variables: dict[str, str] = {}
     github: list[str] = []
     skipped: list[pathlib.Path] = []
@@ -1949,9 +1948,9 @@ def git_headers(home: pathlib.Path) -> tuple[dict[str, str], list[pathlib.Path]]
             first = path.read_bytes().split(b"\n")[0] if path.is_file() else b""
         except OSError:
             first = b""
-        line = STORE_LINE.fullmatch(first)
+        line = STORE_LINE.fullmatch(first) if b"\0" not in first else None
         host = path.parent.name
-        if path.is_dir() or not OWNER_FILE.fullmatch(name) or not line or line[3] != host.encode():
+        if path.is_dir() or not forge_module.OWNER.fullmatch(name) or not line or line[3] != host.encode():
             skipped.append(path)
             continue
         if count == GIT_ENTRIES:
@@ -2091,10 +2090,12 @@ class Box:
         *args: str,
         cwd: pathlib.Path | None = None,
         variables: Mapping[str, str] | None = None,
+        timeout: float = 60,
         **extra: str,
     ) -> subprocess.CompletedProcess[str]:
         """sandbox/agentbox with `args`, in the environment `env` with `variables` and `extra`,
-        with `cwd` as the working directory where it is given."""
+        with `cwd` as the working directory where it is given; it raises TimeoutExpired after
+        `timeout` seconds."""
         return subprocess.run(
             [str(REPO / "sandbox" / "agentbox"), *args],
             stdin=subprocess.DEVNULL,
@@ -2102,7 +2103,7 @@ class Box:
             text=True,
             env=self.env(**(variables or {}), **extra),
             cwd=cwd,
-            timeout=60,
+            timeout=timeout,
             check=False,
         )
 
@@ -3064,12 +3065,14 @@ def skip_cases(check: Check, root: pathlib.Path) -> None:
     """The store files that a run of omp skips: with a store of no host directory, or of only such
     files, srt sees no GIT_CONFIG_COUNT, no AGENTBOX_GITHUB_TOKENS and no GITLAB_TOKEN, also where
     the caller set all three, and stderr holds the line of the GitLab token beside one line per
-    skipped file. Beside the good github.com default.store: a file whose token holds = or a
-    space or is empty, whose user holds a % or a tab, whose line names another host, or whose
-    name is -x.store or a_b.store; and the host directories of BAD_HOSTS, GitHub.com among them,
-    in a Box of their own, since a file system without case would not tell GitHub.com from
-    github.com. Each gets no entry and one line on stderr that names it, and no line holds a
-    token. The host directories are more than one besides github.com, so their run also holds the
+    skipped file. Then `bad_file_cases`: beside the good github.com default.store, a file whose
+    token holds = or a space or a NUL byte or is empty, whose user holds a %, a tab or a NUL byte,
+    whose line names another host, or whose name is -x.store, a_b.store, .hid.store or .store, a
+    dangling symbolic link and a FIFO, which the run must not wait on; and the host directories of
+    BAD_HOSTS, GitHub.com among them, in a Box of their own, since a file system without case would
+    not tell GitHub.com from github.com. Each gets no entry and one line on stderr that names it,
+    no line holds a token, and the model `git_headers` gives the same entries and skips the same
+    paths. The host directories are more than one besides github.com, so their run also holds the
     line of the GitLab token."""
     store = FORGE_STORE
     github = store / "github.com"
@@ -3117,6 +3120,18 @@ def skip_cases(check: Check, root: pathlib.Path) -> None:
             f"one line per skipped file, with no token: {p.returncode}, {p.stderr!r}, "
             f"{ {k: seen.get(k) for k in (*BROKER_FORGE, 'GITLAB_TOKEN')} }, {box.broker_env()}",
         )
+    bad_file_cases(check, root)
+
+
+def bad_file_cases(check: Check, root: pathlib.Path) -> None:
+    """The bad store files and host directories of `skip_cases`, each set in a Box of its own."""
+    store = FORGE_STORE
+    github = store / "github.com"
+    secret = f"T-s-{secrets.token_hex(4)}"
+
+    def write(h: pathlib.Path, relative: pathlib.PurePosixPath, line: str) -> None:
+        (h / relative).parent.mkdir(parents=True, exist_ok=True)
+        fsutil.write_private(h / relative, line.encode())
 
     def bad_files(h: pathlib.Path) -> None:
         (h / github / f"{BOX_OWNER}.store").unlink()
@@ -3128,6 +3143,12 @@ def skip_cases(check: Check, root: pathlib.Path) -> None:
         write(h, github / "percent.store", f"https://x%41y:{secret}@github.com\n")
         write(h, github / "tab.store", f"https://x\ty:{secret}@github.com\n")
         write(h, github / "empty.store", "https://x-access-token:@github.com\n")
+        write(h, github / ".hid.store", f"https://x-access-token:{secret}@github.com\n")
+        write(h, github / ".store", f"https://x-access-token:{secret}@github.com\n")
+        write(h, github / "nul.store", f"https://x-access-token:{secret}\0x@github.com\n")
+        write(h, github / "nul-user.store", f"https://x\0y:{secret}@github.com\n")
+        (h / github / "dangle.store").symlink_to(h / github / "missing")
+        os.mkfifo(h / github / "fifo.store")
 
     def capital_host(h: pathlib.Path) -> None:
         shutil.rmtree(h / github)
@@ -3137,11 +3158,27 @@ def skip_cases(check: Check, root: pathlib.Path) -> None:
     gitlab = (f"http.https://{BOX_GITLAB}/group-a/.extraHeader", header_value(f"oauth2:{BOX_TOKEN}".encode()))
     default = ("http.https://github.com/.extraHeader", header_value(f"x-access-token:{BOX_TOKEN}".encode()))
     # GitHub.com is a second host directory besides github.com, so glab gets no token and its line.
-    names = ("eq", "space", "other", "-x", "a_b", "percent", "tab", "empty")
+    names = (
+        "eq",
+        "space",
+        "other",
+        "-x",
+        "a_b",
+        "percent",
+        "tab",
+        "empty",
+        ".hid",
+        "",
+        "nul",
+        "nul-user",
+        "dangle",
+        "fifo",
+    )
     for label, change, bad, entries, tokens, glab in [
         (
             "github.com files whose token holds = or a space, whose line names another host, -x.store, "
-            "a_b.store, a user with a % or a tab, and an empty token",
+            "a_b.store, a user with a % or a tab, an empty token, .hid.store, .store, a NUL in the token "
+            "or the user, a dangling symbolic link and a FIFO",
             bad_files,
             [github / f"{n}.store" for n in names],
             [default, gitlab],
@@ -3159,7 +3196,10 @@ def skip_cases(check: Check, root: pathlib.Path) -> None:
     ]:
         box = Box.fresh(root, change.__name__)
         change(box.home)
-        p = box.run("omp")
+        try:
+            p = box.run("omp", timeout=10)
+        except subprocess.TimeoutExpired:
+            p = subprocess.CompletedProcess[str]([], -1, "", "the run does not end within 10 s\n")
         seen = box.environment() if box.argv() is not None else {}
         lines = p.stderr.splitlines()
         got = [
@@ -3167,6 +3207,16 @@ def skip_cases(check: Check, root: pathlib.Path) -> None:
             for i in range(len(entries) + 1)
         ]
         named = [len([x for x in lines if str(box.home / b) in x]) for b in bad]
+        model, skipped = git_headers(box.home)
+        exported = {
+            k: v for k, v in seen.items() if k.startswith("GIT_CONFIG_") or k == "AGENTBOX_GITHUB_TOKENS"
+        }
+        paths = {box.home / b for b in bad}
+        check(
+            exported == model and sorted(skipped) == sorted(paths),
+            f"agentbox omp with {label}: the model git_headers gives the same entries and skips the same "
+            f"paths: {sorted(set(exported) ^ set(model))}, {sorted(set(skipped) ^ paths)}",
+        )
         check(
             p.returncode == 0
             and got == [*entries, (None, None)]
@@ -3248,11 +3298,87 @@ def limit_cases(check: Check, root: pathlib.Path) -> None:
     )
 
 
+def program_cases(check: Check, root: pathlib.Path) -> None:
+    """The base64 that a run of omp starts for each store file of `Box`: where the caller exports
+    token, user, line, rest, key and github, the names that sandbox/agentbox reads a store file
+    into, no base64 sees a store token in them, and srt sees the caller's values; and a base64 that
+    exits 1 with no output, or that prints two words with a glob character, gives no file an entry,
+    each of the three files one line on stderr that names it, no GIT_CONFIG_COUNT and no
+    AGENTBOX_GITHUB_TOKENS."""
+    real = shutil.which("base64", path="/usr/bin:/bin") or "base64"
+    names = ("token", "user", "line", "rest", "key", "github")
+    caller = {name: f"caller-{name}" for name in names}
+    box = Box.fresh(root, "spy")
+    spy = box.home / "path" / "base64"
+    spy.write_text(
+        "#!/bin/sh\n"
+        + "".join(f'printf "%s\\n" "{name}=${name}" >> "$HOME/base64-env"\n' for name in names)
+        + f'exec {shlex.quote(real)} "$@"\n'
+    )
+    spy.chmod(0o755)
+    p = box.run("omp", variables=caller)
+    record = box.home / "base64-env"
+    heard = record.read_text().splitlines() if record.exists() else []
+    seen = box.environment() if box.argv() is not None else {}
+    check(
+        p.returncode == 0
+        and len(heard) == 3 * len(names)
+        and not [x for x in heard if BOX_TOKEN in x or BOX_OWNER_TOKEN in x]
+        and seen.get("GIT_CONFIG_COUNT") == "3"
+        and {k: seen.get(k) for k in names} == caller,
+        f"agentbox omp with the caller's {', '.join(names)} exported: each of the 3 runs of base64 sees no "
+        f"store token in them, and srt sees the caller's values: {p.returncode}, {len(heard)} lines, "
+        f"{len([x for x in heard if BOX_TOKEN in x or BOX_OWNER_TOKEN in x])} with a token, "
+        f"{ {k: seen.get(k) for k in names} }",
+    )
+
+    for label, program in [
+        ("exits 1 and prints nothing", "exit 1\n"),
+        ("prints two words of no base64", "echo 'a* b'\n"),
+    ]:
+        box = Box.fresh(root, f"fails-{len(program)}")
+        (box.home / "path" / "base64").write_text(f"#!/bin/sh\n{program}")
+        (box.home / "path" / "base64").chmod(0o755)
+        p = box.run("omp")
+        seen = box.environment() if box.argv() is not None else {}
+        files = [
+            box.home / FORGE_STORE / "github.com" / f"{BOX_OWNER}.store",
+            box.home / FORGE_STORE / "github.com" / DEFAULT_STORE,
+            box.home / FORGE_STORE / BOX_GITLAB / "group-a.store",
+        ]
+        lines = p.stderr.splitlines()
+        check(
+            p.returncode == 0
+            and not [k for k in (*BROKER_FORGE, "GIT_CONFIG_KEY_0") if k in seen]
+            and seen.get("GITLAB_TOKEN") == BOX_TOKEN
+            and len(lines) == len(files)
+            and [len([x for x in lines if str(f) in x]) for f in files] == [1] * len(files)
+            and BOX_TOKEN not in p.stderr
+            and BOX_OWNER_TOKEN not in p.stderr,
+            f"agentbox omp with a base64 that {label}: no git header entry, one line on stderr for each "
+            f"store file, and no token in them: {p.returncode}, "
+            f"{ {k: seen.get(k) for k in (*BROKER_FORGE, 'GIT_CONFIG_KEY_0')} }, {p.stderr!r}",
+        )
+
+
 def order_cases(check: Check, root: pathlib.Path) -> None:
     """The order of the git header entries is byte order, also under a locale that sorts by letter
     first: sandbox/agentbox omp, run by /bin/sh and by each of bash and dash on the PATH, with
     LC_ALL=en_US.UTF-8, on a store whose github.com directory holds the owner files of
-    ORDER_NAMES. Where the system lacks that locale, the shell sorts in byte order anyway."""
+    ORDER_NAMES. Where `locale -a` does not list that locale, a shell would sort in byte order
+    whatever the script sets, so the case prints one skip line and checks nothing."""
+    program = shutil.which("locale")
+    run = (
+        subprocess.run([program, "-a"], capture_output=True, text=True, timeout=30, check=False)
+        if program
+        else None
+    )
+    listed = run.stdout if run is not None else ""
+    if "en_us.utf8" not in {x.lower().replace("-", "") for x in listed.split()}:
+        print(
+            "skip  sandbox: the byte order of the git header entries under LC_ALL=en_US.UTF-8: no such locale"
+        )
+        return
     want = [f"http.https://github.com/{name}/.extraHeader" for name in sorted(ORDER_NAMES)]
     shells = ["/bin/sh", *(found for name in ("bash", "dash") if (found := shutil.which(name)))]
     for k, shell in enumerate(shells):
@@ -3282,10 +3408,11 @@ def order_cases(check: Check, root: pathlib.Path) -> None:
 
 def forge_header_cases(check: Check, root: pathlib.Path) -> None:
     """The git header entries and AGENTBOX_GITHUB_TOKENS of sandbox/agentbox: `header_cases`,
-    `skip_cases`, `limit_cases` and `order_cases`."""
+    `skip_cases`, `limit_cases`, `program_cases` and `order_cases`."""
     header_cases(check, root / "entries")
     skip_cases(check, root / "skipped")
     limit_cases(check, root / "limit")
+    program_cases(check, root / "programs")
     order_cases(check, root / "order")
 
 
