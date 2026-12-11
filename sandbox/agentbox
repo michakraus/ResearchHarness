@@ -119,15 +119,31 @@
 # default the owner of default.store, where there is at least one; the gh wrapper,
 # scripts/gh-token.py, takes its token from there. No token is an argument of a program that the
 # script starts: base64 reads it from the shell's builtin printf. Each frontend's branch calls
-# forge before broker, so that the broker, and every git that it runs inside srt, inherit these
-# variables.
+# forge, then keys, before broker, so that the broker, and every git that it runs inside srt,
+# inherit these variables.
+#
+# The provider keys: where `uname -s` gives Linux, the script reads the key list
+# ~/.config/research-harness/sandbox/<policy name>.keys that `harness install` writes, one line
+# "<variable> <path>" per {file:} key of the frontend's providers. A missing list exports nothing
+# and writes nothing; a list that is no readable file gets one line on stderr that names it. A
+# line whose <variable> is not AGENTBOX_KEY_ followed by A-Z, 0-9 and _, or whose <path> does not
+# start with / or holds white space, gets one line on stderr that names the list and the line's
+# number. For every other line it unsets <variable>, the caller's value too, and exports it as the
+# first line of <path> where <path> is a regular file and that line is not empty and holds no NUL
+# byte, no white space and no control character; otherwise it writes one line on stderr that
+# names <path>. No line on stderr holds a key, and no key is an argument of a program: sed reads
+# each file. srt masks each listed variable for the hosts of its providers that the frontend's
+# network list covers (lib/harness/sandbox.py).
+# A key file added after the install reaches no box until the next install writes the list again.
+# Elsewhere the script reads no list.
 #
 # Outside a subshell, the script assigns no shell variable other than AGENTBOX, the three cache
 # variables, GLAB_CONFIG_DIR, GH_CONFIG_DIR, AGENTBOX_BROKER, AGENTBOX_BROKER_TOKEN,
 # AGENTBOX_SETTINGS, GIT_TERMINAL_PROMPT, GITLAB_HOST, GITLAB_TOKEN, GIT_CONFIG_COUNT,
-# GIT_CONFIG_KEY_<i>, GIT_CONFIG_VALUE_<i> and AGENTBOX_GITHUB_TOKENS, so that every other
-# variable of the caller but GITLAB_ACCESS_TOKEN and OAUTH_TOKEN, which it removes, reaches the
-# program unchanged; each value is a positional parameter. It exits 2 with one line on stderr, and
+# GIT_CONFIG_KEY_<i>, GIT_CONFIG_VALUE_<i>, AGENTBOX_GITHUB_TOKENS and the variables of the key
+# list, AGENTBOX_KEY_<NAME>, so that every other variable of the caller but GITLAB_ACCESS_TOKEN
+# and OAUTH_TOKEN, which it removes, reaches the program unchanged; each value is a positional
+# parameter. It exits 2 with one line on stderr, and
 # starts nothing, when no frontend or an unknown one is named, when AGENTBOX is set, when srt or a
 # settings file is missing, when the program is not on the PATH without the cmux shims, when what
 # `command -v` gives does not start with / (a function that /bin/sh imports, or, where /bin/sh is
@@ -469,6 +485,88 @@ forge() {
     export GITLAB_HOST GITLAB_TOKEN
 }
 
+# keyfile <list>: print, for each line of the key list <list> that is "<variable> <path>", with
+# <variable> AGENTBOX_KEY_ followed by at least one of A-Z, 0-9 and _ and <path> starting with /
+# and free of white space, either "+ <variable> <key>", <key> the first line of <path>, where
+# <path> is a regular file and that line is not empty and holds no NUL byte, no white space and no
+# control character, or "- <variable>" with one line on stderr that names <path>. Each other line
+# gets one line on stderr that names <list> and the line's number. No line on stderr holds a key or
+# a line of the list. A <list> that does not exist prints and writes nothing; one that is no
+# readable file gets one line on stderr that names it and prints nothing. A first line with a
+# NUL byte is refused before it is read, since a command substitution drops the byte; sed reads
+# each file, so no key is an argument of a program. Run it in a command substitution: it assigns
+# its own variables, which then stay in the subshell.
+keyfile() {
+    LC_ALL=C
+    if ! [ -e "$1" ] && ! [ -L "$1" ]; then
+        return 0
+    fi
+    if ! [ -f "$1" ] || ! [ -r "$1" ]; then
+        printf 'agentbox: %s is no readable file; it exports no key\n' "$1" >&2
+        return 0
+    fi
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        variable=${line%% *}
+        path=${line#* }
+        case $variable in
+        AGENTBOX_KEY_ | AGENTBOX_KEY_*[!A-Z0-9_]*) variable= ;;
+        AGENTBOX_KEY_*) ;;
+        *) variable= ;;
+        esac
+        case $path in
+        *[[:space:]]*) variable= ;;
+        /*) ;;
+        *) variable= ;;
+        esac
+        if [ -z "$variable" ]; then
+            printf 'agentbox: line %s of %s is not AGENTBOX_KEY_<NAME> <absolute path>; it exports no key\n' \
+                "$n" "$1" >&2
+            continue
+        fi
+        key=
+        if [ -f "$path" ]; then
+            case $(sed -n 1p "$path" 2>/dev/null | tr -cd '\000' | wc -c) in
+            *[1-9]*) ;;
+            *) key=$(sed -n 1p "$path" 2>/dev/null) ;;
+            esac
+        fi
+        case $key in
+        "" | *[[:space:]]* | *[[:cntrl:]]*)
+            printf '%s %s\n' - "$variable"
+            printf 'agentbox: %s gets no key from %s: it is no regular file whose first line is a key without white space or a control character\n' \
+                "$variable" "$path" >&2
+            ;;
+        *) printf '%s %s %s\n' + "$variable" "$key" ;;
+        esac
+    done <"$1"
+}
+
+# keys <policy name>: where `uname -s` gives Linux, export each key that keyfile prints for the key
+# list ~/.config/research-harness/sandbox/<policy name>.keys, and unset each variable that it
+# prints with -; elsewhere return. The globs are off while the words are split, so a key with a glob
+# character stays as it is; keyfile prints no word with white space. Its values are positional
+# parameters.
+keys() {
+    if [ "$(uname -s)" != Linux ]; then
+        return 0
+    fi
+    set -f
+    # shellcheck disable=SC2046 # keyfile prints words with no white space, and the globs are off
+    set -- $(keyfile "$HOME/.config/research-harness/sandbox/$1.keys")
+    set +f
+    while [ "$#" -ge 2 ]; do
+        if [ "$1" = + ]; then
+            export "$2=$3"
+            shift 3
+        else
+            unset "$2"
+            shift 2
+        fi
+    done
+}
+
 # relay <policy name> <program> <args...>: where `uname -s` gives Linux, exec srt with
 # AGENTBOX_SETTINGS and the relay of the header before <program>; elsewhere return.
 relay() {
@@ -503,6 +601,7 @@ claude)
     check claude claude "$@"
     caches
     forge
+    keys claude
     broker claude
     AGENTBOX=1
     export AGENTBOX
@@ -515,6 +614,7 @@ opencode)
     check opencode opencode "$@"
     caches
     forge
+    keys opencode
     broker opencode
     AGENTBOX=1
     export AGENTBOX
@@ -534,6 +634,7 @@ omp)
     check omp omp "$@"
     caches
     forge
+    keys omp
     broker omp
     AGENTBOX=1
     export AGENTBOX
@@ -546,6 +647,7 @@ agy)
     check antigravity agy "$@"
     caches
     forge
+    keys antigravity
     broker antigravity
     AGENTBOX=1
     export AGENTBOX

@@ -11,7 +11,8 @@ it in `<provider>/<model>`:
              `baseUrl`, without the `/v1` for "anthropic", whose client appends `/v1/messages`
   name       optional: OpenCode's `name`
   key        optional: `{env:VAR}` or `{file:PATH}`, OpenCode's `options.apiKey` as written,
-             oh-my-pi's `apiKey` as `VAR` or `!cat PATH`. A literal key is refused.
+             oh-my-pi's `apiKey` as `VAR` or `!cat PATH`. A literal key is refused, and so is
+             a PATH that starts with neither `~/` nor `/` or holds a `..` segment.
   frontends  optional: the frontends that get the provider, by default FRONTENDS
   models     optional: a table of model tables, keyed by the model id, each with
                name       optional: the model's `name` in both
@@ -34,6 +35,12 @@ A frontend's own table merges table by table; any other value replaces the gener
 other key and a value of the wrong type exit 2 and name the file. The profile's loader refuses the
 retired keys `opencode_providers` and `omp_providers` (`profile.load`).
 
+`frontend_keys` gives the keys of a frontend's providers, one per variable, for the srt settings
+and the key lists of sandbox.py: `VAR` of an `{env:VAR}` key, and AGENTBOX_KEY_ followed by the
+last component of PATH, in upper case and with `_` for each character other than A-Z and 0-9, of
+a `{file:PATH}` key, which sandbox/agentbox exports on Linux; each with the hosts of its
+`https://` providers.
+
 The module has no subcommand; its cases run in `harness test`.
 """
 
@@ -41,9 +48,11 @@ import pathlib
 import re
 import tempfile
 import tomllib
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from typing import Any, cast
 
-from . import HarnessError
+from . import HarnessError, network
 
 FRONTENDS = ("opencode", "omp")
 # The `api` of a provider -> (OpenCode's `npm`, oh-my-pi's `api`).
@@ -58,6 +67,8 @@ LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
 # A `key`: an environment variable, or a file whose path oh-my-pi's shell reads as written.
 ENV_KEY = re.compile(r"\{env:([A-Z_][A-Z0-9_]*)\}")
 FILE_KEY = re.compile(r"\{file:([A-Za-z0-9_./~+-]+)\}")
+# The start of the variable that sandbox/agentbox exports a `{file:PATH}` key in, on Linux.
+KEY_PREFIX = "AGENTBOX_KEY_"
 
 
 def load(path: str | pathlib.Path) -> dict[str, Any]:
@@ -98,6 +109,10 @@ def check(path, name, provider):
         and (ENV_KEY.fullmatch(provider["key"]) or FILE_KEY.fullmatch(provider["key"]))
     ):
         raise HarnessError(f"{where}: `key` is {{env:VARIABLE}} or {{file:PATH}}, never the key itself")
+    if "key" in provider and outside(cast(str, provider["key"])):
+        raise HarnessError(
+            f"{where}: the PATH of a {{file:PATH}} key starts with ~/ or /, and holds no .. segment"
+        )
     frontends = provider.get("frontends", list(FRONTENDS))
     if not (
         isinstance(frontends, list)
@@ -129,6 +144,79 @@ def check(path, name, provider):
         for own in FRONTENDS:
             if not isinstance(table.get(own, {}), dict):
                 raise HarnessError(f"{at}: `{own}` is not a table")
+
+
+def outside(key: str) -> bool:
+    """Whether `key` is a `{file:PATH}` key whose PATH starts with neither `~/` nor `/`, or holds a
+    `..` segment: the install expands such a PATH against no fixed directory, or outside the one
+    that it names."""
+    found = FILE_KEY.fullmatch(key)
+    return found is not None and (
+        not found.group(1).startswith(("~/", "/")) or ".." in found.group(1).split("/")
+    )
+
+
+@dataclass(frozen=True)
+class Key:
+    """A provider key of a frontend: the variable that holds it, the PATH of a `{file:PATH}` key as
+    written, or None for an `{env:VAR}` key, and the hosts that the key goes to."""
+
+    variable: str
+    path: str | None
+    hosts: tuple[str, ...]
+
+
+def file_variable(path: str) -> str:
+    """The variable of a `{file:PATH}` key whose PATH is `path`: KEY_PREFIX, then the last
+    component of `path` in upper case, with each character other than A-Z and 0-9 as `_`."""
+    return KEY_PREFIX + re.sub(r"[^A-Z0-9]", "_", pathlib.PurePosixPath(path).name.upper())
+
+
+def https_host(url: str) -> str | None:
+    """The host of `url`, in lower case and without its user and its port, where `url` starts
+    with `https://` and names a host; None otherwise."""
+    scheme, _, rest = url.partition("://")
+    if scheme != "https":
+        return None
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    return network.split_port(authority.rpartition("@")[2])[0].lower() or None
+
+
+def frontend_keys(
+    providers: Mapping[str, Mapping[str, object]], frontend: str, reserved: Collection[str]
+) -> list[Key]:
+    """The keys of the providers that `frontend` gets (`chosen`), one per variable, sorted by the
+    variable: `VAR` of an `{env:VAR}` key, `file_variable` of a `{file:PATH}` key; each with the
+    hosts of the providers of the key whose `url` is `https://`, each once, sorted. Exits 2,
+    naming the providers, where two `{file:}` keys with different paths, or an `{env:}` and a
+    `{file:}` key, give one variable, and where an `{env:VAR}` key's VAR starts with `AGENTBOX_`,
+    which sandbox/agentbox sets, or is one of `reserved`."""
+    found: dict[str, list[tuple[str, str | None, str | None]]] = {}
+    for name, p in chosen(providers, frontend).items():
+        if not isinstance(key := p.get("key"), str):
+            continue
+        # check() admits a `key` of the {env:...} or the {file:...} form only.
+        if env := ENV_KEY.fullmatch(key):
+            variable, path = env.group(1), None
+        else:
+            path = key.removeprefix("{file:").removesuffix("}")
+            variable = file_variable(path)
+        found.setdefault(variable, []).append((name, path, https_host(cast(str, p["url"]))))
+    keys: list[Key] = []
+    for variable, uses in sorted(found.items()):
+        names = ", ".join(f"[{name}]" for name, _, _ in uses)
+        paths = {path for _, path, _ in uses}
+        if None in paths and len(paths) > 1:
+            raise HarnessError(f"{names}: {variable} is both an {{env:}} and a {{file:}} key; rename one")
+        if len(paths) > 1:
+            raise HarnessError(
+                f"{names}: two {{file:}} keys with different paths give one variable {variable}"
+            )
+        if None in paths and (variable.startswith("AGENTBOX_") or variable in reserved):
+            raise HarnessError(f"{names}: the {{env:}} key {variable} is a variable that agentbox sets")
+        hosts = tuple(sorted({host for _, _, host in uses if host is not None}))
+        keys.append(Key(variable, uses[0][1], hosts))
+    return keys
 
 
 def merged(base, own):
@@ -417,6 +505,128 @@ CASES = [
         None,
     ),
     ("a provider that is no table", 'o = "x"\n', None, None),
+    (
+        "a file key with a relative path",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:k/a}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key with a .. segment after ~/",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:~/../a}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key with a .. segment after /",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:/x/../a}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key with an absolute path and a segment that only begins with ..",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:/x/..k}"\n'
+        'frontends = ["opencode"]\n',
+        {
+            "o": {
+                "npm": "@ai-sdk/openai-compatible",
+                "options": {"baseURL": "https://h/v1", "apiKey": "{file:/x/..k}"},
+            }
+        },
+        {},
+    ),
+]
+
+# The providers of the key cases, here and in sandbox.py: one with an {env:} key, first, so that
+# the keys' order is not the file's; two that share one key file, one of oh-my-pi alone, one over
+# plain HTTP, and one without a key.
+KEYED = (
+    '[d]\napi = "openai-compatible"\nurl = "https://keys.example.org/v1"\nkey = "{env:MY_KEY}"\n'
+    '[a]\napi = "openai-compatible"\nurl = "https://keys.example.org/v1"\nkey = "{file:~/k/a-key}"\n'
+    '[a2]\napi = "openai-compatible"\nurl = "https://keys.example.org/x/v1"\nkey = "{file:~/k/a-key}"\n'
+    '[b]\napi = "openai-compatible"\nurl = "https://other.example.net/v1"\nkey = "{file:~/k/b.key}"\n'
+    'frontends = ["omp"]\n'
+    '[c]\napi = "openai-compatible"\nurl = "http://127.0.0.1:8080/v1"\nkey = "{file:~/k/c}"\n'
+    '[l]\napi = "openai-compatible"\nurl = "http://127.0.0.1:8081/v1"\n'
+)
+# The variables that the key cases reserve, as sandbox.py reserves the forge variables.
+RESERVED = ("GITLAB_TOKEN", "GIT_CONFIG_VALUE_3")
+
+
+def keyed(name: str, key: str, url: str = "https://h.example.org/v1", extra: str = "") -> str:
+    """The table of an openai-compatible provider `name` with `key`, `url` and the lines `extra`."""
+    return f'[{name}]\napi = "openai-compatible"\nurl = "{url}"\nkey = "{key}"\n{extra}'
+
+
+# (label, providers.toml, frontend, the expected keys as (variable, path, hosts), or the words of
+# the one-line message of an exit 2).
+KEY_CASES: list[tuple[str, str, str, list[tuple[str, str | None, tuple[str, ...]]] | tuple[str, ...]]] = [
+    (
+        "opencode's keys of the shared providers",
+        KEYED,
+        "opencode",
+        [
+            ("AGENTBOX_KEY_A_KEY", "~/k/a-key", ("keys.example.org",)),
+            ("AGENTBOX_KEY_C", "~/k/c", ()),
+            ("MY_KEY", None, ("keys.example.org",)),
+        ],
+    ),
+    (
+        "oh-my-pi's keys of the shared providers",
+        KEYED,
+        "omp",
+        [
+            ("AGENTBOX_KEY_A_KEY", "~/k/a-key", ("keys.example.org",)),
+            ("AGENTBOX_KEY_B_KEY", "~/k/b.key", ("other.example.net",)),
+            ("AGENTBOX_KEY_C", "~/k/c", ()),
+            ("MY_KEY", None, ("keys.example.org",)),
+        ],
+    ),
+    ("claude's keys of the shared providers", KEYED, "claude", []),
+    ("antigravity's keys of the shared providers", KEYED, "antigravity", []),
+    (
+        "a key of three https hosts, a query, a user, capitals and a port, sorted, and one without a host",
+        keyed("x", "{file:/k/s}", "https://z.example.org?v=1")
+        + keyed("y", "{file:/k/s}", "https://User@A.Example.ORG:8443/v1")
+        + keyed("w", "{file:/k/s}", "https://m.example.org#f")
+        + keyed("v", "{file:/k/s}", "https:///v1"),
+        "opencode",
+        [("AGENTBOX_KEY_S", "/k/s", ("a.example.org", "m.example.org", "z.example.org"))],
+    ),
+    (
+        "the variable of the shipped key file",
+        keyed("g", "{file:~/.config/api-keys/gwdg-token}"),
+        "omp",
+        [("AGENTBOX_KEY_GWDG_TOKEN", "~/.config/api-keys/gwdg-token", ("h.example.org",))],
+    ),
+    (
+        "a last component of + . and digits",
+        keyed("g", "{file:~/k/x+1.2}"),
+        "omp",
+        [("AGENTBOX_KEY_X_1_2", "~/k/x+1.2", ("h.example.org",))],
+    ),
+    (
+        "two paths on one variable in another frontend's providers",
+        keyed("p", "{file:~/k/a-key}", extra='frontends = ["omp"]\n') + keyed("q", "{file:~/j/a.key}"),
+        "opencode",
+        [("AGENTBOX_KEY_A_KEY", "~/j/a.key", ("h.example.org",))],
+    ),
+    (
+        "two paths on one variable",
+        keyed("p", "{file:~/k/a-key}") + keyed("q", "{file:~/j/a.key}"),
+        "opencode",
+        ("[p]", "[q]", "AGENTBOX_KEY_A_KEY"),
+    ),
+    ("an env key of an agentbox variable", keyed("p", "{env:AGENTBOX_GITHUB_TOKENS}"), "omp", ("[p]",)),
+    ("an env key of a reserved variable", keyed("p", "{env:GIT_CONFIG_VALUE_3}"), "omp", ("[p]",)),
+    ("an env key of the first reserved variable", keyed("p", "{env:GITLAB_TOKEN}"), "omp", ("[p]",)),
+    (
+        "an env key and a file key of one variable",
+        keyed("p", "{env:AGENTBOX_KEY_X}") + keyed("q", "{file:~/k/x}"),
+        "opencode",
+        ("[p]", "[q]", "AGENTBOX_KEY_X", "both"),
+    ),
+    ("an env key of an AGENTBOX_KEY_ variable alone", keyed("p", "{env:AGENTBOX_KEY_X}"), "omp", ("[p]",)),
 ]
 
 
@@ -447,4 +657,20 @@ def selftest():
             else:
                 report(got == (expected_opencode, expected_omp), f"{label}: {got}")
         report(load(pathlib.Path(tmp) / "missing.toml") == {}, "a missing file holds no provider")
+        for label, text, frontend, expected in KEY_CASES:
+            path.write_text(text)
+            try:
+                got: object = [
+                    (k.variable, k.path, k.hosts) for k in frontend_keys(load(path), frontend, RESERVED)
+                ]
+                message = ""
+            except HarnessError as e:
+                got, message = None, str(e)
+            if isinstance(expected, tuple):
+                report(
+                    got is None and "\n" not in message and all(w in message for w in expected),
+                    f"{label} exits 2 with one line that names {', '.join(expected)}: {message or got}",
+                )
+            else:
+                report(got == expected, f"{label}, {frontend}: {got or message}")
     return n, wrong
