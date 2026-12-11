@@ -117,7 +117,7 @@ denies, compared as paths after the `~` expansion, so `~/x/`, `~//x` and `~/./x`
 ## The rendering rules
 
 `srt_settings` gives one frontend's object, with the keys `network`, `filesystem` and `allowPty`
-and, on Linux, `credentials` (*The masked forge tokens* below):
+and, on Linux, `credentials` (*The masked forge tokens* and *The masked provider keys* below):
 
 | key | value |
 |:--|:--|
@@ -130,7 +130,7 @@ and, on Linux, `credentials` (*The masked forge tokens* below):
 | `filesystem.denyWrite` | the template's, without the frontend's `own` and without each literal entry other than the home directory that lies strictly above a path of the frontend's `state`; then its `deny_write` |
 | `filesystem.denyRead` | the home directory; then the template's; then each path of `credentials.files`; without the frontend's `own`; each literal entry other than the home directory that lies strictly above a path of the frontend's `read_files` written as the entry followed by `/*`, in its place |
 | `filesystem.allowRead` | `read.allow`; then the frontend's `state`; then its `own`; then its `read_files` |
-| `credentials.envVars` | on Linux only: the forge tokens that `agentbox` exports, each masked for the hosts that need it (*The masked forge tokens* below) |
+| `credentials.envVars` | on Linux only: the forge tokens, then the provider keys, that `agentbox` exports, each masked for the hosts that need it (*The masked forge tokens* and *The masked provider keys* below) |
 | `allowPty` | `true`, for every frontend; `srt` then allows pseudo-terminals, which the frontend's terminal user interface needs, on macOS only ([The launcher `agentbox`](../safeguards/sandbox.md#the-launcher-agentbox)) |
 
 Each `~` and `~/` prefix becomes the home directory, so the files hold absolute paths. A list holds
@@ -218,6 +218,36 @@ without a token unless `JULIA_PKG_USE_CLI_GIT=true` routes it through the git pr
 On macOS the files keep the store as a read allow and have neither key: Go checks a certificate
 there through the system, not `SSL_CERT_FILE`, so `gh` would refuse `srt`'s certificates.
 
+### The masked provider keys
+
+On Linux, `credentials.envVars` holds after the 18 forge entries one entry for each key of the
+providers that the frontend gets from `providers.toml` beside the profile, sorted by the name of
+its variable:
+
+| key in `providers.toml` | variable |
+|:--|:--|
+| `{file:PATH}` | `AGENTBOX_KEY_` followed by the last component of `PATH`, in upper case, with `_` for each character other than `A-Z` and `0-9`: `~/.config/api-keys/gwdg-token` is `AGENTBOX_KEY_GWDG_TOKEN` |
+| `{env:VAR}` | `VAR` |
+
+One key file gives one variable, whatever the number of providers that read it. Each entry has
+mode `mask` and no `extract`: `srt` replaces the whole value with one sentinel. Its inject hosts
+are the hosts of the key's providers whose `url` starts with `https://`, in lower case and without
+the port, each once, sorted, and of those only the hosts that `allowedDomains` covers, as for the
+forge tokens. A key with no such host is `{"name": …, "mode": "deny"}`, which `srt` unsets in the
+box. So the key of a provider at an `http://` URL, such as a server on `127.0.0.1`, is masked for no
+host: `srt` swaps a sentinel over plain HTTP only with `credentials.allowPlaintextInject`, which
+the file does not set. The inject hosts join those that `excludeDomains` leaves out, so `srt`
+terminates TLS at a keyed provider's host. `claude` and `antigravity` get no provider, so their
+files hold the 18 forge entries alone. On macOS the files have no `credentials`, with keys or
+without.
+
+`harness install` exits with status 2, with one line that names the providers, where two
+`{file:}` keys of one frontend with different paths give one variable, where an `{env:}` and a
+`{file:}` key give one variable, and where an `{env:VAR}` key's `VAR` starts with `AGENTBOX_`
+or is one of the 18 forge variables, and on a `{file:PATH}` whose `PATH` starts with neither `~/`
+nor `/`, or holds a `..` segment. With a frontend chosen, each of these stops the install on every
+platform.
+
 ## The install
 
 `harness install` renders the Claude Code settings template as it does for
@@ -249,6 +279,20 @@ Code's override beside the settings files:
 
 A launcher, a wrapper or a copy of `sealed.py` whose mode differs from 755 is a change, as a file
 whose bytes differ is.
+
+On Linux the install also writes, after the settings files, one key list for each chosen
+frontend, which `agentbox` reads (*The provider keys* below):
+
+```text
+~/.config/research-harness/sandbox/<frontend>.keys   one line "<variable> <path>" per {file:} key
+```
+
+Each line names the variable of a `{file:}` key of the frontend's providers and its path, with
+`~/` expanded to the home directory, sorted by the variable; a frontend without such a key gets
+an empty file, so a list never outlives the masking of a removed provider. The list holds names
+and paths, never a key. It is a snapshot of the install: a key file that a provider names after
+the install reaches no box until the next install writes the list and the masking again. On
+macOS the install writes no key list.
 
 The install writes nothing through a symlink. So where `~/.local/bin` is a symlink and a frontend
 is chosen, `harness install --apply` exits with status 2, writes nothing, and names the path and
@@ -290,8 +334,8 @@ otherwise reads a `--settings` of the frontend as its own.
 | `agy` | nothing | |
 
 The frontend gets `AGENTBOX=1`, the three cache variables below, the variables of the worktree
-broker below and the variables of the forges ([The forge tokens](#the-forge-tokens)) in its
-environment; every other
+broker below, the variables of the forges ([The forge tokens](#the-forge-tokens)) and, on Linux,
+the provider keys below in its environment; every other
 variable stays the caller's, but `GITLAB_ACCESS_TOKEN` and `OAUTH_TOKEN`, which `agentbox`
 removes. `agentbox` runs only the `srt` in `~/.local/bin`, never one found on the `PATH`. So it
 starts nothing before `harness setup` has installed `srt` in `~/.local/bin`.
@@ -355,6 +399,20 @@ line within 5 seconds, or its line has another form, `agentbox` exports neither
 line on stderr that names the cause, and starts the frontend all the same; the worktree hook then
 fails closed. Every frontend's settings file, and so `<pid>-box.json`, allows no write to the
 broker's directory, so a process in the sandbox cannot replace `<pid>.addr` or `<pid>-box.json`.
+
+**The provider keys.** Where `uname -s` gives `Linux`, `agentbox` reads, after the forge tokens
+and before the broker, the key list `~/.config/research-harness/sandbox/<policy name>.keys` that
+the install writes. A missing list exports nothing and prints nothing; a list that is no readable
+file gets one line on stderr. A line whose variable is not `AGENTBOX_KEY_` followed by `A-Z`,
+`0-9` and `_`, or whose path does not start with `/` or holds white space, gets one line on stderr
+that names the list and the line's number. For each other line `agentbox` unsets the variable,
+the caller's value too, and exports it as the first line of the file where the file is a regular
+file and that line is not empty and holds no NUL byte, no white space and no control character;
+otherwise it prints one line on stderr that names the file. No line on stderr holds a key, and no
+key is an argument of a program. `srt` masks each variable ([The masked provider
+keys](#the-masked-provider-keys)). A caller's variable of another name, an `AGENTBOX_KEY_` one
+included, reaches the frontend unchanged, and an `{env:}` key passes as the caller set it; `srt`
+skips a masked variable that is unset. On macOS `agentbox` reads no key list.
 
 **The relay to Kaimon on Linux.** On Linux, `srt` runs the frontend in a network namespace of its
 own, where only its proxy reaches the host and nothing listens on `127.0.0.1:2828`. Where
