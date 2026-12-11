@@ -207,7 +207,8 @@ refuses one; Kaimon's `127.0.0.1:2828` is plain HTTP, and `srt` passes a `CONNEC
 start a TLS handshake as an opaque tunnel.
 
 Two limits hold. `srt` swaps a sentinel in the body of a request too, so a command in the box can
-still send a token to its own forge, in an issue comment through `api.github.com` for example; the
+still send a token to each inject host of its variable, in an issue comment through
+`api.github.com` for example, and the token of a git header to every forge of the store; the
 masking keeps the token from every other host (K278). And Julia's `LibGit2` reads no
 `GIT_CONFIG_*` variable and cannot read the store in the box, so Pkg fetches a private repository
 without a token unless `JULIA_PKG_USE_CLI_GIT=true` routes it through the git program (K279).

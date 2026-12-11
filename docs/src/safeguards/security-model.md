@@ -78,8 +78,9 @@ each mechanism: [Sandboxes](sandbox.md), [Permissions](permissions.md),
   `git` and `gh` run outside it and read it. Under `agentbox` on macOS, every frontend's settings
   allow reads of the store, so any command that a frontend runs can read every token; on Linux they
   deny its reads, and `srt` masks the tokens in the box's environment: a command reads a sentinel
-  in place of each token, and `srt` swaps it back in a request to the token's own hosts, also in a
-  request body (K278). A broad credential that
+  in place of each token, and `srt` swaps it back in a request to the inject hosts of its
+  variable, every forge of the store for a git header, also in a request body (K278). A broad
+  credential that
   stays on the machine, such as a login of gh or a credential manager's entry, stays usable from a
   session, where `git` and `gh` run outside the sandbox; removing them is your step.
 - **An allowed host takes what a command sends to it.** The network allowlist names hosts, not
