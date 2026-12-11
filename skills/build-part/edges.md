@@ -315,6 +315,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   host swaps every variable whose list matches, so one forge's token reaches another forge. Give
   each variable only its own hosts, or state the exposure where the limits are listed (K1b, the
   verifier before round 1, *Sandbox the agent frontends*)
+- **a refusal list of reserved variable names for a user's variable that the sandbox masks:** a
+  list of only the variables that the part itself masks admits the ones that the launcher sets or
+  removes and the ones that the sandbox sets, such as `PATH`, `HOME`, git's `GIT_CONFIG_*` and the
+  proxy and CA variables, and masking one of them breaks the box. Derive the list from what the
+  launcher and the sandbox set, in upper and lower case where a name has both, and test one of each
+  (K2a round 1, *Sandbox the agent frontends*)
 
 ## A numerical method
 
@@ -1124,6 +1130,13 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
 - a path that is read as a directory and holds a regular file: `exists` and `is_dir` differ there,
   and a case without such a file passes either test. Decide what a file at the path gives, and
   test it (K1b round 1b, *Sandbox the agent frontends*)
+- a list file whose line splits a name from a path at the first white space, read back by a
+  launcher that refuses white space in the path: the path holds the home directory, so on a home
+  with a space every line is refused. Take the rest of the line as the path, and test a home with
+  a space (K2a round 1, *Sandbox the agent frontends*)
+- a name derived from the last component of a path: `/` and `~/` have an empty last component,
+  which gives a name with nothing after its prefix. Refuse such a path, and test `/` and `~/`
+  (K2a round 1, *Sandbox the agent frontends*)
 - a check run as the first stage of a shell pipe: the pipe's status is the last stage's, so a
   translator that reads no output as "all is well" turns a missing or failing check into a pass;
   run the check from the translator and turn its exit status into the answer (G2 round 1, *Add
