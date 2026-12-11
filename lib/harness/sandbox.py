@@ -56,8 +56,8 @@ keys, for the store's host names:
 
 An entry of `allowedDomains`, its `:port` cut off, covers a host as srt matches them, which
 `network.denies` tests: `*.x` a strict subdomain of `x`, any other entry the same host, without
-case; srt refuses a bare `*` there. On every other platform the
-file has neither key and lists the store as `own` says.
+case; srt refuses a bare `*` there. On every other platform the file has neither key and lists the
+store as `own` says.
 
 Every `~` and `~/` prefix becomes the home directory, a list holds no entry twice, and the first
 occurrence keeps its place. "At or below" compares whole path components. A `read_files` path
