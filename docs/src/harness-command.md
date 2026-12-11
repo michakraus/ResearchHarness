@@ -228,7 +228,8 @@ environment (`~/.local/share/research-harness/python/`, with the `dev` group whe
 the profile sets `develop = true`). With `claude` chosen, it writes the stamp
 `~/.claude/.harness-install.json`, which the drift warning at session start reads. For each
 chosen frontend it also writes the `srt` settings,
-`~/.config/research-harness/sandbox/<frontend>.json`; with any frontend chosen, the launcher
+`~/.config/research-harness/sandbox/<frontend>.json`, and on Linux its key list
+`~/.config/research-harness/sandbox/<frontend>.keys`; with any frontend chosen, the launcher
 `~/.local/bin/agentbox` and the gh wrapper `~/.local/bin/gh`, and on macOS `scripts/sealed.py` as
 `~/.local/bin/ghx`, `~/.local/bin/glabx` and `~/.local/bin/git-credential-sealed`; and with
 `claude` chosen, Claude Code's override `~/.config/research-harness/sandbox/claude-inner-off.json`
@@ -1890,16 +1891,19 @@ profile's loader refuses the retired profile key `extra_domain`.
 The `srt` settings of the CLI frontends. The module has no subcommand. It reads
 `sandbox/policy.toml` (`load_policy`) and renders one frontend's `srt` settings from the `sandbox`
 object of the rendered Claude Code settings and the policy (`srt_settings`). `install` writes one
-file per chosen frontend below `~/.config/research-harness/sandbox/`, Claude Code's override there
+file per chosen frontend below `~/.config/research-harness/sandbox/`, and on Linux its key list
+`<frontend>.keys` there, Claude Code's override there
 and the launcher `sandbox/claudex` at `~/.local/bin/claudex` when `claude` is chosen, the launcher
 `sandbox/agentbox` at `~/.local/bin/agentbox`, the gh wrapper `scripts/gh-token.py` at
 `~/.local/bin/gh`, and on macOS `scripts/sealed.py` at `~/.local/bin/ghx`, `~/.local/bin/glabx` and
 `~/.local/bin/git-credential-sealed` (`plan_files`).
 Each frontend's `allowedDomains` adds its `network` of the policy and of the overlay's frontend
 table to the template's. On Linux each file also denies reads of the forge token store and masks
-the forge tokens of `agentbox` for the store's host names. The module exits with status 2 on a
+the forge tokens of `agentbox` for the store's host names, and the frontend's provider keys for
+the hosts of their providers. The module exits with status 2 on a
 policy file that breaks its schema, on a frontend's `network` entry that covers a `fetch` host,
-and on a token store that it cannot list or whose directory name is no host name in lower case.
+on a token store that it cannot list or whose directory name is no host name in lower case, and
+on provider keys that `providers.frontend_keys` refuses.
 Its cases check the shipped policy, each refusal, each rendering rule on a fixture and on the
 settings template, the forge token store in the template and in each frontend's file
 (`forge_template_cases`) and in the frontends' guard lists (`forge_guard_cases`), the frontend
@@ -1933,8 +1937,11 @@ tokens* of [setup-macos.md](setup-macos.md#the-organisation-tokens) and
 The model providers of OpenCode and oh-my-pi. The module has no subcommand. It reads
 `providers.toml` beside the profile, which may be missing, and gives each frontend its entries:
 the `provider` object of `opencode.jsonc` and the providers of oh-my-pi's `models.yml`. The
-OpenCode and oh-my-pi adapters call it in `install`. The module exits with status 2 on a literal
-key, an unknown key or a value of the wrong type. Its cases check the mapping of each key, the
+OpenCode and oh-my-pi adapters call it in `install`, and `sandbox.py` takes each frontend's keys
+from it (`frontend_keys`). The module exits with status 2 on a literal key, a `{file:PATH}` key
+whose `PATH` starts with neither `~/` nor `/` or holds a `..` segment, an unknown key or a value
+of the wrong type, and `frontend_keys` on keys that give one variable twice or an `{env:}` key
+whose variable starts with `AGENTBOX_` or is a forge variable. Its cases check the mapping of each key, the
 merge of a frontend's own keys, and each of these exits. The profile's loader refuses the retired
 profile keys `opencode_providers` and `omp_providers`.
 [Adapting the profile](profile.md#the-providers) describes the keys.

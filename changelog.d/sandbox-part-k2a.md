@@ -9,5 +9,5 @@
   still read their key files, so no provider changes yet. The key list is a snapshot of the
   install: a key file named later reaches no box until the next install. `providers.toml` now
   refuses a `{file:}` path that starts with neither `~/` nor `/` or holds a `..` segment, two
-  key files whose names give one variable, and an `{env:}` key that names a variable of
-  `agentbox`. On macOS the files and the launcher are unchanged.
+  key files whose names give one variable, and an `{env:}` key whose variable starts with
+  `AGENTBOX_` or is a forge variable. On macOS the files and the launcher are unchanged.
