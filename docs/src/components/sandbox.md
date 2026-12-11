@@ -117,7 +117,7 @@ denies, compared as paths after the `~` expansion, so `~/x/`, `~//x` and `~/./x`
 ## The rendering rules
 
 `srt_settings` gives one frontend's object, with the keys `network`, `filesystem` and `allowPty`
-and no other:
+and, on Linux, `credentials` (*The masked forge tokens* below):
 
 | key | value |
 |:--|:--|
@@ -125,10 +125,12 @@ and no other:
 | `network.deniedDomains` | the template's, or `[]` where it has none; `srt` refuses a file without the key |
 | `network.allowLocalBinding` | the template's |
 | `network.allowMachLookup` | the frontend's `mach_lookup`, in order, each name once; no such key where it is empty |
+| `network.tlsTerminate` | on Linux only: `excludeDomains`, each entry of `allowedDomains`, in order, that holds no `:` and covers no inject host of `credentials.envVars` |
 | `filesystem.allowWrite` | the template's, without each entry at or below another frontend's `state` path; then the frontend's `state`; then the real path of `$TMPDIR`, where it is set and not empty |
 | `filesystem.denyWrite` | the template's, without the frontend's `own` and without each literal entry other than the home directory that lies strictly above a path of the frontend's `state`; then its `deny_write` |
 | `filesystem.denyRead` | the home directory; then the template's; then each path of `credentials.files`; without the frontend's `own`; each literal entry other than the home directory that lies strictly above a path of the frontend's `read_files` written as the entry followed by `/*`, in its place |
 | `filesystem.allowRead` | `read.allow`; then the frontend's `state`; then its `own`; then its `read_files` |
+| `credentials.envVars` | on Linux only: the forge tokens that `agentbox` exports, each masked for the hosts that need it (*The masked forge tokens* below) |
 | `allowPty` | `true`, for every frontend; `srt` then allows pseudo-terminals, which the frontend's terminal user interface needs, on macOS only ([The launcher `agentbox`](../safeguards/sandbox.md#the-launcher-agentbox)) |
 
 Each `~` and `~/` prefix becomes the home directory, so the files hold absolute paths. A list holds
@@ -166,7 +168,55 @@ place, and `srt`, which checks `deniedDomains` first, refuses that port alone. A
 template's list already holds stays once, at the template's place.
 
 The template's `excludedCommands` is not carried: under `srt` the whole process is inside the
-sandbox, so no command can run outside it. The masked credentials of `srt` are not used.
+sandbox, so no command can run outside it.
+
+### The masked forge tokens
+
+On Linux, `srt_settings` leaves the forge token store `~/.config/research-harness/forge` out of
+each frontend's `own`, so the file denies its reads, as the template does, and `allowRead` does not
+hold it; the policy file still names it in `own`, for macOS. `srt` then masks the tokens that
+`agentbox` exports ([The forge tokens](#the-forge-tokens)): inside the box each variable holds a
+sentinel in place of a token, and `srt`'s proxy swaps the sentinel back in a request to an inject
+host. `credentials.envVars` holds 18 entries, in this order:
+
+| variable | `extract` | inject hosts |
+|:--|:--|:--|
+| `AGENTBOX_GITHUB_TOKENS` | `[A-Za-z0-9-]+=([A-Za-z0-9_.-]+)` | `github.com`, `api.github.com` and `uploads.github.com` |
+| `GITLAB_TOKEN` | none: the whole value | the host names of the store other than `github.com`, sorted |
+| `GIT_CONFIG_VALUE_0` to `GIT_CONFIG_VALUE_15` | `^Authorization: Basic ([A-Za-z0-9+/=]+)$` | `github.com`, then the store's other host names, sorted |
+
+Each entry has mode `mask`, and each `extract` has `onExtractNoMatch` `deny`: a value that the
+pattern does not match is unset in the box, where the default `warn` would leave the real token.
+The host names of the store are the names of its directories, which `harness install` reads; the
+install exits with status 2 on a store that it cannot list and on a directory whose name is no
+host name in lower case, as for `forge.gitconfig`. The 18 variables are the same whatever the store
+holds, so a token that the store gains after the install never reaches the box unmasked. Until the
+next install, its variable is either of mode `deny`, and unset, or masked for the hosts that the
+install read. A GitLab token that the store gains after an install that read only `github.com`
+goes into a git header, whose variable `srt` swaps in at `github.com`; and where a new GitLab host
+replaces the one that the install read, `srt` swaps `GITLAB_TOKEN` in at the old host. An inject
+host stays only where an entry of `allowedDomains`, its `:port` cut off, covers it as `srt` matches
+them: an entry `*.x` a strict subdomain of `x`, any other entry the same host, without case. `srt`
+refuses the whole file on an inject host that `allowedDomains` does not cover, and on an empty
+list, so a variable with no inject host left is `{"name": …, "mode": "deny"}` instead: `srt` unsets
+it in the box.
+
+`srt` swaps a sentinel only in a connection that it terminates, so the file also sets
+`network.tlsTerminate`; with it `srt` gives the box a trust bundle of its own certificate
+authority and Node's roots. `excludeDomains` holds each entry of `allowedDomains` that covers no
+inject host, so `srt` terminates TLS only at the hosts of the other entries, such as every
+subdomain of `github.com` that `*.github.com` covers. An entry with a port stays out of
+`excludeDomains`, which refuses one; Kaimon's `127.0.0.1:2828` is plain HTTP, and `srt` passes a
+`CONNECT` that does not start a TLS handshake as an opaque tunnel.
+
+Two limits hold. `srt` swaps a sentinel in the body of a request too, so a command in the box can
+still send a token to each inject host of its variable, in an issue comment through
+`api.github.com` for example, and the token of a git header to every forge of the store; the
+masking keeps the token from every other host (K278). And Julia's `LibGit2` reads no
+`GIT_CONFIG_*` variable and cannot read the store in the box, so Pkg fetches a private repository
+without a token unless `JULIA_PKG_USE_CLI_GIT=true` routes it through the git program (K279).
+On macOS the files keep the store as a read allow and have neither key: Go checks a certificate
+there through the system, not `SSL_CERT_FILE`, so `gh` would refuse `srt`'s certificates.
 
 ## The install
 
@@ -364,9 +414,10 @@ environment, and only gh needs a wrapper, because gh reads one token for each ho
 token, mode 600, in the format of git's `credential-store`: one line
 `https://<user>:<token>@<host>`. `<name>` is an owner of the host, or `default` for every other
 owner. The settings template denies reads of the store to Claude Code's sandbox (`denyRead` and
-`credentials.files`), and each frontend's `own` in the policy file names it, so every frontend's
-srt file allows its reads. git and gh run outside Claude Code's sandbox, and inside the sandbox of
-`agentbox`.
+`credentials.files`), and each frontend's `own` in the policy file names it, so on macOS every
+frontend's srt file allows its reads. On Linux the srt files deny its reads, and `srt` masks the
+tokens that `agentbox` exports ([The masked forge tokens](#the-masked-forge-tokens)). git and gh
+run outside Claude Code's sandbox, and inside the sandbox of `agentbox`.
 
 **The rendered configuration.** Where the store exists, `harness install` writes
 `~/.config/research-harness/forge.gitconfig`, mode 600, beside the store and not inside it: git
@@ -460,7 +511,9 @@ each `github.com` file with an entry, in the same order, joined by one space, wh
 least one, and the gh wrapper takes its token from there; with no such file, the wrapper reads the
 store. No token is an argument of a program that the launcher starts. It exports these variables
 before it starts the worktree broker, so that the git that the broker runs inside srt inherits
-them. The store stays readable inside the box, as each frontend's `own` above allows.
+them. On macOS the store stays readable inside the box, as each frontend's `own` above allows; on
+Linux the box reads none of it, and each of these variables holds a sentinel there that `srt`
+swaps for the token at the variable's inject hosts.
 
 **The proxy's credentials and a credential manager.** srt's proxy URL carries a user name and a
 password, `http://<user>:<password>@<loopback host>:<port>`. After a request through the proxy

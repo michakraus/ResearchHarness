@@ -164,15 +164,25 @@ can read. OpenCode and oh-my-pi also read the provider tokens `gwdg-token`, `ope
 and `tokenharbor-token` below `~/.config/api-keys`, and a command that either frontend runs can
 read them too ([The policy file](../components/sandbox.md#the-policy-file)).
 
-**A frontend can read every forge token.** git and the gh wrapper read the token store
-`~/.config/research-harness/forge` inside the sandbox, so each frontend's settings allow its
-reads, and a command that a frontend runs can read each fine-grained token of it. `agentbox` also
-exports the one GitLab token as `GITLAB_TOKEN`, up to 16 tokens of the store as git's
-`http.<url>.extraHeader` in `GIT_CONFIG_VALUE_<i>`, and the `github.com` ones among them in
-`AGENTBOX_GITHUB_TOKENS`, which the gh wrapper reads in place of the store, so a command can read
-them in its environment too. Each token reaches only its own owner's
-repositories on its forge, and the forge enforces that limit; the sandbox does not filter the
-operations ([The forge tokens](../components/sandbox.md#the-forge-tokens)).
+**On macOS a frontend can read every forge token; on Linux it gets sentinels.** `agentbox`
+exports the one GitLab token as `GITLAB_TOKEN`, up to 16 tokens of the token store
+`~/.config/research-harness/forge` as git's `http.<url>.extraHeader` in `GIT_CONFIG_VALUE_<i>`,
+and the `github.com` ones among them in `AGENTBOX_GITHUB_TOKENS`, which the gh wrapper reads in
+place of the store. On macOS git and the gh wrapper also read the store inside the sandbox, so
+each frontend's settings allow its reads, and a command that a frontend runs can read each
+fine-grained token, in the store and in its environment. On Linux each frontend's settings deny
+reads of the store and set `credentials.envVars` and `network.tlsTerminate`: inside the box each
+of the variables holds a sentinel, and `srt`'s proxy swaps it for the token only in a request to
+the variable's inject hosts, `github.com`, `api.github.com` and `uploads.github.com` for
+`AGENTBOX_GITHUB_TOKENS`, the store's other hosts for `GITLAB_TOKEN`, and `github.com` and those
+hosts for the git headers, each where `allowedDomains` covers it. A command there can still send
+a token to those hosts, in the body of a request too, such as an issue comment (K278). Julia's
+`LibGit2` reads neither the variables nor the store there, so Pkg fetches a private repository
+without a token unless `JULIA_PKG_USE_CLI_GIT=true` routes it through the git program (K279).
+Each token reaches only its own owner's repositories on its forge, and the forge enforces that
+limit; the sandbox does not filter the operations
+([The forge tokens](../components/sandbox.md#the-forge-tokens),
+[The masked forge tokens](../components/sandbox.md#the-masked-forge-tokens)).
 
 **No frontend can read the dotfiles token.** The token of the dotfiles,
 `~/.config/dotfiles-credentials`, is denied where the forge token store is: the settings template
@@ -395,8 +405,8 @@ These sandboxes are decided, and none of them runs yet:
 - **A Linux wrapper** ([planned](../planned.md#linux-launcher)): the outer sandbox on Linux, tried
   first on one test machine, then the same battery and a GPU kernel on each Linux machine.
 - **Masked keys** ([planned](../planned.md#masked-keys)): the API keys stay in their denied files,
-  and the launcher gives them to `srt` as masked variables; the `gh` and `glab` tokens leave the
-  key store for masked variables too.
+  and the launcher gives them to `srt` as masked variables; on macOS the `gh` and `glab` tokens
+  leave the key store for masked variables too, as they do on Linux already.
 - **Kaimon without the network on Linux** ([planned](../planned.md#kaimon-without-network)): the
   Kaimon server under `bwrap` reaches only the loopback addresses and its own sockets, as on macOS.
 - **A credential proxy** ([planned](../planned.md#credential-proxy), optional and last): a proxy

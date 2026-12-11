@@ -1590,3 +1590,30 @@
   socket, so the box keeps the filter and omp waits for a fix upstream.
 - kind: upstream
 - found: 2026-12-08, the probe battery on the DGX Spark after Harness #481
+
+### K278 · On Linux, srt swaps a masked forge token into a request body too, so a command in the box can publish the token at each inject host of its variable.
+
+- location: `lib/harness/sandbox.py` `def masked_variables(`
+- evidence: srt 0.0.81 builds a body injector beside the header injector
+  (`dist/sandbox/sandbox-manager.js:602`, `buildBodyCredentialInjector`, which returns
+  `sentinelRegistry.sentinelsForHost(destHost, matchesDomainPattern)` at line 605) and has no
+  setting that limits a substitution to headers. So a command that sends the sentinel of
+  `AGENTBOX_GITHUB_TOKENS` in the text of an issue comment through `api.github.com` posts the real
+  token there. The masking keeps each token only from every host that is not one of its inject
+  hosts. `GIT_CONFIG_VALUE_0` to `_15` share the inject hosts `github.com` and the store's other
+  hosts, so a GitHub token of a git header can be published at a GitLab host too, and a GitLab
+  token at `github.com`.
+- kind: upstream
+- found: 2026-12-11, a limit of the masking that the plan decided (srt 0.0.81)
+
+### K279 · On Linux, Julia's `LibGit2` gets no forge token inside `agentbox`, so Pkg fetches a private repository without one.
+
+- location: `lib/harness/sandbox.py` `def masked_variables(`
+- evidence: git reads its token as an `http.<url>.extraHeader` entry from the
+  `GIT_CONFIG_KEY_<i>` and `GIT_CONFIG_VALUE_<i>` variables that `agentbox` exports. Julia's
+  `LibGit2` reads no `GIT_CONFIG_*` variable, and the srt file of every frontend on Linux denies
+  reads of the token store `~/.config/research-harness/forge`, so the credential helpers of
+  `forge.gitconfig` find no file. `JULIA_PKG_USE_CLI_GIT=true` routes Pkg through the git program,
+  which reads the variables.
+- kind: upstream
+- found: 2026-12-11, a limit of the masking that the plan decided

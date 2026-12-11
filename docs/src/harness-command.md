@@ -1896,16 +1896,18 @@ and the launcher `sandbox/claudex` at `~/.local/bin/claudex` when `claude` is ch
 `~/.local/bin/gh`, and on macOS `scripts/sealed.py` at `~/.local/bin/ghx`, `~/.local/bin/glabx` and
 `~/.local/bin/git-credential-sealed` (`plan_files`).
 Each frontend's `allowedDomains` adds its `network` of the policy and of the overlay's frontend
-table to the template's. The module exits with status 2 on a policy file that breaks its schema,
-and on a frontend's `network` entry that covers a `fetch` host. Its cases check the shipped
-policy, each refusal, each rendering rule on a fixture and on the settings template, the forge
-token store in the template and in each frontend's file (`forge_template_cases`) and in the
-frontends' guard lists (`forge_guard_cases`), the frontend hosts of `plan_files` with overlays
-(`plan_network_cases`), the wrapper and the three names of `sealed.py` in the plan on Linux and
-macOS (`plan_wrapper_cases`), the dotfiles token in every list that denies it
-(`dotfiles_guard_cases`), the sealed secrets in the same lists (`sealed_guard_cases`), and the
-launcher on scratch homes with a stub `srt` (`agentbox_cases`, with the variables of the forges
-in `forge_cases`). Its `install_file_cases`, which the cases of
+table to the template's. On Linux each file also denies reads of the forge token store and masks
+the forge tokens of `agentbox` for the store's host names. The module exits with status 2 on a
+policy file that breaks its schema, on a frontend's `network` entry that covers a `fetch` host,
+and on a token store that it cannot list or whose directory name is no host name in lower case.
+Its cases check the shipped policy, each refusal, each rendering rule on a fixture and on the
+settings template, the forge token store in the template and in each frontend's file
+(`forge_template_cases`) and in the frontends' guard lists (`forge_guard_cases`), the frontend
+hosts of `plan_files` with overlays (`plan_network_cases`), the wrapper and the three names of
+`sealed.py` in the plan on Linux and macOS (`plan_wrapper_cases`), the dotfiles token in every
+list that denies it (`dotfiles_guard_cases`), the sealed secrets in the same lists
+(`sealed_guard_cases`), and the launcher on scratch homes with a stub `srt` (`agentbox_cases`,
+with the variables of the forges in `forge_cases`). Its `install_file_cases`, which the cases of
 `install.py` run, check the install on scratch homes. [The srt settings](components/sandbox.md)
 describes the files.
 

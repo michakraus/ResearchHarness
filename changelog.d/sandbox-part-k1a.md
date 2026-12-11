@@ -14,4 +14,4 @@
   a store file that is no regular file, whose name or first line has another form, or whose token
   holds a character outside `[A-Za-z0-9_.-]`, with one line on stderr that names it. It exports
   these variables before it starts the worktree broker, so the git that the broker runs inherits
-  them. The token store stays readable inside the box.
+  them. On macOS the token store stays readable inside the box.
