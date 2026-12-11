@@ -441,14 +441,16 @@ GIT_CONFIG_KEY_<i>=http.https://<host>/<name>/.extraHeader    # http.https://<ho
 GIT_CONFIG_VALUE_<i>=Authorization: Basic <base64 of <user>:<token>>
 ```
 
-and `GIT_CONFIG_COUNT` as the number of entries. git sends a header whose URL matches the request.
-With an owner's entry before its host's, git sends only the owner's header to that owner's
-repositories, and the host's header to every other owner. It exports `AGENTBOX_GITHUB_TOKENS` as
-`<name>=<token>` of each `github.com` file with an entry, in the same order, joined by one space,
-and the gh wrapper takes its token from there. No token is an argument of a program that the
-launcher starts. It exports these variables before it starts the worktree broker, so that the git
-that the broker runs inside srt inherits them. The store stays readable inside the box, as each
-frontend's `own` above allows.
+and `GIT_CONFIG_COUNT` as the number of entries, where there is at least one. git sends a header
+whose URL matches the request. With an owner's entry before its host's, git sends only the
+owner's header to that owner's repositories, and the host's header to every other owner. git
+matches the path with case, as for the helpers above, so a remote that spells the owner with
+another case gets the host's header. It exports `AGENTBOX_GITHUB_TOKENS` as `<name>=<token>` of each `github.com` file with an entry, in
+the same order, joined by one space, where there is at least one, and the gh wrapper takes its
+token from there; with no such file, the wrapper reads the store. No token is an argument of a
+program that the launcher starts. It exports these variables before it starts the worktree
+broker, so that the git that the broker runs inside srt inherits them. The store stays readable
+inside the box, as each frontend's `own` above allows.
 
 **The proxy's credentials and a credential manager.** srt's proxy URL carries a user name and a
 password, `http://<user>:<password>@<loopback host>:<port>`. After a request through the proxy
