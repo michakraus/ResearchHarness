@@ -35,6 +35,26 @@ profile adds the user's hosts to a frontend's `network` in a `[frontend.<name>]`
   allowPty                   true, for every frontend: srt then allows pseudo-terminals, which a
                              frontend's terminal user interface needs (macOS only)
 
+On Linux (`platform` "linux") the frontend's `own` loses the forge token store
+`~/.config/research-harness/forge`, so `denyRead` holds it, as the template's does, and
+`allowRead` does not; and srt masks the forge tokens that sandbox/agentbox exports, with two more
+keys, given the store's host names:
+
+  credentials.envVars        AGENTBOX_GITHUB_TOKENS, mode mask, `extract`
+                             `[A-Za-z0-9-]+=([A-Za-z0-9_.-]+)`, for github.com, api.github.com
+                             and uploads.github.com; GITLAB_TOKEN, mode mask, for the store's
+                             other hosts, sorted; GIT_CONFIG_VALUE_0 to _15, each mode mask,
+                             `extract` `^Authorization: Basic ([A-Za-z0-9+/=]+)$`, for github.com
+                             and the store's other hosts, sorted. Each `extract` has
+                             `onExtractNoMatch` deny. Each variable keeps only the hosts that
+                             `allowedDomains` covers, and one with none is mode deny alone
+  network.tlsTerminate       `excludeDomains`: each entry of `allowedDomains`, in order, without a
+                             `:` and covering no inject host of `credentials.envVars`
+
+An entry of `allowedDomains`, its `:port` cut off, covers a host as srt matches them: `*.x` a
+strict subdomain of `x`, any other entry the same host, without case. On every other platform the
+file has neither key and lists the store as `own` says.
+
 Every `~` and `~/` prefix becomes the home directory, a list holds no entry twice, and the first
 occurrence keeps its place. "At or below" compares whole path components. A `read_files` path
 that is itself an entry of `denyRead`, compared as a path, exits 2. srt lets a file allow pierce
@@ -44,7 +64,10 @@ so the glob is `D/*`. A glob entry, one that holds `*`, `?`, `[` or `]`, stays a
 `plan_files` gives `srt_settings` each frontend's `network` as the policy's list followed by the
 overlay's `[frontend.<name>]` table, and exits 2 on an entry of any frontend, of either source,
 whose host matches by `network.denies` a `fetch` host that no `deny` entry without a port
-removes, because a command of that frontend would reach the host.
+removes, because a command of that frontend would reach the host. It gives `srt_settings`
+`sys.platform` and the names of the directories of the token store (`store_hosts`), and exits 2,
+as `forge.render` does, on a store that it cannot list and on a directory name that `forge.HOST`
+does not match.
 
 With at least one frontend chosen, `plan_files` also plans the launcher sandbox/agentbox at
 `~/.local/bin/agentbox`, mode 755, which starts a frontend under `srt` with its file, the gh
@@ -123,6 +146,12 @@ INNER_OFF = b'{"sandbox": {"enabled": false}}\n'
 BROKER_DIR = pathlib.PurePosixPath(".local", "state", "research-harness", "broker")
 # The mode that sandbox/agentbox gives that directory.
 BROKER_MODE = 0o700
+# The hosts at which gh sends a token of AGENTBOX_GITHUB_TOKENS: its API, and the uploads of
+# `gh release upload`.
+GH_HOSTS = ("github.com", "api.github.com", "uploads.github.com")
+# The number of git's header entries, GIT_CONFIG_VALUE_0 to _15, that sandbox/agentbox exports at
+# most.
+GIT_HEADERS = 16
 
 
 @dataclass(frozen=True)
@@ -279,22 +308,29 @@ def credential_paths(sandbox: Mapping[str, object]) -> list[str]:
     return cast("list[str]", found)
 
 
-def srt_settings(
+def srt_settings(  # noqa: PLR0913, PLR0917 -- the machine's platform and store hosts beside home, tmpdir
     frontend: str,
     sandbox: Mapping[str, object],
     policy: Policy,
     home: pathlib.Path,
     tmpdir: str | None,
+    platform: str,
+    forge_hosts: Sequence[str],
 ) -> dict[str, object]:
     """The `srt` settings of `frontend`, from `sandbox`, the `sandbox` object of the rendered
-    Claude Code settings, and `policy`, with `home` as the home directory and `tmpdir`, when
-    given, as a writable path; the rules are in the docstring of this module."""
+    Claude Code settings, and `policy`, with `home` as the home directory, `tmpdir`, when given,
+    as a writable path, `platform` a value of `sys.platform` and `forge_hosts` the host names of
+    the forge token store; the rules are in the docstring of this module."""
 
     def expanded(entries: Sequence[str]) -> list[str]:
         return [expand(p, home) for p in entries]
 
+    linux = platform == "linux"
     mine = policy.frontends[frontend]
-    state, own, read_files = expanded(mine.state), expanded(mine.own), expanded(mine.read_files)
+    store = pathlib.PurePosixPath(home, forge_module.STORE)
+    # On Linux srt masks the forge tokens, so no frontend reads the store there.
+    own = [p for p in expanded(mine.own) if not (linux and pathlib.PurePosixPath(p) == store)]
+    state, read_files = expanded(mine.state), expanded(mine.read_files)
     others = expanded([p for name, f in policy.frontends.items() if name != frontend for p in f.state])
     binding = section(sandbox, "network").get("allowLocalBinding")
     if not isinstance(binding, bool):
@@ -325,23 +361,77 @@ def srt_settings(
     denied = strings(sandbox, "network", "deniedDomains", default=[])
     whole = [d for d in denied if ":" not in d]
     hosts = [e for e in mine.network if not any(network.denies(d, network.split_port(e)[0]) for d in whole)]
+    allowed = unique([*strings(sandbox, "network", "allowedDomains"), *hosts])
+    net: dict[str, object] = {
+        "allowedDomains": allowed,
+        "deniedDomains": unique(denied),
+        "allowLocalBinding": binding,
+        **({"allowMachLookup": unique(list(mine.mach_lookup))} if mine.mach_lookup else {}),
+    }
+    credentials: dict[str, object] = {}
+    if linux:
+        env_vars = masked_variables(allowed, forge_hosts)
+        injected = [h for v in env_vars for h in cast("list[str]", v.get("injectHosts", []))]
+        # srt substitutes a sentinel only in a connection that it terminates, and refuses an
+        # excluded entry with a port.
+        net["tlsTerminate"] = {
+            "excludeDomains": [e for e in allowed if ":" not in e and not any(covers(e, h) for h in injected)]
+        }
+        credentials["credentials"] = {"envVars": env_vars}
     return {
-        "network": {
-            "allowedDomains": unique([*strings(sandbox, "network", "allowedDomains"), *hosts]),
-            "deniedDomains": unique(denied),
-            "allowLocalBinding": binding,
-            **({"allowMachLookup": unique(list(mine.mach_lookup))} if mine.mach_lookup else {}),
-        },
+        "network": net,
         "filesystem": {
             "allowWrite": unique([*allow_write, *state, *([tmpdir] if tmpdir is not None else [])]),
             "denyWrite": unique([*deny_write, *expanded(mine.deny_write)]),
             "denyRead": unique(deny_read),
             "allowRead": unique([*expanded(policy.read.allow), *state, *own, *read_files]),
         },
+        **credentials,
         # A frontend's terminal user interface enters raw mode on its /dev/ttysNNN, which srt
         # allows only with this key.
         "allowPty": True,
     }
+
+
+def covers(pattern: str, host: str) -> bool:
+    """Whether the domain pattern `pattern` covers `host`, as srt matches them: `*.x` a strict
+    subdomain of `x`, any other pattern the same host, without case."""
+    pattern, host = pattern.lower(), host.lower()
+    if pattern.startswith("*."):
+        return host.endswith(pattern[1:])
+    return host == pattern
+
+
+def masked_variables(allowed: Sequence[str], forge_hosts: Sequence[str]) -> list[dict[str, object]]:
+    """srt's `credentials.envVars` of the forge tokens that sandbox/agentbox exports, for a file
+    whose `allowedDomains` is `allowed` and a token store whose host names are `forge_hosts`:
+    AGENTBOX_GITHUB_TOKENS for the GitHub hosts of gh, GITLAB_TOKEN for the store's other hosts,
+    and git's header values for github.com and the store's other hosts. Each keeps only the hosts
+    that an entry of `allowed`, its `:port` cut off, covers, because srt refuses an inject host
+    that `allowedDomains` does not cover; an entry left with none is of mode deny."""
+    patterns = [network.split_port(e)[0] for e in allowed]
+    others = sorted(h for h in forge_hosts if h != forge_module.GITHUB)
+
+    def variable(name: str, candidates: Sequence[str], extract: str | None) -> dict[str, object]:
+        inject = [h for h in candidates if any(covers(p, h) for p in patterns)]
+        if not inject:
+            return {"name": name, "mode": "deny"}
+        # An `extract` that matches nothing unsets the variable: the default leaves the real value.
+        matched = {"extract": extract, "onExtractNoMatch": "deny"} if extract is not None else {}
+        return {"name": name, "mode": "mask", **matched, "injectHosts": inject}
+
+    return [
+        variable("AGENTBOX_GITHUB_TOKENS", GH_HOSTS, r"[A-Za-z0-9-]+=([A-Za-z0-9_.-]+)"),
+        variable("GITLAB_TOKEN", others, None),
+        *(
+            variable(
+                f"GIT_CONFIG_VALUE_{i}",
+                [forge_module.GITHUB, *others],
+                r"^Authorization: Basic ([A-Za-z0-9+/=]+)$",
+            )
+            for i in range(GIT_HEADERS)
+        ),
+    ]
 
 
 def strictly_above(entry: str, paths: Sequence[str], home: pathlib.Path) -> bool:
@@ -388,6 +478,22 @@ def real_tmpdir() -> str | None:
     return str(pathlib.Path(tmpdir).resolve()) if tmpdir else None
 
 
+def store_hosts(home: pathlib.Path) -> tuple[str, ...]:
+    """The host names of the forge token store below `home`: the names of its directories, in the
+    order of the names, or none where the store directory does not exist. Exits 2, with one line
+    that names the path, as `forge.render` does, on a store that it cannot list and on a directory
+    whose name `forge.HOST` does not match."""
+    store = home / forge_module.STORE
+    if not store.is_dir():
+        return ()
+    directories = [p for p in forge_module.listed(store) if p.is_dir()]
+    if wrong := [p for p in directories if not forge_module.HOST.fullmatch(p.name)]:
+        raise HarnessError(
+            f"{wrong[0]} is a directory of the token store whose name is no host name in lower case"
+        )
+    return tuple(p.name for p in directories)
+
+
 def plan_files(
     profile: profile_module.Profile,
     overlay: pathlib.Path,
@@ -398,14 +504,16 @@ def plan_files(
     """The files of `harness install` for the frontends of `chosen`: [(destination, bytes, mode,
     label)]. First, in the order of FRONTENDS, each `srt_settings` of the frontend on the `sandbox`
     object of the Claude Code settings that `profile` and the network overlay `overlay` render,
-    with each frontend's `network` of the policy followed by its table of the overlay; exits 2 on
-    such an entry of any frontend that reaches a `fetch` host that no `deny` entry without a port
-    removes. Each file is JSON indented by 2, the keys in the order built, with a final newline,
-    and mode None. Then, where `chosen` holds claude, Claude Code's override INNER_OFF, mode None;
-    then the launcher sandbox/agentbox at ~/.local/bin/agentbox, mode 755; then, where `chosen`
-    holds claude, on every platform, the launcher sandbox/claudex at ~/.local/bin/claudex, mode
-    755; then the gh wrapper scripts/gh-token.py at ~/.local/bin/gh, mode 755; then, on macOS
-    (`sys.platform` "darwin") only, scripts/sealed.py at ~/.local/bin/ghx, ~/.local/bin/glabx and
+    with each frontend's `network` of the policy followed by its table of the overlay, on
+    `sys.platform`, with the host names of the token store below `home` (`store_hosts`); exits 2
+    on such an entry of any frontend that reaches a `fetch` host that no `deny` entry without a
+    port removes, and where `store_hosts` does. Each file is JSON indented by 2, the keys in the
+    order built, with a final newline, and mode None. Then, where `chosen` holds claude, Claude
+    Code's override INNER_OFF, mode None; then the launcher sandbox/agentbox at
+    ~/.local/bin/agentbox, mode 755; then, where `chosen` holds claude, on every platform, the
+    launcher sandbox/claudex at ~/.local/bin/claudex, mode 755; then the gh wrapper
+    scripts/gh-token.py at ~/.local/bin/gh, mode 755; then, on macOS (`sys.platform` "darwin")
+    only, scripts/sealed.py at ~/.local/bin/ghx, ~/.local/bin/glabx and
     ~/.local/bin/git-credential-sealed, each mode 755, in that order. With no frontend chosen it
     plans nothing, so an overlay that the install does not read stops nothing."""
     names = [name for name in frontends.FRONTENDS if name in chosen]
@@ -435,10 +543,14 @@ def plan_files(
                     f"frontend.{name}.network entry {entry!r} reaches the fetch host {reached[0]!r}, which "
                     f"no sandboxed command may reach; remove one of them"
                 )
+    hosts = store_hosts(home)
     files: list[tuple[pathlib.Path, bytes, int | None, str]] = [
         (
             home / DIRECTORY / f"{name}.json",
-            (json.dumps(srt_settings(name, sandbox, policy, home, tmpdir), indent=2) + "\n").encode(),
+            (
+                json.dumps(srt_settings(name, sandbox, policy, home, tmpdir, sys.platform, hosts), indent=2)
+                + "\n"
+            ).encode(),
             None,
             f"~/{DIRECTORY}/{name}.json",
         )
@@ -634,6 +746,9 @@ def selftest() -> tuple[int, int]:
         mach_lookup_cases(check, root)
         plan_network_cases(check, root / "plan")
         plan_wrapper_cases(check, root / "wrapper")
+        forge_mask_cases(check, root / "mask")
+        mask_cover_cases(check, root / "mask-cover")
+        plan_store_cases(check, root / "store")
         agentbox_cases(check, root / "agentbox")
         plan_claudex_cases(check, root / "plan-claudex")
         claudex_cases(check, root / "claudex")
@@ -880,7 +995,8 @@ def mach_lookup_cases(check: Check, root: pathlib.Path) -> None:
     policy = load_policy(path)
     home = pathlib.Path("/h")
     fixture = {
-        name: srt_settings(name, fixture_sandbox(), policy, home, "/t") for name in frontends.FRONTENDS
+        name: srt_settings(name, fixture_sandbox(), policy, home, "/t", "darwin", ())
+        for name in frontends.FRONTENDS
     }
     check(
         fixture["omp"]["network"]
@@ -901,9 +1017,9 @@ def mach_lookup_cases(check: Check, root: pathlib.Path) -> None:
     template = cast("dict[str, Any]", jsonio.load(REPO / "settings" / "settings.proposal.json"))["sandbox"]
     shipped = load_policy(POLICY)
     looked_up = {
-        name: cast("dict[str, object]", srt_settings(name, template, shipped, home, "/t")["network"]).get(
-            "allowMachLookup"
-        )
+        name: cast(
+            "dict[str, object]", srt_settings(name, template, shipped, home, "/t", "darwin", ())["network"]
+        ).get("allowMachLookup")
         for name in frontends.FRONTENDS
     }
     check(
@@ -955,7 +1071,7 @@ def broker_directory_cases(check: Check) -> None:
     home = pathlib.Path("/box-home")
     broker = f"{home}/{BROKER_DIR}"
     for name in frontends.FRONTENDS:
-        got = srt_settings(name, template, shipped, home, "/t")
+        got = srt_settings(name, template, shipped, home, "/t", "darwin", ())
         writes = broker_writes(got, home)
         check(not writes, f"{name}: no entry of allowWrite is at, above or below {broker}: {writes}")
         filesystem = cast("dict[str, list[str]]", got["filesystem"])
@@ -978,11 +1094,11 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
     home = pathlib.Path("/h")
     sandbox = fixture_sandbox()
     before = copy.deepcopy(sandbox)
-    claude = srt_settings("claude", sandbox, policy, home, "/t")
+    claude = srt_settings("claude", sandbox, policy, home, "/t", "darwin", ())
     check(sandbox == before, "srt_settings leaves its sandbox object as it is")
     for name in frontends.FRONTENDS:
         check(
-            list(got := srt_settings(name, sandbox, policy, home, "/t"))
+            list(got := srt_settings(name, sandbox, policy, home, "/t", "darwin", ()))
             == ["network", "filesystem", "allowPty"]
             and got["allowPty"] is True,
             f"{name}'s keys are network, filesystem and allowPty, and allowPty is true: "
@@ -1004,7 +1120,8 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
         f"the filesystem keys: {list(fs)}",
     )
     opencode = cast(
-        "dict[str, list[str]]", srt_settings("opencode", sandbox, policy, home, "/t")["filesystem"]
+        "dict[str, list[str]]",
+        srt_settings("opencode", sandbox, policy, home, "/t", "darwin", ())["filesystem"],
     )
     for name, got, key, want in [
         (
@@ -1085,7 +1202,7 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
         check(got[key] == want, f"{name}'s {key}: {got[key]}")
     equal = root / "equal-policy.toml"
     equal.write_text(FIXTURE_POLICY.replace('"~/.local/x/f"', '"~/.config/keys"', 1))
-    message = refused(lambda: srt_settings("opencode", sandbox, load_policy(equal), home, "/t"))
+    message = refused(lambda: srt_settings("opencode", sandbox, load_policy(equal), home, "/t", "darwin", ()))
     check(
         message is not None
         and "frontend.opencode.read_files" in message
@@ -1106,23 +1223,26 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
     )
     for spelling in ["~/.config/keys/", "~/.config//keys", "~/.config/./keys", "~/", "~/.", "~/.box*"]:
         equal.write_text(FIXTURE_POLICY.replace('"~/.local/x/f"', f'"{spelling}"', 1))
-        message = refused(lambda: srt_settings("opencode", sandbox, load_policy(equal), home, "/t"))
+        message = refused(
+            lambda: srt_settings("opencode", sandbox, load_policy(equal), home, "/t", "darwin", ())
+        )
         check(
             message is not None and f"{spelling!r}" in message and "frontend.opencode.own" in message,
             f"a read_files path {spelling}, a read deny entry as a path, exits 2 and names it: {message!r}",
         )
     spelled = fixture_sandbox()
     spelled["filesystem"]["denyRead"] = ["~/", "~/.config/keys/", "~/.config/key"]
-    got = cast("dict[str, list[str]]", srt_settings("opencode", spelled, policy, home, "/t")["filesystem"])[
-        "denyRead"
-    ]
+    got = cast(
+        "dict[str, list[str]]",
+        srt_settings("opencode", spelled, policy, home, "/t", "darwin", ())["filesystem"],
+    )["denyRead"]
     check(
         got[:4] == ["/h", "/h/", "/h/.config/keys/*", "/h/.config/key"],
         f"a read deny entry ~/ is the home directory and stays; ~/.config/keys/ is the glob "
         f"/h/.config/keys/*; ~/.config/key, a prefix of the read_files paths, stays literal: {got}",
     )
     equal.write_text(FIXTURE_POLICY.replace('"~/.local/x/f"', '"~/.config/keys"', 1))
-    message = refused(lambda: srt_settings("opencode", spelled, load_policy(equal), home, "/t"))
+    message = refused(lambda: srt_settings("opencode", spelled, load_policy(equal), home, "/t", "darwin", ()))
     check(
         message is not None and "'~/.config/keys'" in message,
         f"a read_files path ~/.config/keys, equal as a path to the read deny entry ~/.config/keys/, "
@@ -1134,7 +1254,7 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
     plain = fixture_sandbox()
     del plain["network"]["deniedDomains"]
     plain["network"]["allowLocalBinding"] = False
-    no_denied = srt_settings("omp", plain, policy, home, None)
+    no_denied = srt_settings("omp", plain, policy, home, None, "darwin", ())
     check(
         no_denied["network"]
         == {
@@ -1152,7 +1272,9 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
         f"with no tmpdir, allowWrite ends with the last state path, and keeps a path below its own "
         f"state: {omp['allowWrite']}",
     )
-    spaced = srt_settings("claude", sandbox, policy, pathlib.Path("/home/u v"), "/t")["filesystem"]
+    spaced = srt_settings("claude", sandbox, policy, pathlib.Path("/home/u v"), "/t", "darwin", ())[
+        "filesystem"
+    ]
     check(
         spaced
         == {
@@ -1184,7 +1306,9 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
     for label, edit, word in edits:
         broken = fixture_sandbox()
         edit(broken)
-        message = refused(lambda broken=broken: srt_settings("claude", broken, policy, home, "/t"))
+        message = refused(
+            lambda broken=broken: srt_settings("claude", broken, policy, home, "/t", "darwin", ())
+        )
         check(
             message is not None and word in message,
             f"a sandbox object with {label} exits 2 and names it: {message!r}",
@@ -1229,7 +1353,8 @@ def state_cases(check: Check, root: pathlib.Path, home: pathlib.Path) -> None:
         sandbox = fixture_sandbox()
         sandbox["filesystem"]["denyWrite"] = [*STATE_DENY_WRITE, *extra]
         got = cast(
-            "dict[str, list[str]]", srt_settings(name, sandbox, load_policy(path), home, "/t")["filesystem"]
+            "dict[str, list[str]]",
+            srt_settings(name, sandbox, load_policy(path), home, "/t", "darwin", ())["filesystem"],
         )
         check(got["denyWrite"] == want, f"{name}'s denyWrite {label}: {got['denyWrite']}")
 
@@ -1250,7 +1375,10 @@ def network_cases(check: Check, root: pathlib.Path, home: pathlib.Path) -> None:
     policy = load_policy(path)
     sandbox = fixture_sandbox()
     sandbox["network"]["deniedDomains"] = ["x.org", "x.org", "*.y.org", "keep.z.org:22", "*.q.org"]
-    got = {name: srt_settings(name, sandbox, policy, home, "/t")["network"] for name in frontends.FRONTENDS}
+    got = {
+        name: srt_settings(name, sandbox, policy, home, "/t", "darwin", ())["network"]
+        for name in frontends.FRONTENDS
+    }
     domains = {name: cast("dict[str, list[str]]", n)["allowedDomains"] for name, n in got.items()}
     check(
         policy.frontends["opencode"].network == tuple(hosts)
@@ -1264,7 +1392,7 @@ def network_cases(check: Check, root: pathlib.Path, home: pathlib.Path) -> None:
         f"a frontend with an empty network has the template's allowedDomains alone: {domains}",
     )
     sandbox["network"]["deniedDomains"] = ["*"]
-    everything = srt_settings("opencode", sandbox, policy, home, "/t")["network"]
+    everything = srt_settings("opencode", sandbox, policy, home, "/t", "darwin", ())["network"]
     check(
         cast("dict[str, list[str]]", everything)["allowedDomains"] == ["b.org", "a.org"],
         f"a deny * removes every frontend entry and leaves the template's: {everything}",
@@ -1352,7 +1480,10 @@ def plan_network_cases(check: Check, root: pathlib.Path) -> None:
         return path
 
     def files(text: str | None) -> dict[str, dict[str, Any]]:
-        planned = plan_files(profile, overlay(text), frontends.FRONTENDS, home, "/t")
+        # The files of macOS, whose `network` changes with `allowedDomains` alone: on Linux its
+        # `tlsTerminate` follows `allowedDomains` too.
+        with mock.patch("sys.platform", "darwin"):
+            planned = plan_files(profile, overlay(text), frontends.FRONTENDS, home, "/t")
         return {
             dest.name.removesuffix(".json"): cast("dict[str, Any]", jsonio.loads(data.decode(), where=label))
             for dest, data, _, label in planned
@@ -1504,10 +1635,15 @@ def plan_network_cases(check: Check, root: pathlib.Path) -> None:
 
 
 def forge_template_cases(
-    check: Check, template: dict[str, Any], rendered: dict[str, dict[str, object]]
+    check: Check,
+    template: dict[str, Any],
+    rendered: dict[str, dict[str, object]],
+    linux: dict[str, dict[str, object]],
 ) -> None:
-    """The forge token store: the settings template denies its reads, also in `credentials.files`,
-    and each frontend's file of `rendered` lets the frontend read it and not write it."""
+    """The forge token store: the settings template denies its reads, also in `credentials.files`;
+    each frontend's file of `rendered`, for macOS, lets the frontend read it and not write it; and
+    each frontend's file of `linux`, for Linux, lists it in `denyRead` and not in `allowRead`, and
+    below no write allow."""
     forge = "~" + SHIPPED_FORGE[2:]
     check(
         forge in template["filesystem"]["denyRead"]
@@ -1520,8 +1656,303 @@ def forge_template_cases(
             not [p for p in fs["denyRead"] if below(SHIPPED_FORGE, [p.removesuffix("/*")]) and p != "/h"]
             and SHIPPED_FORGE in fs["allowRead"]
             and not below(SHIPPED_FORGE, fs["allowWrite"]),
-            f"{name}: the forge token store is a read allow, below no read deny but the home directory, and "
-            f"below no write allow: {[p for p in fs['denyRead'] if p.startswith('/h/.config/research')]}",
+            f"darwin, {name}: the forge token store is a read allow, below no read deny but the home "
+            f"directory, and below no write allow: "
+            f"{[p for p in fs['denyRead'] if p.startswith('/h/.config/research')]}",
+        )
+    for name, s in linux.items():
+        fs = cast("dict[str, list[str]]", s["filesystem"])
+        check(
+            SHIPPED_FORGE in fs["denyRead"]
+            and not [p for p in fs["allowRead"] if below(p, [SHIPPED_FORGE])]
+            and not below(SHIPPED_FORGE, fs["allowWrite"]),
+            f"linux, {name}: the forge token store is a read deny, no read allow is at or below it, and it "
+            f"is below no write allow: {[p for p in fs['allowRead'] if p.startswith('/h/.config/research')]}",
+        )
+
+
+# The masked variables of the forge tokens, as srt's `credentials.envVars` names them, and the
+# patterns of their `extract`.
+GH_TOKENS_EXTRACT = r"[A-Za-z0-9-]+=([A-Za-z0-9_.-]+)"
+HEADER_EXTRACT = r"^Authorization: Basic ([A-Za-z0-9+/=]+)$"
+GITHUB_INJECT = ["github.com", "api.github.com", "uploads.github.com"]
+
+
+def env_vars(gh: list[str], gitlab: list[str], headers: list[str]) -> list[dict[str, object]]:
+    """The 18 `credentials.envVars` of a Linux file whose inject hosts are `gh` for
+    AGENTBOX_GITHUB_TOKENS, `gitlab` for GITLAB_TOKEN and `headers` for each GIT_CONFIG_VALUE_<i>,
+    each entry with no inject host of mode deny."""
+
+    def entry(name: str, inject: list[str], extract: str | None) -> dict[str, object]:
+        if not inject:
+            return {"name": name, "mode": "deny"}
+        pattern = {"extract": extract, "onExtractNoMatch": "deny"} if extract is not None else {}
+        return {"name": name, "mode": "mask", **pattern, "injectHosts": inject}
+
+    return [
+        entry("AGENTBOX_GITHUB_TOKENS", gh, GH_TOKENS_EXTRACT),
+        entry("GITLAB_TOKEN", gitlab, None),
+        *(entry(f"GIT_CONFIG_VALUE_{i}", headers, HEADER_EXTRACT) for i in range(16)),
+    ]
+
+
+def gitlab_template(root: pathlib.Path) -> dict[str, Any]:
+    """The `sandbox` object of the settings template that the dummy profile and an overlay in the
+    new directory `root` whose `allow` adds `gitlab.example.org` render."""
+    claude: Any = frontends.adapter("claude")
+    root.mkdir()
+    overlay = root / "network.toml"
+    overlay.write_text('allow = ["gitlab.example.org"]\n')
+    return cast(
+        "dict[str, Any]",
+        claude.settings_template(profile_module.load(profile_module.DUMMY), overlay)["sandbox"],
+    )
+
+
+def render_all(sandbox: Mapping[str, object], platform: str, hosts: Sequence[str]) -> dict[str, Any]:
+    """`srt_settings` of each frontend on `sandbox` with the shipped policy, the home directory
+    /h, the temporary directory /t, `platform` and the store's hosts `hosts`."""
+    policy = load_policy(POLICY)
+    return {
+        name: srt_settings(name, sandbox, policy, pathlib.Path("/h"), "/t", platform, hosts)
+        for name in frontends.FRONTENDS
+    }
+
+
+# The store's hosts of the cases of the masking, and each entry of the template's allowedDomains
+# that `gitlab_template` renders that covers one of their inject hosts: the GitHub hosts, the
+# wildcard that `network.generate` adds for github.com, and the overlay's host.
+MASK_HOSTS = ("github.com", "gitlab.example.org")
+COVERING = {"github.com", "*.github.com", "api.github.com", "uploads.github.com", "gitlab.example.org"}
+
+
+def forge_mask_cases(check: Check, root: pathlib.Path) -> None:
+    """The masking of the forge tokens: `srt_settings` of each frontend for darwin, freebsd14 and
+    linux on `gitlab_template`, with the shipped policy and the store's hosts `github.com` and
+    `gitlab.example.org`, then `github.com` alone and none."""
+    template = gitlab_template(root)
+    darwin, linux = render_all(template, "darwin", MASK_HOSTS), render_all(template, "linux", MASK_HOSTS)
+    check(
+        render_all(template, "darwin", ()) == darwin
+        and render_all(template, "freebsd14", MASK_HOSTS) == darwin,
+        "the files of darwin are the same with the store's hosts and without, and those of freebsd14 the "
+        "same as darwin's",
+    )
+    for name, s in darwin.items():
+        check(
+            "credentials" not in s
+            and "tlsTerminate" not in s["network"]
+            and SHIPPED_FORGE in s["filesystem"]["allowRead"]
+            and SHIPPED_FORGE not in s["filesystem"]["denyRead"],
+            f"darwin, {name}: no credentials, no tlsTerminate, and the forge token store a read allow and no "
+            f"read deny: {sorted(s)}, {sorted(s['network'])}",
+        )
+    wanted = env_vars(GITHUB_INJECT, ["gitlab.example.org"], ["github.com", "gitlab.example.org"])
+    for name, s in linux.items():
+        fs, net, base = s["filesystem"], s["network"], darwin[name]
+        allowed = net["allowedDomains"]
+        exclude = net.get("tlsTerminate", {}).get("excludeDomains")
+        check(
+            SHIPPED_FORGE in fs["denyRead"]
+            and SHIPPED_FORGE not in fs["allowRead"]
+            and [p for p in fs["denyRead"] if p != SHIPPED_FORGE] == base["filesystem"]["denyRead"]
+            and fs["allowRead"] == [p for p in base["filesystem"]["allowRead"] if p != SHIPPED_FORGE],
+            f"linux, {name}: the forge token store is a read deny and no read allow, and the read lists are "
+            f"darwin's otherwise: {[p for p in fs['allowRead'] if 'research-harness' in p]}",
+        )
+        check(
+            s.get("credentials") == {"envVars": wanted},
+            f"linux, {name}: credentials.envVars masks AGENTBOX_GITHUB_TOKENS for the GitHub hosts, "
+            f"GITLAB_TOKEN for gitlab.example.org and GIT_CONFIG_VALUE_0 to _15 for github.com and "
+            f"gitlab.example.org: {json.dumps(s.get('credentials'))[:400]}",
+        )
+        check(
+            exclude == [e for e in allowed if ":" not in e and e not in COVERING]
+            and KAIMON_HOST in allowed
+            and set(allowed) >= COVERING
+            and list(net["tlsTerminate"]) == ["excludeDomains"],
+            f"linux, {name}: tlsTerminate.excludeDomains is allowedDomains in order without Kaimon's "
+            f"{KAIMON_HOST} and without each entry that covers an inject host: "
+            f"{[e for e in allowed if e not in (exclude or [])]}",
+        )
+        check(
+            list(s) == ["network", "filesystem", "credentials", "allowPty"]
+            and {k: v for k, v in net.items() if k != "tlsTerminate"} == base["network"]
+            and {k: v for k, v in fs.items() if k not in ("denyRead", "allowRead")}
+            == {k: v for k, v in base["filesystem"].items() if k not in ("denyRead", "allowRead")}
+            and s["allowPty"] is True,
+            f"linux, {name}: the keys are network, filesystem, credentials and allowPty, and the rest is "
+            f"darwin's: {list(s)}",
+        )
+    shipped = load_policy(POLICY)
+    slashed = replace(
+        shipped,
+        frontends=types.MappingProxyType(
+            {name: replace(f, own=tuple(f"{p}/" for p in f.own)) for name, f in shipped.frontends.items()}
+        ),
+    )
+    fs = cast(
+        "dict[str, list[str]]",
+        srt_settings("claude", template, slashed, pathlib.Path("/h"), "/t", "linux", MASK_HOSTS)[
+            "filesystem"
+        ],
+    )
+    check(
+        not [p for p in fs["allowRead"] if below(p, [SHIPPED_FORGE])],
+        f"linux, claude, a policy that spells each own path with a final /: no read allow is at or below the "
+        f"forge token store: {[p for p in fs['allowRead'] if 'research-harness' in p]}",
+    )
+    for given in (("github.com",), ()):
+        for name, s in render_all(template, "linux", given).items():
+            exclude = s["network"]["tlsTerminate"]["excludeDomains"]
+            check(
+                s["credentials"]["envVars"] == env_vars(GITHUB_INJECT, [], ["github.com"])
+                and not ((COVERING - {"gitlab.example.org"}) & set(exclude))
+                and "gitlab.example.org" in exclude,
+                f"linux, hosts {list(given)}, {name}: GITLAB_TOKEN is mode deny, the headers' inject host is "
+                f"github.com, and excludeDomains covers no GitHub host and holds gitlab.example.org: "
+                f"{s['credentials']['envVars'][1]}, {[e for e in exclude if 'git' in e]}",
+            )
+
+
+def mask_cover_cases(check: Check, root: pathlib.Path) -> None:
+    """The inject hosts and `excludeDomains` of `srt_settings` for linux on `gitlab_template` with
+    other `allowedDomains`: some inject hosts uncovered, a wildcard, capitals, ports, and several
+    GitLab hosts out of order."""
+    template = gitlab_template(root)
+    hosts = MASK_HOSTS
+
+    def allowing(domains: list[str]) -> dict[str, object]:
+        changed = copy.deepcopy(template)
+        changed["network"]["allowedDomains"] = domains
+        return changed
+
+    # Each: the template's allowedDomains, the store's hosts, the inject hosts of the three kinds of
+    # variable, and the entries of allowedDomains that excludeDomains holds.
+    spelled: list[
+        tuple[str, list[str], tuple[str, ...], tuple[list[str], list[str], list[str]], list[str]]
+    ] = [
+        (
+            "github.com, and neither another GitHub host nor gitlab.example.org",
+            ["github.com", "example.org", "*.gitlab.example.org"],
+            hosts,
+            (["github.com"], [], ["github.com"]),
+            ["example.org", "*.gitlab.example.org"],
+        ),
+        (
+            "only *.github.com, which covers no github.com",
+            ["*.github.com"],
+            hosts,
+            (["api.github.com", "uploads.github.com"], [], []),
+            [],
+        ),
+        (
+            "capitals",
+            ["GitHub.COM", "*.GITHUB.com", "GitLab.Example.org"],
+            hosts,
+            (GITHUB_INJECT, ["gitlab.example.org"], ["github.com", "gitlab.example.org"]),
+            [],
+        ),
+        (
+            "a port",
+            ["github.com:443", "gitlab.example.org:443", "example.org"],
+            hosts,
+            (["github.com"], ["gitlab.example.org"], ["github.com", "gitlab.example.org"]),
+            ["example.org"],
+        ),
+        (
+            "three GitLab hosts that are not in order",
+            ["github.com", "gitlab.c.org", "gitlab.a.org", "gitlab.b.org"],
+            ("gitlab.c.org", "github.com", "gitlab.a.org", "gitlab.b.org", "gitlab.d.org"),
+            (
+                ["github.com"],
+                ["gitlab.a.org", "gitlab.b.org", "gitlab.c.org"],
+                ["github.com", "gitlab.a.org", "gitlab.b.org", "gitlab.c.org"],
+            ),
+            [],
+        ),
+    ]
+    for label, domains, given, (gh, gitlab, headers), kept in spelled:
+        for name, s in render_all(allowing(domains), "linux", given).items():
+            exclude = s["network"]["tlsTerminate"]["excludeDomains"]
+            check(
+                s["credentials"]["envVars"] == env_vars(gh, gitlab, headers)
+                and [e for e in exclude if e in domains] == kept,
+                f"linux, allowedDomains with {label}, {name}: the inject hosts are those that allowedDomains "
+                f"covers, sorted, and excludeDomains holds {kept}: "
+                f"{[(e['name'], e.get('injectHosts')) for e in s['credentials']['envVars'][:3]]}, {exclude}",
+            )
+
+
+def plan_store_cases(check: Check, root: pathlib.Path) -> None:
+    """`plan_files` on Linux, with the dummy profile and an overlay that allows
+    `gitlab.example.org`, on scratch homes whose token store holds the directories `github.com`
+    and `gitlab.example.org`, a directory `GitLab.example.org`, a file `gitlab.example.org`, no
+    store, and a store that cannot be listed; and on macOS with the first store."""
+    profile = profile_module.load(profile_module.DUMMY)
+    root.mkdir()
+    overlay = root / "network.toml"
+    overlay.write_text('allow = ["gitlab.example.org"]\n')
+    count = 0
+
+    def home_with(*entries: str, files: Sequence[str] = ()) -> pathlib.Path:
+        nonlocal count
+        count += 1
+        home = root / f"home-{count}"
+        store = home / forge_module.STORE
+        home.mkdir()
+        for entry in entries:
+            (store / entry).mkdir(parents=True)
+        for name in files:
+            store.mkdir(parents=True, exist_ok=True)
+            (store / name).write_text("")
+        return home
+
+    def gitlab(home: pathlib.Path, platform: str = "linux") -> object:
+        with mock.patch("sys.platform", platform):
+            planned = plan_files(profile, overlay, ("claude",), home, None)
+        obj = cast("dict[str, Any]", jsonio.loads(planned[0][1].decode(), where=planned[0][3]))
+        return obj.get("credentials", {}).get("envVars", [None, None])[1]
+
+    both = home_with("github.com", "gitlab.example.org")
+    got = gitlab(both)
+    check(
+        got == {"name": "GITLAB_TOKEN", "mode": "mask", "injectHosts": ["gitlab.example.org"]},
+        f"linux, a store with github.com and gitlab.example.org: GITLAB_TOKEN's inject host is "
+        f"gitlab.example.org: {got}",
+    )
+    got = gitlab(both, "darwin")
+    check(got is None, f"darwin, the same store: the file has no credentials: {got}")
+    capital = home_with("github.com", "GitLab.example.org")
+    message = refused(lambda: gitlab(capital))
+    named = capital / forge_module.STORE / "GitLab.example.org"
+    check(
+        message is not None and str(named) in message and "\n" not in message,
+        f"linux, a store directory GitLab.example.org: plan_files exits 2 with one line that names it: "
+        f"{message!r}",
+    )
+    for label, home in (
+        ("no store", home_with()),
+        ("a store with a file gitlab.example.org", home_with("github.com", files=["gitlab.example.org"])),
+    ):
+        got = gitlab(home)
+        check(
+            got == {"name": "GITLAB_TOKEN", "mode": "deny"},
+            f"linux, {label}: GITLAB_TOKEN is mode deny: {got}",
+        )
+    # Root lists a directory of mode 300, so the case refuses nothing there.
+    if os.geteuid() != 0:
+        closed = home_with("github.com")
+        store = closed / forge_module.STORE
+        store.chmod(0o300)
+        try:
+            message = refused(lambda: gitlab(closed))
+        finally:
+            store.chmod(0o700)  # not private: the scratch directory's own mode again, so it can go
+        check(
+            message is not None and str(store) in message and "\n" not in message,
+            f"linux, a store that cannot be listed: plan_files exits 2 with one line that names it: "
+            f"{message!r}",
         )
 
 
@@ -1579,7 +2010,7 @@ def dotfiles_guard_cases(check: Check) -> None:
     for name in frontends.FRONTENDS:
         fs = cast(
             "dict[str, list[str]]",
-            srt_settings(name, sandbox, policy, pathlib.Path("/h"), "/t")["filesystem"],
+            srt_settings(name, sandbox, policy, pathlib.Path("/h"), "/t", "darwin", ())["filesystem"],
         )
         check(
             SHIPPED_DOTFILES in fs["denyRead"] and SHIPPED_DOTFILES not in fs["allowRead"],
@@ -1633,7 +2064,7 @@ def sealed_guard_cases(check: Check) -> None:
         check(not own, f"{name}: the policy's own list does not name the sealed directory: {own}")
         fs = cast(
             "dict[str, list[str]]",
-            srt_settings(name, sandbox, policy, pathlib.Path("/h"), "/t")["filesystem"],
+            srt_settings(name, sandbox, policy, pathlib.Path("/h"), "/t", "darwin", ())["filesystem"],
         )
         check(
             SHIPPED_SEALED in fs["denyRead"]
@@ -1651,7 +2082,9 @@ def template_cases(check: Check) -> None:
     policy = load_policy(POLICY)
     home = pathlib.Path("/h")
     credentials = ["/h" + c["path"][1:] for c in template["credentials"]["files"]]
-    rendered = {name: srt_settings(name, template, policy, home, "/t") for name in frontends.FRONTENDS}
+    rendered = {
+        name: srt_settings(name, template, policy, home, "/t", "darwin", ()) for name in frontends.FRONTENDS
+    }
 
     def values(obj: object) -> list[object]:
         if isinstance(obj, dict):
@@ -1715,7 +2148,10 @@ def template_cases(check: Check) -> None:
             f"{name}: no value starts with ~",
         )
         check(all(len(set(v)) == len(v) for v in fs.values()), f"{name}: no list holds an entry twice")
-        last = cast("dict[str, list[str]]", srt_settings(name, template, policy, home, None)["filesystem"])
+        last = cast(
+            "dict[str, list[str]]",
+            srt_settings(name, template, policy, home, None, "darwin", ())["filesystem"],
+        )
         check(
             last["allowWrite"][-1] == "/h" + policy.frontends[name].state[-1][1:],
             f"{name}: with no tmpdir, allowWrite ends with the last state path: {last['allowWrite'][-3:]}",
@@ -1734,7 +2170,12 @@ def template_cases(check: Check) -> None:
     opencode = cast("dict[str, list[str]]", rendered["opencode"]["filesystem"])
     hits = [p for key in ("allowWrite", "allowRead") for p in opencode[key] if below(p, roots)]
     check(not hits, f"opencode writes and reads nothing at or below another frontend's state: {hits}")
-    forge_template_cases(check, template, rendered)
+    forge_template_cases(
+        check,
+        template,
+        rendered,
+        {name: srt_settings(name, template, policy, home, "/t", "linux", ()) for name in frontends.FRONTENDS},
+    )
     filesystem = template["filesystem"]
     check(
         "~/.cache/claude" not in filesystem["allowWrite"]
@@ -3861,8 +4302,17 @@ class Installs:
         return (json.dumps(ordered, indent=2) + "\n").encode()
 
     def expected(self, base: pathlib.Path, name: str, tmpdir: str | None) -> bytes:
-        """The bytes of `name`'s srt file on `base`."""
-        obj = srt_settings(name, self.template_sandbox(base), load_policy(POLICY), base / "home", tmpdir)
+        """The bytes of `name`'s srt file on `base`, on the platform that the install runs on."""
+        home = base / "home"
+        obj = srt_settings(
+            name,
+            self.template_sandbox(base),
+            load_policy(POLICY),
+            home,
+            tmpdir,
+            sys.platform,
+            store_hosts(home),
+        )
         return (json.dumps(obj, indent=2) + "\n").encode()
 
 
