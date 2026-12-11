@@ -16,10 +16,10 @@ that are not concrete, and non-finite, empty or extreme-scale inputs.
 
 | kind of part | entries |
 |:--|--:|
-| a part that predicts what another tool reads or does | 59 |
+| a part that predicts what another tool reads or does | 60 |
 | a numerical method | 87 |
 | a type or an interface | 45 |
-| a tool that reads files or a tree | 75 |
+| a tool that reads files or a tree | 77 |
 | a step that runs a user's script | 20 |
 | a lint cleanup | 5 |
 | a migration of tests or of text | 90 |
