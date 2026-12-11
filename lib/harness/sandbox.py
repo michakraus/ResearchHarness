@@ -1906,6 +1906,8 @@ DEFAULT_STORE = forge_module.DEFAULT + forge_module.SUFFIX
 ORDER_NAMES = ("c", "B", "a", "D", "Z-1", "0")
 # Host directories whose names are no host name in lower case.
 BAD_HOSTS = ("GitHub.com", "-gh.example", "a..example", "example.", "a.-example", "a_b.example")
+# Hidden host directories, which a glob of * does not list: two with a store file, one empty.
+HIDDEN_HOSTS = (".hidden.example", "..odd", ".-x")
 # The length in bytes of the <user>:<token> of the long credential of `limit_cases`: its base64 is
 # 160 characters, past the 76 at which GNU base64 wraps its output.
 LONG_CREDENTIAL = 120
@@ -1917,8 +1919,15 @@ def header_value(credential: bytes) -> str:
 
 
 def store_files(store: pathlib.Path) -> list[pathlib.Path]:
-    """The host directories of `store` in byte order, and in each its *.store entries, those other
-    than default.store in byte order, then default.store."""
+    """The entries of `store` that sandbox/agentbox reads, and no others: (a) each entry at the top
+    of `store`, hidden ones included, that is a directory or a link to one; one whose name is a
+    host name in lower case (`forge_module.HOST`) is a host directory, and a directory whose name
+    is no host name in lower case is in the list itself, for its line on stderr; (b) in each host
+    directory, each entry whose name ends in .store, hidden ones included: the store files, those
+    other than default.store in byte order, then default.store. A file, a FIFO or a dangling link
+    at the top of `store`, an entry of a host directory whose name does not end in .store, and the
+    entries of a directory in a host directory are not in the list. The directories are in byte
+    order."""
     found: list[pathlib.Path] = []
     for host in sorted(store.iterdir() if store.is_dir() else [], key=lambda p: os.fsencode(p.name)):
         if not host.is_dir():
@@ -1934,11 +1943,15 @@ def store_files(store: pathlib.Path) -> list[pathlib.Path]:
 def git_headers(home: pathlib.Path) -> tuple[dict[str, str], list[pathlib.Path]]:
     """The git header entries and AGENTBOX_GITHUB_TOKENS that sandbox/agentbox exports for the token
     store of `home`, and the paths that it skips, each with a line on stderr, in the order of
-    `store_files`, which agentbox follows but for the hidden files, which it reads first in each
-    host directory: a host directory whose name is no host name in lower case, an entry that is no
-    regular file, a store file whose name before .store is no owner's name or whose first line
-    holds a NUL byte or is not https://<user>:<token>@<host> as STORE_LINE takes it, <host> the
-    directory's name, and every file after the first GIT_ENTRIES taken."""
+    `store_files`. agentbox reads the entries that `store_files` lists, and no others: (a) each
+    entry at the top of the store, hidden ones included, that is a directory or a link to one;
+    (b) in each host directory, each entry whose name ends in .store, hidden ones included: the
+    store files. It skips, each with one line, a directory at the top whose name is no host name in
+    lower case, a store file that is no regular file, a store file whose name before .store is no
+    owner's name or whose first line holds a NUL byte or is not https://<user>:<token>@<host> as
+    STORE_LINE takes it, <host> the directory's name, and each store file after the first
+    GIT_ENTRIES taken. The order of the skipped paths is that of `store_files`; agentbox writes
+    its lines in another order, which no case compares."""
     variables: dict[str, str] = {}
     github: list[str] = []
     skipped: list[pathlib.Path] = []
@@ -1968,6 +1981,12 @@ def git_headers(home: pathlib.Path) -> tuple[dict[str, str], list[pathlib.Path]]
     if github:
         variables["AGENTBOX_GITHUB_TOKENS"] = " ".join(github)
     return variables, skipped
+
+
+def write_store(home: pathlib.Path, relative: pathlib.PurePosixPath, line: str) -> None:
+    """The private file `relative` of `home` holding `line`, its directories made."""
+    (home / relative).parent.mkdir(parents=True, exist_ok=True)
+    fsutil.write_private(home / relative, line.encode())
 
 
 def stub(path: pathlib.Path) -> None:
@@ -3071,18 +3090,18 @@ def skip_cases(check: Check, root: pathlib.Path) -> None:
     whose line names another host, or whose name is -x.store, a_b.store, .hid.store or .store, a
     dangling symbolic link and a FIFO, which the run must not wait on; and the host directories of
     BAD_HOSTS, GitHub.com among them, in a Box of their own, since a file system without case would
-    not tell GitHub.com from github.com. Each gets no entry and one line on stderr that names it,
-    no line holds a token, and the model `git_headers` gives the same entries and skips the same
-    paths. The host directories are more than one besides github.com, so their run also holds the
-    line of the GitLab token."""
+    not tell GitHub.com from github.com; and the hidden host directories of HIDDEN_HOSTS. Each gets
+    no entry and one line on stderr that names it, no line holds a token, and the model
+    `git_headers` gives the same entries and skips the same paths. The host directories of
+    BAD_HOSTS are more than one besides github.com, so their run also holds the line of the GitLab
+    token. Last, loose.store, .DS_Store and a dangling link gone.example at the top of the store,
+    and github.com/notes.txt and github.com/sub/o.store, none of them a store file: no line on
+    stderr, the entries of `Box` kept, and the model agrees."""
     store = FORGE_STORE
     github = store / "github.com"
     caller = {"GIT_CONFIG_COUNT": "5", "AGENTBOX_GITHUB_TOKENS": "caller", "GITLAB_TOKEN": "caller"}
     secret = f"T-s-{secrets.token_hex(4)}"
-
-    def write(h: pathlib.Path, relative: pathlib.PurePosixPath, line: str) -> None:
-        (h / relative).parent.mkdir(parents=True, exist_ok=True)
-        fsutil.write_private(h / relative, line.encode())
+    write = write_store
 
     def empty(h: pathlib.Path) -> None:
         shutil.rmtree(h / store)
@@ -3129,10 +3148,7 @@ def bad_file_cases(check: Check, root: pathlib.Path) -> None:
     store = FORGE_STORE
     github = store / "github.com"
     secret = f"T-s-{secrets.token_hex(4)}"
-
-    def write(h: pathlib.Path, relative: pathlib.PurePosixPath, line: str) -> None:
-        (h / relative).parent.mkdir(parents=True, exist_ok=True)
-        fsutil.write_private(h / relative, line.encode())
+    write = write_store
 
     def bad_files(h: pathlib.Path) -> None:
         (h / github / f"{BOX_OWNER}.store").unlink()
@@ -3156,8 +3172,27 @@ def bad_file_cases(check: Check, root: pathlib.Path) -> None:
         for host in BAD_HOSTS:
             write(h, store / host / DEFAULT_STORE, f"https://x-access-token:{secret}@{host}\n")
 
+    def hidden_hosts(h: pathlib.Path) -> None:
+        for host in HIDDEN_HOSTS[:2]:
+            write(h, store / host / "o.store", f"https://x-access-token:{secret}@{host}\n")
+        (h / store / HIDDEN_HOSTS[2]).mkdir()
+
+    def outside_domain(h: pathlib.Path) -> None:
+        for relative in (
+            store / "loose.store",
+            store / ".DS_Store",
+            github / "notes.txt",
+            github / "sub" / "o.store",
+        ):
+            write(h, relative, f"https://x-access-token:{secret}@github.com\n")
+        (h / store / "gone.example").symlink_to(h / store / "missing")
+
     gitlab = (f"http.https://{BOX_GITLAB}/group-a/.extraHeader", header_value(f"oauth2:{BOX_TOKEN}".encode()))
     default = ("http.https://github.com/.extraHeader", header_value(f"x-access-token:{BOX_TOKEN}".encode()))
+    owner = (
+        f"http.https://github.com/{BOX_OWNER}/.extraHeader",
+        header_value(f"x-access-token:{BOX_OWNER_TOKEN}".encode()),
+    )
     # GitHub.com is a second host directory besides github.com, so glab gets no token and its line.
     names = (
         "eq",
@@ -3193,6 +3228,23 @@ def bad_file_cases(check: Check, root: pathlib.Path) -> None:
             [gitlab],
             None,
             1,
+        ),
+        (
+            f"the hidden host directories {', '.join(HIDDEN_HOSTS)}",
+            hidden_hosts,
+            [store / host for host in HIDDEN_HOSTS],
+            [owner, default, gitlab],
+            f"{BOX_OWNER}={BOX_OWNER_TOKEN} default={BOX_TOKEN}",
+            0,
+        ),
+        (
+            "loose.store, .DS_Store and a dangling link gone.example in the store, and github.com/notes.txt "
+            "and github.com/sub/o.store, none of them a store file",
+            outside_domain,
+            [],
+            [owner, default, gitlab],
+            f"{BOX_OWNER}={BOX_OWNER_TOKEN} default={BOX_TOKEN}",
+            0,
         ),
     ]:
         box = Box.fresh(root, change.__name__)
@@ -3305,8 +3357,9 @@ def program_cases(check: Check, root: pathlib.Path) -> None:
     sandbox/agentbox, no base64 sees a store token in them, and srt sees the caller's values; and a
     base64 that exits 1 with no output, or that prints two words with a glob character, gives no
     file an entry, each of the three files one line on stderr that names it, no GIT_CONFIG_COUNT
-    and no AGENTBOX_GITHUB_TOKENS."""
-    real = shutil.which("base64", path="/usr/bin:/bin") or "base64"
+    and no AGENTBOX_GITHUB_TOKENS. The spy starts the base64 of /usr/bin or /bin; with none there,
+    it exits 1, and the first case is wrong and names the missing program."""
+    real = shutil.which("base64", path="/usr/bin:/bin")
     names = ("token", "user", "line", "rest", "key", "github")
     caller = {name: f"caller-{name}" for name in names}
     box = Box.fresh(root, "spy")
@@ -3314,7 +3367,7 @@ def program_cases(check: Check, root: pathlib.Path) -> None:
     spy.write_text(
         "#!/bin/sh\n"
         + "".join(f'printf "%s\\n" "{name}=${name}" >> "$HOME/base64-env"\n' for name in names)
-        + f'exec {shlex.quote(real)} "$@"\n'
+        + (f'exec {shlex.quote(real)} "$@"\n' if real else "exit 1\n")
     )
     spy.chmod(0o755)
     p = box.run("omp", variables=caller)
@@ -3328,7 +3381,8 @@ def program_cases(check: Check, root: pathlib.Path) -> None:
         and seen.get("GIT_CONFIG_COUNT") == "3"
         and {k: seen.get(k) for k in names} == caller,
         f"agentbox omp with the caller's {', '.join(names)} exported: each of the 3 runs of base64 sees no "
-        f"store token in them, and srt sees the caller's values: {p.returncode}, {len(heard)} lines, "
+        f"store token in them, and srt sees the caller's values: "
+        f"{real or 'no base64 in /usr/bin or /bin'}, {p.returncode}, {len(heard)} lines, "
         f"{len([x for x in heard if BOX_TOKEN in x or BOX_OWNER_TOKEN in x])} with a token, "
         f"{ {k: seen.get(k) for k in names} }",
     )

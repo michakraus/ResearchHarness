@@ -93,28 +93,34 @@
 # and starts the program all the same.
 #
 # The git headers: the script removes the caller's GIT_CONFIG_COUNT and AGENTBOX_GITHUB_TOKENS,
-# always. It reads every host directory of the token store in name order, and in each the store
-# files other than default.store in name order, then default.store; name order is byte order, as
-# in the C locale, on every system. It takes a file where its directory's name is a host name in
-# lower case (labels of a-z, 0-9 and -, each starting with a letter or a digit, joined by dots),
-# its name before .store is an owner's name (letters, digits and -, starting with a letter or a
-# digit), and its first line is https://<user>:<token>@<host>, <host> the directory's name,
-# <user> not empty and free of :, /, @, % and white space, and <token> not empty and of letters,
-# digits, _, . and - only. It skips every other directory and store file, a hidden one, a FIFO and
-# a dangling link among them, and a file where base64 prints for <user>:<token> nothing or no
-# base64, with one line on stderr that names it and no value. For each file taken, at most the
-# first 16, it exports one entry of git's configuration, numbered from 0: GIT_CONFIG_KEY_<i> is
-# http.https://<host>/<owner>/.extraHeader, or http.https://<host>/.extraHeader for default.store,
-# and GIT_CONFIG_VALUE_<i> is "Authorization: Basic <b>", <b> the base64 of <user>:<token> with no
-# line break. A file after the 16th gets no entry and one line on stderr. It exports
-# GIT_CONFIG_COUNT as the number of entries where that is at least 1. With the owner's entry
-# before the host's, git sends only the owner's header to a repository of that owner. It exports
-# AGENTBOX_GITHUB_TOKENS as <owner>=<token> of each github.com file with an entry, in the same
-# order, joined by one space, default the owner of default.store, where there is at least one;
-# the gh wrapper, scripts/gh-token.py, takes its token from there. No token is an argument of a
-# program that the script starts: base64 reads it from the shell's builtin printf. Each frontend's
-# branch calls forge before broker, so that the broker, and every git that it runs inside srt,
-# inherit these variables.
+# always. It reads these entries of the token store, and no others: (a) each entry at the top of
+# the store, hidden ones included, that is a directory or a link to one; one whose name is a host
+# name in lower case (labels of a-z, 0-9 and -, each starting with a letter or a digit, joined by
+# dots) is a host directory, and a directory whose name is no host name in lower case gets one
+# line on stderr that names it; (b) in each host directory, each entry whose name ends in .store,
+# hidden ones included: the store files. A file, a FIFO or a dangling link at the top of the
+# store, an entry of a host directory whose name does not end in .store, and the entries of a
+# directory in a host directory are not read and get no line. It reads the host directories in
+# name order, and in each the store files other than default.store in name order, then
+# default.store; name order is byte order, as in the C locale, on every system. It takes a store
+# file where it is a regular file, its name before .store is an owner's name (letters, digits and
+# -, starting with a letter or a digit), its first line is https://<user>:<token>@<host>, <host>
+# the directory's name, <user> not empty and free of :, /, @, % and white space, and <token> not
+# empty and of letters, digits, _, . and - only, and base64 prints base64 for <user>:<token>. Each
+# store file that it does not take gets one line on stderr that names it and no value. For each
+# file taken, at most the first 16, it exports one entry of git's configuration, numbered from 0:
+# GIT_CONFIG_KEY_<i> is http.https://<host>/<owner>/.extraHeader, or
+# http.https://<host>/.extraHeader for default.store, and GIT_CONFIG_VALUE_<i> is
+# "Authorization: Basic <b>", <b> the base64 of <user>:<token> with no line break. A file after
+# the 16th gets no entry and one line on stderr. It exports GIT_CONFIG_COUNT as the number of
+# entries where that is at least 1. With the owner's entry before the host's, git sends only the
+# owner's header to a repository of that owner. It exports AGENTBOX_GITHUB_TOKENS as
+# <owner>=<token> of each github.com file with an entry, in the same order, joined by one space,
+# default the owner of default.store, where there is at least one; the gh wrapper,
+# scripts/gh-token.py, takes its token from there. No token is an argument of a program that the
+# script starts: base64 reads it from the shell's builtin printf. Each frontend's branch calls
+# forge before broker, so that the broker, and every git that it runs inside srt, inherit these
+# variables.
 #
 # Outside a subshell, the script assigns no shell variable other than AGENTBOX, the three cache
 # variables, GLAB_CONFIG_DIR, GH_CONFIG_DIR, AGENTBOX_BROKER, AGENTBOX_BROKER_TOKEN,
@@ -327,11 +333,13 @@ gitlab() {
 
 # take <file> <host>: print the words of headers for the store file <file> of the host directory
 # <host> and count it in i, where it takes the file and fewer than 16 are taken; otherwise write
-# one line on stderr that names the file and no value. A <file> that does not exist and is no
-# symbolic link, an unmatched glob or a missing default.store, gets no line; a directory, a FIFO
-# or a dangling link gets its line and is not read. A first line with a NUL byte counts as empty, since a command substitution drops the
-# byte. sed's own error on a file that it cannot read goes nowhere. It unsets its variables first,
-# so that none of them is exported from the caller to its programs. Call it from headers only: its
+# one line on stderr that names the file and no value. A store file is an entry of a host
+# directory whose name ends in .store, hidden ones included; headers passes each, and no other
+# entry. A <file> that does not exist and is no symbolic link, an unmatched glob or a missing
+# default.store, gets no line; a directory, a FIFO or a dangling link gets its line and is not
+# read. A first line with a NUL byte counts as empty, since a command substitution drops the byte.
+# sed's own error on a file that it cannot read goes nowhere. It unsets its variables first, so
+# that none of them is exported from the caller to its programs. Call it from headers only: its
 # variables then stay in that subshell.
 take() {
     unset name line rest user token key github b
@@ -395,15 +403,19 @@ take() {
 # headers: print, for each store file that git gets a header from, as the header says, the four
 # words <i> <key> <base64> <github>: <i> counts from 0, <key> is the name of the header entry,
 # <base64> the base64 of <user>:<token>, and <github> <owner>=<token> for a file of github.com and
-# - for any other. Write one line on stderr for each directory or file that it skips. No word
-# holds white space or a glob character. The base64 reads <user>:<token> from the builtin printf,
-# and tr removes the line breaks that GNU base64 puts after 76 characters. LC_ALL=C makes every
-# glob list its names in byte order. Run it in a command substitution: it assigns its own
-# variables, which then stay in the subshell.
+# - for any other. It passes to take each entry of a host directory whose name ends in .store,
+# hidden ones included, and writes one line on stderr for each directory at the top of the store,
+# hidden ones included, whose name is no host name in lower case. The globs */ .[!.]*/ ..?*/ list
+# each directory there and each link to one, but . and ..; a glob that matches nothing stays as
+# it is, which [ -d ] skips. No word holds white space or a glob character. The base64 reads
+# <user>:<token> from the builtin printf, and tr removes the line breaks that GNU base64 puts
+# after 76 characters. LC_ALL=C makes every glob list its names in byte order. Run it in a command
+# substitution: it assigns its own variables, which then stay in the subshell.
 headers() {
     LC_ALL=C
     i=0
-    for dir in "$HOME/.config/research-harness/forge"/*/; do
+    store=$HOME/.config/research-harness/forge
+    for dir in "$store"/*/ "$store"/.[!.]*/ "$store"/..?*/; do
         [ -d "$dir" ] || continue
         host=${dir%/}
         host=${host##*/}

@@ -426,14 +426,23 @@ to that host. Otherwise it removes the
 caller's `GITLAB_TOKEN`, prints one line on stderr that names the store, and starts the frontend.
 
 **git and gh tokens under `agentbox`.** The launcher also passes the store's tokens as variables.
-It removes the caller's `GIT_CONFIG_COUNT` and `AGENTBOX_GITHUB_TOKENS`. It reads the host
-directories in byte order, and in each the owners' store files in byte order, then
-`default.store`. It takes a file whose directory's name is a host name in lower case, whose
-`<name>` is in `[A-Za-z0-9-]+` and does not start with `-`, and whose first line is
+It removes the caller's `GIT_CONFIG_COUNT` and `AGENTBOX_GITHUB_TOKENS`. It reads these entries
+of the store, and no others:
+
+- each entry at the top of the store, hidden ones included, that is a directory or a link to one;
+  one whose name is a host name in lower case is a host directory, and a directory whose name is
+  no host name in lower case gets one line on stderr that names it;
+- in each host directory, each entry whose name ends in `.store`, hidden ones included: the store
+  files.
+
+A file, a FIFO or a dangling link at the top of the store, an entry of a host directory whose name
+does not end in `.store`, and the entries of a directory in a host directory are not read and get
+no line. It reads the host directories in byte order, and in each the owners' store files in byte
+order, then `default.store`. It takes a store file that is a regular file, whose `<name>` is in
+`[A-Za-z0-9-]+` and does not start with `-`, and whose first line is
 `https://<user>:<token>@<host>` with `<host>` the directory's name, the user not empty and free of
-`:`, `/`, `@`, `%` and white space, and the token not empty and of `[A-Za-z0-9_.-]` only; it skips
-any other directory or file, a hidden one, a FIFO and a dangling link among them, with one line
-on stderr that names it and no token. For each file
+`:`, `/`, `@`, `%` and white space, and the token not empty and of `[A-Za-z0-9_.-]` only. Each
+store file that it does not take gets one line on stderr that names it and no token. For each file
 taken, at most 16, it exports one entry of git's configuration through the environment, numbered
 from 0:
 
