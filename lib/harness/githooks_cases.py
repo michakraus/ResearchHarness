@@ -29,7 +29,8 @@ a temporary directory. No subcommand of its own; `githooks.selftest` runs them.
   other templates, Downgrade.yml among them, and names neither file.
 - githooks/workflows/CI.yml: which job waits for which, so that test-other starts only after test
   and prerelease waits for nothing; that test-other runs after no failure; the matrix, the name and
-  the continue-on-error of each job; that static runs check.jl range on a pull request alone; the
+  the continue-on-error of each job; that static runs check.jl range on a pull request alone and
+  installs JuliaFormatter in the range of the harness's [compat]; the
   coverage of test alone; the triggers with the weekly cron, and the concurrency group with the
   event. The script of its `groups` job, run for each event
   without a group file and with groups, `split` and `once`: the groups of the downgrade job, and the

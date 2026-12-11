@@ -395,7 +395,9 @@ Stage `format`, for a range. Each `.jl` file that the range adds or changes is f
 `.JuliaFormatter.toml` of the head commit, as the pre-commit hook checks the staged files. The file
 and the configuration are written from the commit to a temporary directory, at their paths in the
 repository, so the `ignore` patterns of the configuration apply as they do in the repository. A
-file that JuliaFormatter cannot parse is not formatted. Returns whether the stage passes.
+file that JuliaFormatter cannot parse, or that git cannot show, is not formatted: its path and the
+reason go to stderr. `showerror` runs in the latest world, so the method of JuliaFormatter's
+parser, which loads at run time, prints the error. Returns whether the stage passes.
 """
 function format_stage(d::Diff)
     pairs = changed(d)
@@ -414,13 +416,18 @@ function format_stage(d::Diff)
         config = show_new(d, ".JuliaFormatter.toml")
         config === nothing || write(joinpath(dir, ".JuliaFormatter.toml"), config)
         filter(files) do path
+            text = show_new(d, path)
+            if text === nothing
+                println(stderr, path, ": git cannot show the file of ", d.head)
+                return true
+            end
             file = joinpath(dir, path)
             mkpath(dirname(file))
-            write(file, something(show_new(d, path), ""))
+            write(file, text)
             try
                 !Base.invokelatest(format, file; overwrite = false, throw_on_error = true)
             catch e
-                println(stderr, path, ": ", first(split(sprint(showerror, e), '\n')))
+                println(stderr, path, ": ", Base.invokelatest(sprint, showerror, e))
                 true
             end
         end
