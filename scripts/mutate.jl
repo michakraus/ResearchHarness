@@ -62,7 +62,10 @@
 # before its first baseline: a cold run loads and compiles the copy and runs every unit once, as
 # that worker does. A warm mutant has MUTATE_TIME_LIMIT, or max(60 s, 10 × the baseline). A mutant
 # that passes its limit is killed with SIGKILL, with the julia that run-tests.jl starts, and is
-# UNKNOWN: the time limit of N s. pins.jl's run on the base has no limit.
+# UNKNOWN: the time limit of N s. A cold run of a mutant stops at its first failing test
+# (`JULIA_TEST_FAILFAST`): one failure catches the mutant, so the limit is not spent on the units
+# after it, and a SURVIVED still runs every unit. pins.jl's run on the base has no limit, and runs
+# every unit.
 #
 # A run of mutants prints a `start:` line first: the mode, the mutants, the jobs and the units.
 # The list modes print a `progress:` line when the run of a mutant ends: the phase (warm or cold in
@@ -336,12 +339,15 @@ atexit(() -> foreach(p -> process_exited(p) || kill_group(p), RUNNING))
 
 """
 Run the units on the copy, then remove it. Return the exit code of run-tests.jl, or `nothing` when
-the run passed `limit` seconds and was killed, and its output.
+the run passed `limit` seconds and was killed, and its output. With `failfast`, the run stops at
+its first failing test (`JULIA_TEST_FAILFAST`): a mutant is CAUGHT on one failure, so the units
+after it would spend the time limit on a verdict that is known.
 """
-function run_units(copy, units; quiet = false, limit = cold_limit())
+function run_units(copy, units; quiet = false, limit = cold_limit(), failfast = false)
     out = IOBuffer()
+    cmd = addenv(with_depot(julia(RUNTESTS, copy, units...), copy), "JULIA_TEST_FAILFAST" => string(failfast))
     # `detach`: run-tests.jl leads a process group, so that the kill reaches the julia it starts
-    p = run(pipeline(ignorestatus(detach(with_depot(julia(RUNTESTS, copy, units...), copy)));
+    p = run(pipeline(ignorestatus(detach(cmd));
         stdout = quiet ? out : stdout, stderr = quiet ? out : stderr); wait = false)
     push!(RUNNING, p)
     timed_out = timedwait(() -> process_exited(p), limit) === :timed_out
@@ -357,7 +363,7 @@ end
 function cold(pkg, edits, units)
     copy = fresh_copy(pkg)
     apply!(copy, edits)
-    code, out = run_units(copy, units; quiet = true)
+    code, out = run_units(copy, units; quiet = true, failfast = true)
     log = match(r"log: (\S+)", out)
     detail = describe(edits) * (log === nothing ? "" : " — log: $(log.captures[1])")
     code === nothing && return "UNKNOWN", detail * " — the time limit of $(round(Int, cold_limit())) s"
@@ -1013,7 +1019,7 @@ function main(args)
     copy = fresh_copy(pkg)
     apply!(copy, edits)
     what = describe(edits)
-    code, _ = run_units(copy, units)
+    code, _ = run_units(copy, units; failfast = true)
     code === nothing && (say("\nUNKNOWN — the time limit of $(round(Int, cold_limit())) s, so no verdict: $what"); return 3)
     code in (0, 1) || (say("\nUNKNOWN — run-tests.jl exited $code, so no verdict: $what"); return 3)
     say("\n", code == 0 ? "SURVIVED — no unit sees the mutant" : "CAUGHT", ": $what")

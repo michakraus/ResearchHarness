@@ -11,3 +11,9 @@
   step's numbers in `gate.md` name its units. `gate-test.jl` checks the defined names, the
   mirrored units, both rules for a file with no mirror, the fallback, the override and the
   refusal of a bad `--units`.
+- **A cold run of a mutant in `mutate.jl` stops at its first failing test.** It ran every unit
+  after the first failure, so a mutant or a smoke mutant that one early test file caught still
+  ran into the time limit of 600 s on the files after it and became UNKNOWN. Now the cold runs
+  set `JULIA_TEST_FAILFAST`. The verdicts are the same: one failure is CAUGHT, and a SURVIVED
+  runs every unit. `pins.jl` still runs every unit, so its output lists every failing test.
+  `run-tests-test.jl` checks both.
