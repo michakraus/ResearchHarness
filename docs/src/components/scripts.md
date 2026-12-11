@@ -235,7 +235,8 @@ list of named mutants and, in a verify round, the fix round's list; its exit sta
 verdict on the named mutants.
 
 `gate-test.jl` checks each step on given outputs, the units of a named list on a fixture package,
-and the refusal of bad arguments (`julia --startup-file=no gate-test.jl`). It does not run the whole gate.
+and the refusal of bad arguments (`julia --startup-file=no gate-test.jl`). It does not run the
+whole gate.
 
 ## `dispatch-delta.jl` and `dispatch-delta-test.jl`
 
