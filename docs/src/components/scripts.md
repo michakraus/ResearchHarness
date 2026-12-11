@@ -205,12 +205,15 @@ The steps run in this order, each with its full log under `<out-dir>`:
 1. `tests`: `run-tests.jl <package> affected`.
 2. `named`: `mutate.jl --warm` on a copy of each `--named` list. A mutant that is not CAUGHT
    fails the step. The units of a list are the mirrors of the files that its mutants edit:
-   `<path>.jl` for `src/<path>.jl` where `test/<path>.jl` exists. Where a file of the list has no
-   mirror, such as a file under `ext/`, the list runs with the default units of `mutate.jl`, the
-   test files that the diff against `origin/main` reaches, and a detail line names the file. In
-   a large package the default units can take more than the cold time limit of the smoke mutant,
-   which then gives no verdict. `--units` (repeatable) gives the units of every list instead.
-   The step's numbers name its units.
+   `<path>.jl` for `src/<path>.jl` where `test/<path>.jl` exists. A file with no mirror, such as
+   a file under `ext/`, gets the test files of the groups of `affected` that name a name that the
+   file alone of `src/` and `ext/` defines, in the file itself or in a file that it includes.
+   Where no test file names one, it gets the test files that `affected` selects for a change of
+   that file alone. A detail line names the file and the rule. Where neither rule gives a test
+   file, the list runs with the default units of `mutate.jl`, the test files that the diff against
+   `origin/main` reaches, and the detail line says so. In a large package so many units can take
+   more than the cold time limit of the smoke mutant, which then gives no verdict. `--units`
+   (repeatable) gives the units of every list instead. The step's numbers name its units.
 3. `generated`: `mutants.jl` against `<base>`, then `mutate.jl --warm --jobs <n>` (4 by
    default). The survivors are information for the critic, not a failure. `--no-sweep` omits
    this step.

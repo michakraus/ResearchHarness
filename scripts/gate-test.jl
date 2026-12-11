@@ -45,11 +45,55 @@ end
     @test Gate.named_step(2, "a.toml holds no [[mutant]] table\n", 1.0, "/n.log").verdict == "UNKNOWN"
 end
 
+@testset "the names that a file defines, unqualified" begin
+    text = """
+    module M
+    struct S{T} <: AbstractS end
+    abstract type A end
+    \"\"\"doc\"\"\"
+    function f!(x::S) where {T}
+        local_name = 1
+    end
+    @inline g(x)::Int = x
+    h(x) where {T} = x
+    macro m(x) end
+    const C = 1
+    v = 2
+    Base.show(io::IO, ::S) = nothing
+    function Base.length(::S) end
+    a, b = 1, 2
+    end
+    """
+    @test Gate.defined_names(text) == Set(["S", "A", "f!", "g", "h", "m", "C", "v"])
+end
+
 @testset "a named list runs with the units that mirror the files of its mutants" begin
     pkg = mktempdir(DIR)
-    for f in ("src/a.jl", "src/sub/b.jl", "src/c.jl", "ext/E.jl", "test/a.jl", "test/sub/b.jl")
+    files = Dict(
+        "src/a.jl" => "x = 1\n", "src/sub/b.jl" => "x = 1\n", "test/a.jl" => "x = 1\n",
+        # c.jl alone defines `Owned`; `shared` is d.jl's too, and a method of `Base.show` defines no name
+        "src/sub/c.jl" => "struct Owned end\nshared(x) = x\nBase.show(io::IO, ::Owned) = nothing\nx = 1\n",
+        # d.jl defines no name of its own; e/f.jl's own name no test names, and no test is in e/
+        "src/sub/d.jl" => "shared(y) = y\nx = 1\n", "src/e/f.jl" => "only_here() = 1\nx = 1\n",
+        "ext/E.jl" => "module E\nx = 1\nend\n",
+        # a word that holds `Owned` is no use of it; a helper's use counts for the test that includes it
+        "test/sub/b.jl" => "OwnedX = 1\n", "test/sub/uses.jl" => "include(\"../helpers/h.jl\")\n",
+        "test/helpers/h.jl" => "y = Owned()\n", "test/sub/slow.jl" => "Owned()\n",
+        "test/runtests.jl" => """
+        using Test
+        const GROUPS = isempty(ARGS) ? ["core"] : ARGS
+        if "core" in GROUPS
+            @testset "A" include("a.jl")
+            @testset "B" include("sub/b.jl")
+            @testset "Uses" include("sub/uses.jl")
+        end
+        if "slow" in GROUPS
+            @testset "Slow" include("sub/slow.jl")
+        end
+        """)
+    for (f, text) in files
         mkpath(dirname(joinpath(pkg, f)))
-        write(joinpath(pkg, f), "x = 1\n")
+        write(joinpath(pkg, f), text)
     end
     # the first mutant in the flat form, the others in the form of [[mutant.edit]] tables
     function list(name, f1, files...)
@@ -65,15 +109,21 @@ end
     cmd = Gate.named_cmd(pkg, ok, ["a.jl", "sub/b.jl"])
     @test cmd.exec[(end - 4):end] == [pkg, "--warm", ok, "a.jl", "sub/b.jl"] && endswith(cmd.exec[end - 5], "mutate.jl")
     @test Gate.units_text(["a.jl", "sub/b.jl"]) == "units: a.jl, sub/b.jl"
-    # a file with no mirror, in src/ or ext/: no units, mutate.jl's default, and a detail line that says so
-    for (name, bare) in (("bare-src.toml", "src/c.jl"), ("bare-ext.toml", "ext/E.jl"))
+    # a file with no mirror: the core test files that name what it alone defines, here through a helper
+    @test Gate.named_units(pkg, list("named.toml", "src/a.jl", "src/sub/c.jl"), String[]) ==
+          (["a.jl", "sub/uses.jl"], ["no test/<path>.jl mirrors src/sub/c.jl: the test files that name what it alone defines"])
+    # no test file names a name of its own: the test files of its directory, as `affected` selects them
+    @test Gate.named_units(pkg, list("affected.toml", "src/sub/d.jl"), String[]) ==
+          (["sub/b.jl", "sub/uses.jl"], ["no test/<path>.jl mirrors src/sub/d.jl: no test file names what it alone defines, so the test files that `affected` selects for it"])
+    # neither gives a unit, in src/ or ext/: no units, mutate.jl's default, and a detail line that says so
+    for (name, bare) in (("bare-src.toml", "src/e/f.jl"), ("bare-ext.toml", "ext/E.jl"))
         u, why = Gate.named_units(pkg, list(name, "src/a.jl", bare), String[])
-        @test isempty(u) && why == ["no test/<path>.jl mirrors $bare, so mutate.jl ran its default units"]
+        @test isempty(u) && why == ["no test/<path>.jl mirrors $bare, and no test file names it or is selected for it, so mutate.jl ran its default units"]
         @test Gate.named_cmd(pkg, list(name, "src/a.jl", bare), u).exec[(end - 1):end] == ["--warm", joinpath(DIR, name)]
     end
     @test Gate.units_text(String[]) == "units: mutate.jl's default"
     # `--units` overrides the mirrors, and a list that mutate.jl refuses gets no units
-    @test Gate.named_units(pkg, list("bare.toml", "src/c.jl"), ["core"]) == (["core"], String[])
+    @test Gate.named_units(pkg, list("bare.toml", "src/e/f.jl"), ["core"]) == (["core"], String[])
     write(joinpath(DIR, "invalid.toml"), "[[mutant]]\nname = 1\n")
     @test Gate.named_units(pkg, joinpath(DIR, "invalid.toml"), String[]) == (String[], String[])
 end
