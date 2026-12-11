@@ -62,9 +62,13 @@ end
     Base.show(io::IO, ::S) = nothing
     function Base.length(::S) end
     a, b = 1, 2
+    (s::S)(x) = x
+    function (q::S)(x, y) end
+    (::Elsewhere)() = 1
+    p ⊕ r = p
     end
     """
-    @test Gate.defined_names(text) == Set(["S", "A", "f!", "g", "h", "m", "C", "v"])
+    @test Gate.defined_names(text) == Set(["S", "A", "f!", "g", "h", "m", "C", "v", "⊕"])
 end
 
 @testset "a named list runs with the units that mirror the files of its mutants" begin

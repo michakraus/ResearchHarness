@@ -100,6 +100,11 @@ function defined_names(text)
     function name(n)
         c = JuliaSyntax.children(n)
         K(n) == JuliaSyntax.K"Identifier" && return JuliaSyntax.sourcetext(n)
+        # `a ⊕ b = …` defines `⊕`; `(f::F)(x) = …` adds a method to `F`, and `f` is its argument
+        if K(n) == JuliaSyntax.K"call" && c !== nothing && !isempty(c)
+            JuliaSyntax.is_infix_op_call(JuliaSyntax.head(n)) && return name(c[2])
+            K(c[1]) == JuliaSyntax.K"::" && return nothing
+        end
         K(n) in (JuliaSyntax.K"call", JuliaSyntax.K"where", JuliaSyntax.K"::", JuliaSyntax.K"curly",
             JuliaSyntax.K"<:") && c !== nothing && !isempty(c) ? name(c[1]) : nothing
     end
@@ -141,7 +146,8 @@ function named_units(pkg, list, override)
     bare = filter(f -> mirror(f) === nothing, files)
     isempty(bare) && return unique(mirror.(files)), String[]
     entries = RT.units(pkg)
-    runnable = filter(e -> e.group in RT.affected_groups(pkg), entries)
+    groups = RT.affected_groups(pkg)
+    runnable = filter(e -> e.group in groups, entries)
     texts = Dict(e.path => join((read(p, String) for p in [e.path; collect(RT.reach(e.path))] if isfile(p)), "\n")
                  for e in runnable)
     defs = Dict(f => defined_names(read(f, String))
