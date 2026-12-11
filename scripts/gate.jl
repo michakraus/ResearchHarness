@@ -1,12 +1,13 @@
 # The gate of a head: the checks that a script can run before a critic, in one short report.
 #
-#   julia --startup-file=no gate.jl <package> <out-dir> [--base <ref>] [--named <list>]... [--jobs <n>] [--no-sweep]
+#   julia --startup-file=no gate.jl <package> <out-dir> [--base <ref>] [--named <list>]... [--units <unit>]... [--jobs <n>] [--no-sweep]
 #
 # In this order, each with its full output in a log under <out-dir>:
 #
 #   tests      run-tests.jl <package> affected: the test files the diff reaches, and test/quality/,
 #              so also the doctests where test/quality/doctests.jl exists
-#   named      mutate.jl --warm on a copy of each <list>: the totals, and each mutant that is not CAUGHT
+#   named      mutate.jl --warm on a copy of each <list>, with the units that test the files its
+#              mutants edit: the totals, the units, and each mutant that is not CAUGHT
 #   generated  mutants.jl against <base>, then mutate.jl --warm --jobs <n> (4 by default): the totals,
 #              and the survivors grouped by line; information for the critic, not a failure
 #   dispatch   dispatch-delta.jl <package> <base>: a new ambiguity, piracy, abstract field or stale
@@ -15,9 +16,13 @@
 #   format     JuliaFormatter, with the package's .JuliaFormatter.toml, on the .jl files that the
 #              diff against <base> adds or changes
 #
-# and writes <out-dir>/gate.md. The mutant steps run with mutate.jl's default units: those that the
-# diff against origin/main reaches. A list is copied into <out-dir> first, so that its result file
-# is the gate's, and no earlier run's verdict is kept.
+# and writes <out-dir>/gate.md. The units of a named list are the mirrors of the test convention:
+# `<path>.jl` for each `src/<path>.jl` that a mutant edits, where `test/<path>.jl` exists. Where one
+# file of the list has no mirror, the list runs with mutate.jl's default units, those that the diff
+# against origin/main reaches, and the step says so; `--units` (repeatable) gives the units of
+# every named list instead. The generated sweep runs with mutate.jl's default units. A list is
+# copied into <out-dir> first, so that its result file is the gate's, and no earlier run's verdict
+# is kept.
 #
 # Exit 0: every step that can fail passes. 1: one fails. 2: bad arguments. 3: a step gave no
 # verdict, and no other failed.
@@ -32,6 +37,10 @@ using JuliaFormatter: JuliaFormatter
 
 const SCRIPTS = @__DIR__
 julia_cmd(script, args...) = `$(Base.julia_cmd()) --startup-file=no $(joinpath(SCRIPTS, script)) $args`
+
+module Mutate
+include(joinpath(@__DIR__, "mutate.jl"))
+end
 
 "One step of the gate: its name, verdict (PASS, FAIL, UNKNOWN or INFO), numbers, detail lines, time and log."
 struct Step
@@ -78,6 +87,32 @@ function named_step(code, out, secs, log)
     verdict = any(l -> occursin(r"^(UNKNOWN|INVALID)", l), bad) ? "UNKNOWN" : isempty(bad) ? "PASS" : "FAIL"
     return Step("named", verdict, t, [smoke; bad], secs, log)
 end
+
+"""
+The units of the named list `list` in `pkg`, and the step's detail about them. With `override`, the
+units of `--units`. Else the mirror of each file that a mutant edits: `<path>.jl` for
+`src/<path>.jl` where `test/<path>.jl` exists. Where a file has no mirror, no units, so that
+mutate.jl runs its default, and a detail line that names the file. A list that mutate.jl refuses
+gets no units, and mutate.jl gives the reason.
+"""
+function named_units(pkg, list, override)
+    isempty(override) || return override, String[]
+    l = Mutate.read_list(list)
+    l isa String && return String[], String[]
+    files = sort(unique(normpath(e[1]) for (_, edits) in l for e in edits))
+    mirror(f) = (m = match(r"^src/(.+\.jl)$", f);
+        m !== nothing && isfile(joinpath(pkg, "test", m[1])) ? String(m[1]) : nothing)
+    units = map(mirror, files)
+    bare = files[isnothing.(units)]
+    isempty(bare) && return unique(String.(units)), String[]
+    return String[], ["no test/<path>.jl mirrors $(join(bare, ", ")), so mutate.jl ran its default units"]
+end
+
+"The mutate.jl command of a named list: warm, with `units`, or mutate.jl's default where they are empty."
+named_cmd(pkg, list, units) = julia_cmd("mutate.jl", pkg, "--warm", list, units...)
+
+"The units of a named step, as its numbers show them."
+units_text(units) = "units: " * (isempty(units) ? "mutate.jl's default" : join(units, ", "))
 
 """
 The survivors of a mutate.jl result, one line per source line: `file:line`, and each mutant's
@@ -165,25 +200,33 @@ function render(title, steps)
 end
 
 function main(args)
-    usage = "usage: gate.jl <package> <out-dir> [--base <ref>] [--named <list>]... [--jobs <n>] [--no-sweep]"
+    usage = "usage: gate.jl <package> <out-dir> [--base <ref>] [--named <list>]... [--units <unit>]... [--jobs <n>] [--no-sweep]"
     length(args) >= 2 || (println(stderr, usage); return 2)
     pkg, out = abspath(expanduser(args[1])), abspath(expanduser(args[2]))
-    base, named, jobs, sweep = "origin/main", String[], 4, true
+    base, named, units, jobs, sweep = "origin/main", String[], String[], 4, true
     rest = args[3:end]
     while !isempty(rest)
         a = popfirst!(rest)
         if a == "--no-sweep"
             sweep = false
-        elseif a in ("--base", "--named", "--jobs") && !isempty(rest)
+        elseif a in ("--base", "--named", "--units", "--jobs") && !isempty(rest)
             v = popfirst!(rest)
             a == "--base" ? (base = v) : a == "--named" ? push!(named, abspath(expanduser(v))) :
-            (jobs = something(tryparse(Int, v), 0))
+            a == "--units" ? push!(units, v) : (jobs = something(tryparse(Int, v), 0))
         else
             println(stderr, usage)
             return 2
         end
     end
     jobs >= 1 || (println(stderr, "`--jobs` needs a whole number of workers, 1 or more."); return 2)
+    isempty(units) || !isempty(named) || (println(stderr, "`--units` is for the lists of `--named`."); return 2)
+    # mutate.jl reads a unit that starts with `--` as an option, and run-tests.jl a first unit
+    # `list`, `select` or `affected` as a mode
+    for u in units
+        startswith(u, "--") || u in ("list", "select", "affected") || continue
+        println(stderr, "`--units $u` names no unit: give a test file, a group or a label.")
+        return 2
+    end
     for l in named
         isfile(l) || (println(stderr, "$l does not exist"); return 2)
     end
@@ -198,8 +241,10 @@ function main(args)
         list = joinpath(out, "named-$k.toml")
         cp(l, list; force = true)
         log = joinpath(out, "named-$k.log")
-        s = named_step(logged(julia_cmd("mutate.jl", pkg, "--warm", list), log)..., log)
-        push!(steps, Step("named $(basename(l))", s.verdict, s.numbers, s.detail, s.secs, s.log))
+        u, why = named_units(pkg, list, units)
+        s = named_step(logged(named_cmd(pkg, list, u), log)..., log)
+        push!(steps, Step("named $(basename(l))", s.verdict, s.numbers * "; " * units_text(u), [why; s.detail],
+            s.secs, s.log))
     end
     if sweep
         list = joinpath(out, "generated.toml")

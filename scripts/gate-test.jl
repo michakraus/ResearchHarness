@@ -45,6 +45,39 @@ end
     @test Gate.named_step(2, "a.toml holds no [[mutant]] table\n", 1.0, "/n.log").verdict == "UNKNOWN"
 end
 
+@testset "a named list runs with the units that mirror the files of its mutants" begin
+    pkg = mktempdir(DIR)
+    for f in ("src/a.jl", "src/sub/b.jl", "src/c.jl", "ext/E.jl", "test/a.jl", "test/sub/b.jl")
+        mkpath(dirname(joinpath(pkg, f)))
+        write(joinpath(pkg, f), "x = 1\n")
+    end
+    # the first mutant in the flat form, the others in the form of [[mutant.edit]] tables
+    function list(name, f1, files...)
+        p = joinpath(DIR, name)
+        write(p, "[[mutant]]\nname = \"M1\"\nfile = \"$f1\"\nfrom = \"x\"\nto = \"y\"\n" *
+                 join("[[mutant]]\nname = \"M$(k + 1)\"\n[[mutant.edit]]\nfile = \"$f\"\nfrom = \"x\"\nto = \"y\"\n"
+                      for (k, f) in enumerate(files)))
+        return p
+    end
+    # every file has a mirror: exactly those units, each once, and the command carries them
+    ok = list("mirrored.toml", "src/a.jl", "src/sub/b.jl", "src/a.jl")
+    @test Gate.named_units(pkg, ok, String[]) == (["a.jl", "sub/b.jl"], String[])
+    cmd = Gate.named_cmd(pkg, ok, ["a.jl", "sub/b.jl"])
+    @test cmd.exec[(end - 4):end] == [pkg, "--warm", ok, "a.jl", "sub/b.jl"] && endswith(cmd.exec[end - 5], "mutate.jl")
+    @test Gate.units_text(["a.jl", "sub/b.jl"]) == "units: a.jl, sub/b.jl"
+    # a file with no mirror, in src/ or ext/: no units, mutate.jl's default, and a detail line that says so
+    for (name, bare) in (("bare-src.toml", "src/c.jl"), ("bare-ext.toml", "ext/E.jl"))
+        u, why = Gate.named_units(pkg, list(name, "src/a.jl", bare), String[])
+        @test isempty(u) && why == ["no test/<path>.jl mirrors $bare, so mutate.jl ran its default units"]
+        @test Gate.named_cmd(pkg, list(name, "src/a.jl", bare), u).exec[(end - 1):end] == ["--warm", joinpath(DIR, name)]
+    end
+    @test Gate.units_text(String[]) == "units: mutate.jl's default"
+    # `--units` overrides the mirrors, and a list that mutate.jl refuses gets no units
+    @test Gate.named_units(pkg, list("bare.toml", "src/c.jl"), ["core"]) == (["core"], String[])
+    write(joinpath(DIR, "invalid.toml"), "[[mutant]]\nname = 1\n")
+    @test Gate.named_units(pkg, joinpath(DIR, "invalid.toml"), String[]) == (String[], String[])
+end
+
 @testset "the generated step lists the survivors by line, as information" begin
     result = joinpath(DIR, "generated.result.json")
     write(result, """
@@ -140,4 +173,11 @@ end
     @test run_gate(DIR, DIR, "--jobs", "0") == 2
     @test run_gate(DIR, DIR, "--named", joinpath(DIR, "none.toml")) == 2
     @test run_gate(DIR, DIR, "--colour") == 2
+    # `--units` needs a value, a `--named` list, and a unit, not an option or a mode of run-tests.jl
+    list = joinpath(DIR, "units-args.toml")
+    write(list, "[[mutant]]\nfile = \"src/a.jl\"\nfrom = \"x\"\nto = \"y\"\n")
+    @test run_gate(DIR, DIR, "--named", list, "--units") == 2
+    @test run_gate(DIR, DIR, "--units", "a.jl") == 2
+    @test run_gate(DIR, DIR, "--named", list, "--units", "select") == 2
+    @test run_gate(DIR, DIR, "--named", list, "--units", "--no-sweep") == 2
 end
