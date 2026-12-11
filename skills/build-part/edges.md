@@ -762,6 +762,38 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   quantity inside the solve, through a callback, such as a `jacobian` callback that keeps the last
   Jacobian, and check that the recorded residual equals the solver's reported `fnorm` (NI2c,
   *Port the solver consumers to the solver package*)
+- **a squared scale or inverse temperature (`T^2`, `inv(T)^2`) inside a mobility matrix and its
+  paired affinity:** forming `T^2` and `inv(T)^2` separately overflows for `T > sqrt(floatmax)`
+  or `T < inv(sqrt(floatmax))` into `0 * Inf = NaN` even on a uniform equilibrium. Cancel one
+  power of `T` analytically between the mobility and the affinity, and test uniform states below
+  `inv(sqrt(floatmax))` and above `sqrt(floatmax)` in `Float32` and `Float64` (MT2 round 1,
+  *a metriplectic MHD plan*)
+- **a `(mantissa, exponent)` dual or hyperdual routine that converts an intermediate back to a
+  plain float:** reverting to a plain float inside `hypot`, `/`, `inv` or `^` re-introduces
+  subnormal underflow and overflow on opposite-exponent inputs, and an unguarded `0 * Inf` or
+  `0 * NaN` tangent poisons every derivative. Keep `(m, e)` form through every normalisation step,
+  guard zero tangents, and test opposite-exponent `Float32` and `Float64` states (MT3 rounds 2
+  and 3, the same plan)
+- **a scaled product `a * b / scale` rescaled by dividing one factor or the larger factor:**
+  dividing a single factor underflows when `scale >> 1`, and dividing the larger factor overflows
+  when `scale < 1`. Split `scale` across both factors with exponent-balanced `ldexp` shifts, and
+  test both `scale >> 1` and `scale < 1` in `Float32` and `Float64` (MT4 round 4, the same plan)
+- **a pre-commit finiteness guard that checks operands rather than the committed value:** checking
+  `all(isfinite, x)` and `all(isfinite, dx)` misses `x + dx` overflowing to `Inf` when `x` sits
+  near `floatmax(T)`, writing `Inf` into caller buffers and returning `SUCCESS`. Validate the
+  computed committed array before mutating caller output buffers, and test `x` near `floatmax(T)`
+  with disjoint and aliased buffers (MT4 finish, verifier, the same plan)
+- **congruent diagonal density scaling `D ∝ (n / n_max)^(-1/2)` inside matrix-free PCG under high
+  contrast:** under contrast `C = n_max / n_min`, `D` spans `[1, C^(1/2)]`, so quadratic inner
+  products `p' * A * p ~ D^4 ~ C^2` overflow `floatmax(T)` above `C ~ sqrt(floatmax(T))`. Centre
+  `D` around `1` by a power-of-two shift, and test contrasts above `sqrt(floatmax(T))` in `Float32`
+  and `Float64` (MT5 round 2, the same plan)
+- **a multi-term inner-product invariant check scaled by one shared `(sA, sB)` across all pairs:**
+  when field pairs differ by large exponents, one shared scale flushes the smaller pair into
+  subnormals or zero and turns a corrupted residual into a silent `(true, 0.0)` pass. Scale each
+  inner-product pair independently by its own power-of-two exponent before combining at the maximum
+  exponent, and test opposite-scale states with one corrupted component (MT6 rounds 3 and 4, the
+  same plan)
 
 ## A type or an interface
 
