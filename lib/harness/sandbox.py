@@ -3101,7 +3101,6 @@ def skip_cases(check: Check, root: pathlib.Path) -> None:
     github = store / "github.com"
     caller = {"GIT_CONFIG_COUNT": "5", "AGENTBOX_GITHUB_TOKENS": "caller", "GITLAB_TOKEN": "caller"}
     secret = f"T-s-{secrets.token_hex(4)}"
-    write = write_store
 
     def empty(h: pathlib.Path) -> None:
         shutil.rmtree(h / store)
@@ -3109,8 +3108,8 @@ def skip_cases(check: Check, root: pathlib.Path) -> None:
 
     def only_skipped(h: pathlib.Path) -> None:
         (h / github / f"{BOX_OWNER}.store").unlink()
-        write(h, github / DEFAULT_STORE, f"https://x-access-token:{secret}%41@github.com\n")
-        write(h, store / BOX_GITLAB / "group-a.store", f"https://{BOX_GITLAB}\n")
+        write_store(h, github / DEFAULT_STORE, f"https://x-access-token:{secret}%41@github.com\n")
+        write_store(h, store / BOX_GITLAB / "group-a.store", f"https://{BOX_GITLAB}\n")
 
     for label, change, bad in [
         ("a store of no host directory", empty, []),
@@ -3148,33 +3147,32 @@ def bad_file_cases(check: Check, root: pathlib.Path) -> None:
     store = FORGE_STORE
     github = store / "github.com"
     secret = f"T-s-{secrets.token_hex(4)}"
-    write = write_store
 
     def bad_files(h: pathlib.Path) -> None:
         (h / github / f"{BOX_OWNER}.store").unlink()
-        write(h, github / "eq.store", f"https://x-access-token:{secret}=x@github.com\n")
-        write(h, github / "space.store", f"https://x-access-token:{secret} x@github.com\n")
-        write(h, github / "other.store", f"https://x-access-token:{secret}@{BOX_GITLAB}\n")
-        write(h, github / "-x.store", f"https://x-access-token:{secret}@github.com\n")
-        write(h, github / "a_b.store", f"https://x-access-token:{secret}@github.com\n")
-        write(h, github / "percent.store", f"https://x%41y:{secret}@github.com\n")
-        write(h, github / "tab.store", f"https://x\ty:{secret}@github.com\n")
-        write(h, github / "empty.store", "https://x-access-token:@github.com\n")
-        write(h, github / ".hid.store", f"https://x-access-token:{secret}@github.com\n")
-        write(h, github / ".store", f"https://x-access-token:{secret}@github.com\n")
-        write(h, github / "nul.store", f"https://x-access-token:{secret}\0x@github.com\n")
-        write(h, github / "nul-user.store", f"https://x\0y:{secret}@github.com\n")
+        write_store(h, github / "eq.store", f"https://x-access-token:{secret}=x@github.com\n")
+        write_store(h, github / "space.store", f"https://x-access-token:{secret} x@github.com\n")
+        write_store(h, github / "other.store", f"https://x-access-token:{secret}@{BOX_GITLAB}\n")
+        write_store(h, github / "-x.store", f"https://x-access-token:{secret}@github.com\n")
+        write_store(h, github / "a_b.store", f"https://x-access-token:{secret}@github.com\n")
+        write_store(h, github / "percent.store", f"https://x%41y:{secret}@github.com\n")
+        write_store(h, github / "tab.store", f"https://x\ty:{secret}@github.com\n")
+        write_store(h, github / "empty.store", "https://x-access-token:@github.com\n")
+        write_store(h, github / ".hid.store", f"https://x-access-token:{secret}@github.com\n")
+        write_store(h, github / ".store", f"https://x-access-token:{secret}@github.com\n")
+        write_store(h, github / "nul.store", f"https://x-access-token:{secret}\0x@github.com\n")
+        write_store(h, github / "nul-user.store", f"https://x\0y:{secret}@github.com\n")
         (h / github / "dangle.store").symlink_to(h / github / "missing")
         os.mkfifo(h / github / "fifo.store")
 
     def capital_host(h: pathlib.Path) -> None:
         shutil.rmtree(h / github)
         for host in BAD_HOSTS:
-            write(h, store / host / DEFAULT_STORE, f"https://x-access-token:{secret}@{host}\n")
+            write_store(h, store / host / DEFAULT_STORE, f"https://x-access-token:{secret}@{host}\n")
 
     def hidden_hosts(h: pathlib.Path) -> None:
         for host in HIDDEN_HOSTS[:2]:
-            write(h, store / host / "o.store", f"https://x-access-token:{secret}@{host}\n")
+            write_store(h, store / host / "o.store", f"https://x-access-token:{secret}@{host}\n")
         (h / store / HIDDEN_HOSTS[2]).mkdir()
 
     def outside_domain(h: pathlib.Path) -> None:
@@ -3184,7 +3182,7 @@ def bad_file_cases(check: Check, root: pathlib.Path) -> None:
             github / "notes.txt",
             github / "sub" / "o.store",
         ):
-            write(h, relative, f"https://x-access-token:{secret}@github.com\n")
+            write_store(h, relative, f"https://x-access-token:{secret}@github.com\n")
         (h / store / "gone.example").symlink_to(h / store / "missing")
 
     gitlab = (f"http.https://{BOX_GITLAB}/group-a/.extraHeader", header_value(f"oauth2:{BOX_TOKEN}".encode()))
@@ -3265,6 +3263,11 @@ def bad_file_cases(check: Check, root: pathlib.Path) -> None:
             k: v for k, v in seen.items() if k.startswith("GIT_CONFIG_") or k == "AGENTBOX_GITHUB_TOKENS"
         }
         paths = {box.home / b for b in bad}
+        claim = (
+            "each gets no git header entry and one line on stderr that names it"
+            if bad
+            else "none gets a git header entry or a line on stderr"
+        )
         check(
             exported == model and sorted(skipped) == sorted(paths),
             f"agentbox omp with {label}: the model git_headers gives the same entries and skips the same "
@@ -3279,7 +3282,7 @@ def bad_file_cases(check: Check, root: pathlib.Path) -> None:
             and len([x for x in lines if "glab gets no token" in x]) == glab
             and named == [1] * len(bad)
             and secret not in p.stderr,
-            f"agentbox omp with {label}: each gets no git header entry and one line on stderr that names it, "
+            f"agentbox omp with {label}: {claim}, "
             f"with no token, and the good files get theirs: {p.returncode}, {got}, "
             f"{seen.get('AGENTBOX_GITHUB_TOKENS')}, {named}, {p.stderr!r}",
         )
