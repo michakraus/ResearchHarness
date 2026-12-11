@@ -174,8 +174,8 @@ fine-grained token, in the store and in its environment. On Linux each frontend'
 reads of the store and set `credentials.envVars` and `network.tlsTerminate`: inside the box each
 of the variables holds a sentinel, and `srt`'s proxy swaps it for the token only in a request to
 the variable's inject hosts, `github.com`, `api.github.com` and `uploads.github.com` for
-`AGENTBOX_GITHUB_TOKENS`, the store's GitLab hosts for `GITLAB_TOKEN`, and `github.com` and those
-hosts for the git headers. A command there can still send a token to those hosts, in the body of a
+`AGENTBOX_GITHUB_TOKENS`, the store's other hosts for `GITLAB_TOKEN`, and `github.com` and those
+hosts for the git headers, each where `allowedDomains` covers it. A command there can still send a token to those hosts, in the body of a
 request too, such as an issue comment. Each token reaches only its own owner's repositories on its
 forge, and the forge enforces that limit; the sandbox does not filter the operations
 ([The forge tokens](../components/sandbox.md#the-forge-tokens),

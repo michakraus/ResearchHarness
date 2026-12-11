@@ -190,7 +190,8 @@ pattern does not match is unset in the box, where the default `warn` would leave
 The host names of the store are the names of its directories, which `harness install` reads; the
 install exits with status 2 on a store that it cannot list and on a directory whose name is no
 host name in lower case, as for `forge.gitconfig`. The 18 variables are the same whatever the store
-holds, so a token that the store gains after the install is still masked. An inject host stays
+holds, so a token that the store gains after the install never reaches the box unmasked: at worst
+its variable is of mode `deny` until the next install. An inject host stays
 only where an entry of `allowedDomains`, its `:port` cut off, covers it as `srt` matches them: an
 entry `*.x` a strict subdomain of `x`, any other entry the same host, without case. `srt` refuses
 the whole file on an inject host that `allowedDomains` does not cover, and on an empty list, so a
@@ -198,11 +199,12 @@ variable with no inject host left is `{"name": …, "mode": "deny"}` instead: `s
 box.
 
 `srt` swaps a sentinel only in a connection that it terminates, so the file also sets
-`network.tlsTerminate`. Its `excludeDomains` holds every other allowed host, so `srt` terminates
-TLS only for the hosts that get a token, and gives the box a trust bundle of its own certificate
-authority and Node's roots. An entry with a port stays out of `excludeDomains`, which refuses one;
-Kaimon's `127.0.0.1:2828` is plain HTTP, and `srt` passes a `CONNECT` that does not start a TLS
-handshake as an opaque tunnel.
+`network.tlsTerminate`; with it `srt` gives the box a trust bundle of its own certificate
+authority and Node's roots. `excludeDomains` holds each entry of `allowedDomains` that covers no inject host, so
+`srt` terminates TLS only at the hosts of the other entries, such as every subdomain of
+`github.com` that `*.github.com` covers. An entry with a port stays out of `excludeDomains`, which
+refuses one; Kaimon's `127.0.0.1:2828` is plain HTTP, and `srt` passes a `CONNECT` that does not
+start a TLS handshake as an opaque tunnel.
 
 Two limits hold. `srt` swaps a sentinel in the body of a request too, so a command in the box can
 still send a token to its own forge, in an issue comment through `api.github.com` for example; the

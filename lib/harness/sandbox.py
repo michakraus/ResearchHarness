@@ -146,8 +146,8 @@ INNER_OFF = b'{"sandbox": {"enabled": false}}\n'
 BROKER_DIR = pathlib.PurePosixPath(".local", "state", "research-harness", "broker")
 # The mode that sandbox/agentbox gives that directory.
 BROKER_MODE = 0o700
-# The hosts at which gh sends a token of AGENTBOX_GITHUB_TOKENS: its API, and the uploads of
-# `gh release upload`.
+# The hosts at which gh sends a token of AGENTBOX_GITHUB_TOKENS: GitHub, its API, and the uploads
+# of `gh release upload`.
 GH_HOSTS = ("github.com", "api.github.com", "uploads.github.com")
 # The number of git's header entries, GIT_CONFIG_VALUE_0 to _15, that sandbox/agentbox exports at
 # most.
@@ -632,7 +632,8 @@ KAIMON_HOST = "127.0.0.1:2828"
 # them with the home directory /h. Kaimon's token is shared: OpenCode and oh-my-pi read it to reach
 # Kaimon, and the write deny ~/.config above it keeps it read-only.
 SHIPPED_KAIMON = "/h/.config/kaimon/auth-token"
-# The forge token store, which every frontend reads: git and the gh wrapper read it inside srt.
+# The forge token store, which every frontend reads on macOS, where git and the gh wrapper read it
+# inside srt, and none on Linux, where srt masks the tokens.
 SHIPPED_FORGE = "/h/.config/research-harness/forge"
 # The token of the dotfiles, which no frontend reads.
 SHIPPED_DOTFILES = "/h/.config/dotfiles-credentials"
