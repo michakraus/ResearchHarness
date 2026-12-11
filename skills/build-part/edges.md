@@ -1096,6 +1096,19 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   FIFO blocks for ever, and a file that cannot be read raises `PermissionError`, a traceback that
   exits 1; check the kind before the open, and turn each `OSError` into the contract's exit 2
   (C round 1, *Ship the dotfiles kit in the harness*)
+- a directory listed with the shell globs `*/` and `*.ext`: neither matches a name that starts
+  with a dot, so a hidden entry is skipped in silence while the text says that every entry is read
+  or reported. List with `* .[!.]* ..?*`, state the read set as a closed list in every text, not
+  as "every other" with examples, and test one hidden entry, one `..x` entry and one entry outside
+  the list at each level, compared with a model of the read set (K1a round 1 and verify 2,
+  *Sandbox the agent frontends*)
+- a name matched without case against a set that holds a reserved exact name: a file
+  `Default.store` folds onto the reserved `default` and shadows it. Match the reserved name
+  exactly and only the others without case, and test the two names side by side (K1a round 1,
+  *Sandbox the agent frontends*)
+- a file's first line read by a POSIX shell command substitution: `dash` drops a NUL byte in
+  silence, so a line with a NUL byte reads as another value. Count the NUL bytes before the read
+  and treat such a line as empty or malformed (K1a round 1, *Sandbox the agent frontends*)
 - a check run as the first stage of a shell pipe: the pipe's status is the last stage's, so a
   translator that reads no output as "all is well" turns a missing or failing check into a pass;
   run the check from the translator and turn its exit status into the answer (G2 round 1, *Add
