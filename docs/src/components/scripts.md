@@ -197,14 +197,20 @@ in about 3 s.
 and writes one short report, `<out-dir>/gate.md`.
 
 ```bash
-julia --startup-file=no gate.jl <package> <out-dir> [--base <ref>] [--named <list>]... [--jobs <n>] [--no-sweep]
+julia --startup-file=no gate.jl <package> <out-dir> [--base <ref>] [--named <list>]... [--units <unit>]... [--jobs <n>] [--no-sweep]
 ```
 
 The steps run in this order, each with its full log under `<out-dir>`:
 
 1. `tests`: `run-tests.jl <package> affected`.
 2. `named`: `mutate.jl --warm` on a copy of each `--named` list. A mutant that is not CAUGHT
-   fails the step.
+   fails the step. The units of a list are the mirrors of the files that its mutants edit:
+   `<path>.jl` for `src/<path>.jl` where `test/<path>.jl` exists. Where a file of the list has no
+   mirror, such as a file under `ext/`, the list runs with the default units of `mutate.jl`, the
+   test files that the diff against `origin/main` reaches, and a detail line names the file. In
+   a large package the default units can take more than the cold time limit of the smoke mutant,
+   which then gives no verdict. `--units` (repeatable) gives the units of every list instead.
+   The step's numbers name its units.
 3. `generated`: `mutants.jl` against `<base>`, then `mutate.jl --warm --jobs <n>` (4 by
    default). The survivors are information for the critic, not a failure. `--no-sweep` omits
    this step.
@@ -228,8 +234,9 @@ arguments, and 3 when a step gave no verdict and no other step failed. The dispa
 list of named mutants and, in a verify round, the fix round's list; its exit status is the round's
 verdict on the named mutants.
 
-`gate-test.jl` checks each step on given outputs, and the refusal of bad arguments
-(`julia --startup-file=no gate-test.jl`). It does not run the whole gate.
+`gate-test.jl` checks each step on given outputs, the units of a named list on a fixture package,
+and the refusal of bad arguments (`julia --startup-file=no gate-test.jl`). It does not run the
+whole gate.
 
 ## `dispatch-delta.jl` and `dispatch-delta-test.jl`
 
