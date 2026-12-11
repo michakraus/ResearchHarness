@@ -41,8 +41,8 @@ of `sys.platform`, and its `forge_hosts`, the host names of its forge token stor
 frontend's provider keys (`providers.frontend_keys`), which it gets on every platform and uses on
 Linux alone. On Linux (`platform` "linux") the frontend's `own` loses the forge token store
 `~/.config/research-harness/forge`, so `denyRead` holds it, as the template's does, and
-`allowRead` does not; and srt masks the forge tokens and the provider keys that sandbox/agentbox
-exports, with two more keys, for the store's host names and the keys' hosts:
+`allowRead` does not; and srt masks the forge tokens that sandbox/agentbox exports and the
+frontend's provider keys, with two more keys, for the store's host names and the keys' hosts:
 
   credentials.envVars        AGENTBOX_GITHUB_TOKENS, mode mask, `extract`
                              `[A-Za-z0-9-]+=([A-Za-z0-9_.-]+)`, for github.com, api.github.com

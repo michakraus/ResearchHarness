@@ -132,7 +132,8 @@
 # first line of <path> where <path> is a regular file and that line is not empty and holds no NUL
 # byte, no white space and no control character; otherwise it writes one line on stderr that
 # names <path>. No line on stderr holds a key, and no key is an argument of a program: sed reads
-# each file. srt masks each listed variable for the hosts of its providers (lib/harness/sandbox.py).
+# each file. srt masks each listed variable for the hosts of its providers that the frontend's
+# network list covers (lib/harness/sandbox.py).
 # A key file added after the install reaches no box until the next install writes the list again.
 # Elsewhere the script reads no list.
 #

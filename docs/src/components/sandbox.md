@@ -130,7 +130,7 @@ and, on Linux, `credentials` (*The masked forge tokens* and *The masked provider
 | `filesystem.denyWrite` | the template's, without the frontend's `own` and without each literal entry other than the home directory that lies strictly above a path of the frontend's `state`; then its `deny_write` |
 | `filesystem.denyRead` | the home directory; then the template's; then each path of `credentials.files`; without the frontend's `own`; each literal entry other than the home directory that lies strictly above a path of the frontend's `read_files` written as the entry followed by `/*`, in its place |
 | `filesystem.allowRead` | `read.allow`; then the frontend's `state`; then its `own`; then its `read_files` |
-| `credentials.envVars` | on Linux only: the forge tokens, then the provider keys, that `agentbox` exports, each masked for the hosts that need it (*The masked forge tokens* and *The masked provider keys* below) |
+| `credentials.envVars` | on Linux only: the forge tokens that `agentbox` exports, then the frontend's provider keys, each masked for the hosts that need it (*The masked forge tokens* and *The masked provider keys* below) |
 | `allowPty` | `true`, for every frontend; `srt` then allows pseudo-terminals, which the frontend's terminal user interface needs, on macOS only ([The launcher `agentbox`](../safeguards/sandbox.md#the-launcher-agentbox)) |
 
 Each `~` and `~/` prefix becomes the home directory, so the files hold absolute paths. A list holds
@@ -177,7 +177,7 @@ each frontend's `own`, so the file denies its reads, as the template does, and `
 hold it; the policy file still names it in `own`, for macOS. `srt` then masks the tokens that
 `agentbox` exports ([The forge tokens](#the-forge-tokens)): inside the box each variable holds a
 sentinel in place of a token, and `srt`'s proxy swaps the sentinel back in a request to an inject
-host. `credentials.envVars` holds 18 entries, in this order:
+host. `credentials.envVars` starts with 18 entries, in this order:
 
 | variable | `extract` | inject hosts |
 |:--|:--|:--|
@@ -237,7 +237,7 @@ forge tokens. A key with no such host is `{"name": …, "mode": "deny"}`, which 
 box. So the key of a provider at an `http://` URL, such as a server on `127.0.0.1`, is masked for no
 host: `srt` swaps a sentinel over plain HTTP only with `credentials.allowPlaintextInject`, which
 the file does not set. The inject hosts join those that `excludeDomains` leaves out, so `srt`
-terminates TLS at a keyed provider's host. `claude` and `antigravity` get no provider, so their
+terminates TLS at each of them. `claude` and `antigravity` get no provider, so their
 files hold the 18 forge entries alone. On macOS the files have no `credentials`, with keys or
 without.
 

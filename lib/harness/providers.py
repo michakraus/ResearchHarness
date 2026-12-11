@@ -525,7 +525,8 @@ CASES = [
     ),
     (
         "a file key with an absolute path and a segment that only begins with ..",
-        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:/x/..k}"\nfrontends = ["opencode"]\n',
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:/x/..k}"\n'
+        'frontends = ["opencode"]\n',
         {
             "o": {
                 "npm": "@ai-sdk/openai-compatible",
