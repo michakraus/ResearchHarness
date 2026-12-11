@@ -36,7 +36,8 @@ allow = [
 #               credential files by name; its file leaves them out of `denyWrite` and `denyRead`
 #               and adds them to `allowRead`. An entry can also be a file that the frontend reads
 #               only, such as Kaimon's token, which a write deny above it keeps read-only, or the
-#               forge token store, which git and the gh wrapper read in every frontend
+#               forge token store, which git and the gh wrapper read in every frontend on macOS;
+#               on Linux the renderer leaves the store out of `own`, and srt masks the tokens
 #   read_files  files below a read deny directory that the frontend reads and does not write; its
 #               file adds them to `allowRead` and writes the directory as the glob `<directory>/*`,
 #               which a file allow pierces in srt
