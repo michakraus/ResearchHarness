@@ -54,8 +54,9 @@ keys, for the store's host names:
   network.tlsTerminate       `excludeDomains`: each entry of `allowedDomains`, in order, without a
                              `:` and covering no inject host of `credentials.envVars`
 
-An entry of `allowedDomains`, its `:port` cut off, covers a host as srt matches them: `*.x` a
-strict subdomain of `x`, any other entry the same host, without case. On every other platform the
+An entry of `allowedDomains`, its `:port` cut off, covers a host as srt matches them, which
+`network.denies` tests: `*.x` a strict subdomain of `x`, any other entry the same host, without
+case; srt refuses a bare `*` there. On every other platform the
 file has neither key and lists the store as `own` says.
 
 Every `~` and `~/` prefix becomes the home directory, a list holds no entry twice, and the first
@@ -387,7 +388,9 @@ def srt_settings(
         # srt substitutes a sentinel only in a connection that it terminates, and refuses an
         # excluded entry with a port.
         net["tlsTerminate"] = {
-            "excludeDomains": [e for e in allowed if ":" not in e and not any(covers(e, h) for h in injected)]
+            "excludeDomains": [
+                e for e in allowed if ":" not in e and not any(network.denies(e, h) for h in injected)
+            ]
         }
         credentials["credentials"] = {"envVars": env_vars}
     return {
@@ -405,15 +408,6 @@ def srt_settings(
     }
 
 
-def covers(pattern: str, host: str) -> bool:
-    """Whether the domain pattern `pattern` covers `host`, as srt matches them: `*.x` a strict
-    subdomain of `x`, any other pattern the same host, without case."""
-    pattern, host = pattern.lower(), host.lower()
-    if pattern.startswith("*."):
-        return host.endswith(pattern[1:])
-    return host == pattern
-
-
 def masked_variables(allowed: Sequence[str], forge_hosts: Sequence[str]) -> list[dict[str, object]]:
     """srt's `credentials.envVars` of the forge tokens that sandbox/agentbox exports, for a file
     whose `allowedDomains` is `allowed` and a token store whose host names are `forge_hosts`:
@@ -425,7 +419,7 @@ def masked_variables(allowed: Sequence[str], forge_hosts: Sequence[str]) -> list
     others = sorted(h for h in forge_hosts if h != forge_module.GITHUB)
 
     def variable(name: str, candidates: Sequence[str], extract: str | None) -> dict[str, object]:
-        inject = [h for h in candidates if any(covers(p, h) for p in patterns)]
+        inject = [h for h in candidates if any(network.denies(p, h) for p in patterns)]
         if not inject:
             return {"name": name, "mode": "deny"}
         # An `extract` that matches nothing unsets the variable: the default leaves the real value.
@@ -501,7 +495,7 @@ def store_hosts(home: pathlib.Path) -> tuple[str, ...]:
     directories = [p for p in forge_module.listed(store) if p.is_dir()]
     if wrong := [p for p in directories if not forge_module.HOST.fullmatch(p.name)]:
         raise HarnessError(
-            f"{wrong[0]} is a directory of the token store whose name is no host name in lower case"
+            f"{str(wrong[0])!r} is a directory of the token store whose name is no host name in lower case"
         )
     return tuple(p.name for p in directories)
 
@@ -1902,8 +1896,9 @@ def mask_cover_cases(check: Check, root: pathlib.Path) -> None:
 def plan_store_cases(check: Check, root: pathlib.Path) -> None:
     """`plan_files` on Linux, with the dummy profile and an overlay that allows
     `gitlab.example.org`, on scratch homes whose token store holds the directories `github.com`
-    and `gitlab.example.org`, a directory `GitLab.example.org`, a file `gitlab.example.org`, no
-    store, and a store that cannot be listed; and on macOS with the first store."""
+    and `gitlab.example.org`, a directory `GitLab.example.org`, a directory whose name ends in a
+    newline, a file `gitlab.example.org`; with no store, a store that is a file, and a store that
+    cannot be listed; and on macOS with the first store."""
     profile = profile_module.load(profile_module.DUMMY)
     root.mkdir()
     overlay = root / "network.toml"
@@ -1946,8 +1941,19 @@ def plan_store_cases(check: Check, root: pathlib.Path) -> None:
         f"linux, a store directory GitLab.example.org: plan_files exits 2 with one line that names it: "
         f"{message!r}",
     )
+    newline = home_with("github.com", "gitlab.example.org\n")
+    message = refused(lambda: gitlab(newline))
+    check(
+        message is not None and "gitlab.example.org" in message and "\n" not in message,
+        f"linux, a store directory whose name ends in a newline: plan_files exits 2 with one line that "
+        f"names it: {message!r}",
+    )
+    store_file = home_with()
+    (store_file / forge_module.STORE).parent.mkdir(parents=True)
+    (store_file / forge_module.STORE).write_text("")
     for label, home in (
         ("no store", home_with()),
+        ("a store that is a file", store_file),
         ("a store with a file gitlab.example.org", home_with("github.com", files=["gitlab.example.org"])),
     ):
         got = gitlab(home)

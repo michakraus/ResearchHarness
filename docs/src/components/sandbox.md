@@ -190,21 +190,24 @@ pattern does not match is unset in the box, where the default `warn` would leave
 The host names of the store are the names of its directories, which `harness install` reads; the
 install exits with status 2 on a store that it cannot list and on a directory whose name is no
 host name in lower case, as for `forge.gitconfig`. The 18 variables are the same whatever the store
-holds, so a token that the store gains after the install never reaches the box unmasked: at worst
-its variable is of mode `deny` until the next install. An inject host stays
-only where an entry of `allowedDomains`, its `:port` cut off, covers it as `srt` matches them: an
-entry `*.x` a strict subdomain of `x`, any other entry the same host, without case. `srt` refuses
-the whole file on an inject host that `allowedDomains` does not cover, and on an empty list, so a
-variable with no inject host left is `{"name": …, "mode": "deny"}` instead: `srt` unsets it in the
-box.
+holds, so a token that the store gains after the install never reaches the box unmasked. Until the
+next install, its variable is either of mode `deny`, and unset, or masked for the hosts that the
+install read. A GitLab token that the store gains after an install that read only `github.com`
+goes into a git header, whose variable `srt` swaps in at `github.com`; and where a new GitLab host
+replaces the one that the install read, `srt` swaps `GITLAB_TOKEN` in at the old host. An inject
+host stays only where an entry of `allowedDomains`, its `:port` cut off, covers it as `srt` matches
+them: an entry `*.x` a strict subdomain of `x`, any other entry the same host, without case. `srt`
+refuses the whole file on an inject host that `allowedDomains` does not cover, and on an empty
+list, so a variable with no inject host left is `{"name": …, "mode": "deny"}` instead: `srt` unsets
+it in the box.
 
 `srt` swaps a sentinel only in a connection that it terminates, so the file also sets
 `network.tlsTerminate`; with it `srt` gives the box a trust bundle of its own certificate
-authority and Node's roots. `excludeDomains` holds each entry of `allowedDomains` that covers no inject host, so
-`srt` terminates TLS only at the hosts of the other entries, such as every subdomain of
-`github.com` that `*.github.com` covers. An entry with a port stays out of `excludeDomains`, which
-refuses one; Kaimon's `127.0.0.1:2828` is plain HTTP, and `srt` passes a `CONNECT` that does not
-start a TLS handshake as an opaque tunnel.
+authority and Node's roots. `excludeDomains` holds each entry of `allowedDomains` that covers no
+inject host, so `srt` terminates TLS only at the hosts of the other entries, such as every
+subdomain of `github.com` that `*.github.com` covers. An entry with a port stays out of
+`excludeDomains`, which refuses one; Kaimon's `127.0.0.1:2828` is plain HTTP, and `srt` passes a
+`CONNECT` that does not start a TLS handshake as an opaque tunnel.
 
 Two limits hold. `srt` swaps a sentinel in the body of a request too, so a command in the box can
 still send a token to each inject host of its variable, in an issue comment through
