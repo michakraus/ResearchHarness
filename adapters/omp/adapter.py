@@ -1181,7 +1181,7 @@ def omp_cases(case, fresh, run):
     limits = load_models(REPO / "examples" / "models.toml").context_limits
     yml = omp_config(agent / "models.yml")
     # The install of the case ran on this machine, so its renderer had this platform.
-    own = providers.omp(providers.load(base / "providers.toml"), sys.platform)
+    own = providers.omp(providers.load(cast("pathlib.Path", base) / "providers.toml"), sys.platform)
     case(
         lambda: (
             own

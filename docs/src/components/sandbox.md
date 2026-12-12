@@ -421,9 +421,10 @@ broker's directory, so a process in the sandbox cannot replace `<pid>.addr` or `
 **The provider keys.** Where `uname -s` gives `Linux`, `agentbox` reads, after the forge tokens
 and before the broker, the key list `~/.config/research-harness/sandbox/<policy name>.keys` that
 the install writes. A missing list exports nothing and prints nothing; a list that is no readable
-file gets one line on stderr. A line whose variable is not `AGENTBOX_KEY_` followed by `A-Z`,
-`0-9` and `_`, or whose path does not start with `/` or holds white space, gets one line on stderr
-that names the list and the line's number. For each other line `agentbox` unsets the variable,
+file gets one line on stderr. The path of a line is the rest of the line after its first space, so
+a home directory with a space works. A line whose variable is not `AGENTBOX_KEY_` followed by
+`A-Z`, `0-9` and `_`, or whose path does not start with `/` or holds a control character, gets one
+line on stderr that names the list and the line's number. For each other line `agentbox` unsets the variable,
 the caller's value too, and exports it as the first line of the file where the file is a regular
 file and that line is not empty and holds no NUL byte, no white space and no control character;
 otherwise it prints one line on stderr that names the file. No line on stderr holds a key, and no
