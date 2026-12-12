@@ -124,16 +124,17 @@
 #
 # The provider keys: where `uname -s` gives Linux, the script reads the key list
 # ~/.config/research-harness/sandbox/<policy name>.keys that `harness install` writes, one line
-# "<variable> <path>" per {file:} key of the frontend's providers. A missing list exports nothing
-# and writes nothing; a list that is no readable file gets one line on stderr that names it. A
-# line whose <variable> is not AGENTBOX_KEY_ followed by A-Z, 0-9 and _, or whose <path> does not
-# start with / or holds white space, gets one line on stderr that names the list and the line's
-# number. For every other line it unsets <variable>, the caller's value too, and exports it as the
-# first line of <path> where <path> is a regular file and that line is not empty and holds no NUL
-# byte, no white space and no control character; otherwise it writes one line on stderr that
-# names <path>. No line on stderr holds a key, and no key is an argument of a program: sed reads
-# each file. srt masks each listed variable for the hosts of its providers that the frontend's
-# network list covers (lib/harness/sandbox.py).
+# "<variable> <path>" per {file:} key of the frontend's providers, <path> the rest of the line
+# after its first space, so that a home directory with a space works. A missing list exports
+# nothing and writes nothing; a list that is no readable file gets one line on stderr that names
+# it. A line whose <variable> is not AGENTBOX_KEY_ followed by A-Z, 0-9 and _, or whose <path>
+# does not start with / or holds a control character, gets one line on stderr that names the
+# list and the line's number. For every other line it unsets <variable>, the caller's value too,
+# and exports it as the first line of <path> where <path> is a regular file and that line is not
+# empty and holds no NUL byte, no white space and no control character; otherwise it writes one
+# line on stderr that names <path>. No line on stderr holds a key, and no key is an argument of a
+# program: sed reads each file. srt masks each listed variable for the hosts of its providers
+# that the frontend's network list covers (lib/harness/sandbox.py).
 # A key file added after the install reaches no box until the next install writes the list again.
 # Elsewhere the script reads no list.
 #
@@ -485,9 +486,10 @@ forge() {
     export GITLAB_HOST GITLAB_TOKEN
 }
 
-# keyfile <list>: print, for each line of the key list <list> that is "<variable> <path>", with
-# <variable> AGENTBOX_KEY_ followed by at least one of A-Z, 0-9 and _ and <path> starting with /
-# and free of white space, either "+ <variable> <key>", <key> the first line of <path>, where
+# keyfile <list>: print, for each line of the key list <list> that is "<variable> <path>", <path>
+# the rest of the line after its first space, with <variable> AGENTBOX_KEY_ followed by at least
+# one of A-Z, 0-9 and _ and <path> starting with / and free of control characters, so that a home
+# directory with a space works, either "+ <variable> <key>", <key> the first line of <path>, where
 # <path> is a regular file and that line is not empty and holds no NUL byte, no white space and no
 # control character, or "- <variable>" with one line on stderr that names <path>. Each other line
 # gets one line on stderr that names <list> and the line's number. No line on stderr holds a key or
@@ -516,7 +518,7 @@ keyfile() {
         *) variable= ;;
         esac
         case $path in
-        *[[:space:]]*) variable= ;;
+        *[[:cntrl:]]*) variable= ;;
         /*) ;;
         *) variable= ;;
         esac

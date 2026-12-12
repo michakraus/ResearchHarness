@@ -115,9 +115,12 @@ import os
 import pathlib
 import re
 import stat
+import sys
 import tempfile
 import types
+from collections.abc import Callable
 from typing import Any, cast
+from unittest import mock
 
 from harness import REPO, HarnessError, frontends, frontmatter, install, jsonio, providers
 from harness import profile as profile_module
@@ -698,7 +701,7 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     except FileNotFoundError:
         chains = {}
     where = profile_module.providers_path(ctx.args.profile)
-    own = providers.omp(providers.load(where))
+    own = providers.omp(providers.load(where), sys.platform)
     files = render_files(
         ctx.profile,
         rules,
@@ -837,7 +840,7 @@ def selftest():
 
     total = wrong = 0
 
-    def check(ok, label):
+    def check(ok: object, label: str) -> None:
         nonlocal total, wrong
         total, wrong = total + 1, wrong + (not ok)
         print(f"{'ok ' if ok else 'BAD'}  omp: {label}")
@@ -845,7 +848,44 @@ def selftest():
     with tempfile.TemporaryDirectory() as tmp:
         scratch = Scratch(check, tmp)
         omp_cases(scratch.case, scratch.fresh, scratch.run)
+    with tempfile.TemporaryDirectory() as tmp:
+        key_platform_cases(check, pathlib.Path(tmp))
     return total, wrong
+
+
+def key_platform_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """`plan` with the dummy profile, the agent directory `tmp`/agent, and beside the profile path
+    `tmp`/profile.toml a providers.toml whose provider `g` has a `{file:}` key: under `sys.platform`
+    patched to linux the `apiKey` of `g` in models.yml is its variable, and under darwin a `!cat`
+    of its file."""
+    (tmp / "agent").mkdir()
+    (tmp / "providers.toml").write_text(
+        '[g]\napi = "openai-compatible"\nurl = "https://h.example.org/v1"\nkey = "{file:~/k/g-key}"\n'
+    )
+    ctx = argparse.Namespace(
+        args=argparse.Namespace(profile=str(tmp / "profile.toml"), force=False),
+        profile=profile_module.load(profile_module.DUMMY),
+        models=REPO / "examples" / "models.toml",
+        agents=REPO / "agents",
+        # A skill-sections/ file needs its skill among the shared files.
+        plans={
+            "claude": types.SimpleNamespace(
+                rules=[], shared=[("skills/build-part/SKILL.md", b"---\nname: build-part\n---\n", 0o644)]
+            )
+        },
+    )
+    for platform, want in (("linux", "AGENTBOX_KEY_G_KEY"), ("darwin", "!cat ~/k/g-key")):
+        try:
+            with (
+                mock.patch("sys.platform", platform),
+                mock.patch.dict(os.environ, PI_CODING_AGENT_DIR=str(tmp / "agent")),
+            ):
+                files = cast("list[tuple[pathlib.Path, bytes, int | None, str, bool]]", plan(ctx).files)
+            data = next(data for _, data, _, label, _ in files if label == "omp/models.yml")
+            got: object = cast("dict[str, Any]", omp_config_text(data.decode()))["providers"]["g"]["apiKey"]
+        except HarnessError as e:
+            got = f"exit 2: {e}"
+        check(got == want, f"plan on {platform} renders the file key of providers.toml as {want}: {got}")
 
 
 def omp_config(path):
@@ -1140,7 +1180,8 @@ def omp_cases(case, fresh, run):
     )
     limits = load_models(REPO / "examples" / "models.toml").context_limits
     yml = omp_config(agent / "models.yml")
-    own = providers.omp(providers.load(base / "providers.toml"))
+    # The install of the case ran on this machine, so its renderer had this platform.
+    own = providers.omp(providers.load(cast("pathlib.Path", base) / "providers.toml"), sys.platform)
     case(
         lambda: (
             own

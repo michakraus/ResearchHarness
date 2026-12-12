@@ -11,8 +11,11 @@ it in `<provider>/<model>`:
              `baseUrl`, without the `/v1` for "anthropic", whose client appends `/v1/messages`
   name       optional: OpenCode's `name`
   key        optional: `{env:VAR}` or `{file:PATH}`, OpenCode's `options.apiKey` as written,
-             oh-my-pi's `apiKey` as `VAR` or `!cat PATH`. A literal key is refused, and so is
-             a PATH that starts with neither `~/` nor `/` or holds a `..` segment.
+             oh-my-pi's `apiKey` as `VAR` or `!cat PATH`; on Linux a `{file:PATH}` key is
+             `{env:AGENTBOX_KEY_<NAME>}` and `AGENTBOX_KEY_<NAME>` instead, the variable that
+             sandbox/agentbox exports the file's key in (`file_variable`). A literal key is
+             refused, and so is a PATH that starts with neither `~/` nor `/`, holds a `..`
+             segment, or ends in an empty component or the component `.` or `~`.
   frontends  optional: the frontends that get the provider, by default FRONTENDS
   models     optional: a table of model tables, keyed by the model id, each with
                name       optional: the model's `name` in both
@@ -31,7 +34,13 @@ it in `<provider>/<model>`:
                opencode, omp  optional: the frontend's own keys of the model, merged over the rest
   opencode, omp  optional: the frontend's own keys of the provider, merged over the rest
 
-A frontend's own table merges table by table; any other value replaces the generated one. Any
+`opencode` and `omp` take the platform, a `sys.platform` value, and the adapters pass
+`sys.platform`. The rendered files serve sandbox/agentbox and a plain terminal alike, so a
+frontend that runs outside sandbox/agentbox on Linux reads an unset variable and gets no key from
+a file.
+
+A frontend's own table merges table by table; any other value replaces the generated one, so a
+frontend's own `apiKey` replaces the rendered key on every platform. Any
 other key and a value of the wrong type exit 2 and name the file. The profile's loader refuses the
 retired keys `opencode_providers` and `omp_providers` (`profile.load`).
 
@@ -39,7 +48,8 @@ retired keys `opencode_providers` and `omp_providers` (`profile.load`).
 and the key lists of sandbox.py: `VAR` of an `{env:VAR}` key, and AGENTBOX_KEY_ followed by the
 last component of PATH, in upper case and with `_` for each character other than A-Z and 0-9, of
 a `{file:PATH}` key, which sandbox/agentbox exports on Linux; each with the hosts of its
-`https://` providers.
+`https://` providers. It refuses an `{env:VAR}` key whose VAR is a variable that the box needs:
+one that starts with BOX_PREFIXES, or one of BOX_VARIABLES.
 
 The module has no subcommand; its cases run in `harness test`.
 """
@@ -69,6 +79,36 @@ ENV_KEY = re.compile(r"\{env:([A-Z_][A-Z0-9_]*)\}")
 FILE_KEY = re.compile(r"\{file:([A-Za-z0-9_./~+-]+)\}")
 # The start of the variable that sandbox/agentbox exports a `{file:PATH}` key in, on Linux.
 KEY_PREFIX = "AGENTBOX_KEY_"
+# The starts of the variables that no `{env:VAR}` key may name: sandbox/agentbox sets those of the
+# first, and git reads its configuration from those of the second.
+BOX_PREFIXES = ("AGENTBOX_", "GIT_CONFIG_")
+# The other variables that no `{env:VAR}` key may name: PATH and HOME; those that sandbox/agentbox
+# assigns or removes, as its header lists them; and those that srt sets in the box. ENV_KEY admits
+# no lower-case name, so the list holds none, and a lower-case proxy variable is refused all the same.
+BOX_VARIABLES = (
+    "PATH",
+    "HOME",
+    "AGENTBOX",
+    "UV_CACHE_DIR",
+    "TEXMFVAR",
+    "GLAB_CONFIG_DIR",
+    "GH_CONFIG_DIR",
+    "GIT_TERMINAL_PROMPT",
+    "GITLAB_HOST",
+    "GITLAB_TOKEN",
+    "GITLAB_ACCESS_TOKEN",
+    "OAUTH_TOKEN",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "SSL_CERT_FILE",
+    "NODE_EXTRA_CA_CERTS",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "GIT_SSL_CAINFO",
+    "DENO_CERT",
+)
 
 
 def load(path: str | pathlib.Path) -> dict[str, Any]:
@@ -109,9 +149,10 @@ def check(path, name, provider):
         and (ENV_KEY.fullmatch(provider["key"]) or FILE_KEY.fullmatch(provider["key"]))
     ):
         raise HarnessError(f"{where}: `key` is {{env:VARIABLE}} or {{file:PATH}}, never the key itself")
-    if "key" in provider and outside(cast(str, provider["key"])):
+    if "key" in provider and (outside(cast(str, provider["key"])) or nameless(cast(str, provider["key"]))):
         raise HarnessError(
-            f"{where}: the PATH of a {{file:PATH}} key starts with ~/ or /, and holds no .. segment"
+            f"{where}: the PATH of a {{file:PATH}} key starts with ~/ or /, holds no .. segment, and ends "
+            f"in a file name other than . and ~"
         )
     frontends = provider.get("frontends", list(FRONTENDS))
     if not (
@@ -156,6 +197,15 @@ def outside(key: str) -> bool:
     )
 
 
+def nameless(key: str) -> bool:
+    """Whether `key` is a `{file:PATH}` key whose PATH has an empty last component, or `.` or `~`
+    as its last component: `/`, `~/`, `/x/` and `/x/.` name a directory, not a key file, and
+    `file_variable` would give `/`, `/.`, `~/` and `~/.` the variable AGENTBOX_KEY_ with nothing or
+    `_` after it. Every other PATH ends in the component that `file_variable` reads."""
+    found = FILE_KEY.fullmatch(key)
+    return found is not None and found.group(1).split("/")[-1] in ("", ".", "~")
+
+
 @dataclass(frozen=True)
 class Key:
     """A provider key of a frontend: the variable that holds it, the PATH of a `{file:PATH}` key as
@@ -189,8 +239,9 @@ def frontend_keys(
     variable: `VAR` of an `{env:VAR}` key, `file_variable` of a `{file:PATH}` key; each with the
     hosts of the providers of the key whose `url` is `https://`, each once, sorted. Exits 2,
     naming the providers, where two `{file:}` keys with different paths, or an `{env:}` and a
-    `{file:}` key, give one variable, and where an `{env:VAR}` key's VAR starts with `AGENTBOX_`,
-    which sandbox/agentbox sets, or is one of `reserved`."""
+    `{file:}` key, give one variable, and, naming the providers and the variable, where an
+    `{env:VAR}` key's VAR starts with one of BOX_PREFIXES, or is one of BOX_VARIABLES or of
+    `reserved`."""
     found: dict[str, list[tuple[str, str | None, str | None]]] = {}
     for name, p in chosen(providers, frontend).items():
         if not isinstance(key := p.get("key"), str):
@@ -212,8 +263,12 @@ def frontend_keys(
             raise HarnessError(
                 f"{names}: two {{file:}} keys with different paths give one variable {variable}"
             )
-        if None in paths and (variable.startswith("AGENTBOX_") or variable in reserved):
-            raise HarnessError(f"{names}: the {{env:}} key {variable} is a variable that agentbox sets")
+        if None in paths and (
+            variable.startswith(BOX_PREFIXES) or variable in BOX_VARIABLES or variable in reserved
+        ):
+            raise HarnessError(
+                f"{names}: the {{env:}} key {variable} is a variable that the box needs; rename it"
+            )
         hosts = tuple(sorted({host for _, _, host in uses if host is not None}))
         keys.append(Key(variable, uses[0][1], hosts))
     return keys
@@ -232,14 +287,25 @@ def chosen(providers, frontend):
     return {n: p for n, p in providers.items() if frontend in p.get("frontends", FRONTENDS)}
 
 
-def opencode(providers: dict[str, Any]) -> dict[str, Any]:
-    """{name: entry} of the `provider` object of opencode.jsonc."""
+def boxed(key: str, platform: str) -> str:
+    """The `key` of a provider as the frontends read it on `platform`, a `sys.platform` value: on
+    Linux a `{file:PATH}` key is `{env:VAR}` of the variable that sandbox/agentbox exports it in
+    (`file_variable`); every other key, and every key on another platform, as written."""
+    found = FILE_KEY.fullmatch(key)
+    if platform == "linux" and found is not None:
+        return f"{{env:{file_variable(found.group(1))}}}"
+    return key
+
+
+def opencode(providers: dict[str, Any], platform: str) -> dict[str, Any]:
+    """{name: entry} of the `provider` object of opencode.jsonc on `platform`, a `sys.platform`
+    value."""
     out = {}
     for name, p in chosen(providers, "opencode").items():
         entry = {
             "npm": APIS[p["api"]][0],
             **({"name": p["name"]} if "name" in p else {}),
-            "options": {"baseURL": p["url"], **({"apiKey": p["key"]} if "key" in p else {})},
+            "options": {"baseURL": p["url"], **({"apiKey": boxed(p["key"], platform)} if "key" in p else {})},
         }
         if "models" in p:
             entry["models"] = {}
@@ -254,16 +320,17 @@ def opencode(providers: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def omp(providers: dict[str, Any]) -> dict[str, Any]:
-    """{name: entry} of the `providers` of oh-my-pi's models.yml."""
+def omp(providers: dict[str, Any], platform: str) -> dict[str, Any]:
+    """{name: entry} of the `providers` of oh-my-pi's models.yml on `platform`, a `sys.platform`
+    value."""
     out = {}
     for name, p in chosen(providers, "omp").items():
         url = p["url"].rstrip("/").removesuffix("/v1") if p["api"] == "anthropic" else p["url"]
         entry = {"baseUrl": url, "api": APIS[p["api"]][1]}
         if "key" in p:
-            env = ENV_KEY.fullmatch(p["key"])
             # check() admits a `key` of the {env:...} or the {file:...} form only.
-            form = cast(str, p["key"])
+            form = boxed(cast(str, p["key"]), platform)
+            env = ENV_KEY.fullmatch(form)
             key = env or FILE_KEY.fullmatch(form)
             if key is None:
                 raise HarnessError(f"[{name}]: `key` is {{env:VARIABLE}} or {{file:PATH}}")
@@ -535,7 +602,96 @@ CASES = [
         },
         {},
     ),
+    (
+        "an env key in lower case",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{env:my_key}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key of the root directory",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:/}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key of the home directory",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:~/}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key whose path ends in /",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:/x/}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key whose last component is ~",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:/x/~}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key of the root directory as /.",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:/.}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key of the home directory as ~/.",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:~/.}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key whose last component is .",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:/x/.}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key whose last component only begins with .",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:~/.k}"\nfrontends = ["omp"]\n',
+        {},
+        {"o": {"baseUrl": "https://h/v1", "api": "openai-completions", "apiKey": "!cat ~/.k"}},
+    ),
+    (
+        "a file key of another user's home directory",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:~k/a}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key whose last component only begins with ~",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:/x/~k}"\nfrontends = ["omp"]\n',
+        {},
+        {"o": {"baseUrl": "https://h/v1", "api": "openai-completions", "apiKey": "!cat /x/~k"}},
+    ),
 ]
+# CASES render for this platform, on which the frontends read a `{file:}` key from its file.
+CASES_PLATFORM = "darwin"
+
+# The providers of the platform cases: a file key, an env key, and a file key under oh-my-pi's own
+# `apiKey`.
+PLATFORM_PROVIDERS = (
+    '[a]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:~/k/a-key}"\n'
+    '[d]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{env:MY_KEY}"\n'
+    '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:~/k/o}"\nomp = { apiKey = "OWN" }\n'
+)
+# platform -> ({provider: OpenCode's `options.apiKey`}, {provider: oh-my-pi's `apiKey`}).
+PLATFORM_CASES = {
+    "linux": (
+        {"a": "{env:AGENTBOX_KEY_A_KEY}", "d": "{env:MY_KEY}", "o": "{env:AGENTBOX_KEY_O}"},
+        {"a": "AGENTBOX_KEY_A_KEY", "d": "MY_KEY", "o": "OWN"},
+    ),
+    "darwin": (
+        {"a": "{file:~/k/a-key}", "d": "{env:MY_KEY}", "o": "{file:~/k/o}"},
+        {"a": "!cat ~/k/a-key", "d": "MY_KEY", "o": "OWN"},
+    ),
+}
+# Every platform other than Linux renders as macOS does.
+PLATFORM_CASES["freebsd14"] = PLATFORM_CASES["darwin"]
 
 # The providers of the key cases, here and in sandbox.py: one with an {env:} key, first, so that
 # the keys' order is not the file's; two that share one key file, one of oh-my-pi alone, one over
@@ -549,8 +705,9 @@ KEYED = (
     '[c]\napi = "openai-compatible"\nurl = "http://127.0.0.1:8080/v1"\nkey = "{file:~/k/c}"\n'
     '[l]\napi = "openai-compatible"\nurl = "http://127.0.0.1:8081/v1"\n'
 )
-# The variables that the key cases reserve, as sandbox.py reserves the forge variables.
-RESERVED = ("GITLAB_TOKEN", "GIT_CONFIG_VALUE_3")
+# The variables that the key cases reserve, as sandbox.py reserves the forge variables; the last
+# is neither in BOX_VARIABLES nor of BOX_PREFIXES.
+RESERVED = ("GITLAB_TOKEN", "GIT_CONFIG_VALUE_3", "RESERVED_KEY")
 
 
 def keyed(name: str, key: str, url: str = "https://h.example.org/v1", extra: str = "") -> str:
@@ -621,12 +778,70 @@ KEY_CASES: list[tuple[str, str, str, list[tuple[str, str | None, tuple[str, ...]
     ("an env key of a reserved variable", keyed("p", "{env:GIT_CONFIG_VALUE_3}"), "omp", ("[p]",)),
     ("an env key of the first reserved variable", keyed("p", "{env:GITLAB_TOKEN}"), "omp", ("[p]",)),
     (
+        "an env key of a reserved variable that the box does not name",
+        keyed("p", "{env:RESERVED_KEY}"),
+        "omp",
+        ("[p]", "RESERVED_KEY"),
+    ),
+    (
         "an env key and a file key of one variable",
         keyed("p", "{env:AGENTBOX_KEY_X}") + keyed("q", "{file:~/k/x}"),
         "opencode",
         ("[p]", "[q]", "AGENTBOX_KEY_X", "both"),
     ),
     ("an env key of an AGENTBOX_KEY_ variable alone", keyed("p", "{env:AGENTBOX_KEY_X}"), "omp", ("[p]",)),
+    (
+        "an env key whose name only ends in a reserved variable",
+        keyed("p", "{env:MY_PATH}"),
+        "omp",
+        [("MY_PATH", None, ("h.example.org",))],
+    ),
+    (
+        "an env key whose name only begins like git's configuration variables",
+        keyed("p", "{env:GIT_CONFIGURED}"),
+        "omp",
+        [("GIT_CONFIGURED", None, ("h.example.org",))],
+    ),
+    *(
+        (f"an env key of the box's variable {name}", keyed("p", f"{{env:{name}}}"), "opencode", ("[p]", name))
+        for name in (
+            "PATH",
+            "HOME",
+            "AGENTBOX",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_KEY_0",
+            "GIT_CONFIG_PARAMETERS",
+            "GITLAB_HOST",
+            "GITLAB_ACCESS_TOKEN",
+            "OAUTH_TOKEN",
+            "GIT_TERMINAL_PROMPT",
+            "GLAB_CONFIG_DIR",
+            "GH_CONFIG_DIR",
+            "UV_CACHE_DIR",
+            "TEXMFVAR",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+            "SSL_CERT_FILE",
+            "NODE_EXTRA_CA_CERTS",
+            "REQUESTS_CA_BUNDLE",
+            "CURL_CA_BUNDLE",
+            "GIT_SSL_CAINFO",
+            "DENO_CERT",
+        )
+    ),
+    # A lower-case name of a variable that the box needs: check() refuses it, as ENV_KEY admits no
+    # lower-case name, so frontend_keys never sees it.
+    *(
+        (
+            f"an env key of {name}, in lower case, which check() refuses",
+            keyed("p", f"{{env:{name}}}"),
+            "opencode",
+            ("[p]",),
+        )
+        for name in ("http_proxy", "https_proxy", "all_proxy", "no_proxy", "npm_config_cache")
+    ),
 ]
 
 
@@ -645,7 +860,7 @@ def selftest():
             path.write_text(text)
             try:
                 table = load(path)
-                got = (opencode(table), omp(table))
+                got = (opencode(table, CASES_PLATFORM), omp(table, CASES_PLATFORM))
                 message = ""
             except HarnessError as e:
                 got, message = None, str(e)
@@ -657,6 +872,18 @@ def selftest():
             else:
                 report(got == (expected_opencode, expected_omp), f"{label}: {got}")
         report(load(pathlib.Path(tmp) / "missing.toml") == {}, "a missing file holds no provider")
+        path.write_text(PLATFORM_PROVIDERS)
+        table = load(path)
+        for platform, (expected_opencode, expected_omp) in PLATFORM_CASES.items():
+            keys = (
+                {name: entry["options"].get("apiKey") for name, entry in opencode(table, platform).items()},
+                {name: entry.get("apiKey") for name, entry in omp(table, platform).items()},
+            )
+            report(
+                keys == (expected_opencode, expected_omp),
+                f"on {platform}, OpenCode's options.apiKey and oh-my-pi's apiKey of a file key, an env key "
+                f"and a file key under oh-my-pi's own apiKey: {keys}",
+            )
         for label, text, frontend, expected in KEY_CASES:
             path.write_text(text)
             try:

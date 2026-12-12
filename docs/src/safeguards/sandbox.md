@@ -160,9 +160,9 @@ through Kaimon's `ex` under [Kaimon's profile](#the-daemon-profiles), which allo
 connection but to the loopback address and to Kaimon's own sockets. The files of Claude Code and
 Antigravity deny reads of the token: each keeps Kaimon's bearer in its own configuration,
 `~/.claude.json` and `~/.gemini/config/mcp_config.json`, which the frontend and its commands
-can read. OpenCode and oh-my-pi also read the provider tokens `gwdg-token`, `opendesign-token`
-and `tokenharbor-token` below `~/.config/api-keys`, and a command that either frontend runs can
-read them too ([The policy file](../components/sandbox.md#the-policy-file)).
+can read. On macOS OpenCode and oh-my-pi also read the key file of each `{file:PATH}` key of
+their providers in `providers.toml`, and a command that either frontend runs can read it too; on
+Linux neither reads a key file ([The policy file](../components/sandbox.md#the-policy-file)).
 
 **On macOS a frontend can read every forge token; on Linux it gets sentinels.** `agentbox`
 exports the one GitLab token as `GITLAB_TOKEN`, up to 16 tokens of the token store
@@ -193,9 +193,13 @@ no box until the next install. Each frontend's settings file masks these variabl
 `VAR` of each `{env:VAR}` key, after the forge tokens: inside the box each holds a sentinel, which
 `srt`'s proxy swaps for the key only in a request to the hosts of the key's `https://` providers
 that `allowedDomains` covers. A key with no such host, such as that of a provider at an `http://`
-URL, is of mode `deny` and unset in the box. The frontends still read their key files themselves,
-so a command that OpenCode or oh-my-pi runs can still read the three provider tokens. On macOS
-`agentbox` exports no key and the files mask none
+URL, is of mode `deny` and unset in the box. The frontends read a `{file:}` key from its variable
+there, and no settings file allows a read of a key file, so a command in the box sees the
+sentinel or no variable. A command can still send the sentinel to the key's own hosts, in the
+body of a request too, and `srt` swaps in the key there (K278). A frontend that starts outside
+`agentbox` on Linux has no key from a file. A frontend's own `apiKey` in `providers.toml` is
+neither exported nor masked. On macOS `agentbox` exports no key, the files mask none, and each
+frontend reads the key files of its providers, which a command that it runs can read too
 ([The masked provider keys](../components/sandbox.md#the-masked-provider-keys)).
 
 **No frontend can read the dotfiles token.** The token of the dotfiles,

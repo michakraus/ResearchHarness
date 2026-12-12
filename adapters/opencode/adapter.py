@@ -94,6 +94,7 @@ import os
 import pathlib
 import re
 import shutil
+import sys
 import tempfile
 import tomllib
 import types
@@ -743,7 +744,7 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
         # name the same provider: the provider's entry would replace the limit's.
         limits = context_providers(models)
         path = profile_module.providers_path(ctx.args.profile)
-        own = providers.opencode(providers.load(path))
+        own = providers.opencode(providers.load(path), sys.platform)
         if clash := [json.dumps(p) for p in limits if p in own]:
             raise HarnessError(
                 f"{models.path}: a context limit names the provider {', '.join(clash)}, "
@@ -1176,7 +1177,8 @@ def selftest():
         tomllib.loads(
             '[local]\napi = "openai-compatible"\nurl = "http://127.0.0.1:8080/v1"\n'
             '[local.models."org/model:7b"]\nname = "M"\ncontext = 1000\noutput = 100\n'
-        )
+        ),
+        "darwin",
     )
     entries = context_providers(limits) | own
     text = profile_module.render_file(
@@ -1406,7 +1408,47 @@ def selftest():
 
     with tempfile.TemporaryDirectory() as tmp:
         install_cases(check, pathlib.Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        key_platform_cases(cast("Callable[[object, str], None]", check), pathlib.Path(tmp))
     return total, wrong
+
+
+def key_platform_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """`plan` with the dummy profile, the configuration directory `tmp`/opencode, and beside the
+    profile path `tmp`/profile.toml a providers.toml whose provider `g` has a `{file:}` key: under
+    `sys.platform` patched to linux the rendered `options.apiKey` of `g` is its variable, and under
+    darwin its file."""
+    (tmp / "opencode").mkdir()
+    (tmp / "providers.toml").write_text(
+        '[g]\napi = "openai-compatible"\nurl = "https://h.example.org/v1"\nkey = "{file:~/k/g-key}"\n'
+    )
+    ctx = argparse.Namespace(
+        args=argparse.Namespace(profile=str(tmp / "profile.toml"), force=False),
+        profile=profile_module.load(profile_module.DUMMY),
+        models=REPO / "examples" / "models.toml",
+        agents=sources.AGENTS,
+        # A skill-sections/ file needs its skill among the shared files.
+        plans={
+            "claude": types.SimpleNamespace(
+                rules=[], shared=[("skills/build-part/SKILL.md", b"---\nname: build-part\n---\n", 0o644)]
+            )
+        },
+    )
+    for platform, want in (("linux", "{env:AGENTBOX_KEY_G_KEY}"), ("darwin", "{file:~/k/g-key}")):
+        try:
+            with (
+                mock.patch("sys.platform", platform),
+                mock.patch.dict(os.environ, OPENCODE_CONFIG_DIR=str(tmp / "opencode")),
+            ):
+                files = cast("list[tuple[pathlib.Path, bytes, int | None, str, bool]]", plan(ctx).files)
+            data = next(data for _, data, _, label, *_ in files if label == "opencode.jsonc")
+            config: dict[str, Any] = jsonio.loads(
+                re.sub(r"(?m)^\s*//.*$", "", data.decode()), where="opencode.jsonc"
+            )
+            got: object = config["provider"]["g"]["options"]["apiKey"]
+        except HarnessError as e:
+            got = f"exit 2: {e}"
+        check(got == want, f"plan on {platform} renders the file key of providers.toml as {want}: {got}")
 
 
 def install_cases(check, tmp):

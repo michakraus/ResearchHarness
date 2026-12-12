@@ -1591,7 +1591,7 @@
 - kind: upstream
 - found: 2026-12-08, the probe battery on the DGX Spark after Harness #481
 
-### K278 · On Linux, srt swaps a masked forge token into a request body too, so a command in the box can publish the token at each inject host of its variable.
+### K278 · On Linux, srt swaps a masked forge token or provider key into a request body too, so a command in the box can publish the token or the key at each inject host of its variable.
 
 - location: `lib/harness/sandbox.py` `def masked_variables(`
 - evidence: srt 0.0.81 builds a body injector beside the header injector
@@ -1602,7 +1602,10 @@
   token there. The masking keeps each token only from every host that is not one of its inject
   hosts. `GIT_CONFIG_VALUE_0` to `_15` share the inject hosts `github.com` and the store's other
   hosts, so a GitHub token of a git header can be published at a GitLab host too, and a GitLab
-  token at `github.com`.
+  token at `github.com`. The provider keys, `AGENTBOX_KEY_<NAME>` of a `{file:}` key and `VAR` of
+  an `{env:VAR}` key, have the hosts of their `https://` providers as inject hosts, so a command
+  that sends a key's sentinel in a request body to one of its provider's hosts sends the key to
+  that provider.
 - kind: upstream
 - found: 2026-12-11, a limit of the masking that the plan decided (srt 0.0.81)
 
@@ -1617,3 +1620,18 @@
   which reads the variables.
 - kind: upstream
 - found: 2026-12-11, a limit of the masking that the plan decided
+
+### K280 · On macOS, the probe R4 expects `allowed` for opencode and omp even where no provider of the frontend names a key file below `~/.config/api-keys`, so it reports `MISMATCH` for a correct configuration.
+
+- location: `scripts/probe-agentbox.py` `listing = "allowed" if frontend in ("opencode", "omp") else "refused"`
+- evidence: `lib/harness/sandbox.py` `def read_globs(` replaces the literal read deny entry
+  `<home>/.config/api-keys` with `<home>/.config/api-keys/*` only where a read file of the
+  frontend lies strictly below it. `sandbox/policy.toml` gives every frontend `read_files = []`,
+  so on macOS the read files of opencode and omp come only from the `{file:}` keys of their
+  providers in `providers.toml`. Where no such key names a file below `~/.config/api-keys`, the
+  srt file of the frontend denies the directory itself, `ls -A` is refused, and R4 reports
+  `MISMATCH` against its fixed `allowed`.
+- kind: defect
+- found: #506, a limit of the form that the plan decided: the spec of the provider keys
+  keeps the probe as on the base, and its gate checks
+  `git diff --quiet "$BASE" HEAD -- scripts/probe-agentbox.py`
