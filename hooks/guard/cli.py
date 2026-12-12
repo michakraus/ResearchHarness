@@ -32,10 +32,10 @@ def main(argv: list[str], stdin: BinaryIO, stdout: TextIO, stderr: TextIO) -> in
         return claude.answer(verdict, stdout, stderr)
     if argv == ["--from", "antigravity"]:
         try:
-            verdict, shell = antigravity.decide(stdin.read())
+            verdict, shell, allow = antigravity.decide(stdin.read())
         except HarnessError as error:
-            verdict, shell = unreadable(error), False
-        return antigravity.answer(verdict, stdout, shell=shell)
+            verdict, shell, allow = unreadable(error), False, False
+        return antigravity.answer(verdict, stdout, shell=shell, allow=allow)
     for name, table in (("opencode", opencode), ("omp", omp)):
         if argv == ["--from", name]:
             try:

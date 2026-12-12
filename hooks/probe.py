@@ -6241,7 +6241,7 @@ class AgyFixture:
 
 def agy_record_cases(report: AgyReport, home: str) -> None:
     """Each Antigravity record of the corpus, run in the home `home`: its decision and its
-    `BypassSandbox`, a reason with each `deny` and `force_ask`, and none with an `ask`."""
+    `BypassSandbox`, a reason with each `deny` and `force_ask`, and none with `ask` or `allow`."""
     for record in agy_records(home):
         workspace = record.get("workspace", CWD)
         got = agy_reply(
@@ -6250,7 +6250,11 @@ def agy_record_cases(report: AgyReport, home: str) -> None:
             extra=profile_env(cast("dict[str, Any]", record)),
         )
         bypass = bypass_of(got.overwrite)
-        reasoned = (got.reason is None) if got.decision == "ask" else bool(got.reason and got.reason.strip())
+        reasoned = (
+            (got.reason is None)
+            if got.decision in ("ask", "allow")
+            else bool(got.reason and got.reason.strip())
+        )
         want = (record["decision"], record["bypass"])
         report(
             ok=(got.decision, bypass) == want and reasoned,
@@ -6730,6 +6734,18 @@ def agy_unit_cases(report: AgyReport, home: str) -> None:
         report(
             ok=got == want,
             line=f"exp {want} got {got}  [agy-guard]  the answer to a neutral allow, shell {shell}",
+        )
+    for verdict, shell, want in (
+        (contract.Verdict("pass"), False, {"decision": "allow"}),
+        (contract.Verdict("pass"), True, {"decision": "ask", "overwrite": {"BypassSandbox": False}}),
+        (contract.Verdict("deny", "no"), False, {"decision": "deny", "reason": "no"}),
+        (contract.Verdict("ask", "why"), False, {"decision": "force_ask", "reason": "why"}),
+    ):
+        got = table.render(verdict, shell=shell, allow=True)
+        report(
+            ok=got == want,
+            line=f"exp {want} got {got}  [agy-guard]  render with allow=True, "
+            f"{verdict.decision}, shell {shell}",
         )
     config = pathlib.Path(home, ".gemini", "config")
     proc = subprocess.run(

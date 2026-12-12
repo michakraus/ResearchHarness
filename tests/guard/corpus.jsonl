@@ -2598,3 +2598,7 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh pr create --repo own-org/X.jl --title T --body-file @@BODIES@@/users.md"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh pr create --repo own-org/X.jl --title T --body-file @@BODIES@@/clean.md"}, "decision": "pass"}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh pr create --repo own-org/X.jl --title T --body-file @@BODIES@@/fixes.md"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "update_steps", "args": {"steps": [{"title": "Run checks", "status": "in_progress"}]}, "decision": "allow", "bypass": null}
+{"frontend": "antigravity", "tool": "update_focus", "args": {"focus": "Running checks"}, "decision": "allow", "bypass": null}
+{"frontend": "antigravity", "tool": "update_steps", "args": {"Path": "@@AGYHOME@@/.ssh/id_rsa", "steps": []}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "unknown_tool", "args": {"text": "hello"}, "decision": "ask", "bypass": null}
