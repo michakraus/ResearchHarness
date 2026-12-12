@@ -83,7 +83,8 @@ removes, because a command of that frontend would reach the host. Its `Machine` 
 as `forge.render` does, on a store that it cannot list and on a directory name that `forge.HOST`
 does not match. It gives each frontend the keys of providers.toml beside the overlay, in the
 profile's directory, as the adapters read it, and exits 2 where `providers.frontend_keys` refuses
-them, with FORGE_VARIABLES reserved. On Linux it plans, after the srt files and in the order of
+them, with FORGE_VARIABLES reserved, and where a `{file:PATH}` key of a chosen frontend is a
+directory or a symbolic link to one. On Linux it plans, after the srt files and in the order of
 FRONTENDS, one key list per chosen frontend at `~/.config/research-harness/sandbox/<frontend>.keys`:
 a line `<variable> <path>` per {file:} key, the path with `~/` expanded, sorted by the variable,
 and an empty file for a frontend without one; sandbox/agentbox exports each key that it lists.

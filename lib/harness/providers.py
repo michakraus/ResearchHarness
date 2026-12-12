@@ -15,7 +15,7 @@ it in `<provider>/<model>`:
              `{env:AGENTBOX_KEY_<NAME>}` and `AGENTBOX_KEY_<NAME>` instead, the variable that
              sandbox/agentbox exports the file's key in (`file_variable`). A literal key is
              refused, and so is a PATH that starts with neither `~/` nor `/`, holds a `..`
-             segment, or ends in an empty component, in `.` or in `~`.
+             segment, or ends in an empty component or the component `.` or `~`.
   frontends  optional: the frontends that get the provider, by default FRONTENDS
   models     optional: a table of model tables, keyed by the model id, each with
                name       optional: the model's `name` in both

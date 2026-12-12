@@ -1943,10 +1943,11 @@ platform that the adapter passes, its own `sys.platform`: on Linux a `{file:PATH
 the variable `AGENTBOX_KEY_<NAME>` that `agentbox` exports. The OpenCode and oh-my-pi adapters
 call it in `install`, and `sandbox.py` takes each frontend's keys from it (`frontend_keys`). The
 module exits with status 2 on a literal key, a `{file:PATH}` key whose `PATH` starts with neither
-`~/` nor `/`, holds a `..` segment, or ends in an empty component, in `.` or in `~`, an unknown
-key or a value of the wrong type, and `frontend_keys` on keys that give one variable twice or an
-`{env:}` key whose variable the box needs: one that starts with `AGENTBOX_` or `GIT_CONFIG_`, a
-forge variable, `PATH`, `HOME`, or a variable that `agentbox` sets or removes or that `srt` sets.
+`~/` nor `/`, holds a `..` segment, or ends in an empty component or the component `.` or `~`, an
+unknown key or a value of the wrong type, and `frontend_keys` on keys that give one variable twice
+or an `{env:}` key whose variable the box needs: one that starts with `AGENTBOX_` or
+`GIT_CONFIG_`, a forge variable, `PATH`, `HOME`, or a variable that `agentbox` sets or removes or
+that `srt` sets.
 Its cases check the mapping of each key on Linux, macOS and another platform, the merge of a
 frontend's own keys, and each of these exits. The profile's loader refuses the retired profile
 keys `opencode_providers` and `omp_providers`.

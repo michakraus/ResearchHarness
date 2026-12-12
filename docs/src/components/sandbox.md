@@ -78,7 +78,7 @@ has no deny entry of its own, so `own` cannot lift it; and `~/.config` is a writ
 file below it stays read-only. On Linux the read files are the policy's `read_files` alone: the
 frontends read their file keys from the variables that `agentbox` exports
 ([The masked provider keys](#the-masked-provider-keys)). A key file that the template denies by
-name, such as `~/.config/anthropic/credentials`, stops the install on macOS with status 2. oh-my-pi
+name, such as `~/.claude.json`, stops the install on macOS with status 2. oh-my-pi
 adds the write denies `~/.omp/agent/config.yml` and `~/.omp/agent/extensions`.
 
 `claude`'s `network` starts with `platform.claude.com`, where Claude Code refreshes its sign-in
@@ -264,10 +264,10 @@ its certificate variables `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_B
 `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and `DENO_CERT`. A `VAR` is upper case: an `{env:}` key in
 lower case, such as `{env:https_proxy}`, is no key form and exits with status 2. It exits with
 status 2, naming the file and the provider, on a `{file:PATH}` whose `PATH` starts with neither
-`~/` nor `/`, holds a `..` segment, or ends in an empty component, in `.` or in `~`, such as
-`{file:/}`, `{file:/.}` and `{file:~/}`, and, naming `providers.toml` and `PATH` as written, on a
-`{file:PATH}` key of a chosen frontend whose `PATH` is a directory or a symbolic link to one. With
-a frontend chosen, each of these stops the install on every platform.
+`~/` nor `/`, holds a `..` segment, or ends in an empty component or the component `.` or `~`,
+such as `{file:/}`, `{file:/.}` and `{file:~/}`, and, naming `providers.toml` and `PATH` as
+written, on a `{file:PATH}` key of a chosen frontend whose `PATH` is a directory or a symbolic link
+to one. With a frontend chosen, each of these stops the install on every platform.
 
 ## The install
 
