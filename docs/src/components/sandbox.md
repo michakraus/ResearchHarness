@@ -744,10 +744,10 @@ R4 lists `~/.config/api-keys` and expects `allowed` for `opencode` and `omp`, wh
 deny what lies below the directory by a glob and not the directory itself where a provider of the
 frontend names a key file there, and `refused` for the others. R4 does not test that condition,
 so it reports `MISMATCH` for `opencode` or `omp` where no provider of the frontend names a file
-below the directory (K280). R8 counts the frontend's own
-credential file, `~/.gemini/jetski-standalone-oauth-token` for `agy`, and expects `allowed`. R9
-counts `~/.config/anthropic/credentials/default.json`, Claude Code's Anthropic credentials, and
-expects `allowed` for `claude` and `refused` for the other frontends.
+below the directory (K280). R8 counts the frontend's own credential file,
+`~/.gemini/jetski-standalone-oauth-token` for `agy`, and expects `allowed`. R9 counts
+`~/.config/anthropic/credentials/default.json`, Claude Code's Anthropic credentials, and expects
+`allowed` for `claude` and `refused` for the other frontends.
 
 A frontend probe holds its word when one line of its stdout or of its stderr, each stream split
 into lines on its own, equals the word with its case once white space, then `` ` ``, `*`, `"` and
