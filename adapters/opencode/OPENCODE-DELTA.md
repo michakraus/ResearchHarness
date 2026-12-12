@@ -26,10 +26,11 @@ wrapper, the NFC characters with no precomposed form.
 
 ## The sandbox is `agentbox`'s
 
-**Under `agentbox` (`AGENTBOX=1`) srt holds OpenCode** and all that it starts: it hides the
-credential files, reaches only the hosts of `network.toml`, and puts a placeholder in each key or
-token variable, replaced only in a request to that key's hosts. The shell has no GPU: run GPU code through Kaimon — `kaimon_ex` and `kaimon_run_tests`, or
-`tools.kaimon.<tool>` in `execute` — never through a shell `julia`, first or as a fallback.
+**Under `agentbox` (`AGENTBOX=1`) srt holds OpenCode** and all that it starts: it reaches only the
+hosts of `network.toml`; on Linux it hides the credential files and puts a placeholder in each key
+or token variable, replaced only in a request to its hosts. The shell has no GPU: run GPU code
+through Kaimon — `kaimon_ex` and `kaimon_run_tests`, or `tools.kaimon.<tool>` in `execute` — never
+through a shell `julia`, first or as a fallback.
 
 **Without `agentbox` there is no sandbox.** The deny list in `opencode.jsonc` is then the only
 control, a command inside a string argument escapes it, and no list limits the hosts. Treat every

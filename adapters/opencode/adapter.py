@@ -66,7 +66,8 @@ copy has one source, so it cannot drift from it. What changes in the port, and n
 3. A preamble, "Under OpenCode", before the body, from the sections of UNDER-OPENCODE.md as
    oh-my-pi's adapter writes its own (frontends.under). It replaces each Claude Code mechanism
    the agent depends on: a council, preloaded skills, worktree isolation, the `Agent` tool and the
-   shell, whose rule also says that Claude Code's sandbox does not hold the session. An agent that uses none of them gets none.
+   shell, whose rule also says that Claude Code's sandbox does not hold the session. An agent that
+   uses none of them gets none.
 
 THE PERMISSION BLOCK translates the `deny` and `ask` rules of the settings template. A
 hand-copied list is where a typo becomes a silent hole, so the translation round-trips: every

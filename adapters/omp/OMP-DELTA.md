@@ -9,9 +9,9 @@ tree instructions above describe the work; this file describes the tools.
 
 ## The sandbox is `agentbox`'s
 
-**Under `agentbox` (`AGENTBOX=1`) srt holds oh-my-pi** and all that it starts: it hides the
-credential files, reaches only the hosts of `network.toml`, and puts a placeholder in each key or
-token variable, replaced only in a request to that key's hosts. The shell has no GPU: run GPU code
+**Under `agentbox` (`AGENTBOX=1`) srt holds oh-my-pi** and all that it starts: it reaches only the
+hosts of `network.toml`; on Linux it hides the credential files and puts a placeholder in each key
+or token variable, replaced only in a request to its hosts. The shell has no GPU: run GPU code
 through Kaimon, whose tools are the `bash` commands `mcp__kaimon_<tool>`, such as
 `mcp__kaimon_ex --e '<code>' --ses <key>` — never through a shell `julia`, first or as a fallback.
 
