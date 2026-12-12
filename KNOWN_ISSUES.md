@@ -1591,7 +1591,7 @@
 - kind: upstream
 - found: 2026-12-08, the probe battery on the DGX Spark after Harness #481
 
-### K278 · On Linux, srt swaps a masked forge token into a request body too, so a command in the box can publish the token at each inject host of its variable.
+### K278 · On Linux, srt swaps a masked forge token or provider key into a request body too, so a command in the box can publish the token or the key at each inject host of its variable.
 
 - location: `lib/harness/sandbox.py` `def masked_variables(`
 - evidence: srt 0.0.81 builds a body injector beside the header injector
@@ -1602,7 +1602,10 @@
   token there. The masking keeps each token only from every host that is not one of its inject
   hosts. `GIT_CONFIG_VALUE_0` to `_15` share the inject hosts `github.com` and the store's other
   hosts, so a GitHub token of a git header can be published at a GitLab host too, and a GitLab
-  token at `github.com`.
+  token at `github.com`. The provider keys, `AGENTBOX_KEY_<NAME>` of a `{file:}` key and `VAR` of
+  an `{env:VAR}` key, have the hosts of their `https://` providers as inject hosts, so a command
+  that sends a key's sentinel in a request body to one of its provider's hosts sends the key to
+  that provider.
 - kind: upstream
 - found: 2026-12-11, a limit of the masking that the plan decided (srt 0.0.81)
 

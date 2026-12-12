@@ -205,7 +205,7 @@ object of OpenCode's `opencode.jsonc` and into oh-my-pi's `models.yml`. The file
 | `api` | `"anthropic"` or `"openai-compatible"` | `npm`: `@ai-sdk/anthropic`, `@ai-sdk/openai-compatible` | `api`: `anthropic-messages`, `openai-completions` |
 | `url` | the base URL, with its `/v1` | `options.baseURL` | `baseUrl`, without the `/v1` for `"anthropic"` |
 | `name` | the name that the frontend shows; optional | `name` | — |
-| `key` | `{env:VAR}` or `{file:PATH}`; optional. A literal key stops `install` with exit status 2 | `options.apiKey`, as written | `apiKey`: `VAR`, or `!cat PATH` |
+| `key` | `{env:VAR}` or `{file:PATH}`; optional. A literal key stops `install` with exit status 2, and so does a `PATH` that starts with neither `~/` nor `/`, holds a `..` segment, or ends in `/` or in `~` | `options.apiKey`, as written; on Linux `{env:AGENTBOX_KEY_<NAME>}` for `{file:PATH}` | `apiKey`: `VAR`, or `!cat PATH`; on Linux `AGENTBOX_KEY_<NAME>` for `{file:PATH}` |
 | `frontends` | the frontends that get the provider; optional, both by default | | |
 | `[<name>.models."<id>"]` | a model: `name`, `reasoning`, and `context` with `output`, each optional | `models.<id>`: `name`, `reasoning`, `limit` | an item of `models`: `id`, `name`, `reasoning` (`false` when the model has none, so that oh-my-pi sends no effort, as OpenCode does), `contextWindow`, `maxTokens` |
 | `effort` of a model | the reasoning effort that the model always gets, such as `"none"`; optional | `options.reasoningEffort` | `reasoning = true`, and in `compat` a `reasoningEffortMap` that maps each thinking level to it and `reasoningDisableMode = "none-effort"`; an agent that turns thinking off sends `"none"` |
@@ -214,6 +214,17 @@ object of OpenCode's `opencode.jsonc` and into oh-my-pi's `models.yml`. The file
 A key that the table does not name stops `install` with exit status 2. The profile key
 `opencode_providers` or `omp_providers` stops every subcommand that reads the profile: move its
 providers into `providers.toml`.
+
+On Linux, [`agentbox`](safeguards/sandbox.md#the-launcher-agentbox) exports the key of each
+`{file:PATH}` key in the variable `AGENTBOX_KEY_<NAME>`, `<NAME>` the last component of `PATH` in
+upper case with `_` for each character other than `A-Z` and `0-9`, and `srt` masks it, so the
+frontends read that variable and not the file. A frontend that starts outside `agentbox` on Linux
+therefore has no provider key from a file. On macOS the frontends read the file, and the `srt`
+settings with which `agentbox` starts a frontend let it read the key files of its providers. An `{env:VAR}` key whose `VAR` is a
+variable that the box needs stops `install` with exit status 2: one that starts with `AGENTBOX_`
+or `GIT_CONFIG_`, `PATH`, `HOME`, a variable that `agentbox` sets or removes, or one that `srt`
+sets, such as `HTTPS_PROXY` or `SSL_CERT_FILE`. A frontend's own `apiKey` in its `opencode` or
+`omp` table replaces the rendered key; `agentbox` neither exports nor masks it.
 
 ## The network overlay
 

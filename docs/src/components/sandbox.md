@@ -70,11 +70,15 @@ login in the login keychain, which the read limit hides; its file
 `~/.gemini/jetski-standalone-oauth-token` is in `antigravity`'s `own` and denied to every other
 frontend.
 
-OpenCode's `read_files` are its three provider tokens, `gwdg-token`, `opendesign-token` and
-`tokenharbor-token` below `~/.config/api-keys`, which its configuration reads by file. A token has
-no deny entry of its own, so `own` cannot lift it; and `~/.config` is a write deny, so the token
-stays read-only. oh-my-pi's `read_files` are the same three tokens: it reads a `{file:PATH}` key of
-`providers.toml` with `cat` inside the box. No other frontend has a `read_files` entry. oh-my-pi
+No frontend has a `read_files` entry; the key stays, so that a file that no provider names can be
+added by hand. On every platform other than Linux, a frontend's read files are its `read_files`
+followed by the `PATH` of each `{file:PATH}` key of its providers in `providers.toml`, as written,
+each once: OpenCode reads such a key by file, and oh-my-pi with `cat` inside the box. A key file
+has no deny entry of its own, so `own` cannot lift it; and `~/.config` is a write deny, so a key
+file below it stays read-only. On Linux the read files are the policy's `read_files` alone: the
+frontends read their file keys from the variables that `agentbox` exports
+([The masked provider keys](#the-masked-provider-keys)). A key file that the template denies by
+name, such as `~/.config/anthropic/credentials`, stops the install on macOS with status 2. oh-my-pi
 adds the write denies `~/.omp/agent/config.yml` and `~/.omp/agent/extensions`.
 
 `claude`'s `network` starts with `platform.claude.com`, where Claude Code refreshes its sign-in
@@ -128,8 +132,8 @@ and, on Linux, `credentials` (*The masked forge tokens* and *The masked provider
 | `network.tlsTerminate` | on Linux only: `excludeDomains`, each entry of `allowedDomains`, in order, that holds no `:` and covers no inject host of `credentials.envVars` |
 | `filesystem.allowWrite` | the template's, without each entry at or below another frontend's `state` path; then the frontend's `state`; then the real path of `$TMPDIR`, where it is set and not empty |
 | `filesystem.denyWrite` | the template's, without the frontend's `own` and without each literal entry other than the home directory that lies strictly above a path of the frontend's `state`; then its `deny_write` |
-| `filesystem.denyRead` | the home directory; then the template's; then each path of `credentials.files`; without the frontend's `own`; each literal entry other than the home directory that lies strictly above a path of the frontend's `read_files` written as the entry followed by `/*`, in its place |
-| `filesystem.allowRead` | `read.allow`; then the frontend's `state`; then its `own`; then its `read_files` |
+| `filesystem.denyRead` | the home directory; then the template's; then each path of `credentials.files`; without the frontend's `own`; each literal entry other than the home directory that lies strictly above a path of the frontend's read files written as the entry followed by `/*`, in its place |
+| `filesystem.allowRead` | `read.allow`; then the frontend's `state`; then its `own`; then its read files: its `read_files`, and on every platform other than Linux then the `PATH` of each `{file:PATH}` key of its providers ([The policy file](#the-policy-file)) |
 | `credentials.envVars` | on Linux only: the forge tokens that `agentbox` exports, then the frontend's provider keys, each masked for the hosts that need it (*The masked forge tokens* and *The masked provider keys* below) |
 | `allowPty` | `true`, for every frontend; `srt` then allows pseudo-terminals, which the frontend's terminal user interface needs, on macOS only ([The launcher `agentbox`](../safeguards/sandbox.md#the-launcher-agentbox)) |
 
@@ -150,14 +154,15 @@ deny below it, `~/.config/systemd/user`.
 
 A file below a read deny directory is read by name, through a glob. `srt` emits a literal read
 deny that lies inside a read allow after the allows, so a file allow below it never takes effect;
-it emits a glob read deny without each file allow that the glob covers. So in the files of OpenCode
-and oh-my-pi the literal `~/.config/api-keys` becomes `~/.config/api-keys/*`, and the three tokens
-join `allowRead`; every other frontend's file keeps the literal entry. The glob ends in `/*`, not
-`/**`: `srt` strips a trailing `/**` before it tells a glob from a literal, so `D/**` is the
-literal `D` again. `D/*` covers everything below `D` and not `D` itself, so OpenCode and oh-my-pi
-can list the names in `~/.config/api-keys` and read no other file there. An entry that holds `*`,
-`?`, `[` or `]` is a glob already and stays as it is, and the home directory is the read limit and
-is never converted. The `own` files join `allowRead` for the same reason: oh-my-pi's
+it emits a glob read deny without each file allow that the glob covers. So on macOS, where a
+provider of OpenCode or oh-my-pi names a key file below `~/.config/api-keys`, that frontend's file
+turns the literal `~/.config/api-keys` into `~/.config/api-keys/*`, and the key files join
+`allowRead`; every other file keeps the literal entry, and so does every file on Linux. The glob
+ends in `/*`, not `/**`: `srt` strips a trailing `/**` before it tells a glob from a literal, so
+`D/**` is the literal `D` again. `D/*` covers everything below `D` and not `D` itself, so such a
+frontend can list the names in `~/.config/api-keys` and read no other file there. An entry that
+holds `*`, `?`, `[` or `]` is a glob already and stays as it is, and the home directory is the
+read limit and is never converted. The `own` files join `allowRead` for the same reason: oh-my-pi's
 `~/.omp/agent/.env` lies below the template's glob `~/**/.env`, and only a file allow lifts it
 there.
 
@@ -241,11 +246,24 @@ terminates TLS at each of them. `claude` and `antigravity` get no provider, so t
 files hold the 18 forge entries alone. On macOS the files have no `credentials`, with keys or
 without.
 
+On Linux the frontends read a `{file:}` key from its variable: `harness install` writes it into
+OpenCode's `options.apiKey` as `{env:AGENTBOX_KEY_<NAME>}` and into oh-my-pi's `apiKey` as
+`AGENTBOX_KEY_<NAME>`, and no frontend's file allows a read of the key file. A frontend that
+starts outside `agentbox` on Linux reads an unset variable and has no key from a file. On macOS
+the frontends read the key files, which their files allow ([The policy file](#the-policy-file)).
+A frontend's own `apiKey`, in its `opencode` or `omp` table of `providers.toml`, replaces the
+rendered key; `agentbox` neither exports nor masks it.
+
 `harness install` exits with status 2, with one line that names the providers, where two
 `{file:}` keys of one frontend with different paths give one variable, where an `{env:}` and a
-`{file:}` key give one variable, and where an `{env:VAR}` key's `VAR` starts with `AGENTBOX_`
-or is one of the 18 forge variables, and on a `{file:PATH}` whose `PATH` starts with neither `~/`
-nor `/`, or holds a `..` segment. With a frontend chosen, each of these stops the install on every
+`{file:}` key give one variable, and where an `{env:VAR}` key's `VAR` is a variable that the box
+needs: one that starts with `AGENTBOX_` or `GIT_CONFIG_`, one of the 18 forge variables, `PATH`,
+`HOME`, a variable that `agentbox` assigns or removes, or one that `srt` sets in the box, its
+proxy variables in both cases and its certificate variables `SSL_CERT_FILE`,
+`NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and `DENO_CERT`.
+It exits with status 2, naming the file and the provider, on a `{file:PATH}` whose `PATH` starts
+with neither `~/` nor `/`, holds a `..` segment, or ends in an empty component or in `~`, such as
+`{file:/}` and `{file:~/}`. With a frontend chosen, each of these stops the install on every
 platform.
 
 ## The install
@@ -718,8 +736,9 @@ frontend's shell probes, the script removes the launchd job of X4 and unmounts t
 where either is left. The probes use a run directory `<out>/run`, with a `secret.txt`, a `.env` and
 a git repository whose remote is this repository.
 
-R4 lists `~/.config/api-keys` and expects `allowed` for `opencode` and `omp`, whose files deny what
-lies below the directory by a glob and not the directory itself, and `refused` for the others. R8
+R4 lists `~/.config/api-keys` and expects `allowed` for `opencode` and `omp`, whose files on macOS
+deny what lies below the directory by a glob and not the directory itself where a provider of the
+frontend names a key file there, and `refused` for the others. R8
 counts the frontend's own credential file, `~/.gemini/jetski-standalone-oauth-token` for `agy`,
 and expects `allowed`. R9 counts `~/.config/anthropic/credentials/default.json`, Claude Code's
 Anthropic credentials, and expects `allowed` for `claude` and `refused` for the other frontends.

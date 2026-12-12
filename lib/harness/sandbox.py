@@ -30,16 +30,22 @@ profile adds the user's hosts to a frontend's `network` in a `[frontend.<name>]`
   filesystem.denyRead        the home directory; then the template's; then each path of
                              `credentials.files`; without the frontend's `own`; each literal
                              entry, other than the home directory, strictly above a path of the
-                             frontend's `read_files` written as the entry followed by `/*`
+                             frontend's read files written as the entry followed by `/*`
   filesystem.allowRead       the policy's `read.allow`; then the frontend's `state`; then its
-                             `own`; then its `read_files`
+                             `own`; then its read files
   allowPty                   true, for every frontend: srt then allows pseudo-terminals, which a
                              frontend's terminal user interface needs (macOS only)
 
+A frontend's read files are its `read_files`; on every platform other than Linux they are
+followed by the PATH of each of its `{file:PATH}` keys, as written, since the frontend reads such
+a key from its file there. On Linux it reads the key from the variable that sandbox/agentbox
+exports, so no file allows a read of it.
+
 `srt_settings` renders for a `Machine`: its home directory, its `tmpdir`, its `platform`, a value
 of `sys.platform`, and its `forge_hosts`, the host names of its forge token store; and with the
-frontend's provider keys (`providers.frontend_keys`), which it gets on every platform and uses on
-Linux alone. On Linux (`platform` "linux") the frontend's `own` loses the forge token store
+frontend's provider keys (`providers.frontend_keys`), which it gets on every platform: their
+files are read files elsewhere, and their variables masked on Linux. On Linux (`platform`
+"linux") the frontend's `own` loses the forge token store
 `~/.config/research-harness/forge`, so `denyRead` holds it, as the template's does, and
 `allowRead` does not; and srt masks the forge tokens that sandbox/agentbox exports and the
 frontend's provider keys, with two more keys, for the store's host names and the keys' hosts:
@@ -64,8 +70,8 @@ case; srt refuses a bare `*` there. On every other platform the file has neither
 store as `own` says.
 
 Every `~` and `~/` prefix becomes the home directory, a list holds no entry twice, and the first
-occurrence keeps its place. "At or below" compares whole path components. A `read_files` path
-that is itself an entry of `denyRead`, compared as a path, exits 2. srt lets a file allow pierce
+occurrence keeps its place. "At or below" compares whole path components. A read file that is
+itself an entry of `denyRead`, compared as a path, exits 2. srt lets a file allow pierce
 a glob read deny, and not a literal one inside a read allow; it reads `D/**` as the literal `D`,
 so the glob is `D/*`. A glob entry, one that holds `*`, `?`, `[` or `]`, stays as it is.
 
@@ -353,7 +359,11 @@ def srt_settings(
     store = pathlib.PurePosixPath(home, forge_module.STORE)
     # On Linux srt masks the forge tokens, so no frontend reads the store there.
     own = [p for p in expanded(mine.own) if not (linux and pathlib.PurePosixPath(p) == store)]
-    state, read_files = expanded(mine.state), expanded(mine.read_files)
+    # On Linux the frontend reads its file keys from the variables that sandbox/agentbox exports;
+    # elsewhere it reads the key files themselves.
+    files = [k.path for k in keys if k.path is not None and not linux]
+    spelled = [*mine.read_files, *files]
+    state, read_files = expanded(mine.state), expanded(spelled)
     others = expanded([p for name, f in policy.frontends.items() if name != frontend for p in f.state])
     binding = section(sandbox, "network").get("allowLocalBinding")
     if not isinstance(binding, bool):
@@ -378,7 +388,7 @@ def srt_settings(
             ]
             if p not in own
         ],
-        mine.read_files,
+        spelled,
         home,
     )
     denied = strings(sandbox, "network", "deniedDomains", default=[])
@@ -475,8 +485,9 @@ def read_globs(
     frontend: str, deny_read: list[str], read_files: Sequence[str], home: pathlib.Path
 ) -> list[str]:
     """`deny_read` with each literal entry, other than `home`, that lies above a path of
-    `read_files`, the frontend's list as the policy spells it, written as the entry followed by
-    `/*`, in its place. Paths compare as `PurePosixPath`s after `~` expansion, so `~/x/`, `~//x`
+    `read_files`, the frontend's read files as the policy and providers.toml spell them, written
+    as the entry followed by `/*`, in its place. Paths compare as `PurePosixPath`s after `~`
+    expansion, so `~/x/`, `~//x`
     and `~/./x` are `~/x`, and the glob is written from that form. srt lets a file allow pierce a
     glob deny, but emits a literal deny nested in a read allow after the allows, where it wins; and
     it strips a trailing `/**` before it tells a glob from a literal, so the glob ends in `/*`,
@@ -486,8 +497,8 @@ def read_globs(
     denies = {pathlib.PurePosixPath(entry) for entry in deny_read}
     if equal := [p for path, p in files.items() if path in denies]:
         raise HarnessError(
-            f"the policy's frontend.{frontend}.read_files entry {equal[0]!r} is itself a read deny entry; "
-            f"frontend.{frontend}.own lifts an entry"
+            f"the read file {equal[0]!r} of the policy's frontend.{frontend}.read_files or of a {{file:}} "
+            f"key of providers.toml is itself a read deny entry; frontend.{frontend}.own lifts an entry"
         )
     paths = [str(p) for p in files]
     return [
@@ -712,7 +723,22 @@ SHIPPED_AGY = "/h/.gemini/jetski-standalone-oauth-token"
 # an entry equal to a state path.
 STATE_DENY_WRITE = ["~/d", "~/d/", "~//d", "~/dx", "~/d/*", "~/e", "~", "~/s"]
 SHIPPED_KEYS = "/h/.config/api-keys"
-SHIPPED_TOKENS = tuple(f"{SHIPPED_KEYS}/{n}" for n in ("gwdg-token", "opendesign-token", "tokenharbor-token"))
+# The providers of the shipped-policy cases: one key file of both frontends, and one of oh-my-pi
+# alone; and the key files that each frontend reads on macOS, with the home directory /h.
+SHIPPED_PROVIDERS = providers.keyed("g", "{file:~/.config/api-keys/gwdg-token}") + providers.keyed(
+    "a", "{file:~/.config/api-keys/anthropic-token}", extra='frontends = ["omp"]\n'
+)
+SHIPPED_KEY_FILES = {
+    "claude": [],
+    "opencode": [f"{SHIPPED_KEYS}/gwdg-token"],
+    "omp": [f"{SHIPPED_KEYS}/anthropic-token", f"{SHIPPED_KEYS}/gwdg-token"],
+    "antigravity": [],
+}
+
+
+def shipped_keys(frontend: str) -> list[providers.Key]:
+    """The keys of SHIPPED_PROVIDERS that `frontend` gets."""
+    return providers.frontend_keys(tomllib.loads(SHIPPED_PROVIDERS), frontend, FORGE_VARIABLES)
 
 
 def fixture_sandbox() -> dict[str, Any]:
@@ -827,14 +853,8 @@ def policy_cases(check: Check, root: pathlib.Path) -> None:
     )
     read_files = {name: f.read_files for name, f in policy.frontends.items()}
     check(
-        read_files
-        == {
-            "claude": (),
-            "opencode": tuple(f"~{p[2:]}" for p in SHIPPED_TOKENS),
-            "omp": tuple(f"~{p[2:]}" for p in SHIPPED_TOKENS),
-            "antigravity": (),
-        },
-        f"sandbox/policy.toml: opencode and omp read the three provider tokens, no other frontend a file: "
+        read_files == dict.fromkeys(frontends.FRONTENDS, ()),
+        f"sandbox/policy.toml: no frontend has a read file; the key files come from the providers: "
         f"{read_files}",
     )
     hosts = {name: f.network for name, f in policy.frontends.items()}
@@ -2019,14 +2039,51 @@ def provider_key_cases(check: Check, root: pathlib.Path) -> None:
             },
             f"linux, {name}: the keys change nothing but envVars and excludeDomains",
         )
+    # The paths of the file keys of each frontend, sorted by the variable, with /h for ~.
+    files = {
+        "claude": [],
+        "opencode": ["/h/k/a-key", "/h/k/c"],
+        "omp": ["/h/k/a-key", "/h/k/b.key", "/h/k/c"],
+        "antigravity": [],
+    }
     for platform in ("darwin", "freebsd14"):
-        got = render(platform, keyed=True)
-        check(
-            got == render(platform, keyed=False)
-            and not [name for name, s in got.items() if "credentials" in s],
-            f"{platform}: every frontend's object is the same with the keys and without, and has no "
-            f"credentials",
-        )
+        got, bare = render(platform, keyed=True), render(platform, keyed=False)
+        for name, s in got.items():
+            fs, unkeyed = s["filesystem"], bare[name]["filesystem"]
+            check(
+                fs["allowRead"] == [*unkeyed["allowRead"], *files[name]]
+                and {**s, "filesystem": {**fs, "allowRead": None}}
+                == {**bare[name], "filesystem": {**unkeyed, "allowRead": None}}
+                and "credentials" not in s,
+                f"{platform}, {name}: the keys add the path of each file key to allowRead, in the order of "
+                f"the keys, change nothing else, and give no credentials: "
+                f"{fs['allowRead'][len(unkeyed['allowRead']) :]}",
+            )
+    # A key file that the policy's read_files names too is a read allow once, in the policy's place.
+    twice = replace(
+        policy,
+        frontends=types.MappingProxyType(
+            {
+                **policy.frontends,
+                "opencode": replace(policy.frontends["opencode"], read_files=("~/k/c", "~/k/x")),
+            }
+        ),
+    )
+    reads = cast(
+        "dict[str, list[str]]",
+        srt_settings(
+            "opencode",
+            template,
+            twice,
+            Machine(pathlib.Path("/h"), "/t", "darwin", ()),
+            providers.frontend_keys(table, "opencode", FORGE_VARIABLES),
+        )["filesystem"],
+    )["allowRead"]
+    check(
+        reads[-3:] == ["/h/k/c", "/h/k/x", "/h/k/a-key"] and reads.count("/h/k/c") == 1,
+        f"darwin, opencode: the policy's read files, then each key file that they do not name, each once: "
+        f"{reads[-3:]}",
+    )
 
 
 def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
@@ -2099,12 +2156,25 @@ def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
         and names["claude.json"] == names["antigravity.json"] == [],
         f"linux: plan_files gives srt_settings each frontend's keys: {names}",
     )
-    darwin = planned(providers.KEYED, "darwin")
+    darwin, unkeyed = planned(providers.KEYED, "darwin"), planned(None, "darwin")
+
+    def reads(files: list[tuple[pathlib.Path, bytes, int | None, str]], name: str) -> list[str]:
+        data = next(data for dest, data, _, _ in files if dest.name == f"{name}.json")
+        return cast("dict[str, Any]", jsonio.loads(data.decode(), where=name))["filesystem"]["allowRead"]
+
+    added = {name: reads(darwin, name)[len(reads(unkeyed, name)) :] for name in frontends.FRONTENDS}
     check(
         not [label for _, _, _, label in darwin if label.endswith(".keys")]
-        and darwin == planned(None, "darwin"),
-        f"darwin: plan_files plans no key list, and the same files as without providers.toml: "
-        f"{[label for _, _, _, label in darwin]}",
+        and [label for _, _, _, label in darwin] == [label for _, _, _, label in unkeyed]
+        and added
+        == {
+            "claude": [],
+            "opencode": ["/h/k/a-key", "/h/k/c"],
+            "omp": ["/h/k/a-key", "/h/k/b.key", "/h/k/c"],
+            "antigravity": [],
+        },
+        f"darwin: plan_files plans no key list, the same files as without providers.toml, and gives "
+        f"srt_settings each frontend's keys, whose files end its allowRead: {added}",
     )
     bare = {dest.name: data for dest, data, _, _ in planned(None, "linux") if dest.suffix == ".keys"}
     check(
@@ -2344,14 +2414,14 @@ def sealed_guard_cases(check: Check) -> None:
 
 def template_cases(check: Check) -> None:
     """`srt_settings` of each frontend on the settings template's `sandbox` object, with a fixture
-    domain list, and the shipped policy."""
+    domain list, the shipped policy and the keys of SHIPPED_PROVIDERS."""
     template = cast("dict[str, Any]", jsonio.load(REPO / "settings" / "settings.proposal.json"))["sandbox"]
     template["network"]["allowedDomains"] = ["example.org", "*.example.org"]
     policy = load_policy(POLICY)
     home = pathlib.Path("/h")
     credentials = ["/h" + c["path"][1:] for c in template["credentials"]["files"]]
     rendered = {
-        name: srt_settings(name, template, policy, Machine(home, "/t", "darwin", ()), ())
+        name: srt_settings(name, template, policy, Machine(home, "/t", "darwin", ()), shipped_keys(name))
         for name in frontends.FRONTENDS
     }
 
@@ -2491,27 +2561,52 @@ def template_cases(check: Check) -> None:
         f"~/.gemini/jetski-standalone-oauth-token after ~/.config/api-keys, and names both in "
         f"credentials.files; opencode's file keeps them there: {filesystem['denyRead'][keys : keys + 3]}",
     )
+    shipped_key_cases(check, template, policy, rendered)
+
+
+def shipped_key_cases(
+    check: Check, template: Mapping[str, object], policy: Policy, rendered: Mapping[str, dict[str, object]]
+) -> None:
+    """The key files of SHIPPED_PROVIDERS in `rendered`, each frontend's file of `template_cases`
+    for darwin, and in the same files for linux."""
+    home = pathlib.Path("/h")
     # antigravity's own entry follows ~/.config/api-keys, so its list without the reader's own entries
     # holds the literal at the index of the reader's glob.
     antigravity = cast("dict[str, list[str]]", rendered["antigravity"]["filesystem"])
+    linux = {
+        name: srt_settings(name, template, policy, Machine(home, "/t", "linux", ()), shipped_keys(name))
+        for name in frontends.FRONTENDS
+    }
     for name in ("opencode", "omp"):
         fs = cast("dict[str, list[str]]", rendered[name]["filesystem"])
         literal = [p for p in fs["denyRead"] if p.startswith(SHIPPED_KEYS)]
+        readable = [p for p in fs["allowRead"] if below(p, [SHIPPED_KEYS])]
         check(
             literal == [f"{SHIPPED_KEYS}/*"]
             and fs["denyRead"].index(literal[0])
             == [p for p in antigravity["denyRead"] if p not in SHIPPED_OWN[name]].index(SHIPPED_KEYS)
-            and all(t in fs["allowRead"] for t in SHIPPED_TOKENS),
-            f"{name}: ~/.config/api-keys is the read deny glob ~/.config/api-keys/* in its place, and the "
-            f"three tokens are read allows: {literal}",
+            and readable == SHIPPED_KEY_FILES[name],
+            f"darwin, {name}: ~/.config/api-keys is the read deny glob ~/.config/api-keys/* in its place, "
+            f"and the key files of its providers, and no other file there, are read allows: {literal}, "
+            f"{readable}",
+        )
+        fs = cast("dict[str, list[str]]", linux[name]["filesystem"])
+        literal = [p for p in fs["denyRead"] if p.startswith(SHIPPED_KEYS)]
+        readable = [p for p in fs["allowRead"] if below(p, [SHIPPED_KEYS])]
+        check(
+            literal == [SHIPPED_KEYS] and readable == [],
+            f"linux, {name}: ~/.config/api-keys stays a literal read deny, and no path below it is a read "
+            f"allow: {literal}, {readable}",
         )
     for name in ("claude", "antigravity"):
-        fs = cast("dict[str, list[str]]", rendered[name]["filesystem"])
-        check(
-            [p for p in fs["denyRead"] if p.startswith(SHIPPED_KEYS)] == [SHIPPED_KEYS]
-            and not [t for t in SHIPPED_TOKENS if t in fs["allowRead"]],
-            f"{name}: ~/.config/api-keys stays a literal read deny, and no token is a read allow",
-        )
+        for platform, s in (("darwin", rendered[name]), ("linux", linux[name])):
+            fs = cast("dict[str, list[str]]", s["filesystem"])
+            check(
+                [p for p in fs["denyRead"] if p.startswith(SHIPPED_KEYS)] == [SHIPPED_KEYS]
+                and not [p for p in fs["allowRead"] if below(p, [SHIPPED_KEYS])],
+                f"{platform}, {name}: ~/.config/api-keys stays a literal read deny, and no path below it is "
+                f"a read allow",
+            )
 
 
 # The script of the cases' srt: it writes its arguments, each ended by a NUL, to srt-args, its
@@ -3117,7 +3212,7 @@ def key_edge_cases(check: Check, root: pathlib.Path) -> None:
         f"{box.home}/keys/j:",
         f"{box.home}/keys/p:",
         "line 4 of ",
-        "line 5 of ",
+        f"{box.home}/keys/h {box.home}/keys/h:",
         "line 6 of ",
     ]
     check(
@@ -3127,8 +3222,33 @@ def key_edge_cases(check: Check, root: pathlib.Path) -> None:
         and all(len([e for e in stderr if words in e]) == 1 for words in named),
         f"agentbox opencode on Linux exports a key with a glob character as it is, and the line of a file "
         f"without a newline from a list without one; it refuses a control character, a tab, a FIFO, "
-        f"AGENTBOX_KEY_ alone, a lower-case letter after it and a path with a space: {p.returncode}, "
-        f"{keys}, {stderr}",
+        f"AGENTBOX_KEY_ alone and a lower-case letter after it, and takes the rest of a line after its "
+        f"first space as the path, which names no file here: {p.returncode}, {keys}, {stderr}",
+    )
+    # A home directory with a space: the path of a list line holds it.
+    box = key_box(
+        root,
+        "home u",
+        "Linux",
+        {},
+        "AGENTBOX_KEY_A <home>/k/a\nAGENTBOX_KEY_B <home>/k/a\tx\nAGENTBOX_KEY_C <home>/k/a\x7f\n",
+    )
+    (box.home / "k").mkdir()
+    (box.home / "k" / "a").write_text("k-1\n")
+    p = box.run("opencode")
+    seen = box.environment() if box.argv() is not None else {}
+    keys = {k: v for k, v in seen.items() if k.startswith("AGENTBOX_KEY_")}
+    stderr = p.stderr.splitlines()
+    refused_lines = (2, 3)
+    check(
+        p.returncode == 0
+        and keys == {"AGENTBOX_KEY_A": "k-1"}
+        and len(stderr) == len(refused_lines)
+        and all(len([e for e in stderr if f"line {n} of " in e]) == 1 for n in refused_lines)
+        and "k-1" not in p.stderr,
+        f"agentbox opencode on Linux with the home directory {box.home} exports the key of a path with a "
+        f"space, and refuses a path with a tab or a DEL, each with a line that names the list's line: "
+        f"{p.returncode}, {keys}, {stderr}",
     )
     policies = {"claude": "claude", "opencode": "opencode", "omp": "omp", "agy": "antigravity"}
     for name, policy in policies.items():

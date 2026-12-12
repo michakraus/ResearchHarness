@@ -1900,7 +1900,8 @@ and the launcher `sandbox/claudex` at `~/.local/bin/claudex` when `claude` is ch
 Each frontend's `allowedDomains` adds its `network` of the policy and of the overlay's frontend
 table to the template's. On Linux each file also denies reads of the forge token store and masks
 the forge tokens of `agentbox` for the store's host names, and the frontend's provider keys for
-the hosts of their providers. The module exits with status 2 on a
+the hosts of their providers; elsewhere each file allows reads of the key files of the
+frontend's providers. The module exits with status 2 on a
 policy file that breaks its schema, on a frontend's `network` entry that covers a `fetch` host,
 on a token store that it cannot list or whose directory name is no host name in lower case, and
 on a `providers.toml` that `providers.load` or `providers.frontend_keys` refuses.
@@ -1936,14 +1937,18 @@ tokens* of [setup-macos.md](setup-macos.md#the-organisation-tokens) and
 
 The model providers of OpenCode and oh-my-pi. The module has no subcommand. It reads
 `providers.toml` beside the profile, which may be missing, and gives each frontend its entries:
-the `provider` object of `opencode.jsonc` and the providers of oh-my-pi's `models.yml`. The
-OpenCode and oh-my-pi adapters call it in `install`, and `sandbox.py` takes each frontend's keys
-from it (`frontend_keys`). The module exits with status 2 on a literal key, a `{file:PATH}` key
-whose `PATH` starts with neither `~/` nor `/` or holds a `..` segment, an unknown key or a value
-of the wrong type, and `frontend_keys` on keys that give one variable twice or an `{env:}` key
-whose variable starts with `AGENTBOX_` or is a forge variable. Its cases check the mapping of each key, the
-merge of a frontend's own keys, and each of these exits. The profile's loader refuses the retired
-profile keys `opencode_providers` and `omp_providers`.
+the `provider` object of `opencode.jsonc` and the providers of oh-my-pi's `models.yml`, for the
+platform that the adapter passes, its own `sys.platform`: on Linux a `{file:PATH}` key becomes
+the variable `AGENTBOX_KEY_<NAME>` that `agentbox` exports. The OpenCode and oh-my-pi adapters
+call it in `install`, and `sandbox.py` takes each frontend's keys from it (`frontend_keys`). The
+module exits with status 2 on a literal key, a `{file:PATH}` key whose `PATH` starts with neither
+`~/` nor `/`, holds a `..` segment, or ends in an empty component or in `~`, an unknown key or a
+value of the wrong type, and `frontend_keys` on keys that give one variable twice or an `{env:}`
+key whose variable the box needs: one that starts with `AGENTBOX_` or `GIT_CONFIG_`, a forge
+variable, `PATH`, `HOME`, or a variable that `agentbox` sets or removes or that `srt` sets. Its
+cases check the mapping of each key on Linux, macOS and another platform, the merge of a
+frontend's own keys, and each of these exits. The profile's loader refuses the retired profile
+keys `opencode_providers` and `omp_providers`.
 [Adapting the profile](profile.md#the-providers) describes the keys.
 
 ### `sources.py`
