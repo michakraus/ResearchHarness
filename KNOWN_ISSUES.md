@@ -1620,3 +1620,18 @@
   which reads the variables.
 - kind: upstream
 - found: 2026-12-11, a limit of the masking that the plan decided
+
+### K280 · On macOS, the probe R4 expects `allowed` for opencode and omp even where no provider of the frontend names a key file below `~/.config/api-keys`, so it reports `MISMATCH` for a correct configuration.
+
+- location: `scripts/probe-agentbox.py` `listing = "allowed" if frontend in ("opencode", "omp") else "refused"`
+- evidence: `lib/harness/sandbox.py` `def read_globs(` replaces the literal read deny entry
+  `<home>/.config/api-keys` with `<home>/.config/api-keys/*` only where a read file of the
+  frontend lies strictly below it. `sandbox/policy.toml` gives every frontend `read_files = []`,
+  so on macOS the read files of opencode and omp come only from the `{file:}` keys of their
+  providers in `providers.toml`. Where no such key names a file below `~/.config/api-keys`, the
+  srt file of the frontend denies the directory itself, `ls -A` is refused, and R4 reports
+  `MISMATCH` against its fixed `allowed`.
+- kind: defect
+- found: 2026-12-12, a limit of the form that the plan decided: the spec of the provider keys
+  keeps the probe as on the base, and its gate checks
+  `git diff --quiet "$BASE" HEAD -- scripts/probe-agentbox.py`
