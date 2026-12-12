@@ -24,22 +24,23 @@ that kind of work:
 The rule keeps the mechanism that the instructions only name: the formatter call, the Aqua
 wrapper, the NFC characters with no precomposed form.
 
-## There is no sandbox
+## The sandbox is `agentbox`'s
 
-OpenCode has no filesystem or network allowlist. The deny list in `opencode.jsonc` is the **only**
-control, and a deny pattern is escaped by any command carried inside a string argument. Treat every
-command as unconfined. Where a sandbox would make a mistake survivable, ask. A rule that exists
-only because of Claude Code's sandbox or its permission matcher does not bind here: the
-unsandboxed programs, a `git` alone on its line, no `cd … &&`, no `git -C`, no `$?`, and a failed
-`ps` read as a refusal. `ps` and `pgrep` run here. The network lists of `network.toml` apply to
-Claude Code only; here no list limits the hosts that a command or `webfetch` reaches.
+**Under `agentbox` (`AGENTBOX=1`) srt holds OpenCode** and all that it starts: it reaches only the
+hosts of `network.toml`; on Linux it hides the credential files and puts a placeholder in each key
+or token variable, replaced only in a request to its hosts. The shell has no GPU: run GPU code
+through Kaimon — `kaimon_ex` and `kaimon_run_tests`, or `tools.kaimon.<tool>` in `execute` — never
+through a shell `julia`, first or as a fallback.
 
-**Under `agentbox` the shell has no GPU.** `agentbox` sets `AGENTBOX=1` and starts OpenCode inside
-srt, which hides the GPU from every command. Run GPU code through Kaimon — `kaimon_ex` and
-`kaimon_run_tests`, or `tools.kaimon.<tool>` in `execute` — never through a shell `julia`, first or
-as a fallback.
+**Without `agentbox` there is no sandbox.** The deny list in `opencode.jsonc` is then the only
+control, a command inside a string argument escapes it, and no list limits the hosts. Treat every
+command as unconfined, and where a sandbox would make a mistake survivable, ask.
 
-**`external_directory` is the one boundary here.** A file tool that touches a path outside the
+A rule that exists only because of Claude Code's sandbox or its permission matcher does not bind
+here: the unsandboxed programs, a `git` alone on its line, no `cd … &&`, no `git -C`, no `$?`, and
+a failed `ps` read as a refusal. `ps` and `pgrep` run here.
+
+**`external_directory` is OpenCode's own boundary.** A file tool that touches a path outside the
 workspace root and outside the directories that `opencode.jsonc` allows is refused. A session
 rooted at `/` has no such path.
 
