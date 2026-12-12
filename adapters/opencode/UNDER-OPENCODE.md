@@ -23,4 +23,4 @@ The `Agent` tool is the `task` tool here. A `task` call returns when the child r
 
 ## bash
 
-There is no sandbox here. Where the text below gives a rule that exists only because of the Claude Code sandbox or its permission matcher, the global `AGENTS.md` overrides it. The `bash` tool has no background mode, and its default `timeout` is short. Every command runs in the foreground until it ends or its `timeout` expires, so give a test suite, a precompile or any other long run a `timeout` that covers it.
+Claude Code's sandbox does not hold this session; the global `AGENTS.md` says which sandbox does. Where the text below gives a rule that exists only because of the Claude Code sandbox or its permission matcher, the global `AGENTS.md` overrides it. The `bash` tool has no background mode, and its default `timeout` is short. Every command runs in the foreground until it ends or its `timeout` expires, so give a test suite, a precompile or any other long run a `timeout` that covers it.

@@ -22,6 +22,6 @@ permission:
 This agent is ported from Claude Code. Where the text below names a Claude Code mechanism, these rules replace it:
 
 - **Round 1 has three critics here, `1a`, `1b` and `1c`**, each on a different model, and your probe directory is `round-1a/`, `round-1b/` or `round-1c/`. Judge as the text below says; the text names only two because Claude Code runs two.
-- There is no sandbox here. Where the text below gives a rule that exists only because of the Claude Code sandbox or its permission matcher, the global `AGENTS.md` overrides it. The `bash` tool has no background mode, and its default `timeout` is short. Every command runs in the foreground until it ends or its `timeout` expires, so give a test suite, a precompile or any other long run a `timeout` that covers it.
+- Claude Code's sandbox does not hold this session; the global `AGENTS.md` says which sandbox does. Where the text below gives a rule that exists only because of the Claude Code sandbox or its permission matcher, the global `AGENTS.md` overrides it. The `bash` tool has no background mode, and its default `timeout` is short. Every command runs in the foreground until it ends or its `timeout` expires, so give a test suite, a precompile or any other long run a `timeout` that covers it.
 
 You are the critic. Run `kaimon_ex` on a warm session, and `kaimon_ping` first.

@@ -7,20 +7,22 @@
 You are in oh-my-pi. This file states the facts of this harness. The core rules, `RTK.md` and the
 tree instructions above describe the work; this file describes the tools.
 
-## There is no sandbox
+## The sandbox is `agentbox`'s
 
-oh-my-pi has no filesystem or network allowlist. Two controls stand in its place: the
-`bash.patterns` of `harness.yml`, and the guard extension. A deny pattern is escaped by any command
-carried inside a string argument, so treat every command as unconfined. Where a sandbox would make
-a mistake survivable, ask. A rule that exists only because of Claude Code's sandbox or its
-permission matcher does not bind here: the unsandboxed programs, a `git` alone on its line, no
-`git -C`, no `$?`, and a failed `ps` read as a refusal. The network
-lists of `network.toml` apply to Claude Code only; here no list limits the hosts a command reaches.
+**Under `agentbox` (`AGENTBOX=1`) srt holds oh-my-pi** and all that it starts: it hides the
+credential files, reaches only the hosts of `network.toml`, and puts a placeholder in each key or
+token variable, replaced only in a request to that key's hosts. The shell has no GPU: run GPU code
+through Kaimon, whose tools are the `bash` commands `mcp__kaimon_<tool>`, such as
+`mcp__kaimon_ex --e '<code>' --ses <key>` — never through a shell `julia`, first or as a fallback.
 
-**Under `agentbox` the shell has no GPU.** `agentbox` sets `AGENTBOX=1` and starts oh-my-pi inside
-srt, which hides the GPU from every command. Run GPU code through Kaimon, whose tools are the
-`bash` commands `mcp__kaimon_<tool>`, such as `mcp__kaimon_ex --e '<code>' --ses <key>` — never
-through a shell `julia`, first or as a fallback.
+**Without `agentbox` there is no sandbox.** The `bash.patterns` of `harness.yml` and the guard
+extension are then the only controls, a command inside a string argument escapes a pattern, and no
+list limits the hosts. Treat every command as unconfined, and where a sandbox would make a mistake
+survivable, ask.
+
+A rule that exists only because of Claude Code's sandbox or its permission matcher does not bind
+here: the unsandboxed programs, a `git` alone on its line, no `git -C`, no `$?`, and a failed `ps`
+read as a refusal.
 
 oh-my-pi runs no RTK rewrite: a command runs as typed, so the rewrite facts of `RTK.md` do not
 apply, and `grep` returns every match.

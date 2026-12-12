@@ -16,7 +16,7 @@ The `Agent` tool is the `task` tool here. Ignore each instruction about `run_in_
 
 ## bash
 
-There is no sandbox here. Where the text below gives a rule that exists only because of the Claude Code sandbox or its permission matcher, the global `AGENTS.md` overrides it. The `bash` tool's default `timeout` is 300 seconds. Give a test suite, a precompile or any other long run a `timeout` in seconds that covers it, at most 3600, or `0` for no deadline. **A command that needs approval does not run in a sub-agent**: oh-my-pi has no prompt here and refuses it ("requires approval but no interactive UI available"). Return such a command to your caller, as you return a run longer than 5 minutes: the exact command, its working directory and what it is for. Do not run it in another form.
+Claude Code's sandbox does not hold this session; the global `AGENTS.md` says which sandbox does. Where the text below gives a rule that exists only because of the Claude Code sandbox or its permission matcher, the global `AGENTS.md` overrides it. The `bash` tool's default `timeout` is 300 seconds. Give a test suite, a precompile or any other long run a `timeout` in seconds that covers it, at most 3600, or `0` for no deadline. **A command that needs approval does not run in a sub-agent**: oh-my-pi has no prompt here and refuses it ("requires approval but no interactive UI available"). Return such a command to your caller, as you return a run longer than 5 minutes: the exact command, its working directory and what it is for. Do not run it in another form.
 
 ## write
 

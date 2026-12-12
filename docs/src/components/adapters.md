@@ -219,8 +219,11 @@ configuration directory. There it takes the place of `~/.claude/CLAUDE.md`. The 
 It states the facts of OpenCode:
 
 - which rule file to read before which kind of work, because OpenCode loads no rule by itself;
-- there is no sandbox, and `external_directory` is the one boundary;
-- under `agentbox` the shell has no GPU, so GPU code runs through Kaimon;
+- under `agentbox` srt holds OpenCode: it hides the credential files, limits the hosts to those of
+  `network.toml`, and masks the keys and tokens; the shell has no GPU, so GPU code runs through
+  Kaimon;
+- without `agentbox` there is no sandbox, and the deny list is the only control;
+- `external_directory` is OpenCode's own boundary for the file tools;
 - pass `workdir` and absolute paths, and do not `cd` inside a command;
 - there is no session scratchpad, no worktree hook and no background run;
 - the plugins `rtk.ts` and `guards.ts` take the place of the hooks;
@@ -248,8 +251,8 @@ agent. The section replaces each Claude Code mechanism that the agent uses.
 The file has one level-2 section for each mechanism: `intro`, `skills`, `worktree`, `agent` and
 `bash`. The adapter takes `intro`, then the section of a council, then the section of each
 mechanism that the agent uses: preloaded skills, worktree isolation, the `Agent` tool and the
-shell tool. `bash` also says that no sandbox runs, so an agent without a shell does not get that
-line. The council rule is the same text under oh-my-pi, from `lib/harness/frontends.py`, which
+shell tool. `bash` also says that Claude Code's sandbox does not hold the session, so an agent
+without a shell does not get that line. The council rule is the same text under oh-my-pi, from `lib/harness/frontends.py`, which
 also assembles the sections of `UNDER-OMP.md` and `UNDER-ANTIGRAVITY.md`. An agent that uses none
 of these mechanisms gets no section.
 
@@ -378,8 +381,11 @@ agent directory, byte for byte. Its first three lines import oh-my-pi's copies o
 
 It states the facts of oh-my-pi:
 
-- there is no sandbox, and `bash.patterns` and the guard extension are the two controls;
-- under `agentbox` the shell has no GPU, so GPU code runs through Kaimon;
+- under `agentbox` srt holds oh-my-pi: it hides the credential files, limits the hosts to those of
+  `network.toml`, and masks the keys and tokens; the shell has no GPU, so GPU code runs through
+  Kaimon;
+- without `agentbox` there is no sandbox, and `bash.patterns` and the guard extension are the two
+  controls;
 - oh-my-pi runs no RTK rewrite, so a command runs as typed;
 - the approval mode is `yolo`, and the `eval` tool is denied;
 - what the guard extension refuses;
@@ -407,7 +413,7 @@ The file has one level-2 section for each mechanism: `intro`, `skills`, `worktre
 section has too, then the section of each mechanism that the agent uses: preloaded skills,
 worktree isolation, the `Agent` tool, the shell tool, the write tool, or a body that opens the
 pull request. A Kaimon tool needs no section: the body names it by oh-my-pi's name. `bash` says
-that no sandbox runs, as OpenCode's does, and has a sub-agent return a
+that Claude Code's sandbox does not hold the session, as OpenCode's does, and has a sub-agent return a
 command that needs approval to its caller; `write` forbids a write to another agent; `pr` has the
 builder return `gh pr create` to its caller. In
 `skills`, `{skills}` becomes the names of the agent's skills. An agent that uses none of these
