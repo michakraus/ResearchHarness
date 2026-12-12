@@ -15,7 +15,7 @@ it in `<provider>/<model>`:
              `{env:AGENTBOX_KEY_<NAME>}` and `AGENTBOX_KEY_<NAME>` instead, the variable that
              sandbox/agentbox exports the file's key in (`file_variable`). A literal key is
              refused, and so is a PATH that starts with neither `~/` nor `/`, holds a `..`
-             segment, or ends in an empty component or in `~`.
+             segment, or ends in an empty component, in `.` or in `~`.
   frontends  optional: the frontends that get the provider, by default FRONTENDS
   models     optional: a table of model tables, keyed by the model id, each with
                name       optional: the model's `name` in both
@@ -83,12 +83,12 @@ KEY_PREFIX = "AGENTBOX_KEY_"
 # first, and git reads its configuration from those of the second.
 BOX_PREFIXES = ("AGENTBOX_", "GIT_CONFIG_")
 # The other variables that no `{env:VAR}` key may name: PATH and HOME; those that sandbox/agentbox
-# assigns or removes, as its header lists them; and those that srt sets in the box, its proxy's in
-# both cases. ENV_KEY admits no lower-case name, and the list holds the lower-case ones all the same.
+# assigns or removes, as its header lists them; and those that srt sets in the box. ENV_KEY admits
+# no lower-case name, so the list holds none, and a lower-case proxy variable is refused all the same.
 BOX_VARIABLES = (
     "PATH",
     "HOME",
-    "npm_config_cache",
+    "AGENTBOX",
     "UV_CACHE_DIR",
     "TEXMFVAR",
     "GLAB_CONFIG_DIR",
@@ -102,10 +102,6 @@ BOX_VARIABLES = (
     "HTTPS_PROXY",
     "ALL_PROXY",
     "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-    "no_proxy",
     "SSL_CERT_FILE",
     "NODE_EXTRA_CA_CERTS",
     "REQUESTS_CA_BUNDLE",
@@ -156,7 +152,7 @@ def check(path, name, provider):
     if "key" in provider and (outside(cast(str, provider["key"])) or nameless(cast(str, provider["key"]))):
         raise HarnessError(
             f"{where}: the PATH of a {{file:PATH}} key starts with ~/ or /, holds no .. segment, and ends "
-            f"in a file name other than ~"
+            f"in a file name other than . and ~"
         )
     frontends = provider.get("frontends", list(FRONTENDS))
     if not (
@@ -202,11 +198,12 @@ def outside(key: str) -> bool:
 
 
 def nameless(key: str) -> bool:
-    """Whether `key` is a `{file:PATH}` key whose PATH has an empty last component or `~` as its
-    last component: `/`, `~/` and `/x/` name a directory, not a key file, and `file_variable` would
-    give `/` and `~/` the variable AGENTBOX_KEY_ with nothing or `_` after it."""
+    """Whether `key` is a `{file:PATH}` key whose PATH has an empty last component, or `.` or `~`
+    as its last component: `/`, `~/`, `/x/` and `/x/.` name a directory, not a key file, and
+    `file_variable` would give `/`, `/.`, `~/` and `~/.` the variable AGENTBOX_KEY_ with nothing or
+    `_` after it. Every other PATH ends in the component that `file_variable` reads."""
     found = FILE_KEY.fullmatch(key)
-    return found is not None and found.group(1).split("/")[-1] in ("", "~")
+    return found is not None and found.group(1).split("/")[-1] in ("", ".", "~")
 
 
 @dataclass(frozen=True)
@@ -636,6 +633,30 @@ CASES = [
         None,
     ),
     (
+        "a file key of the root directory as /.",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:/.}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key of the home directory as ~/.",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:~/.}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key whose last component is .",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:/x/.}"\n',
+        None,
+        None,
+    ),
+    (
+        "a file key whose last component only begins with .",
+        '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:~/.k}"\nfrontends = ["omp"]\n',
+        {},
+        {"o": {"baseUrl": "https://h/v1", "api": "openai-completions", "apiKey": "!cat ~/.k"}},
+    ),
+    (
         "a file key of another user's home directory",
         '[o]\napi = "openai-compatible"\nurl = "https://h/v1"\nkey = "{file:~k/a}"\n',
         None,
@@ -668,11 +689,9 @@ PLATFORM_CASES = {
         {"a": "{file:~/k/a-key}", "d": "{env:MY_KEY}", "o": "{file:~/k/o}"},
         {"a": "!cat ~/k/a-key", "d": "MY_KEY", "o": "OWN"},
     ),
-    "freebsd14": (
-        {"a": "{file:~/k/a-key}", "d": "{env:MY_KEY}", "o": "{file:~/k/o}"},
-        {"a": "!cat ~/k/a-key", "d": "MY_KEY", "o": "OWN"},
-    ),
 }
+# Every platform other than Linux renders as macOS does.
+PLATFORM_CASES["freebsd14"] = PLATFORM_CASES["darwin"]
 
 # The providers of the key cases, here and in sandbox.py: one with an {env:} key, first, so that
 # the keys' order is not the file's; two that share one key file, one of oh-my-pi alone, one over
@@ -788,6 +807,7 @@ KEY_CASES: list[tuple[str, str, str, list[tuple[str, str | None, tuple[str, ...]
         for name in (
             "PATH",
             "HOME",
+            "AGENTBOX",
             "GIT_CONFIG_COUNT",
             "GIT_CONFIG_KEY_0",
             "GIT_CONFIG_PARAMETERS",
@@ -811,8 +831,15 @@ KEY_CASES: list[tuple[str, str, str, list[tuple[str, str | None, tuple[str, ...]
             "DENO_CERT",
         )
     ),
+    # A lower-case name of a variable that the box needs: check() refuses it, as ENV_KEY admits no
+    # lower-case name, so frontend_keys never sees it.
     *(
-        (f"an env key of the box's variable {name}", keyed("p", f"{{env:{name}}}"), "opencode", ("[p]",))
+        (
+            f"an env key of {name}, in lower case, which check() refuses",
+            keyed("p", f"{{env:{name}}}"),
+            "opencode",
+            ("[p]",),
+        )
         for name in ("http_proxy", "https_proxy", "all_proxy", "no_proxy", "npm_config_cache")
     ),
 ]

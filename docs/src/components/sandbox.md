@@ -258,13 +258,16 @@ rendered key; `agentbox` neither exports nor masks it.
 `{file:}` keys of one frontend with different paths give one variable, where an `{env:}` and a
 `{file:}` key give one variable, and where an `{env:VAR}` key's `VAR` is a variable that the box
 needs: one that starts with `AGENTBOX_` or `GIT_CONFIG_`, one of the 18 forge variables, `PATH`,
-`HOME`, a variable that `agentbox` assigns or removes, or one that `srt` sets in the box, its
-proxy variables in both cases and its certificate variables `SSL_CERT_FILE`,
-`NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and `DENO_CERT`.
-It exits with status 2, naming the file and the provider, on a `{file:PATH}` whose `PATH` starts
-with neither `~/` nor `/`, holds a `..` segment, or ends in an empty component or in `~`, such as
-`{file:/}` and `{file:~/}`. With a frontend chosen, each of these stops the install on every
-platform.
+`HOME`, a variable that `agentbox` assigns or removes, `AGENTBOX` among them, or one that `srt`
+sets in the box, its proxy variables `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` and
+its certificate variables `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`,
+`CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and `DENO_CERT`. A `VAR` is upper case: an `{env:}` key in
+lower case, such as `{env:https_proxy}`, is no key form and exits with status 2. It exits with
+status 2, naming the file and the provider, on a `{file:PATH}` whose `PATH` starts with neither
+`~/` nor `/`, holds a `..` segment, or ends in an empty component, in `.` or in `~`, such as
+`{file:/}`, `{file:/.}` and `{file:~/}`, and, naming `providers.toml` and `PATH` as written, on a
+`{file:PATH}` key of a chosen frontend whose `PATH` is a directory or a symbolic link to one. With
+a frontend chosen, each of these stops the install on every platform.
 
 ## The install
 

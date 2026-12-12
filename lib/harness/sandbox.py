@@ -544,7 +544,9 @@ def plan_files(
     `home` (`store_hosts`), and the frontend's keys of providers.toml beside `overlay`
     (`providers.frontend_keys`, with FORGE_VARIABLES reserved). It exits 2 on a `network` entry of
     any frontend that reaches a `fetch` host that no `deny` entry without a port removes, and where
-    `store_hosts`, `providers.load` or `providers.frontend_keys` does. Each file is JSON indented by
+    `store_hosts`, `providers.load` or `providers.frontend_keys` does, and, naming providers.toml
+    and the PATH as written, where a frontend of `chosen` has a `{file:PATH}` key whose PATH, `~`
+    expanded, is a directory or a symbolic link to one. Each file is JSON indented by
     2, the keys in the order built, with a final newline, and mode None. Then, on Linux
     (`sys.platform` "linux") only, in the same order, each frontend's key list `<frontend>.keys`
     in the same directory, mode None, as the module's docstring says. Then, where `chosen` holds
@@ -586,6 +588,13 @@ def plan_files(
     # providers.toml lies beside the overlay, in the profile's directory, as the adapters read it.
     found = providers.load(overlay.parent / "providers.toml")
     keys = {name: providers.frontend_keys(found, name, FORGE_VARIABLES) for name in names}
+    # A key path that is a directory would make the whole directory a read allow on macOS.
+    for key in (k for name in names for k in keys[name]):
+        if key.path is not None and pathlib.Path(expand(key.path, home)).is_dir():
+            raise HarnessError(
+                f"{overlay.parent / 'providers.toml'}: the {{file:}} key {key.path} is a directory, "
+                f"not a key file"
+            )
     files: list[tuple[pathlib.Path, bytes, int | None, str]] = [
         (
             home / DIRECTORY / f"{name}.json",
@@ -724,15 +733,13 @@ SHIPPED_AGY = "/h/.gemini/jetski-standalone-oauth-token"
 STATE_DENY_WRITE = ["~/d", "~/d/", "~//d", "~/dx", "~/d/*", "~/e", "~", "~/s"]
 SHIPPED_KEYS = "/h/.config/api-keys"
 # The providers of the shipped-policy cases: one key file of both frontends, and one of oh-my-pi
-# alone; and the key files that each frontend reads on macOS, with the home directory /h.
+# alone; and the key files that opencode and omp read on macOS, with the home directory /h.
 SHIPPED_PROVIDERS = providers.keyed("g", "{file:~/.config/api-keys/gwdg-token}") + providers.keyed(
     "a", "{file:~/.config/api-keys/anthropic-token}", extra='frontends = ["omp"]\n'
 )
 SHIPPED_KEY_FILES = {
-    "claude": [],
     "opencode": [f"{SHIPPED_KEYS}/gwdg-token"],
     "omp": [f"{SHIPPED_KEYS}/anthropic-token", f"{SHIPPED_KEYS}/gwdg-token"],
-    "antigravity": [],
 }
 
 
@@ -817,6 +824,7 @@ def selftest() -> tuple[int, int]:
         mask_cover_cases(check, root / "mask-cover")
         provider_key_cases(check, root / "provider-keys")
         plan_keys_cases(check, root / "plan-keys")
+        plan_directory_key_cases(check, root / "plan-directory-key")
         plan_store_cases(check, root / "store")
         agentbox_cases(check, root / "agentbox")
         plan_claudex_cases(check, root / "plan-claudex")
@@ -1961,6 +1969,14 @@ def mask_cover_cases(check: Check, root: pathlib.Path) -> None:
 # The host of the providers of `providers.KEYED` whose keys go over HTTPS, which the overlay of the
 # key cases allows; the others are uncovered or plain HTTP.
 KEY_HOST = "keys.example.org"
+# The paths of the file keys of `providers.KEYED` that each frontend gets, sorted by the variable,
+# with /h for ~.
+KEYED_FILES: dict[str, list[str]] = {
+    "claude": [],
+    "opencode": ["/h/k/a-key", "/h/k/c"],
+    "omp": ["/h/k/a-key", "/h/k/b.key", "/h/k/c"],
+    "antigravity": [],
+}
 
 
 def key_overlay(root: pathlib.Path, text: str | None) -> pathlib.Path:
@@ -2039,19 +2055,12 @@ def provider_key_cases(check: Check, root: pathlib.Path) -> None:
             },
             f"linux, {name}: the keys change nothing but envVars and excludeDomains",
         )
-    # The paths of the file keys of each frontend, sorted by the variable, with /h for ~.
-    files = {
-        "claude": [],
-        "opencode": ["/h/k/a-key", "/h/k/c"],
-        "omp": ["/h/k/a-key", "/h/k/b.key", "/h/k/c"],
-        "antigravity": [],
-    }
     for platform in ("darwin", "freebsd14"):
         got, bare = render(platform, keyed=True), render(platform, keyed=False)
         for name, s in got.items():
             fs, unkeyed = s["filesystem"], bare[name]["filesystem"]
             check(
-                fs["allowRead"] == [*unkeyed["allowRead"], *files[name]]
+                fs["allowRead"] == [*unkeyed["allowRead"], *KEYED_FILES[name]]
                 and {**s, "filesystem": {**fs, "allowRead": None}}
                 == {**bare[name], "filesystem": {**unkeyed, "allowRead": None}}
                 and "credentials" not in s,
@@ -2166,13 +2175,7 @@ def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
     check(
         not [label for _, _, _, label in darwin if label.endswith(".keys")]
         and [label for _, _, _, label in darwin] == [label for _, _, _, label in unkeyed]
-        and added
-        == {
-            "claude": [],
-            "opencode": ["/h/k/a-key", "/h/k/c"],
-            "omp": ["/h/k/a-key", "/h/k/b.key", "/h/k/c"],
-            "antigravity": [],
-        },
+        and added == KEYED_FILES,
         f"darwin: plan_files plans no key list, the same files as without providers.toml, and gives "
         f"srt_settings each frontend's keys, whose files end its allowRead: {added}",
     )
@@ -2204,6 +2207,43 @@ def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
             message is not None and "\n" not in message and all(w in message for w in words),
             f"linux, a key with {label}: plan_files exits 2 with one line that names {words}: {message!r}",
         )
+
+
+def plan_directory_key_cases(check: Check, root: pathlib.Path) -> None:
+    """`plan_files` with opencode chosen, on Linux and on macOS, on scratch homes whose opencode
+    provider has the key `{file:~/k/d}`, where ~/k/d is a directory, a symbolic link to a
+    directory, a regular file, and missing."""
+    profile = profile_module.load(profile_module.DUMMY)
+    overlay = key_overlay(
+        root / "overlay", providers.keyed("p", "{file:~/k/d}", extra='frontends = ["opencode"]\n')
+    )
+    for platform in ("linux", "darwin"):
+        for kind in ("a directory", "a link to a directory", "a regular file", "missing"):
+            home = root / f"home-{platform}-{kind.replace(' ', '-')}"
+            (home / "k").mkdir(parents=True)
+            path = home / "k" / "d"
+            if kind == "a directory":
+                path.mkdir()
+            elif kind == "a link to a directory":
+                (home / "j").mkdir()
+                path.symlink_to(home / "j")
+            elif kind == "a regular file":
+                path.write_text("")
+            with mock.patch("sys.platform", platform):
+                message = refused(lambda home=home: plan_files(profile, overlay, ("opencode",), home, None))
+            if "directory" in kind:
+                check(
+                    message is not None
+                    and "\n" not in message
+                    and "providers.toml" in message
+                    and "~/k/d" in message,
+                    f"{platform}, a key path that is {kind}: plan_files exits 2 with one line that names "
+                    f"providers.toml and ~/k/d: {message!r}",
+                )
+            else:
+                check(
+                    message is None, f"{platform}, a key path that is {kind}: plan_files plans: {message!r}"
+                )
 
 
 def plan_store_cases(check: Check, root: pathlib.Path) -> None:

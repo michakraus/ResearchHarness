@@ -26,11 +26,12 @@ context = 200000
 output = 32000
 
 # A local server with the OpenAI API, for OpenCode alone. `key = "{file:~/path}"` would read the key
-# from a file of its own; on Linux the install writes the variable AGENTBOX_KEY_PATH instead, in
-# which agentbox exports the file's first line, so a frontend started outside agentbox there has
-# no key. `effort` is the reasoning effort that the model always gets, whatever the agent asks
-# for. `opencode` and `omp` hold a frontend's own keys, of a provider or a model, merged over the
-# rest: here OpenCode's `tool_call`, which oh-my-pi has no key for.
+# from a file of its own; on Linux the install writes the variable AGENTBOX_KEY_PATH instead, which
+# srt unsets in the box for a provider whose url starts with http://, as here: srt masks a key
+# only for an https:// host, so such a provider gets no key on Linux. `effort` is the reasoning
+# effort that the model always gets, whatever the agent asks for. `opencode` and `omp` hold a
+# frontend's own keys, of a provider or a model, merged over the rest: here OpenCode's
+# `tool_call`, which oh-my-pi has no key for.
 [local]
 api = "openai-compatible"
 url = "http://127.0.0.1:8080/v1"

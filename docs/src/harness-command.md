@@ -1904,7 +1904,8 @@ the hosts of their providers; elsewhere each file allows reads of the key files 
 frontend's providers. The module exits with status 2 on a
 policy file that breaks its schema, on a frontend's `network` entry that covers a `fetch` host,
 on a token store that it cannot list or whose directory name is no host name in lower case, and
-on a `providers.toml` that `providers.load` or `providers.frontend_keys` refuses.
+on a `providers.toml` that `providers.load` or `providers.frontend_keys` refuses, and on a
+`{file:PATH}` key of a chosen frontend whose `PATH` is a directory.
 Its cases check the shipped policy, each refusal, each rendering rule on a fixture and on the
 settings template, the forge token store in the template and in each frontend's file
 (`forge_template_cases`) and in the frontends' guard lists (`forge_guard_cases`), the frontend
@@ -1942,11 +1943,11 @@ platform that the adapter passes, its own `sys.platform`: on Linux a `{file:PATH
 the variable `AGENTBOX_KEY_<NAME>` that `agentbox` exports. The OpenCode and oh-my-pi adapters
 call it in `install`, and `sandbox.py` takes each frontend's keys from it (`frontend_keys`). The
 module exits with status 2 on a literal key, a `{file:PATH}` key whose `PATH` starts with neither
-`~/` nor `/`, holds a `..` segment, or ends in an empty component or in `~`, an unknown key or a
-value of the wrong type, and `frontend_keys` on keys that give one variable twice or an `{env:}`
-key whose variable the box needs: one that starts with `AGENTBOX_` or `GIT_CONFIG_`, a forge
-variable, `PATH`, `HOME`, or a variable that `agentbox` sets or removes or that `srt` sets. Its
-cases check the mapping of each key on Linux, macOS and another platform, the merge of a
+`~/` nor `/`, holds a `..` segment, or ends in an empty component, in `.` or in `~`, an unknown
+key or a value of the wrong type, and `frontend_keys` on keys that give one variable twice or an
+`{env:}` key whose variable the box needs: one that starts with `AGENTBOX_` or `GIT_CONFIG_`, a
+forge variable, `PATH`, `HOME`, or a variable that `agentbox` sets or removes or that `srt` sets.
+Its cases check the mapping of each key on Linux, macOS and another platform, the merge of a
 frontend's own keys, and each of these exits. The profile's loader refuses the retired profile
 keys `opencode_providers` and `omp_providers`.
 [Adapting the profile](profile.md#the-providers) describes the keys.
