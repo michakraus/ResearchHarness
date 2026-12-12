@@ -1632,6 +1632,6 @@
   srt file of the frontend denies the directory itself, `ls -A` is refused, and R4 reports
   `MISMATCH` against its fixed `allowed`.
 - kind: defect
-- found: 2026-12-12, a limit of the form that the plan decided: the spec of the provider keys
+- found: #506, a limit of the form that the plan decided: the spec of the provider keys
   keeps the probe as on the base, and its gate checks
   `git diff --quiet "$BASE" HEAD -- scripts/probe-agentbox.py`
