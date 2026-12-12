@@ -269,7 +269,7 @@ def frontend_keys(
             variable.startswith(BOX_PREFIXES) or variable in BOX_VARIABLES or variable in reserved
         ):
             raise HarnessError(
-                f"{names}: the {{env:}} key {variable} is a variable that agentbox, srt or git needs in the box"
+                f"{names}: the {{env:}} key {variable} is a variable that the box needs; rename it"
             )
         hosts = tuple(sorted({host for _, _, host in uses if host is not None}))
         keys.append(Key(variable, uses[0][1], hosts))
