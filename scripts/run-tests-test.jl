@@ -282,6 +282,16 @@ end
     @test !occursin("PASS", out)
 end
 
+@testset "a flag is no base of affected or select" begin
+    for mode in ("affected", "select"), flag in ("--list", "-p")
+        code, out = script(RUNTESTS, DIR, mode, flag)
+        @test code == 2
+        @test occursin("`$flag` is no base of `$mode`", out)
+        @test occursin("select` lists what `affected` would run", out)
+        @test !occursin("git", lowercase(replace(out, DIR => "", "git revision" => "")))
+    end
+end
+
 @testset "mutate.jl refuses a mode of run-tests.jl as a unit" begin
     for unit in ("list", "select", "affected")
         code, out = script(MUTATE, DIR, "src/base/options.jl", "g() = 2", "g() = 3", unit)

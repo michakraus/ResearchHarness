@@ -339,6 +339,12 @@ function main(args)
         deleteat!(rest, k:(k + 1))
     end
     mode = isempty(rest) ? "affected" : rest[1]
+    # a flag is no git revision, and `git diff` would read it as an option of its own
+    if mode in ("affected", "select") && length(rest) >= 2 && startswith(rest[2], "-")
+        println(stderr, "`$(rest[2])` is no base of `$mode`: a base is a git revision, such as origin/main. ",
+            "`run-tests.jl $(args[1]) select` lists what `affected` would run.")
+        return 2
+    end
     name = basename(rstrip(pkg, '/'))
     budget = parse(Float64, get(ENV, "RUN_TESTS_BUDGET", string(BUDGET)))
     # `full` with workers runs the convention's file list, which only its layout has
