@@ -809,8 +809,8 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
 - **a power-of-two rescaling `ldexp(x, k)` of an input that may carry a dual-number tangent:**
   `ldexp` scales the primal and every partial by `2^k`, so a rescaled primal of order `1` still
   overflows the intermediate dual products near `floatmin(T)` and on subnormals. Extract the plain
-  primal (in pure `Base` when `ForwardDiff` is no dependency), rescale and evaluate on plain floats,
-  and propagate the first-order tangent analytically through the unscaled derivatives. Test
+  primal (in pure `Base` where `ForwardDiff` is not a dependency), rescale and evaluate on plain
+  floats, and propagate the first-order tangent analytically through the unscaled derivatives. Test
   `ForwardDiff` at `(3.0e-308, 1.0e-306)` and `(2.0f-38, 1.0f-36)` and on subnormals (MT1 verify 2,
   the same plan)
 - **a no-mutation test that snapshots an uninitialised output buffer:** `similar(u)` can hold `NaN`
