@@ -820,6 +820,25 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   start above `rmax` must still keep the mass, and every test started below the cap, so the branch
   ran in no test. Start one test above each cap and assert every invariant there (E4 verify 2, the
   same plan)
+- **a branch-free formula that selects with a multiplicative factor at a point a model produces
+  exactly:** `sign(x)`, `flipsign` or `min` at `x = 0` has a zero derivative there, so the curvature
+  is lost. A logistic factor selected by `sign(x)` gave a second derivative of SiLU at `0` of `0`
+  in place of `1/2`, symbolically at `+0` and through nested `ForwardDiff` at `-0.0`, and every
+  selector tried failed at one signed zero. Put `abs` only inside an exponent, and test the second
+  derivative at `+0` and `-0.0` and a Hessian of `σ(w x + b)` at `x = 0` with `w < 0` (ANN1
+  verify 2, *a variational PDE integrator plan*)
+- **an intermediate that overflows on the way to a finite result, under automatic
+  differentiation:** the value survives (`x / (1 + Inf) = 0`, `y - abs(y) = -Inf` inside an
+  exponent), but a dual partial forms `Inf / Inf` or `0 · (-Inf)` from a constant carried with zero
+  partials, so the derivative is `NaN` where the true one is about `0`. Form each intermediate so
+  that it overflows only where the result does (`y / 2 - abs(y) / 2`), and test the first
+  derivative at `-floatmax(T)` and just beyond each overflow threshold in each precision (ANN1
+  rounds 1a, 1b and verify 3, the same plan)
+- **a relative accuracy bound stated "wherever the reference is normal":** gradual underflow loses
+  relative accuracy already where an intermediate such as `e^{βx}` is subnormal while the result
+  is still normal, a band of `5` to `7` in `βx` below `log(floatmin(T))`, with up to `46` ulp in
+  `Float32` and `291` in `Float64`. State the bound on the intermediate's normal range, and the
+  mixed bound `eps · max(|ref|, 1)` everywhere (ANN1 round 1a, the same plan)
 
 ## A type or an interface
 
