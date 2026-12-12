@@ -321,6 +321,18 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   proxy and CA variables, and masking one of them breaks the box. Derive the list from what the
   launcher and the sandbox set, in upper and lower case where a name has both, and test one of each
   (K2a round 1, *Sandbox the agent frontends*)
+- **a reserved prefix written with its separator:** `AGENTBOX_` does not cover the bare
+  `AGENTBOX` that the launcher sets, and masking that one variable switches off every guard that
+  reads it. List the bare name beside the prefix, and test it (K2b round 1, *Sandbox the agent
+  frontends*)
+- **a read allow derived from a path that the user names for one file:** where the path is a
+  directory, the allow opens its whole tree. Refuse a path that is a directory or a link to one,
+  and test both and a regular file (K2b round 1, the advisor, *Sandbox the agent frontends*)
+- **a probe whose expectation is fixed while the part makes its premise conditional:** a check
+  that expects `allowed` because a shipped list always granted the read reports a mismatch for a
+  correct configuration once the grant depends on the user's input. Derive the expectation from
+  the rendered file that the tool reads, and test both forms (K2b finish, *Sandbox the agent
+  frontends*)
 
 ## A numerical method
 
@@ -1169,6 +1181,10 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
 - a name derived from the last component of a path: `/` and `~/` have an empty last component,
   which gives a name with nothing after its prefix. Refuse such a path, and test `/` and `~/`
   (K2a round 1, *Sandbox the agent frontends*)
+- a last path component computed two ways: a string split sees `.` in `/.` and `~/.`, while
+  `PurePosixPath(...).name` gives `""` and `~`, so a check by the one admits what the name by the
+  other refuses. Compute the component once, and test `/.` and `~/.` (K2b round 1, *Sandbox the
+  agent frontends*)
 - a check run as the first stage of a shell pipe: the pipe's status is the last stage's, so a
   translator that reads no output as "all is well" turns a missing or failing check into a pass;
   run the check from the translator and turn its exit status into the answer (G2 round 1, *Add
