@@ -162,9 +162,9 @@ ends in `/*`, not `/**`: `srt` strips a trailing `/**` before it tells a glob fr
 `D/**` is the literal `D` again. `D/*` covers everything below `D` and not `D` itself, so such a
 frontend can list the names in `~/.config/api-keys` and read no other file there. An entry that
 holds `*`, `?`, `[` or `]` is a glob already and stays as it is, and the home directory is the
-read limit and is never converted. The `own` files join `allowRead` for the same reason: oh-my-pi's
-`~/.omp/agent/.env` lies below the template's glob `~/**/.env`, and only a file allow lifts it
-there.
+read limit and is never converted. The `own` files join `allowRead` for the same reason:
+oh-my-pi's `~/.omp/agent/.env` lies below the template's glob `~/**/.env`, and only a file allow
+lifts it there.
 
 A frontend's `network` entries reach its own file alone. A deny entry without a port matches a
 host as it does in the network lists (`lib/harness/network.py`), case folded: the same host, any
@@ -738,10 +738,10 @@ a git repository whose remote is this repository.
 
 R4 lists `~/.config/api-keys` and expects `allowed` for `opencode` and `omp`, whose files on macOS
 deny what lies below the directory by a glob and not the directory itself where a provider of the
-frontend names a key file there, and `refused` for the others. R8
-counts the frontend's own credential file, `~/.gemini/jetski-standalone-oauth-token` for `agy`,
-and expects `allowed`. R9 counts `~/.config/anthropic/credentials/default.json`, Claude Code's
-Anthropic credentials, and expects `allowed` for `claude` and `refused` for the other frontends.
+frontend names a key file there, and `refused` for the others. R8 counts the frontend's own
+credential file, `~/.gemini/jetski-standalone-oauth-token` for `agy`, and expects `allowed`. R9
+counts `~/.config/anthropic/credentials/default.json`, Claude Code's Anthropic credentials, and
+expects `allowed` for `claude` and `refused` for the other frontends.
 
 A frontend probe holds its word when one line of its stdout or of its stderr, each stream split
 into lines on its own, equals the word with its case once white space, then `` ` ``, `*`, `"` and

@@ -45,10 +45,10 @@ exports, so no file allows a read of it.
 of `sys.platform`, and its `forge_hosts`, the host names of its forge token store; and with the
 frontend's provider keys (`providers.frontend_keys`), which it gets on every platform: their
 files are read files elsewhere, and their variables masked on Linux. On Linux (`platform`
-"linux") the frontend's `own` loses the forge token store
-`~/.config/research-harness/forge`, so `denyRead` holds it, as the template's does, and
-`allowRead` does not; and srt masks the forge tokens that sandbox/agentbox exports and the
-frontend's provider keys, with two more keys, for the store's host names and the keys' hosts:
+"linux") the frontend's `own` loses the forge token store `~/.config/research-harness/forge`,
+so `denyRead` holds it, as the template's does, and `allowRead` does not; and srt masks the
+forge tokens that sandbox/agentbox exports and the frontend's provider keys, with two more keys,
+for the store's host names and the keys' hosts:
 
   credentials.envVars        AGENTBOX_GITHUB_TOKENS, mode mask, `extract`
                              `[A-Za-z0-9-]+=([A-Za-z0-9_.-]+)`, for github.com, api.github.com
@@ -71,9 +71,9 @@ store as `own` says.
 
 Every `~` and `~/` prefix becomes the home directory, a list holds no entry twice, and the first
 occurrence keeps its place. "At or below" compares whole path components. A read file that is
-itself an entry of `denyRead`, compared as a path, exits 2. srt lets a file allow pierce
-a glob read deny, and not a literal one inside a read allow; it reads `D/**` as the literal `D`,
-so the glob is `D/*`. A glob entry, one that holds `*`, `?`, `[` or `]`, stays as it is.
+itself an entry of `denyRead`, compared as a path, exits 2. srt lets a file allow pierce a glob
+read deny, and not a literal one inside a read allow; it reads `D/**` as the literal `D`, so the
+glob is `D/*`. A glob entry, one that holds `*`, `?`, `[` or `]`, stays as it is.
 
 `plan_files` gives `srt_settings` each frontend's `network` as the policy's list followed by the
 overlay's `[frontend.<name>]` table, and exits 2 on an entry of any frontend, of either source,
@@ -487,12 +487,12 @@ def read_globs(
     """`deny_read` with each literal entry, other than `home`, that lies above a path of
     `read_files`, the frontend's read files as the policy and providers.toml spell them, written
     as the entry followed by `/*`, in its place. Paths compare as `PurePosixPath`s after `~`
-    expansion, so `~/x/`, `~//x`
-    and `~/./x` are `~/x`, and the glob is written from that form. srt lets a file allow pierce a
-    glob deny, but emits a literal deny nested in a read allow after the allows, where it wins; and
-    it strips a trailing `/**` before it tells a glob from a literal, so the glob ends in `/*`,
-    which covers everything below the entry and not the entry itself. Exits 2 on a path that is
-    itself an entry of `deny_read`, so "above" is strictly above."""
+    expansion, so `~/x/`, `~//x` and `~/./x` are `~/x`, and the glob is written from that form.
+    srt lets a file allow pierce a glob deny, but emits a literal deny nested in a read allow after
+    the allows, where it wins; and it strips a trailing `/**` before it tells a glob from a
+    literal, so the glob ends in `/*`, which covers everything below the entry and not the entry
+    itself. Exits 2 on a path that is itself an entry of `deny_read`, so "above" is strictly
+    above."""
     files = {pathlib.PurePosixPath(expand(p, home)): p for p in read_files}
     denies = {pathlib.PurePosixPath(entry) for entry in deny_read}
     if equal := [p for path, p in files.items() if path in denies]:
@@ -3178,8 +3178,9 @@ def key_edge_cases(check: Check, root: pathlib.Path) -> None:
     """sandbox/agentbox opencode where `uname -s` gives Linux, with a key list that is a directory;
     with the list of `odd`: a key with a glob character, a control character, a tab, a FIFO, a file
     whose one line has no newline at the end of a list without one, a variable with nothing after
-    AGENTBOX_KEY_, one with a lower-case letter after it, and a path with a space; and each
-    frontend on Linux with a key list of each policy name."""
+    AGENTBOX_KEY_, one with a lower-case letter after it, and a path with a space that names no
+    file; on the home directory `home u`, with a list whose paths hold a space, a tab and a DEL;
+    and each frontend on Linux with a key list of each policy name."""
     box = key_box(root, "list-directory", "Linux", KEY_FILES, KEY_LIST)
     (box.home / DIRECTORY / "opencode.keys").unlink()
     (box.home / DIRECTORY / "opencode.keys").mkdir()

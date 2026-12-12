@@ -220,11 +220,12 @@ On Linux, [`agentbox`](safeguards/sandbox.md#the-launcher-agentbox) exports the 
 upper case with `_` for each character other than `A-Z` and `0-9`, and `srt` masks it, so the
 frontends read that variable and not the file. A frontend that starts outside `agentbox` on Linux
 therefore has no provider key from a file. On macOS the frontends read the file, and the `srt`
-settings with which `agentbox` starts a frontend let it read the key files of its providers. An `{env:VAR}` key whose `VAR` is a
-variable that the box needs stops `install` with exit status 2: one that starts with `AGENTBOX_`
-or `GIT_CONFIG_`, `PATH`, `HOME`, a variable that `agentbox` sets or removes, or one that `srt`
-sets, such as `HTTPS_PROXY` or `SSL_CERT_FILE`. A frontend's own `apiKey` in its `opencode` or
-`omp` table replaces the rendered key; `agentbox` neither exports nor masks it.
+settings with which `agentbox` starts a frontend let it read the key files of its providers. An
+`{env:VAR}` key whose `VAR` is a variable that the box needs stops `install` with exit status 2:
+one that starts with `AGENTBOX_` or `GIT_CONFIG_`, `PATH`, `HOME`, a variable that `agentbox`
+sets or removes, or one that `srt` sets, such as `HTTPS_PROXY` or `SSL_CERT_FILE`. A frontend's
+own `apiKey` in its `opencode` or `omp` table replaces the rendered key; `agentbox` neither
+exports nor masks it.
 
 ## The network overlay
 

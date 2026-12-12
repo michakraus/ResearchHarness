@@ -194,12 +194,12 @@ no box until the next install. Each frontend's settings file masks these variabl
 `srt`'s proxy swaps for the key only in a request to the hosts of the key's `https://` providers
 that `allowedDomains` covers. A key with no such host, such as that of a provider at an `http://`
 URL, is of mode `deny` and unset in the box. The frontends read a `{file:}` key from its variable
-there, and no settings file allows a read of a key file, so a command in the box sees only the
-sentinel. A command can still send the sentinel to the key's own hosts, in the body of a request
-too, and `srt` swaps in the key there (K278). A frontend that starts outside `agentbox` on Linux
-has no key from a file. A frontend's own `apiKey` in `providers.toml` is neither exported nor
-masked. On macOS `agentbox` exports no key, the files mask none, and each frontend reads the key
-files of its providers, which a command that it runs can read too
+there, and no settings file allows a read of a key file, so a command in the box sees the
+sentinel or no variable. A command can still send the sentinel to the key's own hosts, in the
+body of a request too, and `srt` swaps in the key there (K278). A frontend that starts outside
+`agentbox` on Linux has no key from a file. A frontend's own `apiKey` in `providers.toml` is
+neither exported nor masked. On macOS `agentbox` exports no key, the files mask none, and each
+frontend reads the key files of its providers, which a command that it runs can read too
 ([The masked provider keys](../components/sandbox.md#the-masked-provider-keys)).
 
 **No frontend can read the dotfiles token.** The token of the dotfiles,

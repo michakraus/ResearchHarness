@@ -34,9 +34,10 @@ it in `<provider>/<model>`:
                opencode, omp  optional: the frontend's own keys of the model, merged over the rest
   opencode, omp  optional: the frontend's own keys of the provider, merged over the rest
 
-`opencode` and `omp` take the platform, a `sys.platform` value, and the adapters pass their own;
-so a frontend that runs outside sandbox/agentbox on Linux reads an unset variable and gets no key
-from a file.
+`opencode` and `omp` take the platform, a `sys.platform` value, and the adapters pass
+`sys.platform`. The rendered files serve sandbox/agentbox and a plain terminal alike, so a
+frontend that runs outside sandbox/agentbox on Linux reads an unset variable and gets no key from
+a file.
 
 A frontend's own table merges table by table; any other value replaces the generated one, so a
 frontend's own `apiKey` replaces the rendered key on every platform. Any
