@@ -7,11 +7,14 @@ JSON object on stdout and exit 0:
 
     {"decision": "deny", "reason": …}       a check refuses the call
     {"decision": "force_ask", "reason": …}  a check asks the user
-    {"decision": "ask"}                     every check passes
+    {"decision": "allow"}                   every check passes for a tool of UI_TOOLS
+    {"decision": "ask"}                     every check passes for any other tool
 
 `ask` leaves Antigravity's own policy in force: its permission rules and its preset decide, as with
 no hook. A neutral `allow` is answered as a pass, so the guard grants nothing beyond that policy.
-It never answers `{}`, which Antigravity reads as a deny with an empty reason.
+Antigravity's progress-display tools (`UI_TOOLS`) carry no path, command or network request and have
+no "Always Allow" grant in the app, so a pass on them answers `allow` while a denial or ask from any
+check still wins. It never answers `{}`, which Antigravity reads as a deny with an empty reason.
 
 A `run_command` that it does not deny also gets `"overwrite": {"BypassSandbox": …}`, which replaces
 that argument of the call: true only when the check `sandbox_lift` lifts the command, else false.
@@ -121,6 +124,9 @@ KAIMON = "kaimon"
 KAIMON_TOOLS = ("ex", "manage_repl")
 # The neutral names of Antigravity's web tools.
 WEB_TOOLS = {"read_url_content": "web.fetch", "search_web": "web.search"}
+# Antigravity's progress-display tools: side-effect-free UI updates that have no "Always Allow"
+# grant in the app, so the guard answers `allow` once every check passes.
+UI_TOOLS: frozenset[str] = frozenset(("update_focus", "update_steps"))
 # The reason of `git_kept`.
 GIT_KEPT_MESSAGE = """Refused: git in a line that stays in Antigravity's sandbox
 
@@ -273,10 +279,11 @@ def git_kept(command: str) -> Verdict:
     return PASS
 
 
-def decide(data: bytes) -> tuple[Verdict, bool]:
+def decide(data: bytes) -> tuple[Verdict, bool, bool]:
     """The guard's verdict on the payload bytes `data`, the strongest verdict of the tool's checks,
     with the `sandbox` of `sandbox_lift` on a shell call that it does not deny, and `git_kept` on
-    one that stays in the sandbox; and whether the call is a shell call."""
+    one that stays in the sandbox; whether the call is a shell call; and whether a pass answers
+    `allow` (true for `UI_TOOLS` alone)."""
     name, args, workspace = read(data)
     call = call_of(name, args, workspace)
     verdict = strongest(check(call) for check in CHECKS[call.action])
@@ -286,26 +293,28 @@ def decide(data: bytes) -> tuple[Verdict, bool]:
         if sandbox == "keep":
             verdict = strongest((verdict, git_kept(call.command)))
         verdict = replace(verdict, sandbox=sandbox)
-    return verdict, shell
+    return verdict, shell, name in UI_TOOLS
 
 
-def render(verdict: Verdict, *, shell: bool) -> dict[str, object]:
+def render(verdict: Verdict, *, shell: bool, allow: bool = False) -> dict[str, object]:
     """The verdict as Antigravity reads it: `deny` as `deny` with its reason, `ask` as `force_ask`
-    with its reason, anything else as `ask`; on a shell call that it does not deny, the
-    `BypassSandbox` that the verdict's `sandbox` gives."""
+    with its reason, a pass with `allow` on a non-shell call as `allow`, and anything else as
+    `ask`; on a shell call that it does not deny, the `BypassSandbox` that the verdict's `sandbox`
+    gives."""
     if verdict.decision == "deny":
         return {"decision": "deny", "reason": verdict.reason}
-    found: dict[str, object] = (
-        {"decision": "force_ask", "reason": verdict.reason}
-        if verdict.decision == "ask"
-        else {"decision": "ask"}
-    )
+    if verdict.decision == "ask":
+        found: dict[str, object] = {"decision": "force_ask", "reason": verdict.reason}
+    elif allow and not shell:
+        return {"decision": "allow"}
+    else:
+        found = {"decision": "ask"}
     if shell:
         found["overwrite"] = {"BypassSandbox": verdict.sandbox != "keep"}
     return found
 
 
-def answer(verdict: Verdict, stdout: TextIO, *, shell: bool) -> int:
+def answer(verdict: Verdict, stdout: TextIO, *, shell: bool, allow: bool = False) -> int:
     """Write the verdict as Antigravity reads it, and return the exit status, 0."""
-    stdout.write(json.dumps(render(verdict, shell=shell)) + "\n")
+    stdout.write(json.dumps(render(verdict, shell=shell, allow=allow)) + "\n")
     return 0
