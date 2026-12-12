@@ -806,6 +806,20 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   inner-product pair independently by its own power-of-two exponent before combining at the maximum
   exponent, and test opposite-scale states with one corrupted component (MT6 rounds 3 and 4, the
   same plan)
+- **the error path of the second of two symmetric substeps:** a Strang step with two half kicks
+  has an overflow check, a label and a rollback in each, and the tests drove only the first to
+  overflow. A critic passed the branch; the gate's named mutant that changed the second kick's
+  label survived. Drive every substep that carries its own guard to its failure, and assert its
+  label and the bit-exact rollback (E3 verify 2, *the coadjoint-orbit extension of a Vlasov
+  solver package*)
+- **a conservation bound whose drift grows linearly with the step count:** about `8.5 eps` per
+  step, so a bound of a fixed multiple of `eps` holds up to a run length and fails past it. State
+  the step count in the clause, scale the bound with it (`c · n · eps(T)`), and add a run long
+  enough to show the growth (E3, advisor Q5, the same plan)
+- **an invariant on the branch that truncates or caps the state:** a step that drops the rank of a
+  start above `rmax` must still keep the mass, and every test started below the cap, so the branch
+  ran in no test. Start one test above each cap and assert every invariant there (E4 verify 2, the
+  same plan)
 
 ## A type or an interface
 
@@ -1009,6 +1023,11 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   boolean context` in place of the guard's `ArgumentError`. Compare with `isequal`, and test
   `missing` and `nothing` beside the default and one other value (G round 1, both critics, *Port the
   solver consumers to the solver package*; the integrators' base package)
+- **a garbage collection inside the measured step of an `@allocated` bound:** the bound passed
+  locally and in every critic round, and failed in CI only, 2480 against 2048 B, because a
+  collection fell inside the measured call. Measure with `GC.enable(false)` around the warm call,
+  restored in a `finally`, and keep the bound (E1 after verify 3, *the coadjoint-orbit extension of
+  a Vlasov solver package*)
 
 ## A tool that reads files or a tree
 
