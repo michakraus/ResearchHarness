@@ -136,7 +136,8 @@ first, and the list modes print a `progress:` line when the run of a mutant ends
 flushed, so a log that the output is redirected to shows the run while it goes on. `--check`
 runs nothing and says VALID or INVALID for each mutant. The checks need `fatou` on the `PATH` and
 Julia 1.12 or later. Without units, the script runs the units that the diff against `origin/main`
-reaches.
+reaches. A cold run of a mutant stops at its first failing test (`JULIA_TEST_FAILFAST`), because
+one failure catches the mutant; `pins.jl` runs every unit.
 
 `mutate-worker.jl` is the warm worker of `mutate.jl --warm`. `mutate.jl` starts it. Do not run
 it by hand.
@@ -205,12 +206,15 @@ The steps run in this order, each with its full log under `<out-dir>`:
 1. `tests`: `run-tests.jl <package> affected`.
 2. `named`: `mutate.jl --warm` on a copy of each `--named` list. A mutant that is not CAUGHT
    fails the step. The units of a list are the mirrors of the files that its mutants edit:
-   `<path>.jl` for `src/<path>.jl` where `test/<path>.jl` exists. Where a file of the list has no
-   mirror, such as a file under `ext/`, the list runs with the default units of `mutate.jl`, the
-   test files that the diff against `origin/main` reaches, and a detail line names the file. In
-   a large package the default units can take more than the cold time limit of the smoke mutant,
-   which then gives no verdict. `--units` (repeatable) gives the units of every list instead.
-   The step's numbers name its units.
+   `<path>.jl` for `src/<path>.jl` where `test/<path>.jl` exists. A file with no mirror, such as
+   a file under `ext/`, gets the test files of the groups of `affected` that name a name that the
+   file alone of `src/` and `ext/` defines, in the file itself or in a file that it includes.
+   Where no test file names one, it gets the test files that `affected` selects for a change of
+   that file alone. A detail line names the file and the rule. Where neither rule gives a test
+   file, the list runs with the default units of `mutate.jl`, the test files that the diff against
+   `origin/main` reaches, and the detail line says so. In a large package so many units can take
+   more than the cold time limit of the smoke mutant, which then gives no verdict. `--units`
+   (repeatable) gives the units of every list instead. The step's numbers name its units.
 3. `generated`: `mutants.jl` against `<base>`, then `mutate.jl --warm --jobs <n>` (4 by
    default). The survivors are information for the critic, not a failure. `--no-sweep` omits
    this step.

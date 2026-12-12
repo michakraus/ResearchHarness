@@ -73,7 +73,8 @@ The mode `--warm` runs the list in warm worker processes, so each mutant does no
 process and a new compilation. It guards its own result: a smoke mutant that must be caught, a
 rerun of the baseline every 20 mutants and after the last, a cold rerun of every survivor, and a
 cold rerun of a sample of 10 kills. The cold verdict counts. A list of 20 mutants or fewer runs
-every mutant cold. `--check` validates a list and runs nothing. The script exits 0,
+every mutant cold. A cold run stops at its first failing test, so a caught mutant does not spend
+its time limit on the units after it. `--check` validates a list and runs nothing. The script exits 0,
 3 on an `UNKNOWN` or `INVALID` verdict, and 2 on a usage error.
 
 **Known issue (K74):** the warm mode is unsound for a mutant that changes a method signature. Run

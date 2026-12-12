@@ -1045,6 +1045,24 @@ end
     end
 end
 
+@testset "a cold run of a mutant stops at its first failing test; a run of pins.jl does not" begin
+    dir = mktempdir(mkpath(expanduser("~/Research/.scratch/run-tests-test")))
+    # Newton's file runs after Options' in runtests.jl, and leaves a mark where it runs
+    mark = joinpath(dir, "newton-ran.txt")
+    pkg = fixture(Dict{String, Union{String, Nothing}}("test/solvers/newton.jl" =>
+        "using Test, Fixture\nwrite($(repr(mark)), \"ran\")\n@test Fixture.k() == 4\n"))
+    list = joinpath(dir, "mutants.toml")
+    write(list, "[[mutant]]\nname = \"g off by one\"\nfile = \"src/base/options.jl\"\nfrom = \"g() = 2\"\nto = \"g() = 3\"\n")
+    code, out = script(MUTATE, pkg, "--list", list, "base/options.jl", "solvers/newton.jl")
+    @test code == 0 && occursin("1 CAUGHT, 0 SURVIVED, 0 UNKNOWN, 0 INVALID, of 1 mutants", out)
+    @test !isfile(mark)
+    # without `failfast`, as pins.jl runs, every unit runs after a failure, and the run still fails
+    copy = M.fresh_copy(pkg)
+    M.apply!(copy, M.read_list(list)[1][2])
+    code, _ = M.run_units(copy, ["base/options.jl", "solvers/newton.jl"]; quiet = true)
+    @test code == 1 && isfile(mark)
+end
+
 @testset "a failing final baseline makes every verdict since the last good one UNKNOWN" begin
     dir = mktempdir(mkpath(expanduser("~/Research/.scratch/run-tests-test")))
     list = joinpath(dir, "mutants.toml")

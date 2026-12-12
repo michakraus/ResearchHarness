@@ -17,12 +17,13 @@
 #              diff against <base> adds or changes
 #
 # and writes <out-dir>/gate.md. The units of a named list are the mirrors of the test convention:
-# `<path>.jl` for each `src/<path>.jl` that a mutant edits, where `test/<path>.jl` exists. Where one
-# file of the list has no mirror, the list runs with mutate.jl's default units, those that the diff
-# against origin/main reaches, and the step says so; `--units` (repeatable) gives the units of
-# every named list instead. The generated sweep runs with mutate.jl's default units. A list is
-# copied into <out-dir> first, so that its result file is the gate's, and no earlier run's verdict
-# is kept.
+# `<path>.jl` for each `src/<path>.jl` that a mutant edits, where `test/<path>.jl` exists. A file
+# with no mirror gets the test files that name a name that it alone defines, or, where none does,
+# those that run-tests.jl's `affected` selects for it alone (`named_units`), and the step says so.
+# Where that leaves a file with no unit, the list runs with mutate.jl's default units, those that
+# the diff against origin/main reaches. `--units` (repeatable) gives the units of every named list
+# instead. The generated sweep runs with mutate.jl's default units. A list is copied into
+# <out-dir> first, so that its result file is the gate's, and no earlier run's verdict is kept.
 #
 # Exit 0: every step that can fail passes. 1: one fails. 2: bad arguments. 3: a step gave no
 # verdict, and no other failed.
@@ -34,6 +35,7 @@ let env = get(ENV, "RESEARCH_HARNESS_JULIA", joinpath(homedir(), ".local", "shar
 end
 using JSON: JSON
 using JuliaFormatter: JuliaFormatter
+using JuliaSyntax: JuliaSyntax
 
 const SCRIPTS = @__DIR__
 julia_cmd(script, args...) = `$(Base.julia_cmd()) --startup-file=no $(joinpath(SCRIPTS, script)) $args`
@@ -89,23 +91,86 @@ function named_step(code, out, secs, log)
 end
 
 """
+The names that the top level of `text` defines: those of its functions, macros, types, constants
+and globals. A qualified name defines none: `Base.show(io, x) = …` adds a method to `Base.show`.
+"""
+function defined_names(text)
+    K(n) = JuliaSyntax.kind(n)
+    out = Set{String}()
+    function name(n)
+        c = JuliaSyntax.children(n)
+        K(n) == JuliaSyntax.K"Identifier" && return JuliaSyntax.sourcetext(n)
+        # `a ⊕ b = …` defines `⊕`; `(f::F)(x) = …` adds a method to `F`, and `f` is its argument
+        if K(n) == JuliaSyntax.K"call" && c !== nothing && !isempty(c)
+            JuliaSyntax.is_infix_op_call(JuliaSyntax.head(n)) && return name(c[2])
+            K(c[1]) == JuliaSyntax.K"::" && return nothing
+        end
+        K(n) in (JuliaSyntax.K"call", JuliaSyntax.K"where", JuliaSyntax.K"::", JuliaSyntax.K"curly",
+            JuliaSyntax.K"<:") && c !== nothing && !isempty(c) ? name(c[1]) : nothing
+    end
+    function walk(n)
+        c = JuliaSyntax.children(n)
+        (c === nothing || isempty(c)) && return
+        if K(n) in (JuliaSyntax.K"function", JuliaSyntax.K"macro", JuliaSyntax.K"struct",
+            JuliaSyntax.K"abstract", JuliaSyntax.K"primitive", JuliaSyntax.K"=")
+            s = name(c[1])
+            s === nothing || push!(out, s)
+        elseif K(n) in (JuliaSyntax.K"toplevel", JuliaSyntax.K"block", JuliaSyntax.K"module",
+            JuliaSyntax.K"macrocall", JuliaSyntax.K"doc", JuliaSyntax.K"const", JuliaSyntax.K"global",
+            JuliaSyntax.K"if", JuliaSyntax.K"elseif")
+            foreach(walk, c)
+        end
+    end
+    walk(JuliaSyntax.parseall(JuliaSyntax.SyntaxNode, text; ignore_errors = true))
+    return out
+end
+
+"""
 The units of the named list `list` in `pkg`, and the step's detail about them. With `override`, the
-units of `--units`. Else the mirror of each file that a mutant edits: `<path>.jl` for
-`src/<path>.jl` where `test/<path>.jl` exists. Where a file has no mirror, no units, so that
-mutate.jl runs its default, and a detail line that names the file. A list that mutate.jl refuses
-gets no units, and mutate.jl gives the reason.
+units of `--units`. Else, for each file that a mutant edits, its mirror: `<path>.jl` for
+`src/<path>.jl` where `test/<path>.jl` exists. A file with no mirror gets the test files of
+run-tests.jl's `affected` groups that name, themselves or in a file they include, a name that the
+file alone of `src/` and `ext/` defines; where none does, the test files that `affected` selects
+for a change of that file alone; and a detail line says which. Where that leaves no unit, no
+units, so that mutate.jl runs its default. A list that mutate.jl refuses gets no units, and
+mutate.jl gives the reason.
 """
 function named_units(pkg, list, override)
     isempty(override) || return override, String[]
     l = Mutate.read_list(list)
     l isa String && return String[], String[]
     files = sort(unique(normpath(e[1]) for (_, edits) in l for e in edits))
+    RT, test = Mutate.RunTests, joinpath(pkg, "test")
     mirror(f) = (m = match(r"^src/(.+\.jl)$", f);
-        m !== nothing && isfile(joinpath(pkg, "test", m[1])) ? String(m[1]) : nothing)
-    units = map(mirror, files)
-    bare = files[isnothing.(units)]
-    isempty(bare) && return unique(String.(units)), String[]
-    return String[], ["no test/<path>.jl mirrors $(join(bare, ", ")), so mutate.jl ran its default units"]
+        m !== nothing && isfile(joinpath(test, m[1])) ? String(m[1]) : nothing)
+    bare = filter(f -> mirror(f) === nothing, files)
+    isempty(bare) && return unique(mirror.(files)), String[]
+    entries = RT.units(pkg)
+    groups = RT.affected_groups(pkg)
+    runnable = filter(e -> e.group in groups, entries)
+    texts = Dict(e.path => join((read(p, String) for p in [e.path; collect(RT.reach(e.path))] if isfile(p)), "\n")
+                 for e in runnable)
+    defs = Dict(f => defined_names(read(f, String))
+                for d in joinpath.(pkg, ("src", "ext")) if isdir(d) for (r, _, fs) in walkdir(d) for f in joinpath.(r, fs)
+                if endswith(f, ".jl"))
+    word(n) = Regex("(?<![\\w!])\\Q$n\\E(?![\\w!])")
+    units, why, none = String[], String[], String[]
+    for f in files
+        m = mirror(f)
+        m === nothing || (push!(units, m); continue)
+        path = joinpath(pkg, f)
+        own = setdiff(get(defs, path, Set{String}()), Set(n for (g, ns) in defs if g != path for n in ns))
+        pick = [e for e in runnable if any(n -> occursin(word(n), texts[e.path]), own)]
+        rule = "the test files that name what it alone defines"
+        if isempty(pick)
+            pick = first(RT.reached(pkg, entries, [f]))
+            rule = "no test file names what it alone defines, so the test files that `affected` selects for it"
+        end
+        isempty(pick) ? push!(none, f) : push!(why, "no test/<path>.jl mirrors $f: $rule")
+        append!(units, [relpath(e.path, test) for e in pick])
+    end
+    isempty(none) && return unique(units), why
+    return String[], ["no test/<path>.jl mirrors $(join(none, ", ")), and no test file names it or is selected for it, so mutate.jl ran its default units"]
 end
 
 "The mutate.jl command of a named list: warm, with `units`, or mutate.jl's default where they are empty."
