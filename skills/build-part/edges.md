@@ -806,6 +806,17 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   inner-product pair independently by its own power-of-two exponent before combining at the maximum
   exponent, and test opposite-scale states with one corrupted component (MT6 rounds 3 and 4, the
   same plan)
+- **a power-of-two rescaling `ldexp(x, k)` of an input that may carry a dual-number tangent:**
+  `ldexp` scales the primal and every partial by `2^k`, so a rescaled primal of order `1` still
+  overflows the intermediate dual products near `floatmin(T)` and on subnormals. Extract the plain
+  primal (in pure `Base` when `ForwardDiff` is no dependency), rescale and evaluate on plain floats,
+  and propagate the first-order tangent analytically through the unscaled derivatives. Test
+  `ForwardDiff` at `(3.0e-308, 1.0e-306)` and `(2.0f-38, 1.0f-36)` and on subnormals (MT1 verify 2,
+  the same plan)
+- **a no-mutation test that snapshots an uninitialised output buffer:** `similar(u)` can hold `NaN`
+  bit patterns from recycled memory on another runner, so `out == out_snap` compares `NaN == NaN`
+  and fails intermittently, in CI only. Fill the buffer with a finite nonzero sentinel before the
+  snapshot (MT1 verify 2, the same plan)
 - **the error path of the second of two symmetric substeps:** a Strang step with two half kicks
   has an overflow check, a label and a rollback in each, and the tests drove only the first to
   overflow. A critic passed the branch; the gate's named mutant that changed the second kick's
