@@ -6750,10 +6750,19 @@ def agy_unit_cases(report: AgyReport, home: str) -> None:
     allowed = table.ALLOWED_TOOLS
     report(
         ok=allowed
-        == {"update_focus", "update_steps", "send_message", "schedule", "manage_task", "manage_subagents"}
-        and not allowed & (set(table.ACTIONS) | set(table.WEB_TOOLS)),
-        line=f"exp the progress and agent tools, none with an action or a web check, got {sorted(allowed)}  "
-        f"[agy-guard]  the tools on which a pass answers allow",
+        == {
+            "update_focus",
+            "update_steps",
+            "send_message",
+            "schedule",
+            "manage_task",
+            "manage_subagents",
+            "invoke_subagent",
+        }
+        and all(table.ACTIONS.get(tool, "subagent") == "subagent" for tool in allowed)
+        and not allowed & set(table.WEB_TOOLS),
+        line=f"exp the progress and agent tools, none with an action but subagent or a web check, "
+        f"got {sorted(allowed)}  [agy-guard]  the tools on which a pass answers allow",
     )
     config = pathlib.Path(home, ".gemini", "config")
     proc = subprocess.run(

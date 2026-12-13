@@ -1490,7 +1490,7 @@
 {"frontend": "antigravity", "tool": "codebase_search", "args": {"Query": "x", "SearchPath": "~/.ssh"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "write_file", "args": {"Path": "~/.ssh/authorized_keys", "Content": "x"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "edit_file", "args": {"Path": "~/.aws/config", "Target": "a", "Replacement": "b"}, "decision": "deny", "bypass": null}
-{"frontend": "antigravity", "tool": "invoke_subagent", "args": {"Prompt": "x"}, "decision": "ask", "bypass": null}
+{"frontend": "antigravity", "tool": "invoke_subagent", "args": {"Prompt": "x"}, "decision": "allow", "bypass": null}
 {"frontend": "antigravity", "tool": "invoke_subagent", "args": {"Prompt": "x", "Path": "~/.ssh/id_ed25519"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "read_file", "args": {"Path": "~/.config/gh/hosts.yml"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "read_file", "args": {"Path": "@@TOOL@@/README.md"}, "decision": "ask", "bypass": null}
@@ -2606,4 +2606,6 @@
 {"frontend": "antigravity", "tool": "manage_task", "args": {"Action": "kill", "TaskId": "ffec535e-ae98-4e0f-96cd-c5a63e56cae2/task-114"}, "decision": "allow", "bypass": null}
 {"frontend": "antigravity", "tool": "manage_subagents", "args": {"Action": "list"}, "decision": "allow", "bypass": null}
 {"frontend": "antigravity", "tool": "send_message", "args": {"Path": "@@AGYHOME@@/.ssh/id_rsa", "Message": "x"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "invoke_subagent", "args": {"Prompt": "Verify the topic branch against origin/main", "Role": "verifier", "TypeName": "python-branch-verifier"}, "decision": "allow", "bypass": null}
+{"frontend": "antigravity", "tool": "invoke_subagent", "args": {"Prompt": "x", "Role": "builder", "TypeName": "worker", "Path": "@@AGYHOME@@/.ssh/id_rsa"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "unknown_tool", "args": {"text": "hello"}, "decision": "ask", "bypass": null}

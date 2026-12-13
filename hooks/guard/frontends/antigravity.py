@@ -129,9 +129,12 @@ WEB_TOOLS = {"read_url_content": "web.fetch", "search_web": "web.search"}
 # grant in the app, so the guard answers `allow` once every check passes.
 UI_TOOLS: frozenset[str] = frozenset(("update_focus", "update_steps"))
 # Antigravity's agent tools: a message to another agent of the session, a wake-up of the agent
-# itself, and the list, status or stop of its own background tasks and subagents. They carry no
-# path, command or network request and have no "Always Allow" grant in the app either.
-AGENT_TOOLS: frozenset[str] = frozenset(("send_message", "schedule", "manage_task", "manage_subagents"))
+# itself, the list, status or stop of its own background tasks and subagents, and the start of a
+# subagent. They carry no path, command or network request and have no "Always Allow" grant in the
+# app either; each tool call of a started subagent passes the guard on its own.
+AGENT_TOOLS: frozenset[str] = frozenset(
+    ("send_message", "schedule", "manage_task", "manage_subagents", "invoke_subagent")
+)
 # The tools on which a pass answers `allow`.
 ALLOWED_TOOLS: frozenset[str] = UI_TOOLS | AGENT_TOOLS
 # The reason of `git_kept`.
