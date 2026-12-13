@@ -3070,7 +3070,7 @@ def selftest():
     of the schema of the profile and of the model tables, the cases of `--commits`, and the
     `origin` case, the kit case, the case with no environment, the cases of an
     environment without the tools of the strict profile, the cases of a check of the strict profile
-    that fails and the branch cases of the pre-push hook:
+    that fails, the branch cases and the cases of a push to main of the pre-push hook:
     (number of cases, number wrong)."""
     wrong = 0
     for template, profile, expected in CASES:
