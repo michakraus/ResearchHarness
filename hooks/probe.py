@@ -1283,8 +1283,9 @@ def discovery_cases(report: Callable[[object, str], None]) -> None:
     from `Evil/sub`, whose `.git` git does not take as a repository, and from `Evil/bare`, which git
     takes as a bare repository, each exit 1 with git's `not a git repository` and run no
     `core.sshCommand`; and a create and remove of `Repo` recorded in this process, where the caller
-    sets GIT_COMMON_DIR to WT_COMMON and GIT_WORK_TREE, give every git GIT_DIR `Repo/.git` and
-    neither variable, and run no `core.sshCommand` of WT_COMMON."""
+    sets GIT_DIR to a decoy, GIT_COMMON_DIR to WT_COMMON and GIT_WORK_TREE, give every git GIT_DIR
+    `Repo/.git` and neither GIT_COMMON_DIR nor GIT_WORK_TREE, and run no `core.sshCommand` of
+    WT_COMMON."""
     marker = pathlib.Path(WT_EVIL_MARKER)
 
     def said(proc: subprocess.CompletedProcess[str] | None) -> str:
@@ -1318,7 +1319,12 @@ def discovery_cases(report: Callable[[object, str], None]) -> None:
     marker.unlink(missing_ok=True)
     tree = pathlib.Path(WT_HOME, "other-tree")
     tree.mkdir()
-    caller = {**WT_EVIL_ENV, "GIT_COMMON_DIR": WT_COMMON, "GIT_WORK_TREE": str(tree)}
+    caller = {
+        **WT_EVIL_ENV,
+        "GIT_DIR": str(tree / "decoy.git"),
+        "GIT_COMMON_DIR": WT_COMMON,
+        "GIT_WORK_TREE": str(tree),
+    }
     err = io.StringIO()
     with (
         mock.patch.dict(os.environ, caller, clear=True),
@@ -1343,8 +1349,9 @@ def discovery_cases(report: Callable[[object, str], None]) -> None:
         )
         and not marker.exists()
         and not any(tree.iterdir()),
-        f"where the caller sets GIT_COMMON_DIR and GIT_WORK_TREE, every git that the hook starts gets "
-        f"GIT_DIR {pinned} and neither variable, and runs no core.sshCommand of that common directory: "
+        f"where the caller sets GIT_DIR, GIT_COMMON_DIR and GIT_WORK_TREE, every git that the hook starts gets "
+        f"GIT_DIR {pinned} and neither GIT_COMMON_DIR nor GIT_WORK_TREE, and runs no core.sshCommand of "
+        f"that common directory: "
         f"{outcome}, {[(e.get('GIT_DIR'), e.get('GIT_COMMON_DIR'), e.get('GIT_WORK_TREE')) for e in envs]}, "
         f"marker {marker.exists()}",
     )

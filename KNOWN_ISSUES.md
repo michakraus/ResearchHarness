@@ -279,17 +279,6 @@
 - kind: defect
 - found: 2026-10-20
 
-### K84 · No branch case of the pre-push hook has a stub chezmoi on its `PATH`.
-
-- location: `lib/harness/profile.py` `def prepush_branch_cases(`
-- evidence: `prepush_branch_cases` puts no `chezmoi` on the `PATH` of its cases. So a hook that
-  moves the kit step above the branch exit at `.githooks/pre-push`
-  `say("pre-push: no commit pushed to main;` passes every case. A removed `exit 0` is still
-  caught, because the stub suite prints "the suite ran" (`lib/harness/profile.py`
-  `print('the suite ran'); sys.exit(1)`, `lib/harness/profile.py` `"the suite ran" not in text`).
-- kind: missing test
-- found: #67
-
 ### K85 · With chezmoi and without shellcheck, the pre-push hook refuses a push to `main` while its own shellcheck step prints `skip`.
 
 - location: `.githooks/pre-push` `def run_kit_tests(`
@@ -426,26 +415,6 @@
   `CalledProcessError`.
 - kind: missing test
 - found: 2026-10-27, the critic of the strict-Python part
-
-### K112 · Six branches of the pre-push hook have no case that fails when they change.
-
-- location: `.githooks/pre-push` `exclude.append(remote_sha)`
-- evidence: each of these mutants, applied alone with `harness mutate` and the parts `profile`
-  and `environment`, survives, and the differential of the hook's 24 pushes (nine early pushes and
-  the 15 runs of the profile part's cases) gives `0 differ` for each: the remote SHA of a branch
-  never excluded (`.githooks/pre-push` `exclude.append(remote_sha)`), the range of a push to
-  `main` always the SHA alone (`.githooks/pre-push`
-  `commit_range = f"{old}..{sha}" if old.strip("0")`), the messages of an empty commit list sent
-  to `git log` (`.githooks/pre-push` `if commits.stat().st_size > 0:`), a leak found on a push to
-  `main` not refusing it (the `if leaks.leaks:` of `.githooks/pre-push` `def check_main_leaks(`),
-  the `BAD` lines of a failed suite not printed (`.githooks/pre-push`
-  `if body.startswith(b"BAD"):`), and a change of `Project.toml` selecting no Julia test
-  (`.githooks/pre-push` `elif path == "Project.toml":`). The cases of the hook are
-  `prepush_case` and `prepush_branch_cases` of `lib/harness/profile.py`, which run no push to
-  `main` with a leak, with an earlier `main` or with a failing suite, and no branch push whose
-  remote SHA is on no branch of `origin`; the bash hook had the same cases.
-- kind: missing test
-- found: 2026-10-29
 
 ### K113 · The shell-write check passes a target whose text starts with a scratch root and then climbs out of it with `..`.
 
@@ -1073,16 +1042,6 @@
   which `agentbox` starts before srt, or, without `AGENTBOX`, the hook that the frontend starts, so
   a program in srt sets none of them.
 - kind: found late
-- found: 2026-11-18, the verification of part G3a of the sandbox plan
-
-### K179 · No case of the worktree hook's tests sets a `GIT_DIR` in the caller's environment, so a change that lets the caller's value override the pin passes.
-
-- location: `hooks/worktree.py` `env["GIT_DIR"] = str(repo / ".git")`
-- evidence: `run_git` builds `env={**env, "GIT_DIR": …, …}`, so its own `GIT_DIR` wins today. A
-  mutant `env={"GIT_DIR": …, **env, …}` survives `probe.py payloads`, because the case of the
-  caller's `GIT_COMMON_DIR` and `GIT_WORK_TREE` sets no `GIT_DIR`. A `GIT_DIR` in that case's
-  caller environment makes its assertion that every git holds the pinned `GIT_DIR` kill the mutant.
-- kind: missing test
 - found: 2026-11-18, the verification of part G3a of the sandbox plan
 
 ### K180 · The pre-commit hook counts the end line of an ast-grep hit as covered even when the hit ends at column 0 of that line.

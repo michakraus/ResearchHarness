@@ -77,7 +77,7 @@ import sys
 import tempfile
 import tomllib
 import types
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Literal, cast
 from unittest import mock
 
@@ -1882,6 +1882,185 @@ def prepush_case(
     return 1, int(not ok)
 
 
+# The stub of `bin/harness` for `prepush_main_run`: it names the environment's interpreter as the
+# real one does, logs its first argument, and finds a leak or fails the suite where the case says so.
+MAIN_STUB = (
+    "import os, sys\n"
+    "def environment_path():\n"
+    "    return os.environ['STUB_ENVIRONMENT']\n"
+    "def interpreter(environment):\n"
+    "    return os.path.join(environment, 'bin', 'python')\n"
+    "if __name__ == '__main__':\n"
+    "    open(os.environ['HARNESS_RAN'], 'a').write(sys.argv[1] + '\\n')\n"
+    "    if sys.argv[1] == 'leaks' and os.environ.get('STUB_LEAK'):\n"
+    "        print('1 hit'); sys.exit(1)\n"
+    "    if sys.argv[1] == 'test' and os.environ.get('STUB_SUITE_FAILS'):\n"
+    "        for line in ('ok   first: fine', 'BAD  second: wrong', 'detail of second',\n"
+    "                     'ok   third: fine', '3 cases, 1 wrong'):\n"
+    "            print(line)\n"
+    "        sys.exit(1)\n"
+    "    print('0 cases, 0 wrong')\n"
+)
+
+
+def prepush_main_run(scenario: str) -> tuple[int | None, list[str], list[str], str | None]:
+    """`.githooks/pre-push` for a push to main on a fixture checkout with the commit "fixture", with
+    the stubs of `prepush_case` and no shellcheck, julia or chezmoi on the PATH. The scenario sets
+    the pushed commit and the old main: "empty" pushes the SHA that main holds, and "range" and
+    "project" push the commit "second" on top of it, with a `Project.toml` in it for "project";
+    "leak" makes the stub of `harness leaks` find a leak and "suite" makes the stub of `harness
+    test` fail. (exit status, output lines, the commands of bin/harness that ran, the text that
+    gitleaks stdin read, None where it read none)"""
+    search = os.pathsep.join(
+        d for d in os.environ.get("PATH", "").split(os.pathsep) if pathlib.PurePath(d).name != "git-core"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(
+        GIT_CONFIG_GLOBAL="/dev/null",
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_AUTHOR_NAME="leaks",
+        GIT_AUTHOR_EMAIL="leaks@example.org",
+        GIT_COMMITTER_NAME="leaks",
+        GIT_COMMITTER_EMAIL="leaks@example.org",
+    )
+    url = "https://github.com/owner/fixture.git"
+    with tempfile.TemporaryDirectory(prefix="harness-pre-push-") as tmp:
+        tmp = pathlib.Path(tmp)
+        tools, repo, environment = tmp / "bin", tmp / "repo", tmp / "environment"
+        for directory in (tools, repo / "bin", environment / "bin"):
+            directory.mkdir(parents=True)
+        for tool in PREPUSH_TOOLS:
+            found = shutil.which(tool, path=search)
+            if found is None:
+                return None, [f"the case needs {tool} on the PATH"], [], None
+            (tools / tool).symlink_to(found)
+        (tools / "python3").symlink_to(sys.executable)
+        stdin_text, harness_ran = tmp / "stdin-text", tmp / "harness-ran"
+        (tools / "gitleaks").write_text(
+            f'#!/bin/sh\n[ "$1" = version ] && echo v8.24.0\n[ "$1" = stdin ] && cat > \'{stdin_text}\'\nexit 0\n'
+        )
+        (tools / "gitleaks").chmod(0o755)
+        for name in ("python", "ruff", "basedpyright"):
+            (environment / "bin" / name).write_text("#!/bin/sh\nexit 0\n")
+            (environment / "bin" / name).chmod(0o755)
+        (repo / "bin" / "harness").write_text(MAIN_STUB)
+
+        def git(*args: str) -> str:
+            return subprocess.run(
+                ["git", *args],  # noqa: S607 -- git runs from PATH
+                cwd=repo,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            ).stdout.strip()
+
+        git("init", "-q", "-b", "main")
+        git("add", "--", ".")
+        git("commit", "-q", "-m", "fixture")
+        git("remote", "add", "origin", url)
+        sha = old = git("rev-parse", "HEAD")
+        if scenario in ("range", "project"):
+            (repo / ("Project.toml" if scenario == "project" else "second.txt")).write_text("second\n")
+            git("add", "--", ".")
+            git("commit", "-q", "-m", "second")
+            sha = git("rev-parse", "HEAD")
+        elif scenario != "empty":
+            old = "0" * 40
+        switches = {"STUB_LEAK": "1"} if scenario == "leak" else {}
+        switches |= {"STUB_SUITE_FAILS": "1"} if scenario == "suite" else {}
+        try:
+            p = subprocess.run(
+                [str(REPO / ".githooks" / "pre-push"), "origin", url],
+                input=f"refs/heads/main {sha} refs/heads/main {old}\n",
+                cwd=repo,
+                env={
+                    **env,
+                    **switches,
+                    "PATH": str(tools),
+                    "TMPDIR": str(tmp),
+                    "STUB_ENVIRONMENT": str(environment),
+                    "HARNESS_RAN": str(harness_ran),
+                },
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return None, ["TIMEOUT"], [], None
+        ran = harness_ran.read_text().split() if harness_ran.exists() else []
+        messages = stdin_text.read_text() if stdin_text.exists() else None
+    return p.returncode, (p.stdout + p.stderr).strip().splitlines() or ["no output"], ran, messages
+
+
+# What a scenario's check reads: the exit status, the output lines, the commands of bin/harness
+# that ran, and the text that gitleaks stdin read.
+MainCheck = Callable[[int | None, list[str], list[str], str | None], bool]
+
+# The pushes to main of `prepush_main_run`: each names the line of the hook that it pins.
+MAIN_SCENARIOS: tuple[tuple[str, str, MainCheck], ...] = (
+    (
+        "leak",
+        "a leak found by harness leaks: the hook refuses the push with one line and runs no suite",
+        lambda code, lines, ran, _messages: (
+            code == 1
+            and ran == ["leaks"]
+            and any(
+                line.startswith("pre-push: refused, harness leaks") and "found a leak" in line
+                for line in lines
+            )
+        ),
+    ),
+    (
+        "suite",
+        "a failing suite: the hook prints the wrong case, its lines and the summary, and no case that passed",
+        lambda code, lines, _ran, _messages: (
+            code == 1
+            and "BAD  second: wrong" in lines
+            and "detail of second" in lines
+            and "3 cases, 1 wrong" in lines
+            and "ok   first: fine" not in lines
+            and "ok   third: fine" not in lines
+        ),
+    ),
+    (
+        "empty",
+        "a push of the SHA that main already holds: gitleaks stdin reads no message",
+        lambda code, _lines, _ran, messages: code == 0 and messages == "",
+    ),
+    (
+        "range",
+        "a push of one commit on an old main: gitleaks stdin reads that message and not the old one",
+        lambda code, _lines, _ran, messages: (
+            code == 0 and messages is not None and "second" in messages and "fixture" not in messages
+        ),
+    ),
+    (
+        "project",
+        "a push whose commit changes Project.toml: the hook selects the Julia tests",
+        lambda code, lines, _ran, _messages: (
+            code == 0 and any(line.startswith("Julia selection:") for line in lines)
+        ),
+    ),
+)
+
+
+def prepush_main_cases() -> tuple[int, int]:
+    """One case for each of MAIN_SCENARIOS. (number of cases, number wrong)"""
+    wrong = 0
+    for scenario, label, check in MAIN_SCENARIOS:
+        code, lines, ran, messages = prepush_main_run(scenario)
+        ok = check(code, lines, ran, messages)
+        wrong += not ok
+        print(
+            f"{'ok ' if ok else 'BAD'}  pre-push: {label} -> exit {code}, harness {ran}, "
+            f"messages {messages!r}, {lines[-1]!r}"
+        )
+    return len(MAIN_SCENARIOS), wrong
+
+
 def prepush_branch_cases():
     """`.githooks/pre-push` for a push of a topic branch, on a fixture checkout whose
     `refs/remotes/origin/main` holds a commit that adds the private string and one that removes it.
@@ -1890,7 +2069,9 @@ def prepush_branch_cases():
     new commit adds the string and whose next commit removes it is refused; a branch on the
     commit with the string is refused for its tree. An existing branch that merges origin/main
     passes, because a commit of a remote branch is not sent, and is refused when its own new
-    commits add the string. No case runs the suite. (number of cases, number wrong)"""
+    commits add the string. A branch whose remote SHA holds the string in a commit that no remote
+    branch holds passes, and is refused with no remote SHA. No case runs the suite. (number of
+    cases, number wrong)"""
     search = os.pathsep.join(
         d for d in os.environ.get("PATH", "").split(os.pathsep) if pathlib.PurePath(d).name != "git-core"
     )
@@ -1973,6 +2154,14 @@ def prepush_branch_cases():
         merged = git("rev-parse", "HEAD")
         commit("z.txt", "LEAK\n")
         merged_removed = commit("z.txt")
+        # The remote SHA of an existing branch holds a commit with the leak string that no branch of
+        # origin holds. The merge `-s ours` keeps the tree of origin/main, and `git show` of a merge
+        # lists no file that equals one parent, so only the remote SHA's own commit holds the string.
+        git("checkout", "-q", "--detach", base)
+        sent_leak = commit("k.txt", "LEAK\n")
+        git("checkout", "-q", "--detach", main)
+        git("merge", "-q", "-s", "ours", "--no-edit", sent_leak)
+        ours = git("rev-parse", "HEAD")
         none = "0" * 40
         cases = [
             (
@@ -2007,6 +2196,21 @@ def prepush_branch_cases():
                 "an existing branch that merges origin/main, then adds and removes the leak string, is refused",
                 merged_removed,
                 old_tip,
+                1,
+                "found a leak",
+            ),
+            (
+                "a branch whose remote SHA holds the leak string in a commit that no remote branch holds "
+                "passes: the commits of the remote SHA are not sent",
+                ours,
+                sent_leak,
+                0,
+                "the leak check of the branches passed",
+            ),
+            (
+                "the same branch with no remote SHA is refused: that commit is sent",
+                ours,
+                none,
                 1,
                 "found a leak",
             ),
@@ -2866,7 +3070,7 @@ def selftest():
     of the schema of the profile and of the model tables, the cases of `--commits`, and the
     `origin` case, the kit case, the case with no environment, the cases of an
     environment without the tools of the strict profile, the cases of a check of the strict profile
-    that fails and the branch cases of the pre-push hook:
+    that fails, the branch cases and the cases of a push to main of the pre-push hook:
     (number of cases, number wrong)."""
     wrong = 0
     for template, profile, expected in CASES:
@@ -2903,6 +3107,8 @@ def selftest():
     n3, w3 = prepush_case(exec_path + os.pathsep + os.environ.get("PATH", ""))
     n4, w4 = prepush_branch_cases()
     n5, w5 = prepush_case(kit_fails="update-check")
+    n8, w8 = prepush_main_cases()
+    n5, w5 = n5 + n8, w5 + w8
     n6, w6 = prepush_case(no_environment=True)
     for lacks in (("ruff",), ("basedpyright",), ("ruff", "basedpyright"), ("python", "ruff", "basedpyright")):
         n7, w7 = prepush_case(lacks=lacks)
