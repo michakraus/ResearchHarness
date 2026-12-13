@@ -87,10 +87,10 @@ The same plugin's path guard refuses a `shell` command that names a path the `re
 read, such as a credential file. A refusal is final for that path: do not reach it in another
 form. Change a file with the edit tool, never with `sed -i` or `perl -pi`.
 
-## A refusal is expensive
+## A refusal names no rule
 
-A command that a permission rule blocks returns **the whole matching rule list**, about 6,000
-tokens. Do not probe the boundary; read `opencode.jsonc`.
+A command that a permission rule blocks returns one line, `Permission denied: shell`, and does not
+say which rule matched. Do not probe the boundary; read `opencode.jsonc`.
 
 ## This is the one `AGENTS.md`
 
