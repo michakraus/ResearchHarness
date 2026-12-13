@@ -251,7 +251,7 @@ spell out its absolute path. Not `$TMPDIR`: it is shared across sessions, a conc
 overwritten a review body here and had `gh` post the wrong one, and it names a different directory
 outside the sandbox. **Never put the text in `--body`, `--title` or `-c`.** A backtick or a `$(`
 anywhere in a `gh` command, even inside single quotes, makes the harness run it sandboxed, and
-`gh` then fails with `x509: OSStatus -26276`.
+`gh` then cannot read its token and stops with `gh auth login`.
 
 **Do not remove your own worktree.** Removing it ends your session. Name its path and the
 `pr<n>-fix` branch in your report.

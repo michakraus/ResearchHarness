@@ -739,8 +739,8 @@ write*, and names the token: the sealed secret, or the one that `gh` from the `P
 **Exit status:** 0 when nothing would change, or after `--apply`; 1 when the dry run has a change;
 2 when the workflows are not canonical, the sealed token cannot be decrypted, or a call fails.
 
-**Where to run it:** in your own terminal. In a session's sandbox only the first `gh` call of a
-process succeeds.
+**Where to run it:** in your own terminal. In a session's sandbox `gh` cannot read its token and
+stops with `gh auth login`.
 
 ### `format`
 
@@ -1600,7 +1600,7 @@ check.
 The subcommand first runs `githooks/verify-workflows.jl`, and refuses when the workflows are not
 canonical, because the list of required checks depends on them. It calls `gh api` for each
 repository, and skips a repository that is private or where the user is not an admin. Run it in
-your own terminal: in a sandboxed session, only the first `gh` call of a process succeeds.
+your own terminal: in a sandboxed session, `gh` cannot read its token.
 `github_token` runs those calls inside one block: where `~/.config/research-harness/sealed/github.age`
 exists, it loads [`sealed.py`](components/scripts.md#sealed-py) as a module, decrypts the secret
 `github` once with its `decrypt`, and points every call at the real `gh`, which its `program`

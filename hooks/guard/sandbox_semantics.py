@@ -3,7 +3,7 @@
 `sandbox.excludedCommands` exempts a command only when every part of it is led by `git`, `gh`,
 `glab` or `ps`, and nothing is redirected to or from a file. A `2>&1` is not a file redirection. A
 `cd` to the working directory is dropped before the match. Any other command runs sandboxed, where
-`gh` and `glab` cannot reach the network and `git` cannot write `.git`. The check denies five
+`gh` and `glab` cannot read their tokens and `git` cannot write `.git`. The check denies five
 shapes that fail silently or misleadingly:
 
   * a `gh`, `glab` or `git` write nested below the top level, inside `$( … )`, backticks or a
@@ -104,7 +104,7 @@ NESTED_MESSAGE = """Refused: {found}
 
 `{head}` is nested below the top level, inside {where}. `sandbox.excludedCommands` lifts
 the sandbox for a **top-level** segment only. Nested, this runs sandboxed: it cannot
-reach the network and cannot write `.git`, and the failure reads as a negative result
+read its token and cannot write `.git`, and the failure reads as a negative result
 rather than as an error.
 
 Give it a Bash call of its own, with `{head}` as the whole command:
@@ -122,8 +122,8 @@ EXPOSED_MESSAGE = """Refused: {found}
 
 This command runs sandboxed, because {reason}. `sandbox.excludedCommands` exempts a
 command only when **every** part is led by `git`, `gh`, `glab` or `ps` and nothing is
-redirected to or from a file; `2>&1` is fine. Sandboxed, `{head}` cannot reach the
-network (`gh` reports `x509: OSStatus -26276`) and cannot write `.git`.
+redirected to or from a file; `2>&1` is fine. Sandboxed, `{head}` cannot read its
+token (`gh` stops with `gh auth login`) and cannot write `.git`.
 
 Give it a Bash call of its own, with `{head}` as the whole command:
 
@@ -142,7 +142,7 @@ BACKTICK_MESSAGE = """Refused: {found}
 
 This command holds a backtick or a `$(`. The harness reads either as a command substitution,
 even inside single quotes, so it runs the command sandboxed. Sandboxed, `{head}` cannot
-reach the network and reports `x509: OSStatus -26276`. Markdown inline code in a `--body`
+read its token (`gh` stops with `gh auth login`). Markdown inline code in a `--body`
 or a `--title`, and `--body "$(cat <<'EOF' …)"`, are the usual sources.
 
 Write the text to a file with the Write tool, and pass the file by its absolute path:

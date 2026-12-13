@@ -50,7 +50,7 @@ host that reaches neither:
 | `infrastructure` | a sandboxed command only, such as a package server |
 
 **Why four commands run outside it.** A sandboxed `git` cannot write `.git`, and a sandboxed `gh`
-fails its TLS check with error `-26276` on macOS. So `git`, `gh`, `glab` and `ps` are excluded. A
+cannot read its token and stops with `gh auth login`. So `git`, `gh`, `glab` and `ps` are excluded. A
 command runs outside the sandbox only when every part of it starts with one of the four and no
 part redirects to or from a file. `cd <other dir> && git commit` would run inside it and fail, so
 the [sandbox check](guard-hooks.md#the-sandbox-check) refuses it before it runs. The

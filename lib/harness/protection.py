@@ -9,9 +9,9 @@ back and deletes classic protection only in a repository whose ruleset passes ev
 branch is never left unprotected. Both read the current state first: a repository whose ruleset
 and flags are right is not written, so a run with nothing to do changes nothing.
 
-Where to run it. Run this yourself, not from an agent shell. In the agent sandbox only the first
-`gh` call of a process succeeds; every later one dies with `x509: OSStatus -26276`, a keychain
-XPC failure, not a certificate problem. A call that fails that way is retried four times.
+Where to run it. Run this yourself, not from an agent shell. In the agent sandbox `gh` cannot read
+the sealed token or its own, and stops with `gh auth login`. A call that fails with a TLS error is
+retried four times.
 
 The token. A ruleset needs the repository permission Administration: write, which the
 organisation tokens of the wrapper ~/.local/bin/gh do not have. Where the user's own broad token
@@ -247,8 +247,8 @@ def github_token() -> Generator[None]:
 
 
 def gh(*args: str, payload: str | None = None) -> str:
-    """Run `gh args` with RUNNER's program and environment and return its stdout; retry the
-    keychain XPC failure four times."""
+    """Run `gh args` with RUNNER's program and environment and return its stdout; retry a TLS
+    error four times."""
     out = ""
     for attempt in range(4):
         p = subprocess.run(

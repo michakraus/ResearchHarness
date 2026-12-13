@@ -52,8 +52,8 @@ Two consequences you must use:
 
 - **`gh pr view --json files` silently caps at 100.** Take a file list from `git diff --name-status
   base...head` instead.
-- **Only the first `gh` call per shell process succeeds**, and a nested `gh` runs sandboxed and
-  fails with `x509: OSStatus -26276`. A loop calling `gh` once per repository cannot run. Batch
+- **A nested `gh` runs sandboxed and fails**: it cannot read its token there and stops with
+  `gh auth login`. A loop calling `gh` once per repository cannot run. Batch
   with GraphQL aliasing, or issue one `gh` call per `Bash` invocation. "No CI runs found" for
   nearly every repository is this failure, not a result.
 - **Pass a batched query as a file: `gh api graphql -F query=@<file>`.** Write the aliased query

@@ -84,8 +84,8 @@ mangles it.
 **Every text you post goes through a file.** Write the review body with the Write tool under
 `~/Research/.scratch/review/<Repository>-pr<n>/`, and pass it as `--body-file` with the absolute
 path spelled out. Never put the text in `--body`: a backtick anywhere in a `gh` command, even
-inside single quotes, makes the harness run it sandboxed, and `gh` then fails with
-`x509: OSStatus -26276`. A `$TMPDIR` path names a different directory outside the sandbox.
+inside single quotes, makes the harness run it sandboxed, and `gh` then cannot read its token
+and stops with `gh auth login`. A `$TMPDIR` path names a different directory outside the sandbox.
 
 **Write only under `~/Research/.scratch/review/`**: the review body and your probe scripts. You
 edit nothing in the worktree or in any checkout.

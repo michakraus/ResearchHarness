@@ -338,7 +338,8 @@ Seven rules for the pull-request text:
   `$TMPDIR/builder/<worktree name>/` (`evidence.md` says why there), and pass
   `--body-file` with the absolute path. An issue body goes the same way.
   A backtick or a `$(` anywhere in a `gh` command, even inside single quotes, makes the harness run
-  it sandboxed, and `gh` then fails with `x509: OSStatus -26276`. Keep the `--title` free of both.
+  it sandboxed, and `gh` then cannot read its token and stops with `gh auth login`. Keep the
+  `--title` free of both.
 - **No local paths.** A `Tasks/...` path resolves for nobody on GitHub. Name the part and the
   repository instead.
 - **No closing keyword** — `closes #NN`, `fixes #NN` — unless the part says to close that issue.

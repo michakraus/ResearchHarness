@@ -160,9 +160,9 @@ check alone on each shell call, and Antigravity's lift check reads the same rule
 a command runs inside or outside the terminal sandbox.
 
 The settings let a command run outside the sandbox only when every part of it starts with `git`,
-`gh`, `glab` or `ps` and no part redirects a file. A sandboxed `gh` cannot reach the network, and
-a sandboxed `git` cannot write `.git`. The failure then looks like a negative result or a
-certificate error. The check refuses four shapes:
+`gh`, `glab` or `ps` and no part redirects a file. A sandboxed `gh` cannot read its token, and
+a sandboxed `git` cannot write `.git`. The failure then looks like a negative result or a login
+prompt. The check refuses four shapes:
 
 - a `gh`, `glab` or `git` write inside `$( … )`, backticks or a loop;
 - a top-level `gh`, `glab` or `git` write in a command that is not exempt, for example after
