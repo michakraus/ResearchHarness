@@ -1611,7 +1611,8 @@ def opencode_cases(
             f"{detail(got, 'OpenCode agents')!r}",
         )
 
-    # An allow before the deny, and an allow of another action after it, mask no shell deny.
+    # An allow before the deny, an allow of another action after it, an ask after it, and a deny
+    # of another action before a shell allow mask no shell deny.
     unmasked = opencode_agents(
         (
             "worker",
@@ -1622,10 +1623,20 @@ def opencode_cases(
                 {"action": "read", "resource": "**", "effect": "allow"},
                 {"action": "shell", "resource": "rm *", "effect": "deny"},
             ],
-        )
+        ),
+        (
+            "reader",
+            [
+                ALLOW_ALL,
+                {"action": "read", "resource": "/home/me/.ssh/**", "effect": "deny"},
+                {"action": "shell", "resource": "git *", "effect": "allow"},
+            ],
+        ),
+        ("asker", [ALLOW_ALL, SHELL_DENY, {"action": "shell", "resource": "git push *", "effect": "ask"}]),
     )
     case(
-        "an allow before the shell deny, and one of another action after it",
+        "an allow before the shell deny, one of another action or an ask after it, "
+        "and a deny of another action before a shell allow",
         dict.fromkeys(names, "PASS"),
         with_files("worker", then=fake(agents=(unmasked, 0))),
         ("profile_checks",),
