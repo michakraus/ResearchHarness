@@ -1594,3 +1594,42 @@
 - found: #506, a limit of the form that the plan decided: the spec of the provider keys
   keeps the probe as on the base, and its gate checks
   `git diff --quiet "$BASE" HEAD -- scripts/probe-agentbox.py`
+
+### K281 · The install's "behind origin/main" warning tells a machine whose checkout the dotfiles pin to run `git pull`.
+
+- location: `lib/harness/install.py` `def behind_origin(`
+- evidence: on a machine whose Harness checkout a dotfiles manager pins to a commit, the update
+  comes through the pin, and `git pull` there moves the checkout off it. On one such machine
+  (2026-10-20) the dry run of `harness install` printed "the checkout … is 3 commit(s) behind its
+  origin/main" and "Run `git pull` there, then install again." The warning names no other route,
+  and no profile key marks a checkout as pinned. The form of the fix is the user's: a warning
+  that names the pin, or a profile key.
+- kind: defect
+- found: 2026-10-20
+
+### K282 · `harness install --apply` does not refresh the installed copy of `scripts/julia-update.jl` that the update job runs.
+
+- location: `lib/harness/setup.py` `("scripts/julia-update.jl", 0o644)`
+- evidence: the job of the service manager runs `~/.local/bin/julia-update.jl`
+  (`docs/src/components/scripts.md`, `docs/src/components/other.md`). Only the jobs step of
+  `harness setup` copies `scripts/julia-update.jl` and `launchagents/claude-autocommit` there;
+  `lib/harness/install.py` names neither file. After #362 merged and was installed on 2026-11-23,
+  the job still ran the copy of 14:58 and still printed the warning that #362 removed. No sentence
+  of the docs says that a change of the script needs `harness setup`, and `harness doctor` does
+  not compare the installed copy with the checkout.
+- kind: defect
+- found: 2026-11-23
+
+### K283 · The registry hook's remedy, delete the copy of the General registry that `General.toml` does not name, does not end its warning, because an older Julia writes the other copy again.
+
+- location: `hooks/registry-copies.py` `REMEDY = (`
+- evidence: Pkg of Julia 1.10 to 1.12 writes `General.tar.gz` and Pkg of 1.13 writes
+  `General.tar.zst`, and the update job runs `Pkg.update()` on several releases, `@v1.10` among
+  them. On the Spark on 2026-12-13, with juliaup channels 1.10 to 1.13 and 1.13 the default,
+  `~/.julia/registries` held `General.tar.gz` (modified 2026-12-12 04:30, the job's hour) and
+  `General.tar.zst` (2026-12-13 20:17), `General.toml` named `General.tar.zst`, and the hook
+  warned after a call of `juliaup status`. On macOS on 2026-11-23 `General.toml` named
+  `.tar.zst` at 15:50 and `.tar.gz` after 20:30. Not decided: delete the stale copy after each
+  job run, or keep the hook quiet when each copy is the one that an installed release writes.
+- kind: defect
+- found: 2026-11-23

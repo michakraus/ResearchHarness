@@ -106,8 +106,8 @@ In zsh, brace a variable before a colon: `"${b}:path"`. `"$b:s…"` applies a su
 and a sweep over branches then reports 0 everywhere.
 
 A failed status command
-means *unknown*, never a negative. A pipe reports the filter's status, not the build's: check the
-log for the run's positive completion marker.
+means *unknown*, never a negative. A pipe reports the filter's status, not a build's: check the
+log for a run's positive completion marker.
 
 ## Delegate the long, the wide, and the bounded
 
