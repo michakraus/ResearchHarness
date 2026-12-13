@@ -1633,3 +1633,16 @@
   job run, or keep the hook quiet when each copy is the one that an installed release writes.
 - kind: defect
 - found: 2026-11-23
+
+### K284 · A `fetch` in the code of OpenCode's `execute` tool meets no guard check.
+
+- location: `hooks/guard/frontends/opencode.py`
+- evidence: read in the source of OpenCode 2.3.2 (`strings` of the binary), not run. Code mode
+  gives `execute` `fetch` as an extension, not as a tool: `H5` runs the code with
+  `extensions:[Ad,n0]` and `hooks:J5(P)`, and `J5`'s `"extension.before"` only records progress
+  and triggers no `execute.before`. So the guard plugin never sees the request, and
+  `hooks/guard/web_identity.py` never reads it. A nested tool call fires `execute.before` under its
+  own id, so it meets its checks. The user decided to accept the gap and document it, not to deny
+  `fetch` in code mode.
+- kind: upstream
+- found: 2026-12-13, the user's decision on the finding of the branch verifier on #365

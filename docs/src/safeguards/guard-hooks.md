@@ -636,7 +636,10 @@ source. A placeholder address is refused too, because the parameter is refused w
 A parameter name in prose or in a pattern passes, such as `grep 'mailto='`, and so does a search
 for an author by name. The user's email address is `git config --get user.email`, read at most
 once per process; without git or without the key, the check reads the parameters alone. A request
-that a script builds from a file, and a request of a browser or an MCP tool, are beyond its reach.
+that a script builds from a file, a request of a browser or an MCP tool, and a `fetch` in the code
+of OpenCode's `execute` tool are beyond its reach. OpenCode's code mode gives that code `fetch` as
+an extension, not as a tool, so no `execute.before` event fires for the request. The user accepts
+this gap.
 
 ### The token check
 
