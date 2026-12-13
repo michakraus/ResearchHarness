@@ -70,9 +70,10 @@ of the other settings files of the research tree are a warning.
 `surface` reads the session transcripts below `~/.claude/projects/` and counts the Bash commands
 that reach a prompt.
 `harness trust` marks the research root and each git repository below it as trusted in
-`~/.claude.json`. It skips `.worktrees/` and `.scratch/`. It writes only the entries that it
-adds, through `ownedjson.py`, and writes a symlinked `~/.claude.json` through to its target. A
-session cannot read that file, so run it in your own terminal.
+`~/.claude.json`, and in claudex's `~/.config/claudex/.claude.json` where that file exists. It
+skips `.worktrees/` and `.scratch/`. It writes only the entries that it adds, through
+`ownedjson.py`, and writes a symlinked file through to its target. A session cannot read either
+file, so run it in your own terminal.
 
 `fixtures/` holds the expected rendered output of two agents for Claude Code, which the cases
 compare.

@@ -31,7 +31,7 @@ So a user adapts the harness without a change of the repository.
 
 `~/.claude.json` belongs to Claude Code too. The harness changes two things in it: `harness trust
 --apply` sets the trust of each repository of the research tree, and `harness install --apply`
-sets the Kaimon entry below `mcpServers`, as it does in `~/.config/claudex/.claude.json`. The
+sets the Kaimon entry below `mcpServers`. It does both in `~/.config/claudex/.claude.json` too. The
 Julia environment of the scripts is outside `~/.claude/`, in
 `~/.local/share/research-harness/julia/`, and the Python environment of the harness is in
 `~/.local/share/research-harness/python/`.
