@@ -6,3 +6,6 @@
   deny, which OpenCode's last-match rule lets mask the deny. Both run with OpenCode's data, state
   and cache in a temporary directory that `doctor` removes, so they also run in a session's
   sandbox.
+- **`harness doctor`'s `OpenCode` line gives the version in a session's sandbox.** It runs
+  `opencode --version` in the same kind of temporary directory; with the default one the sandbox
+  refused OpenCode's log, and the line was always a `SKIP` there.

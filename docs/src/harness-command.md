@@ -1801,7 +1801,8 @@ It checks, in this order:
   does not choose `opencode`, and where `opencode` is not on the `PATH`. The two commands run with
   `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` set to one new temporary directory, where
   OpenCode writes its log, and which `doctor` removes after them; `XDG_CONFIG_HOME` and
-  `OPENCODE_CONFIG_DIR` pass unchanged.
+  `OPENCODE_CONFIG_DIR` pass unchanged. The tools line `OpenCode` runs `opencode --version` in
+  such a directory too, so it gives the version also in a session's sandbox.
 - the install: the dry run of `harness install` reports `0 change(s)`, otherwise a `FAIL` with
   the count. Each warning of the dry run is a `WARN` line, with each further line of the warning
   indented below it (`indented`). Each frontend that `[setup]` does not
