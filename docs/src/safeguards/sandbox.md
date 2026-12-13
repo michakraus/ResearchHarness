@@ -243,6 +243,11 @@ that service, and without it every request of `gh` fails with `x509: OSStatus -2
 the service a possible path for data out of the sandbox, and allows it otherwise only with
 `enableWeakerNetworkIsolation`. A command that a frontend runs can reach it too.
 
+Claude Code's own sandbox, which [`claudex`](#the-launcher-claudex) runs, gets the same service
+from the template's `network.allowMachLookup`. Julia's `libcurl` on macOS checks a certificate
+through it too, as Julia passes it no CA file there; without it `Pkg` fails at every server with
+`unable to get local issuer certificate`.
+
 ## The launcher `claudex`
 
 `claudex` starts Claude Code outside `agentbox`, with Claude Code's own sandbox on, in a
