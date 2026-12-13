@@ -79,7 +79,8 @@ independent of the two checks above. It reads each outgoing shell command, web c
 before it runs, and refuses one that holds a token of a known form of GitHub, GitLab or an `sk-`
 provider, as it is or percent-decoded. It prevents an accident, such as a token pasted into a
 command. It is no boundary: a token that is encoded in another way, split, or read from a file by a
-script passes it.
+script passes it, and so does a `fetch` in the code of OpenCode's `execute` tool, which no check of
+the guard reads.
 
 ## The limits
 

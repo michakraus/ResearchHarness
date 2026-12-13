@@ -636,7 +636,10 @@ source. A placeholder address is refused too, because the parameter is refused w
 A parameter name in prose or in a pattern passes, such as `grep 'mailto='`, and so does a search
 for an author by name. The user's email address is `git config --get user.email`, read at most
 once per process; without git or without the key, the check reads the parameters alone. A request
-that a script builds from a file, and a request of a browser or an MCP tool, are beyond its reach.
+that a script builds from a file, a request of a browser or an MCP tool, and a `fetch` in the code
+of OpenCode's `execute` tool are beyond its reach. OpenCode's code mode gives that code `fetch` as
+an extension, not as a tool, so no `execute.before` event fires for the request. The user accepts
+this gap.
 
 ### The token check
 
@@ -663,7 +666,8 @@ where another check refuses the call, such as the web check on a parameter `acce
 
 The check prevents an accident and is no boundary. A token that is encoded in another way, split
 into parts, given without its prefix, or read by a script from a file passes it, and so does a
-form that the table does not name. The forms are those that GitHub, GitLab and the `sk-`
+form that the table does not name. A `fetch` in the code of OpenCode's `execute` tool passes it too,
+as it passes [the web check](#the-web-check). The forms are those that GitHub, GitLab and the `sk-`
 providers publish.
 
 ### The Kaimon check
