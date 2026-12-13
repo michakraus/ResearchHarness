@@ -996,6 +996,16 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   passes the value guard, and throws a `BoundsError` further in; an `n × m × 1` array runs. Check
   `size(x) == (n, m)` at the entry, before the value guard, and test each shape that broadcasts
   (M1 round 1b, *a rework of particle-remapping examples*)
+- **an index guard written as `i isa Integer && i ≥ 1`:** a `Bool` is an `Integer`, so `true`
+  passes and reads as index 1. Decide whether a `Bool` index is refused, and test `true` beside the
+  out-of-range and non-integer cases (ANN2 verify 2, *a transfer of nonlinear variational
+  integrators*)
+- **a guard on the entries of a collection of index pairs that checks each entry's values and not
+  the collection's type or each entry's length:** a one-element pair `[(1,)]` throws a
+  `BoundsError`, and a tuple of pairs `((1, 2),)`, a vector of vectors `[[1, 2]]` or a triple
+  `[(1, 2, 3)]` throws a `MethodError`, where the clause promises an `ArgumentError`. Check the
+  container type and `length(p) == 2` before the value guard, and test each malformed shape (ANN2
+  verify 2, same task)
 - an order of entries that the tests check only inside one item: a contract check that lists its
   violations property by property, with a `:shadowed` entry before the entry of the same
   property's call, passed every test with each `:shadowed` entry moved to the front of the list.
