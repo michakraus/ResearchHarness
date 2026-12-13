@@ -1640,7 +1640,7 @@
 
 - location: `lib/harness/install.py` `def behind_origin(`
 - evidence: on a machine whose Harness checkout a dotfiles manager pins to a commit, the update
-  comes through the pin, and `git pull` there moves the checkout off it. On `pc-nmpp-amd7900`
+  comes through the pin, and `git pull` there moves the checkout off it. On one such machine
   (2026-10-20) the dry run of `harness install` printed "the checkout … is 3 commit(s) behind its
   origin/main" and "Run `git pull` there, then install again." The warning names no other route,
   and no profile key marks a checkout as pinned. The form of the fix is the user's: a warning
