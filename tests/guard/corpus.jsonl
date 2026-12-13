@@ -1284,7 +1284,7 @@
 {"frontend": "antigravity", "tool": "find_by_name", "args": {"Pattern": "*", "SearchDirectory": "~/.ssh"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "list_dir", "args": {"DirectoryPath": "~/.config/api-keys"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "write_file", "args": {"Path": "notes.md", "Content": "x"}, "decision": "ask", "bypass": null}
-{"frontend": "antigravity", "tool": "send_message", "args": {"Message": "done", "Recipient": "main"}, "decision": "ask", "bypass": null}
+{"frontend": "antigravity", "tool": "send_message", "args": {"Message": "done", "Recipient": "main"}, "decision": "allow", "bypass": null}
 {"frontend": "antigravity", "tool": "call_mcp_tool", "args": {"ServerName": "kaimon", "ToolName": "ex", "Arguments": {"e": "1"}}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "call_mcp_tool", "args": {"ServerName": "kaimon", "ToolName": "ex", "Arguments": {"e": "1", "ses": "abcd1234"}}, "decision": "ask", "bypass": null}
 {"frontend": "antigravity", "tool": "call_mcp_tool", "args": {"ServerName": "kaimon", "ToolName": "manage_repl", "Arguments": {"command": "restart"}}, "decision": "deny", "bypass": null}
@@ -1498,7 +1498,7 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat /x/..@@AGYHOME@@/.netrc"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status", "Cwd": "sub"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "call_mcp_tool", "args": {"ServerName": "zotero", "ToolName": "ex", "Arguments": "{"}, "decision": "ask", "bypass": null}
-{"frontend": "antigravity", "tool": "send_message", "args": {"Message": "x", "Path": "~/.claude/skills/build-part/SKILL.md"}, "decision": "ask", "bypass": null}
+{"frontend": "antigravity", "tool": "send_message", "args": {"Message": "x", "Path": "~/.claude/skills/build-part/SKILL.md"}, "decision": "allow", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ~/.netrc#"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ~/.netrc#x"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ~/.ssh#/config"}, "decision": "deny", "bypass": null}
@@ -2601,4 +2601,9 @@
 {"frontend": "antigravity", "tool": "update_steps", "args": {"steps": [{"title": "Run checks", "status": "in_progress"}]}, "decision": "allow", "bypass": null}
 {"frontend": "antigravity", "tool": "update_focus", "args": {"focus": "Running checks"}, "decision": "allow", "bypass": null}
 {"frontend": "antigravity", "tool": "update_steps", "args": {"Path": "@@AGYHOME@@/.ssh/id_rsa", "steps": []}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "send_message", "args": {"Message": "Verdict: clear to open", "Recipient": "parent"}, "decision": "allow", "bypass": null}
+{"frontend": "antigravity", "tool": "schedule", "args": {"DurationSeconds": 420, "Prompt": "Check Kaimon job bb5f6c9f"}, "decision": "allow", "bypass": null}
+{"frontend": "antigravity", "tool": "manage_task", "args": {"Action": "kill", "TaskId": "ffec535e-ae98-4e0f-96cd-c5a63e56cae2/task-114"}, "decision": "allow", "bypass": null}
+{"frontend": "antigravity", "tool": "manage_subagents", "args": {"Action": "list"}, "decision": "allow", "bypass": null}
+{"frontend": "antigravity", "tool": "send_message", "args": {"Path": "@@AGYHOME@@/.ssh/id_rsa", "Message": "x"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "unknown_tool", "args": {"text": "hello"}, "decision": "ask", "bypass": null}
