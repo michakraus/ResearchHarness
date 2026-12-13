@@ -92,8 +92,7 @@ script passes it.
 - **Known issues:** a whole-history gitleaks scan is red until the history is rewritten (K36);
   `useDefault = true` brings the default global path allowlists of gitleaks into the configuration
   (K37); `gitleaks git` exits 0 on a range that it cannot read (K38); the rule `home-path` finds a
-  macOS home path but no Linux home path (K81); six branches of the pre-push hook have no case that
-  fails when they change (K112).
+  macOS home path but no Linux home path (K81).
 
 **In another repository.** The two checks fit any public repository that is written in a private
 tree. gitleaks needs only its configuration. `harness leaks` needs a profile with a `leak` list.
