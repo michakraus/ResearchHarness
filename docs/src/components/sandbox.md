@@ -106,7 +106,12 @@ list of `claude`, `opencode` and `antigravity`, and follows the spell service in
 which every frontend runs, and `agy` are Go programs, and on macOS Go checks a TLS certificate
 through this service; without it every request of either fails with `x509: OSStatus -26276`.
 `srt` names the service a possible path for data out of the sandbox, and allows it otherwise only
-with its setting `enableWeakerNetworkIsolation`.
+with its setting `enableWeakerNetworkIsolation`. The settings template's
+`network.allowMachLookup` names the same service for Claude Code's own sandbox, which `claudex`
+runs and which reads the settings that `harness install` writes from the template, not these
+files; a case of `harness test sandbox` checks that
+it equals `claude`'s `mach_lookup` here. Julia's `libcurl` on macOS checks a certificate through
+the service too.
 
 `harness install` exits with status 2 on a policy file with an unknown key, a missing key or
 frontend, a value that is not a list of strings, a path that does not start with `~/`, a path

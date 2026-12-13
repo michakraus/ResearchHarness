@@ -1061,7 +1061,8 @@ def policy_cases(check: Check, root: pathlib.Path) -> None:
 def mach_lookup_cases(check: Check, root: pathlib.Path) -> None:
     """`network.allowMachLookup`: the fixture's omp gets its `mach_lookup` in order, each once, and
     a frontend with none gets no key; the shipped policy and template give every frontend the
-    trust service, and omp the spell service before it."""
+    trust service, and omp the spell service before it; the template's own `network.allowMachLookup`,
+    which Claude Code's own sandbox reads, is claude's `mach_lookup`."""
     path = root / "mach-lookup-policy.toml"
     path.write_text(FIXTURE_POLICY)
     policy = load_policy(path)
@@ -1111,6 +1112,13 @@ def mach_lookup_cases(check: Check, root: pathlib.Path) -> None:
             isinstance(services_of, list) and SHIPPED_TRUST in services_of,
             f"{name}: network.allowMachLookup holds {SHIPPED_TRUST}: {services_of}",
         )
+    # Claude Code's own sandbox, which claudex runs, reads the template's network section itself;
+    # without the trust service, gh and Julia's libcurl fail every TLS check on macOS.
+    own = cast("dict[str, object]", template["network"]).get("allowMachLookup")
+    check(
+        own == list(shipped.frontends["claude"].mach_lookup),
+        f"the template's network.allowMachLookup is claude's mach_lookup of the policy: {own}",
+    )
 
 
 def reaching(writes: list[str], path: str) -> list[str]:
