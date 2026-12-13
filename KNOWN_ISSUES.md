@@ -183,16 +183,21 @@
 - kind: defect
 - found: 2026-10-16, the critic of publish part P7
 
-### K76 · Under OpenCode v2 an agent with `bash: deny` still has the `execute` tool, and no probe shows that a `permission` rule binds a tool called inside it.
+### K76 · Under OpenCode v2 no probe shows that a `permission` rule other than a whole-tool deny binds a tool that `execute` calls.
 
 - location: `adapters/opencode/adapter.py` `emitted.setdefault(payload, []).append(("*", action))`
-- evidence: v2 (2.0.30) gives an agent the `execute` tool of Code Mode. In a decoy probe of
-  2026-10-16, agents with `bash`, `edit`, `task`, `webfetch` and `websearch` denied still had it.
-  Its catalog listed 14 of Kaimon's 33 MCP tools, and `search` inside `execute` finds the rest. The
-  generated block has no rule that names `execute`. No probe called it, so whether a `kaimon_*`,
-  `read` or `external_directory` rule applies to a call inside `execute` is not measured.
+- evidence: v2 gives an agent the `execute` tool of Code Mode, which calls other tools from code.
+  In a decoy probe of 2026-10-16 on 2.0.30, agents with `bash`, `edit`, `task`, `webfetch` and
+  `websearch` denied still had it; its catalog listed 14 of Kaimon's 33 MCP tools, and `search`
+  inside `execute` found the rest. In the source of 2.4.6, `Tool.snapshot` leaves a tool out of
+  the direct tools and out of the `execute` inventory when every rule of the agent that matches
+  the tool denies it, so a whole-tool deny, which the adapter writes with the resource `*`, binds
+  inside `execute` too. A tool with any other rule, such as a `read` path deny, an
+  `external_directory` rule or a `kaimon_*` ask, stays in the inventory, and whether `execute`
+  applies that rule to its call is not measured. The generated block has no rule that names
+  `execute`.
 - kind: not verified
-- found: 2026-10-16, the `read` deny decoy probe
+- found: 2026-10-16, the `read` deny decoy probe; narrowed 2026-12-13 from the source of 2.4.6
 
 ### K77 · Under OpenCode v2 no rule of the generated block stops the `read` tool on a credential file inside the session's project root.
 
