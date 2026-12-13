@@ -1106,8 +1106,9 @@ push of any other branch. Its leak checks run gitleaks.
 `claude`, it has no such step.
 
 **What it does.** `harness trust` marks the research root and every git repository below it as
-trusted in Claude Code's state file, `~/.claude.json`, so that Claude Code shows no trust dialog
-for them. The dry run lists each root that is not trusted yet:
+trusted in Claude Code's state file, `~/.claude.json`, and in claudex's
+`~/.config/claudex/.claude.json` where that file exists, so that Claude Code shows no trust
+dialog for them. The dry run lists each root that is not trusted yet, with its file:
 
 ```bash
 harness trust

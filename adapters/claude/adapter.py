@@ -102,7 +102,9 @@ is drift. An edit of the [claude] table is no drift. A stamp that differs is a c
 installed file.
 
 THE TRUST. `harness trust [--apply]` marks the research root and every git repository under it
-as trusted in `~/.claude.json`. Claude Code keys workspace trust on the root of the git
+as trusted in `~/.claude.json`, and in `~/.config/claudex/.claude.json` where that file exists:
+claudex runs Claude Code with CLAUDE_CONFIG_DIR=~/.config/claudex, where Claude Code keeps its
+trust. Claude Code keys workspace trust on the root of the git
 repository. A trusted parent folder does not cover a git repository nested inside it, so each
 repository raises its own trust dialog. A worktree uses the trust of its main checkout, so
 `.worktrees/` needs no entry. A clone under `.scratch/` is a throwaway probe, so it gets no entry
@@ -169,12 +171,13 @@ import sys
 import tempfile
 import types
 import unicodedata
+from collections.abc import Callable
 from datetime import datetime, timedelta, UTC
 from typing import Any, Literal, cast
 from unittest import mock
 
 from harness import REPO, HarnessError, changing, frontends, frontmatter, fsutil, install, network, outcome
-from harness import jsonio, ownedjson
+from harness import fmt, jsonio, ownedjson
 from harness import profile as render_profile
 from harness.jsonio import JsonValue
 from harness import sources as neutral
@@ -221,7 +224,6 @@ MODEL = re.compile(r"[A-Za-z][A-Za-z0-9._\[\]-]*")
 YAML_WORDS = {"true", "false", "yes", "no", "on", "off", "y", "n", "null"}
 MODEL_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}]")
 
-CONFIG = os.path.expanduser("~/.claude.json")
 SKIP = {".git", ".scratch", ".worktrees", "node_modules"}
 
 PROJECTS = pathlib.Path.home() / ".claude" / "projects"
@@ -817,16 +819,17 @@ def run(args):
     return args.func(args)
 
 
-def register(sub):
+def register(sub: fmt.Subcommands) -> None:
     register_settings(sub)
     changing(
         sub.add_parser(
             "trust",
             help="trust the research root and every repository in it for Claude Code",
             description="Mark the research root and every git repository under it as trusted in "
-            "~/.claude.json, so that Claude Code shows no trust dialog. Without --apply "
-            "it lists the untrusted roots and exits 1 when there is one; --apply writes "
-            "~/.claude.json. Run it outside a session, which cannot read that file.",
+            "~/.claude.json, and in claudex's ~/.config/claudex/.claude.json where it exists, so "
+            "that Claude Code shows no trust dialog. Without --apply it lists the untrusted roots "
+            "of each file and exits 1 when there is one; --apply writes the files. Run it outside "
+            "a session, which cannot read them.",
         )
     ).set_defaults(run=cmd_trust)
 
@@ -932,33 +935,51 @@ def roots():
     return sorted(found)
 
 
-def cmd_trust(args):
-    try:
-        with open(CONFIG, encoding="utf-8") as f:
-            text = f.read()
-    except OSError as e:
-        raise HarnessError(f"cannot read {CONFIG}: {e.strerror} — run it outside a session") from e
-    except UnicodeDecodeError as e:
-        raise HarnessError(f"{CONFIG} is not UTF-8: {e.reason} at byte {e.start}") from None
-    config = json_object(CONFIG, text)
-    projects = config.setdefault("projects", {})
-    if not isinstance(projects, dict):
-        raise HarnessError(f"{CONFIG}: the value of projects is not a JSON object")
-    missing = [p for p in roots() if not projects.get(p, {}).get("hasTrustDialogAccepted")]
-    for path in missing:
-        print(("trust  " if args.apply else "untrusted  ") + path)
-    print(f"{len(missing)} untrusted" + (", now trusted" if args.apply and missing else ""))
-    if args.apply and missing:
+def cmd_trust(args: argparse.Namespace) -> int:
+    apply: bool = args.apply
+    return outcome(args, trust(pathlib.Path.home(), roots(), apply=apply))
 
-        def trusted(merged: dict[str, JsonValue]) -> dict[str, JsonValue]:
-            """Each missing root with `hasTrustDialogAccepted`; every other byte of the file stays."""
-            entries = cast("dict[str, JsonValue]", merged.setdefault("projects", {}))
-            for path in missing:
-                cast("dict[str, JsonValue]", entries.setdefault(path, {}))["hasTrustDialogAccepted"] = True
-            return merged
 
-        ownedjson.merge(CONFIG, trusted)
-    return outcome(args, len(missing))
+def trust(home: pathlib.Path, found: list[str], *, apply: bool) -> int:
+    """The number of (file, root) pairs of `found` without trust, in Claude Code's .claude.json and
+    in claudex's, which Claude Code reads under CLAUDE_CONFIG_DIR=~/.config/claudex; with `apply`,
+    each pair is trusted. Claude Code's file must exist; claudex's is skipped where it does not."""
+    total = 0
+    for config, required in ((home / ".claude.json", True), (home / CLAUDEX / ".claude.json", False)):
+        label = f"~/{config.relative_to(home).as_posix()}"
+        try:
+            text = config.read_text(encoding="utf-8")
+        except FileNotFoundError as e:
+            if required:
+                raise HarnessError(f"cannot read {config}: {e.strerror} — run it outside a session") from e
+            continue
+        except OSError as e:
+            raise HarnessError(f"cannot read {config}: {e.strerror} — run it outside a session") from e
+        except UnicodeDecodeError as e:
+            raise HarnessError(f"{config} is not UTF-8: {e.reason} at byte {e.start}") from None
+        projects = json_object(config, text).get("projects", {})
+        if not isinstance(projects, dict):
+            raise HarnessError(f"{config}: the value of projects is not a JSON object")
+        missing = [
+            p for p in found if not cast("dict[str, Any]", projects).get(p, {}).get("hasTrustDialogAccepted")
+        ]
+        for path in missing:
+            print(f"{'trust' if apply else 'untrusted'}  {label}  {path}")
+        total += len(missing)
+        if apply and missing:
+
+            def trusted(merged: dict[str, JsonValue], missing: list[str] = missing) -> dict[str, JsonValue]:
+                """Each missing root with `hasTrustDialogAccepted`; every other byte of the file stays."""
+                entries = cast("dict[str, JsonValue]", merged.setdefault("projects", {}))
+                for path in missing:
+                    cast("dict[str, JsonValue]", entries.setdefault(path, {}))["hasTrustDialogAccepted"] = (
+                        True
+                    )
+                return merged
+
+            ownedjson.merge(config, trusted)
+    print(f"{total} untrusted" + (", now trusted" if apply and total else ""))
+    return total
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1371,14 +1392,61 @@ def selftest():
     scratch HOMEs."""
     total, wrong = matcher_cases()
 
-    def check(ok, label):
+    def check(ok: object, label: str) -> None:
         nonlocal total, wrong
         total, wrong = total + 1, wrong + (not ok)
         print(f"{'ok ' if ok else 'BAD'}  claude: {label}")
 
     with tempfile.TemporaryDirectory() as tmp:
         layer_cases(check, pathlib.Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        trust_cases(check, pathlib.Path(tmp))
     return total, wrong
+
+
+def trust_cases(check: Callable[[object, str], object], home: pathlib.Path) -> None:
+    """`trust` on a scratch HOME: no ~/.claude.json exits 2; claudex's file is skipped where it does
+    not exist and read where it does, so a root that only claudex lacks counts; --apply trusts each
+    missing root in each file and keeps every other key; a second run counts 0."""
+    roots_ = ["/r", "/r/Packages/A"]
+
+    def run(*, apply: bool) -> tuple[int | str, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            try:
+                return trust(home, roots_, apply=apply), out.getvalue()
+            except HarnessError as e:
+                return str(e), out.getvalue()
+
+    n, _ = run(apply=False)
+    check(isinstance(n, str) and f"{home}/.claude.json" in n, f"without ~/.claude.json, trust raises: {n!r}")
+
+    claude, claudex = home / ".claude.json", home / CLAUDEX / ".claude.json"
+    all_trusted = {"projects": {r: {"hasTrustDialogAccepted": True} for r in roots_}}
+    claude.write_text(json.dumps(all_trusted))
+    n, out = run(apply=False)
+    check(
+        n == 0 and not claudex.exists(), f"without claudex's file, it is skipped and not made: {n!r} {out!r}"
+    )
+
+    claudex.parent.mkdir(parents=True)
+    claudex.write_text(json.dumps({"userID": "u", "projects": {"/r": {"hasTrustDialogAccepted": True}}}))
+    n, out = run(apply=False)
+    check(
+        n == 1 and "untrusted  ~/.config/claudex/.claude.json  /r/Packages/A" in out,
+        f"a root that only claudex's file lacks counts, labelled with that file: {n!r} {out!r}",
+    )
+    n, out = run(apply=True)
+    data = jsonio.loads(claudex.read_text(), where="claudex")
+    check(
+        n == 1
+        and data.get("userID") == "u"
+        and data.get("projects") == all_trusted["projects"]
+        and jsonio.loads(claude.read_text(), where="claude") == all_trusted,
+        f"--apply trusts the root in claudex's file and keeps its other keys: {n!r} {claudex.read_text()!r}",
+    )
+    n, out = run(apply=False)
+    check(n == 0 and out.strip() == "0 untrusted", f"a second run counts 0: {n!r} {out!r}")
 
 
 def layer_cases(check, tmp):

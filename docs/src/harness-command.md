@@ -322,13 +322,16 @@ harness trust [--apply]
 ```
 
 Marks the research root and every git repository below it as trusted in Claude Code's
-`~/.claude.json`, so that Claude Code shows no trust dialog. The dry run lists each untrusted
-root.
+`~/.claude.json`, and in claudex's `~/.config/claudex/.claude.json` where that file exists, so
+that Claude Code shows no trust dialog. claudex runs Claude Code with
+`CLAUDE_CONFIG_DIR=~/.config/claudex`, where Claude Code keeps its trust. The dry run lists each
+untrusted root with its file.
 
 **Exit status:** 0 when every root is trusted, or after `--apply`; 1 when the dry run finds an
-untrusted root; 2 when `~/.claude.json` cannot be read or is not a JSON object.
+untrusted root; 2 when `~/.claude.json` cannot be read, when claudex's file exists and cannot be
+read, or when either is not a JSON object.
 
-**Where to run it:** in your own terminal. A session cannot read `~/.claude.json`. Run it again
+**Where to run it:** in your own terminal. A session cannot read either file. Run it again
 after `clone`: a new clone is not trusted.
 
 ### `dotfiles-kit`
