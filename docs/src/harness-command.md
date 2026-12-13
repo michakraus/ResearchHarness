@@ -297,7 +297,14 @@ setup pages that fixes it. The checks are, in this order: the machine; the tools
 worktree-sweep job). Where the
 profile's `[setup]` does not choose `opencode`, the OpenCode directory check is a `SKIP`; where it
 does not choose `omp`, so is the oh-my-pi overlay check; and
-without the `julia` component so are the Julia packages. A layer of a frontend that `[setup]`
+without the `julia` component so are the Julia packages. Right after the OpenCode directory come
+the lines `OpenCode config` and `OpenCode agents`, which run OpenCode's own resolution of the
+installed configuration, `opencode debug config --standalone` and
+`opencode debug agents --standalone`. `OpenCode config` passes when `opencode.jsonc` holds a
+permission rule of effect `deny`; `OpenCode agents` passes when each file of the agents directory
+has its agent, and no agent has an `allow` of `shell` or `*` after its first `shell` deny. Both
+are a `SKIP` where `[setup]` does not choose `opencode`, where the profile does not load, and
+where `opencode` is not on the `PATH`. A layer of a frontend that `[setup]`
 does not choose and that is still on disk is a `WARN` that names `[setup]` and the frontend, and
 so is such a frontend whose plan refuses, with the refusal; `doctor` removes nothing.
 
@@ -1779,6 +1786,22 @@ It checks, in this order:
   the overlay `harness.yml`, and the line `autocommit_branch` prints the value. The OpenCode
   directory is a `SKIP` where `[setup]` does not choose `opencode`, and the oh-my-pi overlay where
   it does not choose `omp`. A `.env` that cannot be read is a `SKIP` in a session's sandbox.
+  Right after the OpenCode directory, `OpenCode config` and `OpenCode agents` run OpenCode's own
+  resolution of the installed configuration (`opencode_resolved`). `OpenCode config` is a `PASS`
+  when `opencode debug config --standalone` exits 0 and prints a JSON list whose document of
+  `opencode.jsonc` holds a permission rule of effect `deny`, and names the rule count.
+  `OpenCode agents` is a `PASS` when `opencode debug agents --standalone` exits 0 and prints a
+  JSON list with an agent whose `id` is the stem of each `*.md` in the `agents` directory of the
+  OpenCode directory, and in which no agent has a rule of effect `allow` and action `shell` or `*`
+  after its first rule of action `shell` and effect `deny`: OpenCode takes the last rule that
+  matches, so such an allow can mask the deny. It names the agent count. Each is a `FAIL` on a
+  non-zero exit, a timeout or output that is no JSON list; `OpenCode config` also without the
+  deny rule, and `OpenCode agents` also on a missing agent, named, or on such an allow, with the
+  agent and the rule. A `FAIL` names `harness install --apply`. Both are a `SKIP` where the profile does not load, where `[setup]`
+  does not choose `opencode`, and where `opencode` is not on the `PATH`. The two commands run with
+  `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` set to one new temporary directory, where
+  OpenCode writes its log, and which `doctor` removes after them; `XDG_CONFIG_HOME` and
+  `OPENCODE_CONFIG_DIR` pass unchanged.
 - the install: the dry run of `harness install` reports `0 change(s)`, otherwise a `FAIL` with
   the count. Each warning of the dry run is a `WARN` line, with each further line of the warning
   indented below it (`indented`). Each frontend that `[setup]` does not
@@ -1797,7 +1820,8 @@ It checks, in this order:
   the token without OpenCode, oh-my-pi and Antigravity, which read it. Antigravity counts as installed when `~/.gemini` is a directory.
 - with `--full`, `harness test` and `julia -e 'using Revise'`. Without `--full`, both are `SKIP`.
 
-The subcommand writes no file, starts no service and runs no `--apply`. It prints no secret: it
+The subcommand writes no file but those of OpenCode in its temporary directory, starts no service
+and runs no `--apply`. It prints no secret: it
 reads only the existence, the mode and the size of the token file, and does not print the URL of
 the `origin` of `~/.claude`. A session's sandbox refuses some of the commands, such as
 `launchctl`, and denies the read of the token file. There, these checks are `SKIP` with the
