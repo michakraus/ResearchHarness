@@ -37,9 +37,9 @@ fails, else 0; a WARN or a SKIP does not count.
 It changes nothing: it reads files, and runs the version flags of the tools, OpenCode's two
 `debug` commands, the dry run of `harness install` and the status commands of the jobs. Each run
 of `opencode`, the two `debug` commands and `opencode --version`, has OpenCode's data, state and
-cache directories in a new temporary directory, which it removes afterwards. It reads no secret: the Kaimon token only
-for its existence, mode and size, and of `~/.claude`'s `origin` only whether it exists, since a
-remote URL can hold a credential.
+cache directories in a new temporary directory, which it removes afterwards. It reads no secret:
+the Kaimon token only for its existence, mode and size, and of `~/.claude`'s `origin` only whether
+it exists, since a remote URL can hold a credential.
 
 A session's sandbox, known by $SANDBOX_RUNTIME, can refuse `bwrap`, `systemctl`, `loginctl`,
 `launchctl` and the version flag of a tool, and deny a file. There, such a check that does not
@@ -1494,7 +1494,8 @@ def opencode_cases(
 ) -> None:
     """The lines `OpenCode config` and `OpenCode agents`, on fixtures whose `opencode` is a fake
     that prints a fixed JSON or exits non-zero: each PASS, SKIP and FAIL that the two checks
-    give, their place after `OpenCode directory`, and the environment of the two commands."""
+    give, their place after `OpenCode directory`, and the environment of the two commands and of
+    `opencode --version`."""
     names = ("OpenCode config", "OpenCode agents")
 
     def fake(
