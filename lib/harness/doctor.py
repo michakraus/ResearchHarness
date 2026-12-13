@@ -14,8 +14,13 @@ The checks, in this order:
   not choose the `julia` component; the Python environment of the harness, whose interpreter must
   start at or above the minimum of Python, and which is a WARN when it lags uv.lock;
 - the profile: it loads, the `tree_agents` directory and OpenCode's configuration directory exist,
-  the latter SKIP where `[setup]` does not choose `opencode`, `PI_CONFIG_FILES` names oh-my-pi's
-  overlay, SKIP where `[setup]` does not choose `omp`, and its `autocommit_branch`;
+  the latter SKIP where `[setup]` does not choose `opencode`; `OpenCode config` and `OpenCode
+  agents`, OpenCode's own resolution of the installed configuration by `opencode debug config
+  --standalone` and `opencode debug agents --standalone`: a deny rule among the permissions of
+  opencode.jsonc, an agent for each file of the agents directory, and no allow of `shell` or `*`
+  after an agent's first shell deny, both SKIP where the profile does not load, where `[setup]`
+  does not choose `opencode` or where `opencode` is not on the PATH; `PI_CONFIG_FILES` names
+  oh-my-pi's overlay, SKIP where `[setup]` does not choose `omp`; and its `autocommit_branch`;
 - the install: the dry run of `harness install`, and each of its warnings, every line of it, the
   further lines indented below its WARN line; and a WARN for each
   frontend that `[setup]` does not choose and whose layer is still installed or whose plan
@@ -29,8 +34,10 @@ Each line is `PASS`, `WARN`, `FAIL` or `SKIP`, the name of the check and a detai
 also names the section of the setup pages that fixes it (FIX). The subcommand exits 1 when a check
 fails, else 0; a WARN or a SKIP does not count.
 
-It changes nothing: it reads files, and runs the version flags of the tools, the dry run of
-`harness install` and the status commands of the jobs. It reads no secret: the Kaimon token only
+It changes nothing: it reads files, and runs the version flags of the tools, OpenCode's two
+`debug` commands, the dry run of `harness install` and the status commands of the jobs. The two
+`debug` commands run with OpenCode's data, state and cache directories in one new temporary
+directory, which it removes after them. It reads no secret: the Kaimon token only
 for its existence, mode and size, and of `~/.claude`'s `origin` only whether it exists, since a
 remote URL can hold a credential.
 
@@ -43,6 +50,7 @@ verdict.
 import argparse
 import contextlib
 import io
+import json
 import os
 import pathlib
 import platform
@@ -61,7 +69,7 @@ from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from typing import Any, TypedDict, Unpack, cast
 from unittest import mock
 
-from . import REPO, HarnessError, frontends, fsutil, install, sources
+from . import REPO, HarnessError, frontends, fsutil, install, jsonio, sources
 from . import profile as profile_module
 
 # The command of the harness itself, for the dry run of `install` and for `test`.
@@ -184,10 +192,10 @@ def environment():
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
-def run(command, timeout=None):
+def run(command, timeout=None, extra: Mapping[str, str] | None = None):
     """(exit status, stdout, stderr) of `command`, or None when its program is not found. A
     program that cannot be started gives 126 and the reason, and a run longer than `timeout`
-    (default TIMEOUT) gives "timeout"."""
+    (default TIMEOUT) gives "timeout". `extra` sets variables of the environment."""
     timeout = timeout or TIMEOUT
     try:
         p = subprocess.run(
@@ -197,7 +205,7 @@ def run(command, timeout=None):
             errors="replace",
             timeout=timeout,
             stdin=subprocess.DEVNULL,
-            env=environment(),
+            env=environment() | dict(extra or {}),
             check=False,
         )
     except FileNotFoundError:
@@ -542,6 +550,7 @@ class Doctor:
                 self.fail("profile", self.profile_error, "profile"),
                 Result("SKIP", "tree_agents", skip),
                 self.opencode(),
+                *self.opencode_resolved(),
                 self.omp_overlay(),
                 Result("SKIP", "autocommit_branch", skip),
             ]
@@ -554,6 +563,7 @@ class Doctor:
             Result("PASS", "profile", f"{where} (home {self.profile.home})"),
             agents,
             self.opencode(),
+            *self.opencode_resolved(),
             self.omp_overlay(),
             Result("PASS", "autocommit_branch", self.profile.autocommit_branch),
         ]
@@ -563,10 +573,125 @@ class Doctor:
         not choose `opencode`, else a FAIL without it."""
         if self.profile is not None and "opencode" not in self.profile.setup.frontends:
             return Result("SKIP", "OpenCode directory", "[setup] does not choose opencode")
-        directory = os.environ.get("OPENCODE_CONFIG_DIR") or str(self.home / ".config" / "opencode")
+        directory = self.opencode_directory()
         if os.path.isdir(directory):
             return Result("PASS", "OpenCode directory", directory)
         return self.fail("OpenCode directory", f"{directory} is not a directory", "install")
+
+    def opencode_directory(self) -> str:
+        """OpenCode's configuration directory: $OPENCODE_CONFIG_DIR, else ~/.config/opencode."""
+        return os.environ.get("OPENCODE_CONFIG_DIR") or str(self.home / ".config" / "opencode")
+
+    def opencode_resolved(self) -> list[Result]:
+        """OpenCode's own resolution of the installed configuration: `opencode debug config
+        --standalone` (`opencode_config`) and `opencode debug agents --standalone`
+        (`opencode_agents`). Both are a SKIP where the profile does not load, where `[setup]` does
+        not choose `opencode`, or where `opencode` is not on the PATH. The two commands run with
+        XDG_DATA_HOME, XDG_STATE_HOME and XDG_CACHE_HOME set to one new temporary directory, which
+        is removed after them: OpenCode writes its log below XDG_DATA_HOME, and a session's sandbox
+        refuses the default place. XDG_CONFIG_HOME and OPENCODE_CONFIG_DIR pass unchanged, so
+        OpenCode reads the installed configuration."""
+        names = ("OpenCode config", "OpenCode agents")
+        if self.profile is None:
+            return [Result("SKIP", name, "the profile does not load") for name in names]
+        if "opencode" not in self.profile.setup.frontends:
+            return [Result("SKIP", name, "[setup] does not choose opencode") for name in names]
+        opencode = shutil.which("opencode")
+        if opencode is None:
+            return [Result("SKIP", name, "opencode is not on the PATH") for name in names]
+        with tempfile.TemporaryDirectory(prefix="harness-doctor-opencode-") as scratch:
+            xdg: dict[str, str] = dict.fromkeys(
+                ("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"), scratch
+            )
+            config = run([opencode, "debug", "config", "--standalone"], extra=xdg)
+            agents = run([opencode, "debug", "agents", "--standalone"], extra=xdg)
+        return [
+            self.opencode_config(cast("tuple[int | str, str, str] | None", config)),
+            self.opencode_agents(
+                cast("tuple[int | str, str, str] | None", agents),
+                pathlib.Path(self.opencode_directory()) / "agents",
+            ),
+        ]
+
+    def opencode_config(self, r: tuple[int | str, str, str] | None) -> Result:
+        """The run `r` of `opencode debug config --standalone`: a PASS when it exits 0 and prints a
+        JSON list in which the document of opencode.jsonc holds a permission rule of effect deny,
+        else a FAIL."""
+        name, command = "OpenCode config", "opencode debug config --standalone"
+        if r is None or r[0] != 0:
+            return self.fail(name, said(command, r), "install")
+        try:
+            documents = jsonio.loads(r[1], where=command, top=list)
+        except HarnessError as e:
+            return self.fail(name, f"no JSON list on stdout: {e}", "install")
+        jsonc = next(
+            (
+                d
+                for d in documents
+                if isinstance(d, dict)
+                and isinstance(path := d.get("path"), str)
+                and pathlib.PurePath(path).name == "opencode.jsonc"
+            ),
+            None,
+        )
+        if jsonc is None:
+            return self.fail(name, f"{command} prints no document of opencode.jsonc", "install")
+        info = jsonc.get("info")
+        rules = permission_rules(info.get("permissions") if isinstance(info, dict) else None)
+        denies = sum(rule.get("effect") == "deny" for rule in rules)
+        if not denies:
+            return self.fail(
+                name,
+                f"{jsonc.get('path')}: no rule of effect deny among its {len(rules)} permission rules",
+                "install",
+            )
+        return Result(
+            "PASS", name, f"{len(rules)} permission rules, {denies} of them deny, in {jsonc.get('path')}"
+        )
+
+    def opencode_agents(self, r: tuple[int | str, str, str] | None, agents_dir: pathlib.Path) -> Result:
+        """The run `r` of `opencode debug agents --standalone`: a PASS when it exits 0, prints a
+        JSON list with an agent whose `id` is the stem of each `*.md` of `agents_dir`, and in no
+        agent a rule of effect allow and action `shell` or `*` follows its first rule of action
+        `shell` and effect deny, else a FAIL. OpenCode takes the last rule that matches, so such
+        an allow can mask the deny."""
+        name, command = "OpenCode agents", "opencode debug agents --standalone"
+        if r is None or r[0] != 0:
+            return self.fail(name, said(command, r), "install")
+        try:
+            values = jsonio.loads(r[1], where=command, top=list)
+        except HarnessError as e:
+            return self.fail(name, f"no JSON list on stdout: {e}", "install")
+        agents = [a for a in values if isinstance(a, dict)]
+        ids = {i for a in agents if isinstance(i := a.get("id"), str)}
+        files = sorted(agents_dir.glob("*.md"))
+        missing = next((f for f in files if f.stem not in ids), None)
+        if missing is not None:
+            return self.fail(name, f"no agent of id {missing.stem!r} for {missing}", "install")
+        for agent in agents:
+            rules = permission_rules(agent.get("permissions"))
+            deny = next(
+                (
+                    k
+                    for k, rule in enumerate(rules)
+                    if rule.get("action") == "shell" and rule.get("effect") == "deny"
+                ),
+                None,
+            )
+            if deny is None:
+                continue
+            for k, rule in enumerate(rules[deny + 1 :], deny + 1):
+                if rule.get("effect") == "allow" and rule.get("action") in ("shell", "*"):
+                    return self.fail(
+                        name,
+                        f"agent {agent.get('id')!r}: rule {k} ({rule.get('action')} "
+                        f"{rule.get('resource')!r}, allow) comes after its first shell deny, rule {deny} "
+                        f"({rules[deny].get('resource')!r}), and OpenCode takes the last rule that matches",
+                        "install",
+                    )
+        return Result(
+            "PASS", name, f"{len(agents)} agents, one for each of the {len(files)} files of {agents_dir}"
+        )
 
     def omp_overlay(self) -> Result:
         """oh-my-pi's overlay, which carries its layer's settings, as OpenCode's directory carries
@@ -907,6 +1032,12 @@ def indented(warning: str) -> str:
     return "\n".join([first.strip(), *((column + line[9:]).rstrip() for line in rest)])
 
 
+def permission_rules(value: jsonio.JsonValue) -> list[dict[str, jsonio.JsonValue]]:
+    """The rules of an OpenCode `permissions` list, each a JSON object; nothing for another
+    value."""
+    return [rule for rule in value if isinstance(rule, dict)] if isinstance(value, list) else []
+
+
 def numbers_of(version: str):
     """The three integers of the first version in `version`."""
     # Each caller passes a text that VERSION has matched.
@@ -971,6 +1102,58 @@ SYSTEMD_TIMERS = (
     "worktree-sweep.service\n\n3 timers listed.\nPass --all to see loaded but inactive timers, too.\n"
 )
 NO_BUS = "Failed to connect to user scope bus via local transport: No such file or directory\n"
+# A permission rule of OpenCode, as its `debug` commands print one.
+ALLOW_ALL = {"action": "*", "resource": "*", "effect": "allow"}
+SHELL_DENY = {"action": "shell", "resource": "git push --force*", "effect": "deny"}
+
+
+def opencode_documents(permissions: list[dict[str, str]]) -> str:
+    """The stdout of `opencode debug config --standalone` in the form of OpenCode 2.4.6, shortened:
+    the documents of opencode.json and opencode.jsonc, whose `info` holds `permissions`, and the
+    configuration directory."""
+    return json.dumps(
+        [
+            {
+                "type": "document",
+                "path": "/home/me/.config/opencode/opencode.json",
+                "info": {"model": "provider/model"},
+            },
+            {
+                "type": "document",
+                "path": "/home/me/.config/opencode/opencode.jsonc",
+                "info": {"model": "provider/model", "permissions": permissions},
+            },
+            {"type": "directory", "path": "/home/me/.config/opencode"},
+        ]
+    )
+
+
+def opencode_agents(*agents: tuple[str, list[dict[str, str]]]) -> str:
+    """The stdout of `opencode debug agents --standalone` in the form of OpenCode 2.4.6, shortened:
+    one agent for each (id, permissions) of `agents`, the first with a model and the others with
+    `model` null."""
+    return json.dumps(
+        [
+            {
+                "id": agent,
+                "name": agent,
+                "mode": "subagent",
+                "hidden": False,
+                "model": {"id": "model", "providerID": "provider"} if n == 0 else None,
+                "permissions": permissions,
+            }
+            for n, (agent, permissions) in enumerate(agents)
+        ]
+    )
+
+
+OPENCODE_CONFIG = opencode_documents(
+    [ALLOW_ALL, {"action": "read", "resource": "/home/me/.ssh/**", "effect": "deny"}, SHELL_DENY]
+)
+OPENCODE_AGENTS = opencode_agents(
+    ("build", [ALLOW_ALL, SHELL_DENY]),
+    ("reader", [ALLOW_ALL, SHELL_DENY, {"action": "read", "resource": "**", "effect": "allow"}]),
+)
 COMMON = {
     "elan": [("--version", "elan 4.5.0\n", "", 0)],
     "fatou": [("--version", "fatou 0.24.0\n", "", 0)],
@@ -979,6 +1162,10 @@ COMMON = {
     "omp": [("--version", "omp/18.12.3\n", "", 0)],
     "shellcheck": [("--version", SHELLCHECK, "", 0)],
 }
+OPENCODE_DEBUG = [
+    ("debug config --standalone", OPENCODE_CONFIG, "", 0),
+    ("debug agents --standalone", OPENCODE_AGENTS, "", 0),
+]
 LINUX = COMMON | {
     "python3": [("--version", "Python 3.14.4\n", "", 0)],
     "uv": [("--version", "uv 0.13.5\n", "", 0)],
@@ -1004,7 +1191,7 @@ LINUX = COMMON | {
     "julia": [("--version", "julia version 1.13.1\n", "", 0), ("-e using Revise", "", "", 0)],
     "juliaup": [("--version", "Juliaup 1.22.7\n", "", 0)],
     "claude": [("--version", "2.1.304 (Claude Code)\n", "", 0)],
-    "opencode": [("--version", "opencode v2.1.1\n", "", 0)],
+    "opencode": [("--version", "opencode v2.1.1\n", "", 0), *OPENCODE_DEBUG],
     "jq": [("--version", "jq-1.8.1\n", "", 0)],
     "bwrap": [("--ro-bind / / --dev /dev --unshare-user --unshare-pid true", "", "", 0)],
     "socat": [("*", "", "", 0)],
@@ -1046,7 +1233,7 @@ MACOS = COMMON | {
     "fatou": [("--version", "fatou 0.23.0\n", "", 0)],
     "juliaup": [("--version", "Juliaup 1.18.9\n", "", 0)],
     "claude": [("--version", "2.1.303 (Claude Code)\n", "", 0)],
-    "opencode": [("--version", "opencode v2.1.0\n", "", 0)],
+    "opencode": [("--version", "opencode v2.1.0\n", "", 0), *OPENCODE_DEBUG],
     "rtk": [("--version", "rtk 1.0.1\n", "", 0)],
     "jq": [("--version", "jq-1.7.1-apple\n", "", 0)],
     "launchctl": [
@@ -1289,6 +1476,249 @@ def lean_tool_cases(check: Any, case: Any, system_name: Any) -> None:
     )
 
 
+def opencode_cases(
+    case: Callable[..., tuple[dict[str, Result], str]],
+    check: Callable[[bool, str], None],
+    root: pathlib.Path,
+    system_name: str,
+) -> None:
+    """The lines `OpenCode config` and `OpenCode agents`, on fixtures whose `opencode` is a fake
+    that prints a fixed JSON or exits non-zero: each PASS, SKIP and FAIL that the two checks
+    give, their place after `OpenCode directory`, and the environment of the two commands."""
+    names = ("OpenCode config", "OpenCode agents")
+
+    def fake(
+        config: tuple[str, int] = (OPENCODE_CONFIG, 0), agents: tuple[str, int] = (OPENCODE_AGENTS, 0)
+    ) -> Callable[[Fixture], None]:
+        def change(f: Fixture) -> None:
+            f.tool(
+                "opencode",
+                ("--version", "opencode v2.4.6\n", "", 0),
+                ("debug config --standalone", config[0], "config said no\n" if config[1] else "", config[1]),
+                ("debug agents --standalone", agents[0], "agents said no\n" if agents[1] else "", agents[1]),
+            )
+
+        return change
+
+    def with_files(
+        *stems: str, then: Callable[[Fixture], None] = lambda f: None
+    ) -> Callable[[Fixture], None]:
+        def change(f: Fixture) -> None:
+            directory = f.home / ".config" / "opencode" / "agents"
+            directory.mkdir()
+            for stem in stems:
+                (directory / f"{stem}.md").write_text("---\ndescription: an agent\n---\n")
+            then(f)
+
+        return change
+
+    def detail(got: dict[str, Result], name: str) -> str:
+        return cast(str, got[name].detail) if name in got else ""
+
+    # Both PASS: a ported agent for each file, the built-in `build` without one, a model null.
+    got, text = case(
+        "OpenCode's resolution passes",
+        dict.fromkeys(names, "PASS"),
+        with_files("reader"),
+        ("profile_checks",),
+    )
+    order = [line.split("  ")[1].strip() for line in text.splitlines()]
+    place = order.index("OpenCode directory") if "OpenCode directory" in order else -1
+    check(
+        order[place + 1 : place + 3] == list(names),
+        f"{system_name}: OpenCode config and OpenCode agents come right after OpenCode directory -> {order}",
+    )
+    check(
+        "3 permission rules" in detail(got, "OpenCode config")
+        and "2 agents" in detail(got, "OpenCode agents"),
+        f"{system_name}: the details name the rule count and the agent count -> "
+        f"{detail(got, 'OpenCode config')!r}, {detail(got, 'OpenCode agents')!r}",
+    )
+
+    # SKIP, with the reason.
+    def without_opencode(f: Fixture) -> None:
+        f.profile.write_text(f.profile.read_text().replace('"opencode", ', "", 1))
+
+    def no_profile(f: Fixture) -> None:
+        f.profile.unlink()
+
+    def not_on_path(f: Fixture) -> None:
+        (f.bin / "opencode").unlink()
+
+    for label, change, reason in (
+        ("[setup] without opencode", without_opencode, "[setup] does not choose opencode"),
+        ("a profile that does not load", no_profile, "the profile does not load"),
+        ("no opencode on the PATH", not_on_path, "opencode is not on the PATH"),
+    ):
+        got, _ = case(label, dict.fromkeys(names, "SKIP"), change, ("profile_checks",))
+        check(
+            all(detail(got, name) == reason for name in names),
+            f"{system_name}: {label}: both SKIP lines say {reason!r} -> "
+            f"{[detail(got, name) for name in names]}",
+        )
+
+    # FAIL of `OpenCode config`.
+    allows = opencode_documents([ALLOW_ALL, {"action": "shell", "resource": "git *", "effect": "allow"}])
+    no_jsonc = json.dumps(
+        [{"type": "document", "path": "/home/me/.config/opencode/opencode.json", "info": {}}]
+    )
+    for label, config, said_ in (
+        ("debug config exits 1", (OPENCODE_CONFIG, 1), "exits 1"),
+        ("debug config prints no JSON", ("Error: no config\n", 0), "no JSON list"),
+        ("debug config prints a JSON object", ('{"permissions": []}', 0), "no JSON list"),
+        ("debug config without a deny rule", (allows, 0), "no rule of effect deny"),
+        ("debug config without opencode.jsonc", (no_jsonc, 0), "no document of opencode.jsonc"),
+    ):
+        got, _ = case(
+            label,
+            {"OpenCode config": "FAIL", "OpenCode agents": "PASS"},
+            fake(config=config),
+            ("profile_checks",),
+        )
+        check(
+            said_ in detail(got, "OpenCode config")
+            and "fix: setup-reference.md, `harness install --apply`" in detail(got, "OpenCode config"),
+            f"{system_name}: {label}: the FAIL says {said_!r} and names the install -> "
+            f"{detail(got, 'OpenCode config')!r}",
+        )
+
+    # FAIL of `OpenCode agents`.
+    masked = opencode_agents(
+        ("reader", [ALLOW_ALL, SHELL_DENY]),
+        ("worker", [ALLOW_ALL, SHELL_DENY, {"action": "shell", "resource": "git *", "effect": "allow"}]),
+    )
+    star = opencode_agents(("worker", [ALLOW_ALL, SHELL_DENY, ALLOW_ALL]))
+    suffixed = opencode_agents(("worker.md", [ALLOW_ALL, SHELL_DENY]))
+    for label, files, agents, said_ in (
+        ("debug agents exits 1", (), (OPENCODE_AGENTS, 1), "exits 1"),
+        ("debug agents prints no JSON", (), ("Error: no agents\n", 0), "no JSON list"),
+        ("debug agents prints a JSON object", (), ('{"id": "reader"}', 0), "no JSON list"),
+        ("a file whose agent has another case", ("Reader",), (OPENCODE_AGENTS, 0), "'Reader'"),
+        ("a file whose agent id ends in .md", ("worker",), (suffixed, 0), "'worker'"),
+        ("a shell allow after a shell deny", ("reader",), (masked, 0), "agent 'worker': rule 2 (shell"),
+        ("an allow of * after a shell deny", (), (star, 0), "agent 'worker': rule 2 (*"),
+    ):
+        got, _ = case(
+            label,
+            {"OpenCode config": "PASS", "OpenCode agents": "FAIL"},
+            with_files(*files, then=fake(agents=agents)),
+            ("profile_checks",),
+        )
+        check(
+            said_ in detail(got, "OpenCode agents")
+            and "fix: setup-reference.md, `harness install --apply`" in detail(got, "OpenCode agents"),
+            f"{system_name}: {label}: the FAIL says {said_!r} and names the install -> "
+            f"{detail(got, 'OpenCode agents')!r}",
+        )
+
+    # An allow before the deny, an allow of another action after it, an ask after it, and a deny
+    # of another action before a shell allow mask no shell deny.
+    unmasked = opencode_agents(
+        (
+            "worker",
+            [
+                ALLOW_ALL,
+                {"action": "shell", "resource": "git *", "effect": "allow"},
+                SHELL_DENY,
+                {"action": "read", "resource": "**", "effect": "allow"},
+                {"action": "shell", "resource": "rm *", "effect": "deny"},
+            ],
+        ),
+        (
+            "reader",
+            [
+                ALLOW_ALL,
+                {"action": "read", "resource": "/home/me/.ssh/**", "effect": "deny"},
+                {"action": "shell", "resource": "git *", "effect": "allow"},
+            ],
+        ),
+        ("asker", [ALLOW_ALL, SHELL_DENY, {"action": "shell", "resource": "git push *", "effect": "ask"}]),
+    )
+    case(
+        "an allow before the shell deny, one of another action or an ask after it, "
+        "and a deny of another action before a shell allow",
+        dict.fromkeys(names, "PASS"),
+        with_files("worker", then=fake(agents=(unmasked, 0))),
+        ("profile_checks",),
+    )
+
+    # A timeout of either command, after TIMEOUT seconds.
+    # The PATH of a run holds the stubs alone: the fake names sleep by the path that it has here.
+    sleep = cast(str, shutil.which("sleep"))
+
+    def sleeper(f: Fixture) -> None:
+        (f.bin / "opencode").write_text(f"#!/bin/sh\nexec {shlex.quote(sleep)} 5\n")
+
+    with mock.patch(f"{__name__}.TIMEOUT", 1):
+        got, _ = case("both commands time out", dict.fromkeys(names, "FAIL"), sleeper, ("profile_checks",))
+    check(
+        all("exits timeout" in detail(got, name) for name in names),
+        f"{system_name}: both commands time out: each FAIL says the timeout -> "
+        f"{[detail(got, n) for n in names]}",
+    )
+
+    # The environment: one new directory for XDG_DATA_HOME, XDG_STATE_HOME and XDG_CACHE_HOME,
+    # removed after the run; XDG_CONFIG_HOME and OPENCODE_CONFIG_DIR as the caller has them.
+    seen = root / f"xdg-seen-{system_name}"
+    preset, config_home, config_dir = root / "preset-data", root / "config-home", root / "opencode-dir"
+    (config_dir / "agents").mkdir(parents=True)
+    (config_dir / "agents" / "reader.md").write_text("---\ndescription: an agent\n---\n")
+
+    def inspecting(f: Fixture) -> None:
+        q = shlex.quote
+        (f.bin / "opencode").write_text(
+            "#!/bin/sh\n"
+            f'printf "%s %s %s\\n" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" >> {q(str(seen))}\n'
+            '[ -d "$XDG_DATA_HOME" ] && [ "$XDG_STATE_HOME" = "$XDG_DATA_HOME" ] '
+            '&& [ "$XDG_CACHE_HOME" = "$XDG_DATA_HOME" ] '
+            f'&& [ "$XDG_DATA_HOME" != {q(str(preset))} ] '
+            f'&& [ "$XDG_CONFIG_HOME" = {q(str(config_home))} ] '
+            f'&& [ "$OPENCODE_CONFIG_DIR" = {q(str(config_dir))} ] '
+            '|| { echo "wrong environment" >&2; exit 3; }\n'
+            'case "$*" in\n'
+            f"  'debug config --standalone') printf '%s' {q(OPENCODE_CONFIG)} ;;\n"
+            f"  'debug agents --standalone') printf '%s' {q(OPENCODE_AGENTS)} ;;\n"
+            "  *) exit 99 ;;\nesac\n"
+        )
+
+    got, _ = case(
+        "the environment of the two commands",
+        dict.fromkeys(names, "PASS"),
+        inspecting,
+        ("profile_checks",),
+        extra={
+            "XDG_DATA_HOME": str(preset),
+            "XDG_STATE_HOME": str(preset),
+            "XDG_CACHE_HOME": str(preset),
+            "XDG_CONFIG_HOME": str(config_home),
+            "OPENCODE_CONFIG_DIR": str(config_dir),
+        },
+    )
+    runs = seen.read_text().splitlines() if seen.exists() else []
+    scratch = {word for line in runs for word in line.split()}
+    check(
+        len(runs) == 2 and len(scratch) == 1 and not any(pathlib.Path(s).exists() for s in scratch),
+        f"{system_name}: both commands run with one new directory for the three XDG variables, removed "
+        f"after the run -> {runs}, {[detail(got, n) for n in names]}",
+    )
+    # The agents directory is that of $OPENCODE_CONFIG_DIR, where it is set.
+    ghosts = root / f"opencode-ghost-{system_name}"
+    (ghosts / "agents").mkdir(parents=True)
+    (ghosts / "agents" / "ghost.md").write_text("---\ndescription: an agent\n---\n")
+    got, _ = case(
+        "$OPENCODE_CONFIG_DIR with a file that has no agent",
+        {"OpenCode config": "PASS", "OpenCode agents": "FAIL"},
+        with_files("reader"),
+        ("profile_checks",),
+        extra={"OPENCODE_CONFIG_DIR": str(ghosts)},
+    )
+    check(
+        "'ghost'" in detail(got, "OpenCode agents"),
+        f"{system_name}: the agents directory of $OPENCODE_CONFIG_DIR is checked -> "
+        f"{detail(got, 'OpenCode agents')!r}",
+    )
+
+
 def minimum_cases(check):
     """MINIMUMS against the tables of docs/src/dependencies.md: a tool with a `≥` in its minimum
     cell has exactly those versions, and a tool with none has no minimum here."""
@@ -1504,6 +1934,8 @@ def status_cases(check, root, system_name):
                 "Python environment",
                 "Kaimon",
                 "profile",
+                "OpenCode config",
+                "OpenCode agents",
                 "install",
                 "kaimon job",
                 "julia-update job",
@@ -2018,6 +2450,12 @@ def status_cases(check, root, system_name):
         {"OpenCode directory": "FAIL"},
         sections=("profile_checks",),
         extra={"OPENCODE_CONFIG_DIR": str(root / "no-such-directory")},
+    )
+    opencode_cases(
+        cast("Callable[..., tuple[dict[str, Result], str]]", case),
+        cast("Callable[[bool, str], None]", check),
+        cast(pathlib.Path, root),
+        cast("str", system_name),
     )
     # oh-my-pi's overlay, as OpenCode's directory: named by PI_CONFIG_FILES in the agent directory's
     # `.env`, or a FAIL; a SKIP without `omp`; a `.env` that cannot be read is a SKIP in a sandbox.
