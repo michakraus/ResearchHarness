@@ -1,7 +1,7 @@
 # Git safety
 
 `git` and `gh` run outside the sandbox, because a sandboxed `git` cannot write `.git` and a
-sandboxed `gh` fails its TLS check. So the sandbox does not limit them, and the checks of this page
+sandboxed `gh` cannot read its token. So the sandbox does not limit them, and the checks of this page
 do the work: the permission lists, the guard hooks, the worktrees, and the hooks and rulesets of
 the repositories. Several sessions can work in one tree at the same time, so most of the checks
 protect the work of one session from another. This page describes each check by the step of the
