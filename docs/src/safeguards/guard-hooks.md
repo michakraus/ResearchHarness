@@ -666,7 +666,8 @@ where another check refuses the call, such as the web check on a parameter `acce
 
 The check prevents an accident and is no boundary. A token that is encoded in another way, split
 into parts, given without its prefix, or read by a script from a file passes it, and so does a
-form that the table does not name. The forms are those that GitHub, GitLab and the `sk-`
+form that the table does not name. A `fetch` in the code of OpenCode's `execute` tool passes it too,
+as it passes [the web check](#the-web-check). The forms are those that GitHub, GitLab and the `sk-`
 providers publish.
 
 ### The Kaimon check
