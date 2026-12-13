@@ -35,9 +35,9 @@ also names the section of the setup pages that fixes it (FIX). The subcommand ex
 fails, else 0; a WARN or a SKIP does not count.
 
 It changes nothing: it reads files, and runs the version flags of the tools, OpenCode's two
-`debug` commands, the dry run of `harness install` and the status commands of the jobs. The two
-`debug` commands run with OpenCode's data, state and cache directories in one new temporary
-directory, which it removes after them. It reads no secret: the Kaimon token only
+`debug` commands, the dry run of `harness install` and the status commands of the jobs. Each run
+of `opencode`, the two `debug` commands and `opencode --version`, has OpenCode's data, state and
+cache directories in a new temporary directory, which it removes afterwards. It reads no secret: the Kaimon token only
 for its existence, mode and size, and of `~/.claude`'s `origin` only whether it exists, since a
 remote URL can hold a credential.
 
@@ -429,13 +429,17 @@ class Doctor:
         session's sandbox, which can refuse the flag. A version below its minimum is a FAIL, a
         `python3` below it a WARN where the environment's interpreter meets it, and output with no
         version a WARN. uv is found as `harness install --apply` finds it, on the
-        PATH or in ~/.local/bin."""
+        PATH or in ~/.local/bin. `opencode` runs in `opencode_scratch`, as the OpenCode checks do."""
         path = install.boot().find_uv() if command == "uv" else shutil.which(command)
         if path is None:
             if without is None:
                 return self.fail(name, f"{command} not found", "tools")
             return Result("WARN", name, f"{command} not found: {without}")
-        r = run([path, *flags])
+        if command == "opencode":
+            with opencode_scratch() as xdg:
+                r = run([path, *flags], extra=xdg)
+        else:
+            r = run([path, *flags])
         call = " ".join([command, *flags])
         if r is None or r[0] != 0:
             if without is None or sandboxed():
@@ -599,10 +603,7 @@ class Doctor:
         opencode = shutil.which("opencode")
         if opencode is None:
             return [Result("SKIP", name, "opencode is not on the PATH") for name in names]
-        with tempfile.TemporaryDirectory(prefix="harness-doctor-opencode-") as scratch:
-            xdg: dict[str, str] = dict.fromkeys(
-                ("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"), scratch
-            )
+        with opencode_scratch() as xdg:
             config = run([opencode, "debug", "config", "--standalone"], extra=xdg)
             agents = run([opencode, "debug", "agents", "--standalone"], extra=xdg)
         return [
@@ -1030,6 +1031,15 @@ def indented(warning: str) -> str:
     first, *rest = warning.splitlines()
     column = " " * (4 + 2 + WIDTH + 2)
     return "\n".join([first.strip(), *((column + line[9:]).rstrip() for line in rest)])
+
+
+@contextlib.contextmanager
+def opencode_scratch() -> Generator[dict[str, str]]:
+    """XDG_DATA_HOME, XDG_STATE_HOME and XDG_CACHE_HOME set to one new temporary directory, which
+    is removed afterwards: OpenCode writes its log below XDG_DATA_HOME, and a session's sandbox
+    refuses the default place."""
+    with tempfile.TemporaryDirectory(prefix="harness-doctor-opencode-") as scratch:
+        yield dict.fromkeys(("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"), scratch)
 
 
 def permission_rules(value: jsonio.JsonValue) -> list[dict[str, jsonio.JsonValue]]:
@@ -1678,6 +1688,7 @@ def opencode_cases(
             'case "$*" in\n'
             f"  'debug config --standalone') printf '%s' {q(OPENCODE_CONFIG)} ;;\n"
             f"  'debug agents --standalone') printf '%s' {q(OPENCODE_AGENTS)} ;;\n"
+            "  '--version') printf 'opencode v2.4.6\\n' ;;\n"
             "  *) exit 99 ;;\nesac\n"
         )
 
@@ -1700,6 +1711,29 @@ def opencode_cases(
         len(runs) == 2 and len(scratch) == 1 and not any(pathlib.Path(s).exists() for s in scratch),
         f"{system_name}: both commands run with one new directory for the three XDG variables, removed "
         f"after the run -> {runs}, {[detail(got, n) for n in names]}",
+    )
+    # `opencode --version`, the tool line, runs in the same kind of directory: in a session's
+    # sandbox the default place refuses OpenCode's log, and the line would be a SKIP.
+    seen.unlink(missing_ok=True)
+    got, _ = case(
+        "the environment of opencode --version",
+        {"OpenCode": "PASS"},
+        inspecting,
+        ("tools",),
+        extra={
+            "XDG_DATA_HOME": str(preset),
+            "XDG_STATE_HOME": str(preset),
+            "XDG_CACHE_HOME": str(preset),
+            "XDG_CONFIG_HOME": str(config_home),
+            "OPENCODE_CONFIG_DIR": str(config_dir),
+        },
+    )
+    runs = seen.read_text().splitlines() if seen.exists() else []
+    scratch = {word for line in runs for word in line.split()}
+    check(
+        len(runs) == 1 and len(scratch) == 1 and not any(pathlib.Path(s).exists() for s in scratch),
+        f"{system_name}: opencode --version runs with one new directory for the three XDG variables, "
+        f"removed after the run -> {runs}, {detail(got, 'OpenCode')!r}",
     )
     # The agents directory is that of $OPENCODE_CONFIG_DIR, where it is set.
     ghosts = root / f"opencode-ghost-{system_name}"
