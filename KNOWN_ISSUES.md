@@ -1534,22 +1534,6 @@
 - kind: defect
 - found: 2026-12-08, the verifier of the branch `agentbox/opencode-standalone-position`
 
-### K277 · On Linux, `agentbox omp` with oh-my-pi 19.4.9 stops at its start, because srt refuses the Unix socket that omp's session lock creates.
-
-- location: `sandbox/agentbox` `set -- "$(resolve omp)" --approval-mode yolo "$@"`
-- evidence: on the DGX Spark, `srt --settings ~/.config/research-harness/sandbox/omp.json -- omp
-  --approval-mode yolo -p "Reply with the single word OK."` prints `Cannot start an OMP session
-  during a project move; retry shortly`; the same `omp` outside srt answers `OK`. Under `strace
-  -f -Z`, omp's `mkdirat` of `~/.omp/agent/sessions` returns `EEXIST`, and right after it
-  `socket(AF_UNIX, SOCK_DGRAM|SOCK_CLOEXEC, 0)` returns `-1 EPERM` from srt's seccomp filter.
-  omp's `claimSession` takes `~/.omp/agent/sessions/.project-move.lock` and reports any error of
-  the lock call as that message. A Python `open`, `flock` and `F_OFD_SETLK` on the same file
-  under the same srt settings succeed. oh-my-pi 18.18.9 passed the session start in the box. On
-  Linux, srt's only switch is `allowAllUnixSockets`, which lifts the filter for every Unix
-  socket, so the box keeps the filter and omp waits for a fix upstream.
-- kind: upstream
-- found: 2026-12-08, the probe battery on the DGX Spark after Harness #481
-
 ### K278 · On Linux, srt swaps a masked forge token or provider key into a request body too, so a command in the box can publish the token or the key at each inject host of its variable.
 
 - location: `lib/harness/sandbox.py` `def masked_variables(`
