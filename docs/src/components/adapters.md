@@ -537,7 +537,8 @@ words of a segment from any word, so an assignment, a wrapper such as `env` or a
 or edits a file, `multi_replace_file_content` included, it also applies the `edit` list, the
 template's Edit denies, and the `ask` list, its Edit asks. The `deny` list holds the files of the
 layer itself. A refusal becomes `deny`, an ask `force_ask`, a pass on Antigravity's
-progress-display tools (`update_focus`, `update_steps`) `allow`, and a pass on any other tool
+progress-display tools (`update_focus`, `update_steps`) and agent tools (`send_message`,
+`schedule`, `manage_task`, `manage_subagents`) `allow`, and a pass on any other tool
 `ask`, which leaves Antigravity's own rules in force. It fails closed: a payload that it cannot
 read, a path list that
 is missing or malformed, and a relative path of a call with no workspace give `deny`, and a guard

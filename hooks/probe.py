@@ -6399,7 +6399,7 @@ def agy_payload_cases(report: AgyReport, home: str) -> None:
         report(ok=ok, line=f"exp deny got {got.decision}  [agy-guard]  fail-closed, {label}: {got.reason!r}")
     for label, tool, args, workspace, expected in (
         ("git status", "run_command", {"CommandLine": "git status"}, None, "deny"),
-        ("send_message", "send_message", {"Message": "x"}, None, "ask"),
+        ("a tool with no path", "unknown_tool", {"text": "x"}, None, "ask"),
         ("read_file of an absolute path", "read_file", {"Path": "/etc/hosts"}, None, "ask"),
         ("read_file of a relative path", "read_file", {"Path": "notes.md"}, None, "deny"),
         (
@@ -6747,6 +6747,14 @@ def agy_unit_cases(report: AgyReport, home: str) -> None:
             line=f"exp {want} got {got}  [agy-guard]  render with allow=True, "
             f"{verdict.decision}, shell {shell}",
         )
+    allowed = table.ALLOWED_TOOLS
+    report(
+        ok=allowed
+        == {"update_focus", "update_steps", "send_message", "schedule", "manage_task", "manage_subagents"}
+        and not allowed & (set(table.ACTIONS) | set(table.WEB_TOOLS)),
+        line=f"exp the progress and agent tools, none with an action or a web check, got {sorted(allowed)}  "
+        f"[agy-guard]  the tools on which a pass answers allow",
+    )
     config = pathlib.Path(home, ".gemini", "config")
     proc = subprocess.run(
         [sys.executable, "-c", AGY_RAISES, str(config / "hooks"), str(config / "hooks" / "guard")],

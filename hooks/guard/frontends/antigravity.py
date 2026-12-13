@@ -7,14 +7,15 @@ JSON object on stdout and exit 0:
 
     {"decision": "deny", "reason": …}       a check refuses the call
     {"decision": "force_ask", "reason": …}  a check asks the user
-    {"decision": "allow"}                   every check passes for a tool of UI_TOOLS
+    {"decision": "allow"}                   every check passes for a tool of ALLOWED_TOOLS
     {"decision": "ask"}                     every check passes for any other tool
 
 `ask` leaves Antigravity's own policy in force: its permission rules and its preset decide, as with
-no hook. A neutral `allow` is answered as a pass, so the guard grants nothing beyond that policy.
-Antigravity's progress-display tools (`UI_TOOLS`) carry no path, command or network request and have
-no "Always Allow" grant in the app, so a pass on them answers `allow` while a denial or ask from any
-check still wins. It never answers `{}`, which Antigravity reads as a deny with an empty reason.
+no hook. A neutral `allow` is answered as a pass, so a check grants nothing beyond that policy.
+Antigravity's progress-display tools (`UI_TOOLS`) and agent tools (`AGENT_TOOLS`) carry no path,
+command or network request and have no "Always Allow" grant in the app, so `ask` prompts on each
+call; a pass on them answers `allow` while a denial or ask from any check still wins. It never
+answers `{}`, which Antigravity reads as a deny with an empty reason.
 
 A `run_command` that it does not deny also gets `"overwrite": {"BypassSandbox": …}`, which replaces
 that argument of the call: true only when the check `sandbox_lift` lifts the command, else false.
@@ -127,6 +128,12 @@ WEB_TOOLS = {"read_url_content": "web.fetch", "search_web": "web.search"}
 # Antigravity's progress-display tools: side-effect-free UI updates that have no "Always Allow"
 # grant in the app, so the guard answers `allow` once every check passes.
 UI_TOOLS: frozenset[str] = frozenset(("update_focus", "update_steps"))
+# Antigravity's agent tools: a message to another agent of the session, a wake-up of the agent
+# itself, and the list, status or stop of its own background tasks and subagents. They carry no
+# path, command or network request and have no "Always Allow" grant in the app either.
+AGENT_TOOLS: frozenset[str] = frozenset(("send_message", "schedule", "manage_task", "manage_subagents"))
+# The tools on which a pass answers `allow`.
+ALLOWED_TOOLS: frozenset[str] = UI_TOOLS | AGENT_TOOLS
 # The reason of `git_kept`.
 GIT_KEPT_MESSAGE = """Refused: git in a line that stays in Antigravity's sandbox
 
@@ -283,7 +290,7 @@ def decide(data: bytes) -> tuple[Verdict, bool, bool]:
     """The guard's verdict on the payload bytes `data`, the strongest verdict of the tool's checks,
     with the `sandbox` of `sandbox_lift` on a shell call that it does not deny, and `git_kept` on
     one that stays in the sandbox; whether the call is a shell call; and whether a pass answers
-    `allow` (true for `UI_TOOLS` alone)."""
+    `allow` (true for `ALLOWED_TOOLS` alone)."""
     name, args, workspace = read(data)
     call = call_of(name, args, workspace)
     verdict = strongest(check(call) for check in CHECKS[call.action])
@@ -293,7 +300,7 @@ def decide(data: bytes) -> tuple[Verdict, bool, bool]:
         if sandbox == "keep":
             verdict = strongest((verdict, git_kept(call.command)))
         verdict = replace(verdict, sandbox=sandbox)
-    return verdict, shell, name in UI_TOOLS
+    return verdict, shell, name in ALLOWED_TOOLS
 
 
 def render(verdict: Verdict, *, shell: bool, allow: bool = False) -> dict[str, object]:
