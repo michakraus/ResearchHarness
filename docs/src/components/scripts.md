@@ -207,10 +207,13 @@ The steps run in this order, each with its full log under `<out-dir>`:
 2. `named`: `mutate.jl --warm` on a copy of each `--named` list. A mutant that is not CAUGHT
    fails the step. The units of a list are the mirrors of the files that its mutants edit:
    `<path>.jl` for `src/<path>.jl` where `test/<path>.jl` exists. A file with no mirror, such as
-   a file under `ext/`, gets the test files of the groups of `affected` that name a name that the
-   file alone of `src/` and `ext/` defines, in the file itself or in a file that it includes.
-   Where no test file names one, it gets the test files that `affected` selects for a change of
-   that file alone. A detail line names the file and the rule. Where neither rule gives a test
+   a file under `ext/`, gets the test files, of any group, that name a function whose method a
+   mutant of the list changes in that file, in the test file itself or in a file that it
+   includes. Where no test file names one, it gets those, of any group, that name a function of
+   `src/` or `ext/` that calls one; where none does, the test files of the groups of `affected`
+   that name a name that the file alone of `src/` and `ext/` defines; and where none does, the
+   test files that `affected` selects for a change of that file alone. A detail line names the
+   file and the rule, and for the first two rules the functions. Where no rule gives a test
    file, the list runs with the default units of `mutate.jl`, the test files that the diff against
    `origin/main` reaches, and the detail line says so. In a large package so many units can take
    more than the cold time limit of the smoke mutant, which then gives no verdict. `--units`

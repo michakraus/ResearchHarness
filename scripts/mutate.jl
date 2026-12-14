@@ -649,6 +649,25 @@ end
 const SMOKE = "error(\"mutate.jl smoke\")"
 
 """
+The outermost functions with a body in the parsed file `tree` that hold one of the byte positions
+`ats`, as their nodes; with `ats = nothing`, every outermost function with a body.
+"""
+function changed_functions(tree, ats = nothing)
+    found = JuliaSyntax.SyntaxNode[]
+    function walk(n)
+        c = JuliaSyntax.children(n)
+        if JuliaSyntax.kind(n) == JuliaSyntax.K"function" && c !== nothing && length(c) == 2 &&
+           (ats === nothing || any(in(JuliaSyntax.byte_range(n)), ats))
+            push!(found, n)
+            return
+        end
+        c === nothing || foreach(walk, c)
+    end
+    walk(tree)
+    return found
+end
+
+"""
 The edits of the smoke mutant of the mutants `idx` of `list`: `SMOKE` at the start of the body of
 each outermost function that holds the first edit of one of them. A unit that reaches a changed
 function fails on it, so a smoke mutant that survives shows that the units reach none of them.
@@ -664,24 +683,18 @@ function smoke_edits(pkg, list, idx)
     edits = Edit[]
     for (file, ats) in spots
         found = Edit[]
-        function walk(n)
-            c = JuliaSyntax.children(n)
-            if JuliaSyntax.kind(n) == JuliaSyntax.K"function" && c !== nothing && length(c) == 2 &&
-               any(in(JuliaSyntax.byte_range(n)), ats)
-                body = c[2]
-                stmts = JuliaSyntax.children(body)
-                if JuliaSyntax.kind(body) != JuliaSyntax.K"block"
-                    # a short-form body is one expression
-                    r = JuliaSyntax.byte_range(body)
-                    push!(found, (file, "", ")", last(r) + 1), (file, "", "($SMOKE; ", first(r)))
-                elseif stmts !== nothing && !isempty(stmts)
-                    push!(found, (file, "", "$SMOKE; ", first(JuliaSyntax.byte_range(stmts[1]))))
-                end
-                return
+        tree = JuliaSyntax.parseall(JuliaSyntax.SyntaxNode, read(joinpath(pkg, file), String); filename = file)
+        for n in changed_functions(tree, ats)
+            body = JuliaSyntax.children(n)[2]
+            stmts = JuliaSyntax.children(body)
+            if JuliaSyntax.kind(body) != JuliaSyntax.K"block"
+                # a short-form body is one expression
+                r = JuliaSyntax.byte_range(body)
+                push!(found, (file, "", ")", last(r) + 1), (file, "", "($SMOKE; ", first(r)))
+            elseif stmts !== nothing && !isempty(stmts)
+                push!(found, (file, "", "$SMOKE; ", first(JuliaSyntax.byte_range(stmts[1]))))
             end
-            c === nothing || foreach(walk, c)
         end
-        walk(JuliaSyntax.parseall(JuliaSyntax.SyntaxNode, read(joinpath(pkg, file), String); filename = file))
         # from the end of the file to its start, so that each `at` holds after the edits before it
         append!(edits, sort(found; by = e -> e[4], rev = true))
     end
