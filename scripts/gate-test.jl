@@ -118,7 +118,7 @@ end
           (["a.jl", "sub/uses.jl"], ["no test/<path>.jl mirrors src/sub/c.jl: the test files that name what it alone defines"])
     # no test file names a name of its own: the test files of its directory, as `affected` selects them
     @test Gate.named_units(pkg, list("affected.toml", "src/sub/d.jl"), String[]) ==
-          (["sub/b.jl", "sub/uses.jl"], ["no test/<path>.jl mirrors src/sub/d.jl: no test file names what it alone defines, so the test files that `affected` selects for it"])
+          (["sub/b.jl", "sub/uses.jl"], ["no test/<path>.jl mirrors src/sub/d.jl: no test file names a function that its mutants change, a caller of one, or what it alone defines, so the test files that `affected` selects for it"])
     # neither gives a unit, in src/ or ext/: no units, mutate.jl's default, and a detail line that says so
     for (name, bare) in (("bare-src.toml", "src/e/f.jl"), ("bare-ext.toml", "ext/E.jl"))
         u, why = Gate.named_units(pkg, list(name, "src/a.jl", bare), String[])
@@ -130,6 +130,58 @@ end
     @test Gate.named_units(pkg, list("bare.toml", "src/e/f.jl"), ["core"]) == (["core"], String[])
     write(joinpath(DIR, "invalid.toml"), "[[mutant]]\nname = 1\n")
     @test Gate.named_units(pkg, joinpath(DIR, "invalid.toml"), String[]) == (String[], String[])
+end
+
+@testset "a file with no mirror runs with the test files that name the function its mutants change" begin
+    pkg = mktempdir(DIR)
+    files = Dict(
+        # `tol` has a method in each of two files, so no file alone defines it; net.jl alone defines `Net`
+        "src/nets/net.jl" => "struct Net end\ntol(::Net, ::Type{Float64}) = 6e-13\nOther.opts(::Net) = (a = 1,)\n" *
+                             "floor_of(::Net) = 1e-3\nx = 1\n",
+        "src/other.jl" => "struct Plain end\ntol(::Plain, ::Type{Float64}) = 1e-10\nfloor_of(::Plain) = 1\n",
+        # `defaults` calls `floor_of`, and a method of `floor_of` that names it is no caller of it
+        "src/api.jl" => "function defaults(m)\n    return (f = floor_of(m),)\nend\nfloor_of(m::Int) = floor_of(Float64(m))\n",
+        # calls.jl, in the `slow` group, calls the changed function; types.jl names only the type;
+        # opts.jl names the function of a qualified method; api.jl calls only the caller `defaults`
+        "test/calls.jl" => "@test tol(y, Float64) > 0\n", "test/types.jl" => "n = Net()\n",
+        "test/opts.jl" => "@test opts(n).a == 1\n", "test/api.jl" => "@test defaults(n).f > 0\n",
+        "test/runtests.jl" => """
+        using Test
+        const GROUPS = isempty(ARGS) ? ["core"] : ARGS
+        if "core" in GROUPS
+            @testset "Types" include("types.jl")
+            @testset "Opts" include("opts.jl")
+            @testset "Api" include("api.jl")
+        end
+        if "slow" in GROUPS
+            @testset "Calls" include("calls.jl")
+        end
+        """)
+    for (f, text) in files
+        mkpath(dirname(joinpath(pkg, f)))
+        write(joinpath(pkg, f), text)
+    end
+    function list(name, edits...)
+        p = joinpath(DIR, name)
+        write(p, join("[[mutant]]\nname = \"M$k\"\nfile = \"$f\"\nfrom = \"$from\"\nto = \"$to\"\n"
+                      for (k, (f, from, to)) in enumerate(edits)))
+        return p
+    end
+    rule(f, names) = "no test/<path>.jl mirrors $f: the test files that name a function that its mutants change ($names)"
+    @test Gate.named_units(pkg, list("changed.toml", ("src/nets/net.jl", "6e-13", "nothing")), String[]) ==
+          (["calls.jl"], [rule("src/nets/net.jl", "`tol`")])
+    # a qualified method changes the function of its last name
+    @test Gate.named_units(pkg, list("qualified.toml", ("src/nets/net.jl", "a = 1", "a = 2")), String[]) ==
+          (["opts.jl"], [rule("src/nets/net.jl", "`opts`")])
+    # no test file names the changed function: the test files that name a function that calls it
+    @test Gate.named_units(pkg, list("caller.toml", ("src/nets/net.jl", "1e-3", "1e-2")), String[]) ==
+          (["api.jl"], ["no test/<path>.jl mirrors src/nets/net.jl: the test files that name a function that calls one that its mutants change (`defaults`)"])
+    # an edit outside a function, or a `from` that the file does not hold, changes no function: the
+    # test files that name what the file alone defines
+    for edit in (("src/nets/net.jl", "x = 1", "x = 2"), ("src/nets/net.jl", "absent", "y"))
+        @test Gate.named_units(pkg, list("outside.toml", edit), String[]) ==
+              (["types.jl"], ["no test/<path>.jl mirrors src/nets/net.jl: the test files that name what it alone defines"])
+    end
 end
 
 @testset "the generated step lists the survivors by line, as information" begin

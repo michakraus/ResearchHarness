@@ -18,8 +18,10 @@
 #
 # and writes <out-dir>/gate.md. The units of a named list are the mirrors of the test convention:
 # `<path>.jl` for each `src/<path>.jl` that a mutant edits, where `test/<path>.jl` exists. A file
-# with no mirror gets the test files that name a name that it alone defines, or, where none does,
-# those that run-tests.jl's `affected` selects for it alone (`named_units`), and the step says so.
+# with no mirror gets the test files, of any group, that name a function whose method a mutant
+# there changes; where none does, those that name a function of the package that calls one; where
+# none does, those that name a name that it alone defines; where none does, those that
+# run-tests.jl's `affected` selects for it alone (`named_units`), and the step says so.
 # Where that leaves a file with no unit, the list runs with mutate.jl's default units, those that
 # the diff against origin/main reaches. `--units` (repeatable) gives the units of every named list
 # instead. The generated sweep runs with mutate.jl's default units. A list is copied into
@@ -93,13 +95,15 @@ end
 """
 The names that the top level of `text` defines: those of its functions, macros, types, constants
 and globals. A qualified name defines none: `Base.show(io, x) = …` adds a method to `Base.show`.
+With `qualified`, it gives its last name: `show`.
 """
-function defined_names(text)
+function defined_names(text; qualified = false)
     K(n) = JuliaSyntax.kind(n)
     out = Set{String}()
     function name(n)
         c = JuliaSyntax.children(n)
         K(n) == JuliaSyntax.K"Identifier" && return JuliaSyntax.sourcetext(n)
+        qualified && K(n) == JuliaSyntax.K"." && c !== nothing && length(c) == 2 && return name(c[2])
         # `a ⊕ b = …` defines `⊕`; `(f::F)(x) = …` adds a method to `F`, and `f` is its argument
         if K(n) == JuliaSyntax.K"call" && c !== nothing && !isempty(c)
             JuliaSyntax.is_infix_op_call(JuliaSyntax.head(n)) && return name(c[2])
@@ -126,20 +130,60 @@ function defined_names(text)
 end
 
 """
+The functions that the edits `edits` change in the file `f` of `pkg`: the last name of each
+outermost function with a body that holds an edit of `f`, as mutate.jl's smoke mutant finds them.
+An edit whose `from` the file does not hold changes none.
+"""
+function changed_names(pkg, f, edits)
+    path = joinpath(pkg, f)
+    isfile(path) || return Set{String}()
+    text = read(path, String)
+    ats = Int[]
+    for (file, from, _, at) in edits
+        normpath(file) == f || continue
+        k = at === nothing ? findfirst(from, text) : at
+        k === nothing || push!(ats, first(k))
+    end
+    tree = JuliaSyntax.parseall(JuliaSyntax.SyntaxNode, text; ignore_errors = true)
+    return union(Set{String}(),
+        (defined_names(JuliaSyntax.sourcetext(n); qualified = true) for n in Mutate.changed_functions(tree, ats))...)
+end
+
+"The pattern of `n` as a whole word: a name that holds it, such as `n!` or `n_x`, is no use of it."
+word(n) = Regex("(?<![\\w!])\\Q$n\\E(?![\\w!])")
+
+"""
+The functions of the source texts `texts` that call one of `names`: the last name of each
+outermost function with a body whose body names one of `names`, and that is no method of one.
+"""
+function calling_names(texts, names)
+    out = Set{String}()
+    for text in texts, n in Mutate.changed_functions(JuliaSyntax.parseall(JuliaSyntax.SyntaxNode, text; ignore_errors = true))
+        own = defined_names(JuliaSyntax.sourcetext(n); qualified = true)
+        body = JuliaSyntax.sourcetext(JuliaSyntax.children(n)[2])
+        isdisjoint(own, names) && any(m -> occursin(word(m), body), names) && union!(out, own)
+    end
+    return out
+end
+
+"""
 The units of the named list `list` in `pkg`, and the step's detail about them. With `override`, the
 units of `--units`. Else, for each file that a mutant edits, its mirror: `<path>.jl` for
-`src/<path>.jl` where `test/<path>.jl` exists. A file with no mirror gets the test files of
-run-tests.jl's `affected` groups that name, themselves or in a file they include, a name that the
-file alone of `src/` and `ext/` defines; where none does, the test files that `affected` selects
-for a change of that file alone; and a detail line says which. Where that leaves no unit, no
-units, so that mutate.jl runs its default. A list that mutate.jl refuses gets no units, and
-mutate.jl gives the reason.
+`src/<path>.jl` where `test/<path>.jl` exists. A file with no mirror gets the test files that
+name, themselves or in a file they include, a function that a mutant of the list changes in that
+file (`changed_names`), in any group; where none does, those that name a function of `src/` or
+`ext/` that calls one of them (`calling_names`), in any group; where none does, the test files of
+run-tests.jl's `affected` groups that name a name that the file alone of `src/` and `ext/`
+defines; where none does, the test files that `affected` selects for a change of that file alone;
+and a detail line says which. Where that leaves no unit, no units, so that mutate.jl runs its
+default. A list that mutate.jl refuses gets no units, and mutate.jl gives the reason.
 """
 function named_units(pkg, list, override)
     isempty(override) || return override, String[]
     l = Mutate.read_list(list)
     l isa String && return String[], String[]
-    files = sort(unique(normpath(e[1]) for (_, edits) in l for e in edits))
+    edits = [e for (_, es) in l for e in es]
+    files = sort(unique(normpath(e[1]) for e in edits))
     RT, test = Mutate.RunTests, joinpath(pkg, "test")
     mirror(f) = (m = match(r"^src/(.+\.jl)$", f);
         m !== nothing && isfile(joinpath(test, m[1])) ? String(m[1]) : nothing)
@@ -149,22 +193,36 @@ function named_units(pkg, list, override)
     groups = RT.affected_groups(pkg)
     runnable = filter(e -> e.group in groups, entries)
     texts = Dict(e.path => join((read(p, String) for p in [e.path; collect(RT.reach(e.path))] if isfile(p)), "\n")
-                 for e in runnable)
-    defs = Dict(f => defined_names(read(f, String))
-                for d in joinpath.(pkg, ("src", "ext")) if isdir(d) for (r, _, fs) in walkdir(d) for f in joinpath.(r, fs)
-                if endswith(f, ".jl"))
-    word(n) = Regex("(?<![\\w!])\\Q$n\\E(?![\\w!])")
+                 for e in entries)
+    sources = Dict(f => read(f, String)
+                   for d in joinpath.(pkg, ("src", "ext")) if isdir(d) for (r, _, fs) in walkdir(d) for f in joinpath.(r, fs)
+                   if endswith(f, ".jl"))
+    defs = Dict(f => defined_names(text) for (f, text) in sources)
+    naming(names) = [e for e in entries if any(n -> occursin(word(n), texts[e.path]), names)]
+    quoted(names) = join(("`$n`" for n in sort!(collect(names))), ", ")
     units, why, none = String[], String[], String[]
     for f in files
         m = mirror(f)
         m === nothing || (push!(units, m); continue)
         path = joinpath(pkg, f)
-        own = setdiff(get(defs, path, Set{String}()), Set(n for (g, ns) in defs if g != path for n in ns))
-        pick = [e for e in runnable if any(n -> occursin(word(n), texts[e.path]), own)]
-        rule = "the test files that name what it alone defines"
+        # a test file that names a changed function, or one that calls it, is the likeliest to
+        # catch the mutant, in any group, `slow` too
+        changed = changed_names(pkg, f, edits)
+        pick = naming(changed)
+        rule = "the test files that name a function that its mutants change ($(quoted(changed)))"
+        if isempty(pick) && !isempty(changed)
+            callers = calling_names(values(sources), changed)
+            pick = naming(callers)
+            rule = "the test files that name a function that calls one that its mutants change ($(quoted(callers)))"
+        end
+        if isempty(pick)
+            own = setdiff(get(defs, path, Set{String}()), Set(n for (g, ns) in defs if g != path for n in ns))
+            pick = [e for e in runnable if any(n -> occursin(word(n), texts[e.path]), own)]
+            rule = "the test files that name what it alone defines"
+        end
         if isempty(pick)
             pick = first(RT.reached(pkg, entries, [f]))
-            rule = "no test file names what it alone defines, so the test files that `affected` selects for it"
+            rule = "no test file names a function that its mutants change, a caller of one, or what it alone defines, so the test files that `affected` selects for it"
         end
         isempty(pick) ? push!(none, f) : push!(why, "no test/<path>.jl mirrors $f: $rule")
         append!(units, [relpath(e.path, test) for e in pick])
