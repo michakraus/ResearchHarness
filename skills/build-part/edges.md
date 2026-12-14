@@ -588,6 +588,14 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   round ended with a critic PASS and a failed suite. Loop over the shared element-type constants,
   filtered where a type does not apply, and run the repository's quality files with the part's
   test file in every round that edits a test header (CH verify 2, the solver package)
+- **a check of the whole of `src/` placed in the mirror file of one source file:** a source scan
+  in `test/<path>.jl` runs under `run-tests.jl … affected` only when a file of `src/<path>`'s
+  directory changes, so a change elsewhere in `src/` that breaks the scan passes every affected
+  run. Put a whole-source check under `test/quality/`, which `affected` adds on any `.jl` change
+  (part G, a package audit plan)
+- **a mutant of a quality check run with `mutate.jl --warm`:** the warm mode leaves out every
+  file under `test/quality/`, so the mutant runs against the other units only. Run a quality
+  check's mutants with `--list` (part G, a package audit plan)
 - **a host-factor routing that moves the last bits of a solve, checked against the part's own test
   files and the regenerated reference only:** other parts' tests pin outcomes that read the same
   factor — an iteration bound (AF Check 6: RASPEN `<= 6` gave 7) and a set of cells that return
