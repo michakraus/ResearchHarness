@@ -861,6 +861,14 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   `rtol` out of those calls survived, because every test of `q` and `p` used the default `rtol`.
   Read the forwarded fields at a non-default value that changes them (B round 1a, *the order
   diagnostics of a tableau package*)
+- **a guarantee stated for a method that another package's entry point wraps:** a method of a
+  generic of the base package refused a second save into a group that held a list, and the
+  changelog stated the refusal for the file-path form too. That form, in the base package's
+  extension, opens the file with the default `mode = "w"`, which truncates it, so the method
+  never sees the first list and the refusal never runs. No test or critic of the part called the
+  wrapping entry point with its defaults; a review of the pull request found it. Call every
+  entry point that forwards to the method with its own defaults, and state each guarantee only
+  for the forms where it holds (PM1, after verify 2, *the particle package*)
 - every structured leaf of a container, such as a skew-symmetric or a triangular leaf beside the
   symmetric one
 - **a validity check written against an interface wider than the arithmetic that uses the
