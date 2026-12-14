@@ -593,9 +593,11 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   directory changes, so a change elsewhere in `src/` that breaks the scan passes every affected
   run. Put a whole-source check under `test/quality/`, which `affected` adds on any `.jl` change
   (part G, a package audit plan)
-- **a mutant of a quality check run with `mutate.jl --warm`:** the warm mode leaves out every
-  file under `test/quality/`, so the mutant runs against the other units only. Run a quality
-  check's mutants with `--list` (part G, a package audit plan)
+- **a mutant of a quality check run with `mutate.jl --warm`:** the warm mode leaves every file
+  under `test/quality/` out of its coverage runs and its warm runs; only a cold run runs it. A
+  mutant whose lines the coverage lists and no other unit runs is NO-COVERAGE and never runs, so
+  the quality check that catches it never sees it. Run a quality check's mutants with `--list`
+  (part G, a package audit plan)
 - **a host-factor routing that moves the last bits of a solve, checked against the part's own test
   files and the regenerated reference only:** other parts' tests pin outcomes that read the same
   factor — an iteration bound (AF Check 6: RASPEN `<= 6` gave 7) and a set of cells that return
