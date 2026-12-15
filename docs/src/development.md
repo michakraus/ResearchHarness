@@ -59,8 +59,8 @@ lives in a temporary directory, so the cases need nothing from the machine's own
 `harness test` passes wherever the checkout lies, below `/tmp/` or `$TMPDIR` too. The hook probe
 loads `adapters/omp/guards.ts` and the OpenCode plugins `adapters/opencode/plugins/*.ts` under
 `node`, so `node` must be on `PATH`; a missing `node` makes a test case fail. The cases of
-`lib/harness/script_cases.py` run the package copies of `run-tests.jl` and the critic with
-`rsync`, and `scripts/spec-gate.py` on a fixture task file; they need no Julia.
+`lib/harness/script_cases.py` check the patterns of the package copy, `scripts/copy-tree.jl`, on
+a fixture tree, and run `scripts/spec-gate.py` on a fixture task file; they need no Julia.
 
 ## The strict profile
 

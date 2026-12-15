@@ -75,7 +75,7 @@ id -nG
 command -v claude opencode omp julia juliaup rtk
 for d in ~/.claude ~/.config/opencode ~/.omp ~/.julia ~/.juliaup ~/Research; do test -e "$d" && echo "exists $d" || echo "absent $d"; done
 grep -n -E 'opencode|juliaup|\.local/bin' ~/.bashrc ~/.profile ~/.bash_profile ~/.zshrc
-apt-cache policy python3 git gh nodejs npm shellcheck rsync curl jq bubblewrap socat ripgrep lsof gitleaks | grep -E '^[a-z0-9]|Installed|Candidate'
+apt-cache policy python3 git gh nodejs npm shellcheck curl jq bubblewrap socat ripgrep lsof gitleaks | grep -E '^[a-z0-9]|Installed|Candidate'
 busctl --user status org.freedesktop.secrets >/dev/null 2>&1 && echo SECRETS-OK
 ```
 
@@ -301,7 +301,7 @@ Add the `export` line to `~/.zshrc` too, so that each new shell finds the tools.
 This command installs the tools that Homebrew packages:
 
 ```bash
-brew install python python@3.14 uv git gh node shellcheck actionlint rsync jq rtk
+brew install python python@3.14 uv git gh node shellcheck actionlint jq rtk
 ```
 
 **Optional: jq and RTK.** Leave `jq` or `rtk` out of the line if you do not want it, as the
@@ -336,7 +336,7 @@ brew install elan-init
 interpreter of its Python environment, which it makes with `uv` the first time that it runs
 outside a [session](concepts.md#session); below 3.14, uv fetches Python 3.14 for it. `python`
 supplies a current `python3`, and `python@3.14` supplies the Python 3.14 that uv makes the
-environment on. Homebrew's `rsync` replaces the `rsync` of macOS on the `PATH`. jq is optional:
+environment on. jq is optional:
 the status line of Claude Code reads its data with jq, and without it, the status line shows no
 values. macOS supplies `lsof`, `launchctl` and the other
 system tools of [Dependencies](dependencies.md#harness-setup-installs).
@@ -365,7 +365,7 @@ need an administrator:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y python3 git gh nodejs npm shellcheck coreutils rsync curl jq bubblewrap socat ripgrep lsof
+sudo apt-get install -y python3 git gh nodejs npm shellcheck coreutils curl jq bubblewrap socat ripgrep lsof
 ```
 
 The tools of `~/.local/bin` need no administrator. First put that directory on the `PATH`:
@@ -396,7 +396,7 @@ command after it prints the version of one tool: Python 3.9 or later (3.12 on Ub
 uv fetches Python 3.14 for the Python environment), Node.js 22.12 or later.
 
 ```bash
-dpkg-query -W python3 git gh nodejs npm shellcheck coreutils rsync curl jq bubblewrap socat ripgrep lsof
+dpkg-query -W python3 git gh nodejs npm shellcheck coreutils curl jq bubblewrap socat ripgrep lsof
 python3 --version
 node --version
 jq --version

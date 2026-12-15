@@ -942,7 +942,7 @@ function main(args)
         foreign = RunTests.foreign_manifests(pkg)
         manifests = filter(m -> isfile(joinpath(pkg, m)), ["Manifest.toml", "test/Manifest.toml"])
         if !isempty(foreign)
-            run(RunTests.copy_command(pkg, headcopy, manifests))
+            RunTests.copy_tree(pkg, headcopy, manifests)
             foreach(m -> rm(joinpath(basetree, m); force = true), manifests)
             head = headcopy
             println("manifest: ", join(foreign, " and "), " is resolved by another Julia than $VERSION, ",

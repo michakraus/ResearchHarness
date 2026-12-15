@@ -54,6 +54,7 @@
 # resolve the manifest again and write it into the package. The selection comes from the package.
 
 include(joinpath(@__DIR__, "test-layout.jl"))
+include(joinpath(@__DIR__, "copy-tree.jl"))
 
 # The harness's Julia environment, which `harness install --apply` instantiates from
 # Project.toml; first in LOAD_PATH, so no caller needs `--project`. The driver below appends it.
@@ -82,18 +83,6 @@ function foreign_manifests(pkg)
         isfile(f) && !startswith(string(get(TOML.parsefile(f), "julia_version", "")), own)
     end
 end
-
-# `.claude/` holds the harness-made `.cc-writes`, whose `mkdir` the sandbox refuses in a copy. The
-# sandbox denies the read of each name of its `Read(**/…)` entries, at any depth and in any case of
-# its letters: `.env`, `.env.*`, `secrets`, `*.pem`, `*.key`, `id_rsa*` and `id_ed25519*`, such as
-# the `.pem` certificates below `docs/.CondaPkg/`. rsync cannot read such a file and exits 23, and
-# a copy of a `.env` file leaves a temporary file that it cannot remove, so the unanchored excludes
-# leave out each of these names. An rsync exclude is case-sensitive, so each spells each letter as a
-# bracket class. `--inplace` writes each file under its own name: `env.ts` has no temporary
-# `.env.ts.XXXXXX`. The sandbox denies every `.githooks` under ~/Research, and no run needs a hook,
-# so the unanchored exclude leaves out each directory and file of that name, at any depth.
-copy_command(pkg, copy, leave_out = String[]) =
-    `rsync -a --inplace --exclude=.git --exclude=.claude --exclude=.githooks '--exclude=.[eE][nN][vV]' '--exclude=.[eE][nN][vV].*' '--exclude=[sS][eE][cC][rR][eE][tT][sS]' '--exclude=*.[pP][eE][mM]' '--exclude=*.[kK][eE][yY]' '--exclude=[iI][dD]_[rR][sS][aA]*' '--exclude=[iI][dD]_[eE][dD]25519*' $(["--exclude=/$f" for f in leave_out]) $(pkg)/ $(copy)/`
 
 "The test files that `runtests.jl` lists, as `Entry` values of `test-layout.jl`."
 units(pkg) = layout(pkg).entries
@@ -407,7 +396,7 @@ function main(args)
     root = pkg
     if !isempty(foreign)
         root = mktempdir(mkpath(joinpath(dir, "copies")); prefix = name * "-")
-        run(copy_command(pkg, root, foreign))
+        copy_tree(pkg, root, foreign)
         println("$name: ", join(foreign, " and "), " is resolved by another Julia than $VERSION, ",
             "so the run uses a copy without it")
         into = p -> joinpath(root, relpath(p, pkg))

@@ -66,7 +66,6 @@ installed and meets its minimum is not installed again.
 | Node.js | ≥ 22.12, the `engines.node` of srt 0.0.81; the plugins need `process.getBuiltinModule`, of 22.3 and 20.16, as the API documentation says: <https://nodejs.org/api/process.html#processgetbuiltinmoduleid> | needed by every machine: loads the guard extensions of oh-my-pi and OpenCode in the hook probe of `harness test`, and builds the documentation site with npm and VitePress |
 | shellcheck | tested with 0.11.0 | needed by every machine: checks the shell scripts, in the pre-push hook and in CI |
 | actionlint | ≥ 1.7.12, the CI pin in `.github/workflows/test.yml` | needed by every machine: checks the GitHub workflow files, in CI |
-| rsync | tested with 3.5.1 | needed by every machine: copies a package without its `.git` directory, for the test runner and the mutation tests |
 | Julia | ≥ 1.13, `[compat]` in `Project.toml` | needed by the component `julia`: runs the Julia scripts: the formatter, the test runner, the mutation tests, the workflow check and the installed git hooks |
 | Aqua | = 0.8.18, `[compat]` in `Project.toml` | needed by the component `julia`: finds the piracies of each side in `dispatch-delta.jl`, through its internal piracy hunt, so its version is pinned |
 | ExplicitImports | ≥ 1.15, `[compat]` in `Project.toml` | needed by the component `julia`: finds the names that a package uses without an explicit import, in the script `explicit-imports.jl` and the package audit, and the stale explicit imports of each side in `dispatch-delta.jl` |
@@ -286,20 +285,6 @@ The harness needs actionlint because GitHub reports an error in a workflow only 
 runs. actionlint finds the error before the push.
 
 Call site: the CI job `lint` (`.github/workflows/test.yml`).
-
-### rsync
-
-rsync copies a directory tree, with patterns for the files that it leaves out.
-
-`run-tests.jl` and `mutate.jl` use rsync to copy a package without its `.git` directory and
-without a manifest that another Julia version made. The tests of `run-tests.jl` in CI make such a
-copy too.
-
-The harness needs rsync because the copy must leave out paths by pattern, which a plain `cp`
-cannot do.
-
-Call sites: `scripts/run-tests.jl`, which the Julia tests in CI call through
-`scripts/run-tests-test.jl`; the script cases of `harness test` (`lib/harness/script_cases.py`).
 
 ### Julia
 

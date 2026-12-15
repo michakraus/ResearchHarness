@@ -673,31 +673,63 @@ end
     @test !occursin("SURVIVED", out)
 end
 
-# The sandbox refuses a new `.claude` directory, so no fixture can hold one; the command is checked.
-@testset "mutate.jl copies no .claude directory" begin
-    cmd = M.copy_command("/a/pkg", "/b/copy")
-    @test "--exclude=.claude" in cmd.exec
-    @test "--exclude=.git" in cmd.exec
-    # in place, so no temporary `.env.ts.XXXXXX`, which the sandbox denies, is written
-    @test "--inplace" in cmd.exec
-    dst = mktempdir()
-    run(M.copy_command(DIR, dst))
-    @test isfile(joinpath(dst, "src", "Fixture.jl"))
-end
+"The files below `dir`, relative to it, sorted."
+files_below(dir) = sort!([relpath(joinpath(r, f), dir) for (r, _, fs) in walkdir(dir) for f in fs])
 
-@testset "a copy holds no .githooks" begin
-    src, dst = mktempdir(), mktempdir()
-    for f in [".githooks/pre-commit", "src/deep/.githooks/y", "x/.githooks", "a.githooks/keep", "src/a.jl"]
+"A directory that holds a file of each path of `paths`."
+function tree_of(paths)
+    src = mktempdir()
+    for f in paths
         mkpath(dirname(joinpath(src, f)))
         write(joinpath(src, f), "$f\n")
     end
-    cmd = M.copy_command(src, dst)
-    @test "--exclude=.githooks" in cmd.exec
-    run(cmd)
-    # rsync keeps the empty directory `x/`, so the files are compared, not the directories
-    @test sort!([relpath(joinpath(r, f), dst) for (r, _, fs) in walkdir(dst) for f in fs]) ==
-          ["a.githooks/keep", "src/a.jl"]
-    @test !any(((r, ds, fs),) -> ".githooks" in ds || ".githooks" in fs, walkdir(dst))
+    return src
+end
+
+# The sandbox refuses a new `.claude` directory and the read and write of a `.env` or `.pem` file,
+# so the fixture holds none of them, and those names are checked without a file.
+@testset "a copy leaves out .git, .claude, .githooks and each name whose read the sandbox denies" begin
+    kept = ["src/A.jl", "test/runtests.jl", "env.jl", "env.ts", "src/env.ts", "src/keys.jl",
+        "docs/pem.md", "a.githooks/keep", "src/b.jl", "src/secrets.jl", "id_rs", "x.pem.jl"]
+    denied = [".env", ".env.ts", "test/.env.local", ".claude/scratch/x",
+        "docs/.CondaPkg/env/ssl/cert.pem", "docs/X.PEM", "test/server.key", "id_rsa",
+        "test/id_ed25519.pub", "secrets/token", "SECRETS", ".ENV.prod", "ID_RSA.pub"]
+    dropped = [".git/HEAD", ".githooks/pre-commit", "src/deep/.githooks/y", "x/.githooks"]
+    @test all(f -> any(R.left_out, splitpath(f)), [denied; dropped])
+    @test !any(f -> any(R.left_out, splitpath(f)), kept)
+    src = tree_of([kept; dropped])
+    dst = joinpath(mktempdir(), "copy")
+    @test R.copy_tree(src, dst) == dst
+    @test files_below(dst) == sort(kept)
+    # a directory whose only file is left out stays, empty
+    @test isdir(joinpath(dst, "x"))
+    # a path to leave out is relative to the package: `env.ts` goes, `src/env.ts` stays
+    dst = R.copy_tree(src, mktempdir(), ["env.ts", "test/runtests.jl"])
+    @test files_below(dst) == sort(setdiff(kept, ["env.ts", "test/runtests.jl"]))
+end
+
+@testset "a copy keeps a symbolic link as a link, the mode of a file, and refuses a full destination" begin
+    src = tree_of(["src/a.jl", "bin/run"])
+    chmod(joinpath(src, "bin/run"), 0o755)
+    symlink("a.jl", joinpath(src, "src/b.jl"))
+    symlink("../src", joinpath(src, "bin/src"))
+    dst = R.copy_tree(src, mktempdir())
+    @test islink(joinpath(dst, "src/b.jl")) && readlink(joinpath(dst, "src/b.jl")) == "a.jl"
+    @test islink(joinpath(dst, "bin/src")) && readlink(joinpath(dst, "bin/src")) == "../src"
+    @test filemode(joinpath(dst, "bin/run")) & 0o777 == 0o755
+    @test read(joinpath(dst, "src/a.jl"), String) == "src/a.jl\n"
+    @test_throws ErrorException R.copy_tree(src, dst)
+end
+
+@testset "copy-tree.jl copies from the command line" begin
+    dst = joinpath(mktempdir(), "tree")
+    p = run(pipeline(ignorestatus(`$(Base.julia_cmd()) --startup-file=no $(joinpath(@__DIR__, "copy-tree.jl")) $DIR $dst`);
+        stdout = devnull, stderr = devnull))
+    @test p.exitcode == 0
+    @test isfile(joinpath(dst, "src", "Fixture.jl"))
+    p = run(pipeline(ignorestatus(`$(Base.julia_cmd()) --startup-file=no $(joinpath(@__DIR__, "copy-tree.jl")) $DIR`);
+        stdout = devnull, stderr = devnull))
+    @test p.exitcode == 2
 end
 
 @testset "a manifest of another Julia is foreign" begin
@@ -713,8 +745,8 @@ end
     @test R.foreign_manifests(fixture(Dict{String, Union{String, Nothing}}(
         "Manifest.toml" => "manifest_format = \"2.0\"\n"))) == ["Manifest.toml"]
     dst = mktempdir()
-    run(M.copy_command(fixture(Dict{String, Union{String, Nothing}}("Manifest.toml" => other)),
-        dst, ["Manifest.toml"]))
+    R.copy_tree(fixture(Dict{String, Union{String, Nothing}}("Manifest.toml" => other)),
+        dst, ["Manifest.toml"])
     @test isfile(joinpath(dst, "src", "Fixture.jl"))
     @test !isfile(joinpath(dst, "Manifest.toml"))
 end

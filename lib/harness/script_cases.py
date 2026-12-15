@@ -1,13 +1,12 @@
 """The cases of scripts in scripts/ that need no Julia. No subcommand of its own; `harness test`
 runs them.
 
-- The two package copies, the critic's copy in skills/build-part/evidence.md and `copy_command` in
-  scripts/run-tests.jl: each is read from its source file and run with rsync on a fixture tree
-  that holds a `.env`, `.env.*` files and a file of each other name that the sandbox denies to
-  read. rsync cannot read such a file and exits 23, and a copy of a `.env` file leaves a
-  temporary file that no one can remove; each copy leaves them out, keeps `env.ts`, and carries
-  `--inplace`, so that rsync writes no temporary `.env.ts.XXXXXX`. Each name of a `Read(**/…)`
-  entry of settings/settings.proposal.json is left out of both copies, in lower and upper case.
+- The package copy, scripts/copy-tree.jl, which skills/build-part/evidence.md names for the
+  critic's copy: the patterns of its `LEFT_OUT`, read from the source file, leave out a path of a
+  fixture tree that holds a `.env`, `.env.*` files and a file of each other name that the sandbox
+  denies to read, and keep `env.ts` and the other names that only hold `env`, `key` or `pem`.
+  Each name of a `Read(**/…)` entry of settings/settings.proposal.json is left out, in lower and
+  upper case. run-tests-test.jl runs the copy itself.
 - scripts/spec-gate.py on a fixture task file: a part whose **Files** span two repositories is
   SPANS, and one whose files lie in its repository, or whose other path has a glob for its
   repository, is not.
@@ -80,7 +79,7 @@ from unittest import mock
 from . import REPO, fsutil, jsonio
 
 EVIDENCE = REPO / "skills" / "build-part" / "evidence.md"
-RUN_TESTS = REPO / "scripts" / "run-tests.jl"
+COPY_TREE = REPO / "scripts" / "copy-tree.jl"
 SETTINGS = REPO / "settings" / "settings.proposal.json"
 SPEC_GATE = REPO / "scripts" / "spec-gate.py"
 SPEC_BUNDLE = REPO / "scripts" / "spec-bundle.py"
@@ -468,7 +467,7 @@ The answer SHALL be positive, as the book's is.
 """
 SPEC_OK = {"premise": "true", "domain": "- domain: the default call, with no argument\n", "check": "true"}
 
-# The fixture tree of the copies: what each copy holds, and what it leaves out. `LEFT_OUT` holds a
+# The fixture tree of the copy: what the copy holds, and what it leaves out. `LEFT_OUT` holds a
 # file for each name of the `Read(**/…)` entries of the settings, `X.PEM` in upper case; `KEPT`
 # holds names that hold `env`, `key` or `pem` and match no denied name.
 KEPT = ["src/A.jl", "test/runtests.jl", "env.jl", "env.ts", "src/env.ts", "src/keys.jl", "docs/pem.md"]
@@ -706,35 +705,25 @@ def builder_text_fixture(check: Callable[[object, str], None], tmp: pathlib.Path
     )
 
 
-def critic_excludes(text: str) -> list[str] | None:
-    """The flags after `-a` of the critic's rsync in evidence.md, or None."""
-    m = re.search(r"`rsync -a ([^`]*?) <worktree>/", text)
-    return None if m is None else shlex.split(m.group(1))
+def copy_patterns(text: str) -> list[str] | None:
+    """The patterns of `LEFT_OUT` in copy-tree.jl, or None."""
+    m = re.search(r"^const LEFT_OUT = \[(.*?)\]", text, re.MULTILINE | re.DOTALL)
+    return None if m is None else re.findall(r'"([^"]*)"', m.group(1))
 
 
-def run_tests_excludes(text: str) -> list[str] | None:
-    """The fixed flags after `-a` of `copy_command` in run-tests.jl, or None."""
-    m = re.search(r"`rsync -a (.*?) \$\(", text)
-    return None if m is None else shlex.split(m.group(1))
-
-
-def rsync_files(excludes: list[str], src: pathlib.Path, files: list[str], dst: pathlib.Path) -> list[str]:
-    """The files that rsync with `excludes` copies from a tree of `files` at `src`, made once, to
-    `dst`, relative to the copy."""
-    if not src.exists():
-        for f in files:
-            (src / f).parent.mkdir(parents=True, exist_ok=True)
-            (src / f).write_text("x\n")
-    rsync = shutil.which("rsync") or "rsync"
-    subprocess.run(
-        [rsync, "-a", *excludes, f"{src}/", f"{dst}/"], check=True, capture_output=True, timeout=60
+def left_out(patterns: list[str], path: str) -> bool:
+    """Whether a copy leaves out `path`, as copy-tree.jl's `left_out` does: a segment of the path
+    matches a pattern whole, in any case of its letters, and `*` matches any run of characters."""
+    return any(
+        re.fullmatch(".*".join(map(re.escape, p.split("*"))), segment, re.IGNORECASE)
+        for segment in path.split("/")
+        for p in patterns
     )
-    return sorted(str(p.relative_to(dst)) for p in dst.rglob("*") if p.is_file())
 
 
-def copied(excludes: list[str], tmp: str, name: str) -> list[str]:
-    """The files that rsync with `excludes` copies from the fixture, relative to the copy."""
-    return rsync_files(excludes, pathlib.Path(tmp) / "pkg", KEPT + LEFT_OUT, pathlib.Path(tmp) / name)
+def critic_copies_with_copy_tree(text: str) -> bool:
+    """Whether evidence.md gives the critic's copy as a run of copy-tree.jl on the worktree."""
+    return "scripts/copy-tree.jl <worktree> " in text
 
 
 def deny_names(settings: pathlib.Path) -> tuple[list[tuple[str, bool]], list[str]]:
@@ -759,9 +748,8 @@ def deny_names(settings: pathlib.Path) -> tuple[list[tuple[str, bool]], list[str
 
 
 def deny_cases(check: Callable[[object, str], None]) -> None:
-    """Each name of a `Read(**/…)` entry of the settings is left out of both copies, in lower and
-    in upper case: the sandbox denies the read of the name in any case, and rsync, which cannot
-    read the file, exits 23."""
+    """Each name of a `Read(**/…)` entry of the settings is left out of the copy, in lower and in
+    upper case: the sandbox denies the read of the name in any case."""
     with tempfile.TemporaryDirectory(prefix="harness-deny-names-") as tmp:
         fixture = pathlib.Path(tmp) / "settings.json"
         entries = ["Read(/{home}/.ssh/**)", "Read(**/secrets/**)", "Bash(rm *)", "Read(**/.env)"]
@@ -773,35 +761,21 @@ def deny_cases(check: Callable[[object, str], None]) -> None:
     names, other = deny_names(SETTINGS)
     check(not other, f"each Read(**/…) entry of the settings is **/X or **/X/** -> other {other}")
     check(bool(names), f"the settings hold Read(**/…) entries -> {names}")
-    sources = [
-        ("the critic's copy in evidence.md", critic_excludes(EVIDENCE.read_text())),
-        ("copy_command in run-tests.jl", run_tests_excludes(RUN_TESTS.read_text())),
-    ]
-    # a file of each name below its own directory, and for `**/X/**` also a directory of the name
-    # with a file in it, in a tree per case: a case-insensitive volume holds one of `x.pem` and `X.PEM`
-    trees = {
-        case: [
-            f
-            for k, (name, below) in enumerate(names)
-            for f in [f"d{k}/{fill(name.replace('*', 'x'))}"]
-            + ([f"d{k}/dir/{fill(name.replace('*', 'x'))}/x"] if below else [])
+    patterns = copy_patterns(COPY_TREE.read_text())
+    check(patterns is not None, "copy-tree.jl defines LEFT_OUT")
+    if patterns is None:
+        return
+    # a file of each name below its own directory, and for `**/X/**` also a file in a directory
+    # of the name, in lower and in upper case
+    for name, below in names:
+        paths = [
+            p
+            for fill in (str.lower, str.upper)
+            for p in [f"d/{fill(name.replace('*', 'x'))}"]
+            + ([f"d/dir/{fill(name.replace('*', 'x'))}/x"] if below else [])
         ]
-        for case, fill in (("lower", str.lower), ("upper", str.upper))
-    }
-    for label, excludes in sources:
-        check(excludes is not None, f"{label} holds an rsync command")
-        if excludes is None:
-            continue
-        with tempfile.TemporaryDirectory(prefix="harness-copies-deny-") as tmp:
-            held = {
-                case: rsync_files(
-                    excludes, pathlib.Path(tmp) / case, files, pathlib.Path(tmp) / f"copy-{case}"
-                )
-                for case, files in trees.items()
-            }
-        for j, (name, _) in enumerate(names):
-            copies = [f for files in held.values() for f in files if f.startswith(f"d{j}/")]
-            check(not copies, f"{label} leaves out {name} in lower and upper case -> copied {copies}")
+        copies = [p for p in paths if not left_out(patterns, p)]
+        check(not copies, f"copy-tree.jl leaves out {name} in lower and upper case -> copied {copies}")
 
 
 def spec_gate(tmp: str) -> tuple[dict[str, str], int, str]:
@@ -3475,27 +3449,18 @@ def selftest() -> tuple[int, int]:
         total, wrong = total + 1, wrong + (not ok)
         print(f"{'ok ' if ok else 'BAD'}  scripts: {label}")
 
-    sources = [
-        ("the critic's copy in evidence.md", critic_excludes(EVIDENCE.read_text())),
-        ("copy_command in run-tests.jl", run_tests_excludes(RUN_TESTS.read_text())),
-    ]
-    with tempfile.TemporaryDirectory(prefix="harness-copies-") as tmp:
-        # the control: without the flags, the fixture's `.env` files are copied
-        control = copied([], tmp, "control")
-        check(".env.ts" in control, f"a copy with no flag holds .env.ts -> {control}")
-        for k, (label, excludes) in enumerate(sources):
-            if excludes is None:
-                check(ok=False, label=f"{label}: no rsync command found")
-                continue
-            files = copied(excludes, tmp, f"copy-{k}")
-            check(files == sorted(KEPT), f"{label} holds exactly the kept files of the fixture -> {files}")
-            # rsync writes the temporary copy of `env.ts` as `.env.ts.XXXXXX`, a name the sandbox
-            # denies below a session's working directory; no test can set up that deny, so the
-            # flag that writes each file under its own name is checked
-            check(
-                "--inplace" in excludes,
-                f"{label} copies env.ts in place, with no temporary .env.* name -> {excludes}",
-            )
+    check(
+        critic_copies_with_copy_tree(EVIDENCE.read_text()),
+        "evidence.md gives the critic's copy as a run of copy-tree.jl",
+    )
+    patterns = copy_patterns(COPY_TREE.read_text())
+    if patterns is None:
+        check(ok=False, label="copy-tree.jl: no LEFT_OUT found")
+    else:
+        # the control: with no pattern, the fixture's `.env` files are kept
+        check(not left_out([], ".env.ts"), "a copy with no pattern keeps .env.ts")
+        files = sorted(p for p in KEPT + LEFT_OUT if not left_out(patterns, p))
+        check(files == sorted(KEPT), f"copy-tree.jl keeps exactly the kept files of the fixture -> {files}")
     deny_cases(check)
     spec_gate_cases(check)
     probe_cases(check)

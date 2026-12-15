@@ -253,7 +253,6 @@ TOOLS = (
     Tool("Node.js", "node", version=("--version",), brew="node", apt=("nodejs", "npm")),
     Tool("shellcheck", "shellcheck", brew="shellcheck", apt=("shellcheck",)),
     Tool("actionlint", "actionlint", version=("--version",), brew="actionlint", apt=("actionlint",)),
-    Tool("rsync", "rsync", brew="rsync", apt=("rsync",)),
     Tool("gitleaks", "gitleaks", version=("version",), brew="gitleaks", apt=("gitleaks",)),
     Tool("curl", "curl", apt=("curl",), systems=LINUX),
     Tool("bubblewrap", "bwrap", apt=("bubblewrap",), systems=LINUX),
@@ -2978,7 +2977,7 @@ def plan_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
     """What the choices, the installed programs and the profile put into the plan."""
     # On macOS, with every tool of the choice installed, the plan needs no Homebrew.
     s = scratch(tmp, "plan-no-brew", {k: v for k, v in MACOS_FAKES.items() if k != "brew"})
-    for program in ("gh", "shellcheck", "rsync"):
+    for program in ("gh", "shellcheck"):
         s.fake(program, "exit 0")
     for program in ("node", "actionlint", "gitleaks"):
         s.fake(program, 'echo "99.0.0"')
@@ -3102,7 +3101,7 @@ def step_cases(case: Case, tmp: pathlib.Path, pins: Pins) -> None:
         ok=failure is None and verbs == ["print", "bootout", "print", "bootstrap", "bootstrap"],
     )
     for program, body in (
-        *((p, "exit 0") for p in ("gh", "shellcheck", "rsync", "bwrap", "socat", "rg", "lsof")),
+        *((p, "exit 0") for p in ("gh", "shellcheck", "bwrap", "socat", "rg", "lsof")),
         ("node", 'echo "v22.12.0"'),
         ("actionlint", 'echo "1.7.12"'),
         ("gitleaks", 'echo "8.21.0"'),

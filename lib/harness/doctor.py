@@ -118,7 +118,6 @@ TOOLS = [
     ("Node.js", "node", ["--version"], None),
     ("shellcheck", "shellcheck", ["--version"], None),
     ("actionlint", "actionlint", ["--version"], None),
-    ("rsync", "rsync", ["--version"], None),
     ("Julia", "julia", ["--version"], None),
     ("fatou", "fatou", ["--version"], None),
     ("gitleaks", "gitleaks", ["version"], "the pre-push hook of the harness refuses a push to main"),
@@ -1094,7 +1093,7 @@ TOKEN = "kaimon_" + "5e" * 20
 # whose lines are written from its known form: in a session's sandbox it gives no answer. The
 # Linux versions are those of a machine with Ubuntu 26.04 set up by the steps of
 # setup-reference.md, each in its tool's form: the
-# lines of gh, shellcheck and rsync are the form of their upstream releases, and those of
+# lines of gh and shellcheck are the form of their upstream releases, and those of
 # systemctl, loginctl and bwrap are written from their known form around the answers that the
 # machine gave, such as `Linger=no` and `active`. The Linux line of uv is written: the version of
 # the release that bin/harness fetches, without the build note that follows it.
@@ -1197,7 +1196,6 @@ LINUX = COMMON | {
             0,
         )
     ],
-    "rsync": [("--version", "rsync  version 3.4.1  protocol version 32\n", "", 0)],
     "julia": [("--version", "julia version 1.13.1\n", "", 0), ("-e using Revise", "", "", 0)],
     "juliaup": [("--version", "Juliaup 1.22.7\n", "", 0)],
     "claude": [("--version", "2.1.304 (Claude Code)\n", "", 0)],
@@ -1238,7 +1236,6 @@ MACOS = COMMON | {
             0,
         )
     ],
-    "rsync": [("--version", "rsync  version 3.5.1  protocol version 33\n", "", 0)],
     "julia": [("--version", "julia version 1.13.2\n", "", 0), ("-e using Revise", "", "", 0)],
     "fatou": [("--version", "fatou 0.23.0\n", "", 0)],
     "juliaup": [("--version", "Juliaup 1.18.9\n", "", 0)],
