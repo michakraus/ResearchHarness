@@ -39,10 +39,13 @@ function copy_tree(pkg, copy, leave_out = String[])
             r = joinpath(rel, name)
             (left_out(name) || r in skip) && continue
             src = joinpath(pkg, r)
-            if isdir(src) && !islink(src)
+            # a link is copied without a `stat` of its target, which `cp` makes
+            if islink(src)
+                symlink(readlink(src), joinpath(copy, r))
+            elseif isdir(src)
                 walk(r)
             else
-                cp(src, joinpath(copy, r); follow_symlinks = false)
+                cp(src, joinpath(copy, r))
             end
         end
     end

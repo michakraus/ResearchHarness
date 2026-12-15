@@ -54,7 +54,11 @@
 # resolve the manifest again and write it into the package. The selection comes from the package.
 
 include(joinpath(@__DIR__, "test-layout.jl"))
+# copy-tree.jl defines a `main` of its own
+module CopyTree
 include(joinpath(@__DIR__, "copy-tree.jl"))
+end
+using .CopyTree: copy_tree, left_out
 
 # The harness's Julia environment, which `harness install --apply` instantiates from
 # Project.toml; first in LOAD_PATH, so no caller needs `--project`. The driver below appends it.
