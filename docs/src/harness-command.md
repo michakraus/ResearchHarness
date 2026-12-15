@@ -1877,20 +1877,19 @@ script.
 
 ### `script_cases.py`
 
-The cases of scripts in `scripts/` that need no Julia. The module has no subcommand. It reads
-the critic's `rsync` copy from `skills/build-part/evidence.md` and `copy_command` from
-`scripts/run-tests.jl`, runs each on a fixture tree, and checks that the copy holds exactly the
-fixture's kept files. The copy leaves out a `.env`, a `.env.ts`, a `test/.env.local`, a `.git`, a
-`.claude`, and a file of each name that the sandbox denies to read: a `.pem` below
+The cases of scripts in `scripts/` that need no Julia. The module has no subcommand. It checks
+that `skills/build-part/evidence.md` gives the critic's copy as a run of `scripts/copy-tree.jl`,
+reads the patterns of `LEFT_OUT` from `scripts/copy-tree.jl`, and checks that they keep exactly
+the kept files of a fixture tree. They leave out a `.env`, a `.env.ts`, a `test/.env.local`, a
+`.git`, a `.claude`, and a file of each name that the sandbox denies to read: a `.pem` below
 `docs/.CondaPkg/`, an upper-case `X.PEM`, a `server.key`, an `id_rsa`, an `id_ed25519.pub` and a
-file below `secrets/`. It holds each `env.ts`, a `src/keys.jl` and a `docs/pem.md`, whose names
-hold `env`, `key` or `pem` and match no denied name. A control copy with no flag must hold the
-`.env.ts`. Each copy must carry `--inplace`: without it, rsync writes the temporary copy of
-`env.ts` as `.env.ts.XXXXXX`, a name the sandbox denies. A second case reads each `Read(**/…)`
-entry of `permissions.deny` in `settings/settings.proposal.json`, maps `**/X` and `**/X/**` to
-the name `X`, and copies a file whose name `X` matches, in lower and in upper case, with the
-flags of both copies. Each name that a copy holds is wrong, and so is each entry below `**/` of
-another form. Then it runs `scripts/spec-gate.py` on a fixture task file and checks the verdict
+file below `secrets/`. They keep each `env.ts`, a `src/keys.jl` and a `docs/pem.md`, whose names
+hold `env`, `key` or `pem` and match no denied name. With no pattern, the `.env.ts` is kept. A
+second case reads each `Read(**/…)` entry of `permissions.deny` in
+`settings/settings.proposal.json`, maps `**/X` and `**/X/**` to the name `X`, and checks a path
+whose name `X` matches, in lower and in upper case. Each such path that the patterns keep is
+wrong, and so is each entry below `**/` of another form. `scripts/run-tests-test.jl` runs the
+copy itself. Then it runs `scripts/spec-gate.py` on a fixture task file and checks the verdict
 of each part: a part whose *Files* lie in two repositories is `SPANS`, unless its part tier is
 `direct`. It runs `scripts/spec-validate.py` on a fixture spec in the spec-delta format, with a
 control for each of a missing domain, a failing premise, a mutant with no row, a failing check on a

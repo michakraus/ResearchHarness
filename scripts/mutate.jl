@@ -119,13 +119,11 @@ module RunTests
 include(joinpath(@__DIR__, "run-tests.jl"))
 end
 
-const copy_command = RunTests.copy_command
-
 "A fresh copy of `pkg` under ~/Research/.scratch/mutants/, without a manifest of another Julia."
 function fresh_copy(pkg)
     root = mkpath(expanduser("~/Research/.scratch/mutants"))
     copy = mktempdir(root; prefix = basename(rstrip(pkg, '/')) * "-")
-    run(copy_command(pkg, copy, RunTests.foreign_manifests(pkg)))
+    RunTests.copy_tree(pkg, copy, RunTests.foreign_manifests(pkg))
     return copy
 end
 

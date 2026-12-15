@@ -69,8 +69,8 @@ julia --startup-file=no run-tests.jl <package> [--jobs <n>] [affected [<base>] |
 
 A selection runs in one fresh process through `TestEnv`. The log goes to
 `~/Research/.scratch/tests/`. A manifest that another minor version of Julia resolved stays out
-of the run: the run then uses a copy of the package. The copy holds no `.githooks`, whose write
-the sandbox denies under `~/Research`. Outside the convention's layout, only `full` runs.
+of the run: the run then uses a copy of the package, made by `copy-tree.jl`. Outside the
+convention's layout, only `full` runs.
 
 The agents `julia-test-runner`, `julia-builder` and `julia-critic`, the skill `build-part` and the
 rules `julia-code` and `julia-tests` use it. `mutate.jl`, `pins.jl`, `gate.jl` and
@@ -167,6 +167,30 @@ UNKNOWN.
 
 The skill `build-part` and the agents `julia-builder` and `julia-critic` use it.
 `run-tests-test.jl` holds its tests.
+
+## `copy-tree.jl`
+
+`copy-tree.jl` copies the directory of a package into a new or empty directory, for a run or a
+probe on a copy.
+
+```bash
+julia --startup-file=no copy-tree.jl <package> <dir>
+```
+
+The copy is Julia's own `readdir` and `cp`, with no external program: in some sandboxes, rsync
+cannot enter a new directory under `~/Research/.scratch`, while `cp` writes there. It leaves out
+each entry whose name matches a pattern of `LEFT_OUT`, at any depth and in any case of its
+letters: `.git`; `.claude`, whose `.cc-writes` the sandbox refuses to create in a copy;
+`.githooks`, whose write the sandbox denies under `~/Research`; and each name whose read the
+sandbox denies, `.env`, `.env.*`, `secrets`, `*.pem`, `*.key`, `id_rsa*` and `id_ed25519*`. It
+matches a name before any `stat`, so it never reads such a file. It copies a symbolic link as a
+link and keeps the mode of each file. It refuses a directory that is not empty.
+
+`run-tests.jl`, `mutate.jl`, `pins.jl` and `dispatch-delta.jl` call its `copy_tree`, which also
+takes paths to leave out, relative to the package, such as a manifest of another Julia. The
+critic of the skill `build-part` makes its copy with the command above. `run-tests-test.jl` checks
+it on fixture trees, and the script cases of `harness test` check its patterns against the
+settings.
 
 ## `base-tree.jl` and `base-tree-test.jl`
 

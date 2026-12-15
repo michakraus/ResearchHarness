@@ -1354,25 +1354,6 @@
   to the move of `cd` by the fix of its `~` and `$HOME` words on the branch
   `guard/path-list-k244-k247-k249-k250`
 
-### K254 · In some sessions, the rsync of `copy_command` cannot enter its new destination under `~/Research/.scratch`, so `mutate.jl`, `pins.jl` and `run-tests.jl` stop at their copy.
-
-- location: `scripts/run-tests.jl` `copy_command(pkg, copy, leave_out = String[]) =`
-- evidence: from 2026-12-01 07:31 to 2026-12-02 15:38 UTC, 250 tool results of agents hold
-  `rsync: [Receiver] change_dir#1 "<destination>/" failed: Operation not permitted (1)`, for
-  destinations below `~/Research/.scratch/mutants/`, `.scratch/tests/copies/`, `.scratch/critic/`
-  and `.scratch/builder/`. Almost all came from terminal sessions of Claude Code rooted at
-  `~/Research` and their sub-agents; desktop sessions in the same hours copied without error.
-  Homebrew rsync 3.5.2 and `/usr/bin/rsync` failed alike, also for an empty source; `cd` and
-  `touch` in the same destination, `cp -R` into it, and rsync into the session scratchpad
-  worked. One agent found that `cd <destination> && rsync <source>/ .` worked where the absolute
-  destination failed. Since 2026-12-03 every run has copied, and on 2026-12-03 `rsync -a`,
-  `rsync -r`, both binaries and `cp -R` into `~/Research/.scratch/mutants/` worked from a desktop
-  session and from its isolated sub-agent, so no check reproduces the failure and its cause is
-  unknown. The fix to try once a terminal session reproduces it, with that reproduction as its
-  red test first: run the rsync from inside the destination (`dir = copy`, destination `./`).
-- kind: defect
-- found: 2026-12-02, a builder-critic loop
-
 ### K258 · The rm check reads the body of a heredoc whose delimiter starts with a backslash as commands, so `cat <<\EOF` with the body line `$(rm -rf ~/Research)` is refused.
 
 - location: `hooks/guard/shell.py` `HEREDOC = re.compile(`
