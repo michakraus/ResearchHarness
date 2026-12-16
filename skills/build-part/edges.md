@@ -886,6 +886,14 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   wrapping entry point with its defaults; a review of the pull request found it. Call every
   entry point that forwards to the method with its own defaults, and state each guarantee only
   for the forms where it holds (PM1, after verify 2, *the particle package*)
+- **an occupied check that tests only some of what the writer creates:** a check that refuses a
+  target before any write looks for the objects of a layout, while the writer also creates a
+  marker of another kind, such as an attribute, a lock file or a key. A target that holds only the
+  marker passes the check, and the writer fails at the marker after everything else is written.
+  A trajectory's constructor checked a group for its six datasets and groups, then wrote the
+  attribute `nstored` last; a group that held only that attribute was left with every object and a
+  stray counter. Check for every name the writer creates, of every kind, and test a target that
+  holds only the marker (PM3 round 1b, *the particle package*)
 - every structured leaf of a container, such as a skew-symmetric or a triangular leaf beside the
   symmetric one
 - **a validity check written against an interface wider than the arithmetic that uses the
