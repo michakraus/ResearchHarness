@@ -864,6 +864,13 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
 ## A type or an interface
 
 - an argument of another integer type, such as `Int32`, where the code widened `Int`
+- **a view that shares a mutable cache with the object it wraps, run more than once:** a
+  single-run test cannot see state that a step reads from the previous step and that no run
+  resets. A second run or a second view starts from the first run's last state. An ensemble's
+  member views of a projection integrator shared its cache, and two of the projections read the
+  last step's multiplier at the first step of the next member, which then ended `Success` off its
+  own run by 7.6 %. Run the same object twice, run two identical members, and compare each result
+  with a fresh run (round 1, *the member view of the integrator package's projection integrator*)
 - a concrete storage type passed through `Type{<:X{T}}`, which a method may ignore
 - **a keyword that a method forwards to a sub-call whose result it returns as a field:** a test
   that reads the field only at the keyword's default cannot see the keyword dropped. A pair's
