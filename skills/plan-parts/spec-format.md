@@ -131,5 +131,7 @@ cd ~/Research && python3 Harness/scripts/spec-validate.py "Tasks/Evidence/<file>
 
 Its header lists the rules. **Planning ends when it passes**: the structure, and every premise run
 on the base commit, the device premises included. `UNMEASURED` is not a pass: run it again from a
-Kaimon session with `--devices`. A failing premise is a false fact of the plan: fix the spec, or ask the user.
+Kaimon session with `--devices`. After a `lake:` line, no device helps: bring the main checkout's
+`.lake/packages` to the base, or run the validator with `--base` on a built worktree at the base.
+A failing premise is a false fact of the plan: fix the spec, or ask the user.
 `spec-gate.py` runs the same check for every part whose cell names `spec`.

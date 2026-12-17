@@ -26,7 +26,8 @@ Structural rules, each an error:
    its statement, or a `- reference:` bullet — has a `- domain:` bullet that does not refer to
    another block: the inputs and parameters where the reference's property holds.
 9. Every command of §1 exits 0 on the base (not with `--no-run`). `--repo` exports the commit of
-   rule 7 from that checkout with `git archive`; `--base` names a tree that holds it already.
+   rule 7 from that checkout with `git archive`; `--base` names a tree that holds it already, and
+   the validator changes nothing in it.
 10. No `git grep` without `-P`, in a command or in a file under `$SPEC/checks/`, uses `\b`, `\s`,
     `\w` or `\d` (or their capitals): Apple Git's `git grep` ignores them, so the pattern matches
     nothing and the check cannot fail. Use `-P`, or `[[:space:]]` and explicit boundaries.
@@ -42,25 +43,45 @@ Its commands run only where `--devices` names every device the bullet needs; els
 `not run (needs <names>)` and counts as unmeasured, never as a pass. The Bash sandbox has no GPU,
 so a device command runs from a Kaimon session (`skills/plan-parts/spec-format.md`).
 
+A base that `--repo` exports with a `lakefile.toml` or a `lakefile.lean` is a Lake project with no
+`.lake/packages`, and Lake fetches every missing package from the network, which the sandbox
+refuses. So the validator links the checkout's packages directory (the manifest's `packagesDir`,
+`.lake/packages` by default) into the exported tree, and runs `lake build` there before the first
+premise, because `lake env lean` builds no module of the base. The link is made only when the
+base's `lean-toolchain` is the checkout's and each git package of the base's `lake-manifest.json`
+is a git checkout in that directory at the manifest's `rev`. Otherwise, or with no `lake` on the
+PATH, or a build longer than LAKE_BUILD_TIMEOUT (whose process group is then killed), no premise
+runs: a line `lake: <reason>`, then
+`premise: not run (needs lake): …` for each, unmeasured, never a pass; nothing is fetched. A build
+that fails is a rule-9 error. On a Mathlib project of 35 modules, the build of an exported base
+with the packages linked takes 22 s. A package that the checkout has not built is built through the link,
+into the checkout's packages directory, as a build in the checkout itself would build it.
+
 Each command runs in bash from the root of the tree, with `SPEC` the directory of the spec, `OUT`
 the `--out` directory (with `--head`) or a new temporary one, `BASE` the commit of rule 7,
 `RESEARCH_ROOT` ($RESEARCH_ROOT, else ~/Research), each `--env` pair, and `JULIA_PROJECT` empty.
 
 One line per command (`premise:` or `check:`, then `pass`, `exit <n>` or `not run (needs …)`), one
-line per error, then `PASS`, `UNMEASURED (<n> commands need <devices>)` or `FAIL (<n> errors)`.
-Exit 0 on a pass, 2 when every command that ran passed and a device command did not run, 1 on a
-fail, and 3 when this script fails.
+line per error, then `PASS`, `UNMEASURED (<n> commands need <devices or lake>)` or
+`FAIL (<n> errors)`. Exit 0 on a pass, 2 when every command that ran passed and a command did not
+run, 1 on a fail, and 3 when this script fails.
 """
 
 import argparse
+import importlib
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+jsonio = importlib.import_module("harness.jsonio")
 
 SECTIONS = ["1 · Living spec", "2 · Change proposal", "3 · Delta", "4 · What stays from the plan"]
 REQ = re.compile(r"^### Requirement: (.+?)\s*$")
@@ -319,6 +340,114 @@ def export(repo: str, base: str, tree: str) -> str | None:
     return None
 
 
+LAKEFILES = ("lakefile.toml", "lakefile.lean")
+LAKE_BUILD_TIMEOUT = 300  # s; a Mathlib project of 35 modules builds in 22 s, its packages linked
+
+
+@dataclass(frozen=True)
+class Manifest:
+    """What the link needs of a `lake-manifest.json`: the packages directory, relative to the
+    root, and the name and commit of each git package. A path package lies in no packages
+    directory, and Lake fetches nothing for it."""
+
+    packages_dir: str
+    packages: tuple[tuple[str, str], ...]
+
+
+def manifest(path: Path) -> Manifest:
+    """The manifest at `path`; a `HarnessError` for a file that is missing or not a manifest."""
+    value = cast("dict[str, object]", jsonio.load(path))
+    packages_dir = value.get("packagesDir", ".lake/packages")
+    entries = value.get("packages", [])
+    if not isinstance(packages_dir, str) or not isinstance(entries, list):
+        raise jsonio.HarnessError(f"{path}: `packagesDir` is no string or `packages` no list")
+    packages: list[tuple[str, str]] = []
+    for item in cast("list[object]", entries):
+        if not isinstance(item, dict):
+            raise jsonio.HarnessError(f"{path}: a package is no object")
+        entry = cast("dict[str, object]", item)
+        if entry.get("type") != "git":
+            continue
+        name, rev = entry.get("name"), entry.get("rev")
+        if not isinstance(name, str) or not isinstance(rev, str):
+            raise jsonio.HarnessError(f"{path}: a git package has no `name` or `rev` string")
+        packages.append((name, rev))
+    return Manifest(packages_dir, tuple(packages))
+
+
+def mismatch(root: Path, checkout: Path, m: Manifest) -> str | None:
+    """Why the packages directory of `checkout` does not serve the base at `root` with the
+    manifest `m`, or None when it does: the same `lean-toolchain`, and each git package a git
+    checkout at the manifest's `rev`."""
+    source = checkout / m.packages_dir
+    if not source.is_dir():
+        return f"{checkout} has no {m.packages_dir}"
+    toolchains = [
+        (p / "lean-toolchain").read_text().strip() if (p / "lean-toolchain").is_file() else None
+        for p in (root, checkout)
+    ]
+    if toolchains[0] != toolchains[1]:
+        return f"the base's lean-toolchain is {toolchains[0]}, the checkout's {toolchains[1]}"
+    stale: list[str] = []
+    for name, rev in m.packages:
+        package = source / name
+        head = None
+        if (package / ".git").exists():
+            p = git(["rev-parse", "HEAD"], str(package))
+            head = p.stdout.decode().strip() if p.returncode == 0 else None
+        if head != rev:
+            stale.append(f"{name} is at {head or 'no commit'}, the base's manifest names {rev}")
+    return f"the packages in {source} do not match the base: " + "; ".join(stale) if stale else None
+
+
+def lake(repo: str, tree: str) -> tuple[str | None, str | None]:
+    """Make an exported Lake tree ready for its premises: link the checkout `repo`'s packages
+    directory into `tree` and build it. (None, None) when it is ready or no Lake tree; else the
+    reason that no premise runs, or the rule-9 error of a build that fails."""
+    root, checkout = Path(tree), Path(repo)
+    if not any((root / f).is_file() for f in LAKEFILES):
+        return None, None
+    try:
+        m = manifest(root / "lake-manifest.json")
+    except jsonio.HarnessError as e:
+        return f"the base's manifest: {e}", None
+    if m.packages:
+        reason = mismatch(root, checkout, m)
+        if reason is not None:
+            return reason, None
+        (root / m.packages_dir).parent.mkdir(parents=True, exist_ok=True)
+        (root / m.packages_dir).symlink_to((checkout / m.packages_dir).resolve(), target_is_directory=True)
+    return build(tree)
+
+
+def build(tree: str, timeout: float = LAKE_BUILD_TIMEOUT) -> tuple[str | None, str | None]:
+    """Run `lake build` in `tree`: (None, None) on a success; else the reason that no premise
+    runs, or the rule-9 error of a build that fails. Lake runs in a process group of its own, and
+    a build past `timeout` seconds loses the whole group: a `lean` worker that outlived `lake`
+    would go on writing through the link into the checkout's packages."""
+    binary = shutil.which("lake")
+    if binary is None:
+        return "no `lake` on the PATH", None
+    with subprocess.Popen(
+        [binary, "build"],
+        cwd=tree,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    ) as p:
+        try:
+            out, _ = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.communicate()
+            return f"`lake build` of the base takes more than {timeout:g} s", None
+    if p.returncode != 0:
+        tail = out.strip().splitlines()[-20:]
+        return None, "rule 9: `lake build` fails on the base:\n    " + "\n    ".join(tail)
+    return None, None
+
+
 def run(cmds, tree, env, label, errors, rule, on, devices, unmeasured):
     """Run each command from `tree`; an error with the last 20 lines of each failure. A command
     that needs a device `devices` lacks is not run, and goes to `unmeasured`."""
@@ -363,7 +492,8 @@ def main():
     errors, premises, checks, base = structure(spec, spec.read_text(encoding="utf-8").splitlines())
     research = os.environ.get("RESEARCH_ROOT") or os.path.expanduser("~/Research")
     extra = dict(pair.split("=", 1) for pair in a.env)
-    devices = {d.strip().lower() for d in a.devices.split(",") if d.strip()}
+    # `lake` marks the premises that a Lake base keeps from running; no device stands in for it
+    devices = {d.strip().lower() for d in a.devices.split(",") if d.strip()} - {"lake"}
     unmeasured = []
 
     if not errors and not a.no_run:
@@ -392,6 +522,13 @@ def main():
                     tree = str(Path(tmp) / "base")
                     os.mkdir(tree)
                     error = export(cast("str", a.repo), cast("str", base), tree)
+                    if error is None:
+                        reason, error = lake(cast("str", a.repo), tree)
+                        if reason is not None:
+                            print(f"lake: {reason}")
+                            # no premise runs: one of them may start Lake, which fetches
+                            names = list(cast("dict[str, set[str]]", premises))
+                            premises = {c: {"lake"} for c in names}
                     if error is not None:
                         cast("list[str]", errors).append(error)
                 if not errors:
