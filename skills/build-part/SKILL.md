@@ -143,7 +143,9 @@ It prints `PASS`, `EXEMPT`, `MISSING <labels>`, `INVALID <n> errors`, `UNMEASURE
 `SPANS <repositories>`, and exits 0, 0, 1, 1, 2 or 1. **`UNMEASURED` is no pass**: a premise needs a
 device that the Bash sandbox lacks. Run the gate again from a Kaimon session with `--devices`, as
 *A device check runs from a Kaimon session* in `~/.claude/skills/plan-parts/spec-format.md` says,
-and act on that verdict. A part whose cell names `spec` passes when `spec-validate.py` passes its spec,
+and act on that verdict. `UNMEASURED lake` is no pass either: the main checkout's `.lake/packages`
+do not match the base, and its `lake:` line says how. Ask the user to bring them to the base, or
+run `spec-validate.py --base` on a built worktree at the base, and act on that verdict. A part whose cell names `spec` passes when `spec-validate.py` passes its spec,
 with every premise run on the base. **An `INVALID` part does not start**: its spec or a premise of
 its plan is false, and planning, not the loop, fixes that. Set the state to
 `waiting for the user — the spec fails spec-validate.py: <the first error line>`, and go on.

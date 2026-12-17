@@ -1,0 +1,8 @@
+- **`spec-validate.py --repo`, and so `spec-gate.py`, runs the premises of a Lake project without
+  a fetch.** The base that `git archive` exports had no `.lake/packages`, so the first
+  `lake env lean` premise made Lake fetch every package; the sandbox refused it, and the gate on the
+  Formal plan hung past 300 s. The validator links the main checkout's packages directory into the
+  export when the base's `lean-toolchain` and the revisions of its `lake-manifest.json` match it,
+  and runs `lake build` there before the premises, because `lake env lean` builds no module of the
+  base; on Formal the build takes 22 s. Where they do not match, no premise runs and the part is
+  `UNMEASURED lake`, with a `lake:` line that names the reason. A failed build is a rule-9 error.

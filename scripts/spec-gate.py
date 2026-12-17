@@ -14,7 +14,12 @@ repository's main checkout (`--no-run`: the structure only). Otherwise it is MIS
 INVALID <n> errors, with the validator's lines below it, indented. A premise that needs a device
 (`(device: metal)`) runs only where `--devices` names it; where it does not, the part is
 UNMEASURED <devices>, which is no pass: run the gate again from a Kaimon session, which has the
-GPU, with `--devices`.
+GPU, with `--devices`. In a Lake repository, such as Formal, the validator links the main
+checkout's `.lake/packages` into the exported base and builds it, about 25 s a part on Formal; where
+those packages do not match the base's `lake-manifest.json` and `lean-toolchain`, it runs no premise
+and fetches nothing, and the part is UNMEASURED lake, with the validator's `lake:` line naming the
+reason. Bring the main checkout's packages to the base, or run `spec-validate.py --base` on a
+built worktree at the base.
 
 Every checked part, exempt or not, has its **Files** in one repository: a path in the **Files**
 of its sections that lies in another repository of the tree (`Tasks/…`, `Harness/…`,

@@ -25,6 +25,11 @@ runs them.
   readable, spec-validate.py's export applies the filter; when the process may not read it, git
   exits 128, and the export and status run git again without the global configuration and still
   read the repository.
+- spec-validate.py --repo on a Lake repository, with a stub `lake` first on the PATH: the main
+  checkout's packages are linked into the exported base and the base is built once before the
+  premise; a build that fails is a rule-9 error; a package or a toolchain that does not match the
+  base runs no premise and no `lake`, and is UNMEASURED, with `--devices lake` too and under
+  spec-gate.py.
 - The fix round's mutants: skills/build-part/evidence.md defines them in one section, with its
   four rules, and both builders and both build skills point at it.
 - The builder's text: no Markdown file below agents/, skills/ and instructions/ names
@@ -834,12 +839,13 @@ def write_spec(directory: pathlib.Path, **fields: str) -> pathlib.Path:
     return spec
 
 
-def spec_validate(spec: pathlib.Path, *args: str) -> tuple[str, int]:
+def spec_validate(spec: pathlib.Path, *args: str, env: dict[str, str] | None = None) -> tuple[str, int]:
     """Run spec-validate.py: (stdout, exit status)."""
     p = subprocess.run(
         [sys.executable, str(SPEC_VALIDATE), str(spec), *args],
         capture_output=True,
         text=True,
+        env=env,
         check=False,
         timeout=60,
     )
@@ -1027,6 +1033,126 @@ def spec_cell(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
     check(
         p.returncode == 0 and "## 3 · Delta" in text and "V-RULE" in text and "**$SPEC:**" in text,
         f"the bundle of S holds its spec, §V and $SPEC -> {p.returncode} {p.stderr.strip()}",
+    )
+
+
+# A stub `lake` that logs its directory and arguments, writes a build marker, and exits $LAKE_EXIT.
+LAKE_STUB = """#!/bin/sh
+echo "$PWD $*" >> "$LAKE_LOG"
+mkdir -p .lake/build && touch .lake/build/stub
+exit "${LAKE_EXIT:-0}"
+"""
+# The premise of the Lake fixture: the packages are linked, the package's file is there, and the
+# base was built before the premise ran.
+LAKE_PREMISE = "test -L .lake/packages && test -f .lake/packages/dep/marker && test -f .lake/build/stub"
+
+
+def git_commit(git: str, repo: pathlib.Path, *paths: str) -> str:
+    """Commit `paths` in `repo`: the commit's full hash."""
+    for args in (
+        ["add", *paths],
+        ["-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "-m", "x"],
+    ):
+        subprocess.run([git, *args], cwd=repo, check=True, capture_output=True, timeout=60)
+    return subprocess.run(
+        [git, "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True, timeout=60
+    ).stdout.strip()
+
+
+def lake_manifest(rev: str) -> str:
+    """A `lake-manifest.json` with one git package `dep` at `rev` and one path package."""
+    packages = [
+        {"type": "git", "name": "dep", "rev": rev, "url": "https://example.invalid/dep", "inputRev": "main"},
+        {"type": "path", "name": "local", "dir": "local", "inherited": False},
+    ]
+    return json.dumps({"version": "1.3.0", "packagesDir": ".lake/packages", "packages": packages})
+
+
+def lake_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """spec-validate.py --repo on a Lake repository: the main checkout's packages are linked into
+    the exported base and the base is built before the premises run; a build that fails is a
+    rule-9 error; a package or a toolchain that does not match the base runs no premise and no
+    `lake`, and is UNMEASURED, also under spec-gate.py and with `--devices lake`."""
+    git = shutil.which("git") or "git"
+    root = tmp / "Research"
+    repo, bin_dir = root / "Packages" / "Lakey", tmp / "bin"
+    dep = repo / ".lake" / "packages" / "dep"
+    for d in (dep, bin_dir, root / "Tasks"):
+        d.mkdir(parents=True)
+    (bin_dir / "lake").write_text(LAKE_STUB)
+    (bin_dir / "lake").chmod(0o755)
+    log = tmp / "lake.log"
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "LAKE_LOG": str(log)}
+
+    subprocess.run([git, "init", "-q"], cwd=dep, check=True, capture_output=True, timeout=60)
+    (dep / "marker").write_text("dep\n")
+    rev = git_commit(git, dep, "marker")
+    subprocess.run([git, "init", "-q"], cwd=repo, check=True, capture_output=True, timeout=60)
+    (repo / "lakefile.toml").write_text('name = "Lakey"\n')
+    (repo / "lean-toolchain").write_text("leanprover/lean4:v0.0.0\n")
+    (repo / "lake-manifest.json").write_text(lake_manifest(rev))
+    matching = git_commit(git, repo, "lakefile.toml", "lean-toolchain", "lake-manifest.json")
+    (repo / "lake-manifest.json").write_text(lake_manifest("0" * 40))
+    stale = git_commit(git, repo, "lake-manifest.json")
+
+    def spec_at(name: str, commit: str) -> pathlib.Path:
+        spec = write_spec(root / "Tasks" / "Evidence" / "plan" / name, premise=LAKE_PREMISE)
+        spec.write_text(spec.read_text().replace("1234567", commit))
+        return spec
+
+    out, status = spec_validate(spec_at("L", matching), "--repo", str(repo), env=env)
+    calls = log.read_text().splitlines() if log.exists() else []
+    check(
+        status == 0 and "premise: pass" in out and len(calls) == 1 and calls[0].endswith(" build"),
+        f"a Lake base with matching packages: linked, built once, the premise passes -> {status} {calls} "
+        f"{out}",
+    )
+    out, status = spec_validate(spec_at("L", matching), "--repo", str(repo), env={**env, "LAKE_EXIT": "1"})
+    check(
+        status == 1 and "rule 9: `lake build` fails on the base" in out and "premise:" not in out,
+        f"a base whose build fails is a rule-9 error, and no premise runs -> {status} {out}",
+    )
+    log.unlink()
+    for args in ((), ("--devices", "lake")):
+        out, status = spec_validate(spec_at("L", stale), "--repo", str(repo), *args, env=env)
+        check(
+            status == 2
+            and f"lake: the packages in {repo / '.lake' / 'packages'} do not match the base: dep is at {rev}"
+            in out
+            and "premise: not run (needs lake)" in out
+            and "UNMEASURED" in out
+            and not log.exists(),
+            f"a package that does not match the base's manifest, {args}: no premise, no lake, "
+            f"unmeasured -> {status} {out}",
+        )
+    (repo / "lean-toolchain").write_text("leanprover/lean4:v9.9.9\n")
+    out, status = spec_validate(spec_at("L", matching), "--repo", str(repo), env=env)
+    check(
+        status == 2
+        and "lake: the base's lean-toolchain is leanprover/lean4:v0.0.0" in out
+        and not log.exists(),
+        f"a checkout whose toolchain is not the base's: no premise, unmeasured -> {status} {out}",
+    )
+    (repo / "lean-toolchain").write_text("leanprover/lean4:v0.0.0\n")
+    task = root / "Tasks" / "plan.md"
+    task.write_text(
+        "# Plan\n\n## Parts\n\n| part | repository | sections | what it is | tier | state |\n"
+        "|:--|:--|:--|:--|:--|:--|\n| **L** | `Lakey` | spec, §V, §L | x | build | open |\n\n"
+        "## §V · Plan rules\n\nx\n\n## §L · The loop\n\nx\n"
+    )
+    spec_at("L", stale)
+    p = subprocess.run(
+        [sys.executable, str(SPEC_GATE), str(task), "L"],
+        capture_output=True,
+        text=True,
+        env={**env, "RESEARCH_ROOT": str(root), "HOME": str(tmp)},
+        check=False,
+        timeout=60,
+    )
+    check(
+        p.returncode == 2 and "L\tUNMEASURED lake" in p.stdout and "  lake: the packages in" in p.stdout,
+        f"spec-gate.py reports the stale packages as UNMEASURED lake, exit 2 -> {p.returncode} {p.stdout} "
+        f"{p.stderr.strip()}",
     )
 
 
@@ -3470,6 +3596,8 @@ def selftest() -> tuple[int, int]:
         timeout_cases(check, pathlib.Path(tmp))
     with tempfile.TemporaryDirectory(prefix="harness-script-include-") as tmp:
         unreadable_include_cases(check, pathlib.Path(tmp))
+    with tempfile.TemporaryDirectory(prefix="harness-script-lake-") as tmp:
+        lake_cases(check, pathlib.Path(tmp))
     problems = fix_round_mutants(lambda path: (REPO / path).read_text())
     check(not problems, f"a fix round runs only the mutants that its fix touches -> {problems or 'holds'}")
     # the control: without the section, the case finds the gap

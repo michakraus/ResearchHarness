@@ -641,12 +641,15 @@ requirement, a WHEN, a THEN, a `check:` and a `catches:` in each scenario, no bl
 another, the files under `$SPEC/`, the mutant table against the `catches:` lines, the base commit,
 a `domain:` in each scenario of a requirement that names a reference, and no `git grep` without
 `-P` that uses `\b`, `\s`, `\w` or `\d`, which Apple Git ignores. Then it runs each
-premise of the living spec on the base: `--repo` exports the base commit with `git archive`. With
+premise of the living spec on the base: `--repo` exports the base commit with `git archive`. In a
+Lake project, it links the checkout's `.lake/packages` into the export and runs `lake build` before
+the premises; where the packages or the toolchain do not match the base, it runs no premise and
+fetches nothing, and the result is `UNMEASURED`. With
 `--head`, it runs each `check:` of the delta on a head instead, and fails a check that changes the
 head's `git status`. A check bullet that ends in `(device: metal)` runs only with
 `--devices metal`, from a Kaimon session, which has the GPU that the Bash sandbox lacks; elsewhere
 it is `not run` and the result `UNMEASURED`. The exit status is 0 on a pass, 2 when a device
-command did not run and everything else passed, 1 on a fail, and 3 when the script failed.
+or Lake command did not run and everything else passed, 1 on a fail, and 3 when the script failed.
 `spec-gate.py` runs it in planning and before a build; the skills `build-part` and
 `build-reviewed` run its `--head` form in the gate of every round.
 

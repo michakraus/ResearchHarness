@@ -1894,7 +1894,10 @@ of each part: a part whose *Files* lie in two repositories is `SPANS`, unless it
 `direct`. It runs `scripts/spec-validate.py` on a fixture spec in the spec-delta format, with a
 control for each of a missing domain, a failing premise, a mutant with no row, a failing check on a
 head and a check that writes into the head; and it checks that `spec-gate.py` and `spec-bundle.py`
-take a part whose cell names `spec`.
+take a part whose cell names `spec`. On a fixture Lake repository with a stub `lake`, it checks
+that `spec-validate.py --repo` links the checkout's packages into the exported base and builds it
+before the premise, that a failed build is a rule-9 error, and that a package or a toolchain that
+does not match the base runs no premise and no `lake` and is `UNMEASURED`.
 
 ### `network.py`
 
