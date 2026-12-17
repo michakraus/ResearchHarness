@@ -325,9 +325,9 @@ baseline, which has 600 s; the warm rule's 10 × the baseline has no cold baseli
 """
 cold_limit() = parse(Float64, get(ENV, "MUTATE_TIME_LIMIT", "600"))
 
-# SIGKILL to the process group of a cold run: run-tests.jl starts a julia of its own, which a kill
-# of run-tests.jl alone leaves running, and a julia that gets SIGTERM inside a test run can hang
-# in its exit hooks
+# SIGKILL to the process group of a cold run: a julia that gets SIGTERM inside a test run can hang
+# in its exit hooks. The julia that run-tests.jl starts leads a group of its own, which the
+# watchdog of run-tests.jl kills `RunTests.GRACE` seconds after run-tests.jl ends
 kill_group(p) = ccall(:kill, Cint, (Cint, Cint), -getpid(p), Base.SIGKILL)
 
 # the cold runs that still run; a cold run is detached from the terminal, so an interrupt of
@@ -344,7 +344,8 @@ after it would spend the time limit on a verdict that is known.
 function run_units(copy, units; quiet = false, limit = cold_limit(), failfast = false)
     out = IOBuffer()
     cmd = addenv(with_depot(julia(RUNTESTS, copy, units...), copy), "JULIA_TEST_FAILFAST" => string(failfast))
-    # `detach`: run-tests.jl leads a process group, so that the kill reaches the julia it starts
+    # `detach`: run-tests.jl leads a process group, so that the kill reaches it and its watchdog
+    # then kills the julia that it starts
     p = run(pipeline(ignorestatus(detach(cmd));
         stdout = quiet ? out : stdout, stderr = quiet ? out : stderr); wait = false)
     push!(RUNNING, p)

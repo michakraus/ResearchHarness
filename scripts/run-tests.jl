@@ -268,8 +268,7 @@ each worker's output under a line that names it. True where every worker passed.
 function run_workers(cmds, log, work)
     logs = [joinpath(work, "worker-$k.log") for k in eachindex(cmds)]
     ios = [open(l, "w") for l in logs]
-    ps = [run(pipeline(ignorestatus(c); stdout = io, stderr = io); wait = false)
-          for (c, io) in zip(cmds, ios)]
+    ps = [start(ignorestatus(c), io) for (c, io) in zip(cmds, ios)]
     foreach(wait, ps)
     foreach(close, ios)
     open(log, "w") do io
@@ -280,6 +279,24 @@ function run_workers(cmds, log, work)
     end
     # `success`: a worker that a signal ends has exit code 0
     return all(success, ps)
+end
+
+"Seconds from the end of this script to the SIGKILL of the test processes that still run."
+const GRACE = 10
+
+"""
+Start `cmd` with its output to `io`, as the leader of a process group of its own, beside a
+watchdog that sends SIGKILL to the group `GRACE` seconds after this script ends, where the group
+still runs. A julia that gets SIGTERM inside a test run can hang in its exit for good, and a
+caller's timeout that ends this script alone leaves the test process running.
+"""
+function start(cmd, io)
+    p = run(pipeline(detach(cmd); stdout = io, stderr = io); wait = false)
+    g, me = getpid(p), getpid()
+    watch = "trap '' HUP INT TERM; while kill -0 -- -$g 2>/dev/null; do " *
+            "kill -0 $me 2>/dev/null || { sleep $GRACE; kill -KILL -- -$g 2>/dev/null; exit 0; }; sleep 1; done"
+    run(pipeline(detach(`/bin/sh -c $watch`); stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
+    return p
 end
 
 "The `core` files of a times file whose time, cold, is above the budget."
@@ -453,7 +470,11 @@ function main(args)
     t0 = time()
     # one process: a selection without workers, or Pkg.test(), whose runner has its own
     ok = if sel === :full || jobs == 1
-        p = open(io -> run(pipeline(ignorestatus(cmd); stdout = io, stderr = io)), log, "w")
+        p = open(log, "w") do io
+            q = start(ignorestatus(cmd), io)
+            wait(q)
+            q
+        end
         success(p)
     else
         passed = run_workers(cmds, log, work)
