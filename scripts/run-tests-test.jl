@@ -499,6 +499,33 @@ const KILLED = "using Test, Fixture\nccall(:raise, Cint, (Cint,), Base.SIGKILL)\
     end
 end
 
+"True while the process `pid` exists: `kill` with signal 0 sends nothing and fails with ESRCH where it is gone."
+alive(pid) = ccall(:kill, Cint, (Cint, Cint), pid, 0) == 0
+
+@testset "a killed run-tests.jl leaves no test process behind, in one process, in workers and in full" begin
+    for args in (["Base, together"], ["--jobs", "2", "Base, together"], ["full"])
+        dir = mktempdir(mkpath(expanduser("~/Research/.scratch/run-tests-test")))
+        pidfile = joinpath(dir, "test.pid")
+        # Pkg.test() runs runtests.jl, which loads SafeTestsets
+        slow = fixture(Dict{String, Union{String, Nothing}}(
+            "test/Project.toml" => "[deps]\nSafeTestsets = \"1bc83da4-3b8d-516f-aca4-4fe02f6d838f\"\nTest = \"8dfed614-e22c-5e08-85e1-65c5234f0b40\"\n",
+            "test/base/common.jl" =>
+                "using Test, Fixture\nwrite($(repr(pidfile)), string(getpid()))\nsleep(600)\n@test true\n"))
+        p = run(pipeline(ignorestatus(`$(Base.julia_cmd()) --startup-file=no $RUNTESTS $slow $args`);
+            stdout = devnull, stderr = devnull); wait = false)
+        started() = isfile(pidfile) && !isempty(read(pidfile, String))
+        timedwait(() -> started() || process_exited(p), 300)
+        @test started()
+        started() || (kill(p, Base.SIGKILL); continue)
+        pid = parse(Int, read(pidfile, String))
+        # SIGKILL, as a caller's timeout ends the script; no SIGTERM reaches the test process
+        kill(p, Base.SIGKILL)
+        wait(p)
+        @test timedwait(() -> !alive(pid), 30) === :ok
+        alive(pid) && ccall(:kill, Cint, (Cint, Cint), pid, Base.SIGKILL)
+    end
+end
+
 @testset "mutate.jl calls a mutant CAUGHT whose test run a signal ends" begin
     dir = mktempdir(mkpath(expanduser("~/Research/.scratch/run-tests-test")))
     list = joinpath(dir, "mutants.toml")
@@ -1077,8 +1104,9 @@ end
     @test isfile(seen)
     if isfile(seen)
         pid, src = split(read(seen, String), ' '; limit = 2)
-        # a killed julia whose parent run-tests.jl died too is reaped by the system, soon after the
-        # kill; one that outlived the kill is killed here, so that the test leaves no process
+        # the watchdog of run-tests.jl kills the julia `GRACE` seconds after the kill of run-tests.jl,
+        # and the system reaps it; one that outlives the wait is killed here, so that the test
+        # leaves no process
         alive() = ccall(:kill, Cint, (Cint, Cint), parse(Cint, pid), 0) == 0
         gone = timedwait(!alive, 30.0) === :ok
         @test gone
