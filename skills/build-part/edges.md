@@ -871,6 +871,13 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   last step's multiplier at the first step of the next member, which then ended `Success` off its
   own run by 7.6 %. Run the same object twice, run two identical members, and compare each result
   with a fresh run (round 1, *the member view of the integrator package's projection integrator*)
+- **a call that clears state and then validates a later argument:** a run that resets the caches
+  it carries from the previous step, and only then builds a step whose constructor rejects a
+  forwarded keyword, throws with the state lost. A caller that catches the error and continues
+  the earlier run then starts from cleared state. Put every check and every constructor that can
+  throw before the first write, and test a refused call followed by a continuation against one
+  uninterrupted run (review after the critic's PASS, *the run-start reset of the integrators'
+  base package*)
 - a concrete storage type passed through `Type{<:X{T}}`, which a method may ignore
 - **a keyword that a method forwards to a sub-call whose result it returns as a field:** a test
   that reads the field only at the keyword's default cannot see the keyword dropped. A pair's
