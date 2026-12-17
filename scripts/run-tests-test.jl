@@ -1104,8 +1104,9 @@ end
     @test isfile(seen)
     if isfile(seen)
         pid, src = split(read(seen, String), ' '; limit = 2)
-        # a killed julia whose parent run-tests.jl died too is reaped by the system, soon after the
-        # kill; one that outlived the kill is killed here, so that the test leaves no process
+        # the watchdog of run-tests.jl kills the julia `GRACE` seconds after the kill of run-tests.jl,
+        # and the system reaps it; one that outlives the wait is killed here, so that the test
+        # leaves no process
         alive() = ccall(:kill, Cint, (Cint, Cint), parse(Cint, pid), 0) == 0
         gone = timedwait(!alive, 30.0) === :ok
         @test gone

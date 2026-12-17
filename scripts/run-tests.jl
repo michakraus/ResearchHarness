@@ -293,8 +293,10 @@ caller's timeout that ends this script alone leaves the test process running.
 function start(cmd, io)
     p = run(pipeline(detach(cmd); stdout = io, stderr = io); wait = false)
     g, me = getpid(p), getpid()
-    watch = "trap '' HUP INT TERM; while kill -0 -- -$g 2>/dev/null; do " *
-            "kill -0 $me 2>/dev/null || { sleep $GRACE; kill -KILL -- -$g 2>/dev/null; exit 0; }; sleep 1; done"
+    # `kill -s <signal> --`: dash, the /bin/sh of Debian and Ubuntu, reads the `--` after `-0` or
+    # `-KILL` as a process ID and fails, so the watchdog would end at once
+    watch = "trap '' HUP INT TERM; while kill -s 0 -- -$g 2>/dev/null; do " *
+            "kill -0 $me 2>/dev/null || { sleep $GRACE; kill -s KILL -- -$g 2>/dev/null; exit 0; }; sleep 1; done"
     run(pipeline(detach(`/bin/sh -c $watch`); stdin = devnull, stdout = devnull, stderr = devnull); wait = false)
     return p
 end
