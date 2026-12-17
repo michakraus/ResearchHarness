@@ -29,7 +29,7 @@ runs them.
   checkout's packages are linked into the exported base and the base is built once before the
   premise; a build that fails is a rule-9 error; a package or a toolchain that does not match the
   base runs no premise and no `lake`, and is UNMEASURED, with `--devices lake` too and under
-  spec-gate.py.
+  spec-gate.py; a build past its time limit is unmeasured, and no child of `lake` outlives it.
 - The fix round's mutants: skills/build-part/evidence.md defines them in one section, with its
   four rules, and both builders and both build skills point at it.
 - The builder's text: no Markdown file below agents/, skills/ and instructions/ names
@@ -74,6 +74,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import types
 from collections import Counter
 from collections.abc import Callable
@@ -1112,7 +1113,7 @@ def lake_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
         status == 1 and "rule 9: `lake build` fails on the base" in out and "premise:" not in out,
         f"a base whose build fails is a rule-9 error, and no premise runs -> {status} {out}",
     )
-    log.unlink()
+    log.unlink(missing_ok=True)
     for args in ((), ("--devices", "lake")):
         out, status = spec_validate(spec_at("L", stale), "--repo", str(repo), *args, env=env)
         check(
@@ -1153,6 +1154,33 @@ def lake_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
         p.returncode == 2 and "L\tUNMEASURED lake" in p.stdout and "  lake: the packages in" in p.stdout,
         f"spec-gate.py reports the stale packages as UNMEASURED lake, exit 2 -> {p.returncode} {p.stdout} "
         f"{p.stderr.strip()}",
+    )
+    lake_timeout_case(check, tmp, bin_dir, env)
+
+
+def lake_timeout_case(
+    check: Callable[[object, str], None], tmp: pathlib.Path, bin_dir: pathlib.Path, env: dict[str, str]
+) -> None:
+    """A build past its time limit is unmeasured and loses its whole process group, not only
+    `lake`: the stub's `sleep` child is gone after the build returns. The child holds no pipe of
+    the build, as a `lean` worker that writes a file holds none, so the build returns while it
+    lives."""
+    (bin_dir / "lake").write_text('#!/bin/sh\nsleep 60 > /dev/null 2>&1 &\necho $! > "$LAKE_CHILD"\nwait\n')
+    child = tmp / "child.pid"
+    with mock.patch.dict(os.environ, {**env, "LAKE_CHILD": str(child)}, clear=True):
+        got = script(SPEC_VALIDATE).build(str(tmp), timeout=1)
+    pid = int(child.read_text()) if child.exists() else 0
+    alive = pid > 0
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            alive = False
+            break
+        time.sleep(0.1)
+    check(
+        got == ("`lake build` of the base takes more than 1 s", None) and pid > 0 and not alive,
+        f"a build past its limit is unmeasured, and lake's child is gone -> {got} pid {pid} alive {alive}",
     )
 
 

@@ -50,7 +50,8 @@ refuses. So the validator links the checkout's packages directory (the manifest'
 premise, because `lake env lean` builds no module of the base. The link is made only when the
 base's `lean-toolchain` is the checkout's and each git package of the base's `lake-manifest.json`
 is a git checkout in that directory at the manifest's `rev`. Otherwise, or with no `lake` on the
-PATH, or a build longer than LAKE_BUILD_TIMEOUT, no premise runs: a line `lake: <reason>`, then
+PATH, or a build longer than LAKE_BUILD_TIMEOUT (whose process group is then killed), no premise
+runs: a line `lake: <reason>`, then
 `premise: not run (needs lake): …` for each, unmeasured, never a pass; nothing is fetched. A build
 that fails is a rule-9 error. On Formal at `432c90c`, the build of an exported base with the
 packages linked takes 22 s.
@@ -70,6 +71,7 @@ import importlib
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -417,25 +419,30 @@ def lake(repo: str, tree: str) -> tuple[str | None, str | None]:
     return build(tree)
 
 
-def build(tree: str) -> tuple[str | None, str | None]:
+def build(tree: str, timeout: float = LAKE_BUILD_TIMEOUT) -> tuple[str | None, str | None]:
     """Run `lake build` in `tree`: (None, None) on a success; else the reason that no premise
-    runs, or the rule-9 error of a build that fails."""
+    runs, or the rule-9 error of a build that fails. Lake runs in a process group of its own, and
+    a build past `timeout` seconds loses the whole group: a `lean` worker that outlived `lake`
+    would go on writing through the link into the checkout's packages."""
     binary = shutil.which("lake")
     if binary is None:
         return "no `lake` on the PATH", None
-    try:
-        p = subprocess.run(
-            [binary, "build"],
-            cwd=tree,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=LAKE_BUILD_TIMEOUT,
-        )
-    except subprocess.TimeoutExpired:
-        return f"`lake build` of the base takes more than {LAKE_BUILD_TIMEOUT} s", None
+    with subprocess.Popen(
+        [binary, "build"],
+        cwd=tree,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    ) as p:
+        try:
+            out, _ = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.communicate()
+            return f"`lake build` of the base takes more than {timeout:g} s", None
     if p.returncode != 0:
-        tail = (p.stdout + p.stderr).strip().splitlines()[-20:]
+        tail = out.strip().splitlines()[-20:]
         return None, "rule 9: `lake build` fails on the base:\n    " + "\n    ".join(tail)
     return None, None
 

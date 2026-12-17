@@ -5,4 +5,6 @@
   export when the base's `lean-toolchain` and the revisions of its `lake-manifest.json` match it,
   and runs `lake build` there before the premises, because `lake env lean` builds no module of the
   base; on Formal the build takes 22 s. Where they do not match, no premise runs and the part is
-  `UNMEASURED lake`, with a `lake:` line that names the reason. A failed build is a rule-9 error.
+  `UNMEASURED lake`, with a `lake:` line that names the reason. A failed build is a rule-9 error;
+  a build past 300 s is unmeasured, and its whole process group is killed, so no `lean` worker
+  goes on writing through the link into the main checkout's packages.
