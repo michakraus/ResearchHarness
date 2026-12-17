@@ -53,8 +53,8 @@ is a git checkout in that directory at the manifest's `rev`. Otherwise, or with 
 PATH, or a build longer than LAKE_BUILD_TIMEOUT (whose process group is then killed), no premise
 runs: a line `lake: <reason>`, then
 `premise: not run (needs lake): …` for each, unmeasured, never a pass; nothing is fetched. A build
-that fails is a rule-9 error. On Formal at `432c90c`, the build of an exported base with the
-packages linked takes 22 s. A package that the checkout has not built is built through the link,
+that fails is a rule-9 error. On a Mathlib project of 35 modules, the build of an exported base
+with the packages linked takes 22 s. A package that the checkout has not built is built through the link,
 into the checkout's packages directory, as a build in the checkout itself would build it.
 
 Each command runs in bash from the root of the tree, with `SPEC` the directory of the spec, `OUT`
@@ -341,7 +341,7 @@ def export(repo: str, base: str, tree: str) -> str | None:
 
 
 LAKEFILES = ("lakefile.toml", "lakefile.lean")
-LAKE_BUILD_TIMEOUT = 300  # s; the build of Formal's base takes 22 s with its packages linked
+LAKE_BUILD_TIMEOUT = 300  # s; a Mathlib project of 35 modules builds in 22 s, its packages linked
 
 
 @dataclass(frozen=True)
