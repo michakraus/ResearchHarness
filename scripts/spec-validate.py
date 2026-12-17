@@ -54,7 +54,8 @@ PATH, or a build longer than LAKE_BUILD_TIMEOUT (whose process group is then kil
 runs: a line `lake: <reason>`, then
 `premise: not run (needs lake): …` for each, unmeasured, never a pass; nothing is fetched. A build
 that fails is a rule-9 error. On Formal at `432c90c`, the build of an exported base with the
-packages linked takes 22 s.
+packages linked takes 22 s. A package that the checkout has not built is built through the link,
+into the checkout's packages directory, as a build in the checkout itself would build it.
 
 Each command runs in bash from the root of the tree, with `SPEC` the directory of the spec, `OUT`
 the `--out` directory (with `--head`) or a new temporary one, `BASE` the commit of rule 7,

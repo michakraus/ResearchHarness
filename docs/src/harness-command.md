@@ -1896,8 +1896,9 @@ control for each of a missing domain, a failing premise, a mutant with no row, a
 head and a check that writes into the head; and it checks that `spec-gate.py` and `spec-bundle.py`
 take a part whose cell names `spec`. On a fixture Lake repository with a stub `lake`, it checks
 that `spec-validate.py --repo` links the checkout's packages into the exported base and builds it
-before the premise, that a failed build is a rule-9 error, and that a package or a toolchain that
-does not match the base runs no premise and no `lake` and is `UNMEASURED`.
+before the premise, that a failed build is a rule-9 error, that a package or a toolchain that
+does not match the base runs no premise and no `lake` and is `UNMEASURED`, and that a build past
+its time limit is `UNMEASURED` and leaves no child of `lake` running.
 
 ### `network.py`
 
