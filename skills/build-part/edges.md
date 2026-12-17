@@ -860,6 +860,14 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   is still normal, a band of `5` to `7` in `βx` below `log(floatmin(T))`, with up to `46` ulp in
   `Float32` and `291` in `Float64`. State the bound on the intermediate's normal range, and the
   mixed bound `eps · max(|ref|, 1)` everywhere (ANN1 round 1a, the same plan)
+- **a continued run held to the tolerance of a single run:** a run split at step `n` and
+  continued differs from one run over all steps by a few ulp at the restart, and a step that
+  feeds its own round-off forward, such as a projection that carries its last correction,
+  doubles that difference at each step (`8 eps` missed by `29.5 eps` after 10 steps). Derive the
+  bound from the growth per step, such as `8 · 2^(n_steps - 5) · eps`, and check that the defect
+  the test guards against still lies far outside it (build round 2 of the integrator
+  package's projection reset, *Redesign the solver interface of the integrators' base package
+  and the integrator package*)
 
 ## A type or an interface
 
@@ -1370,6 +1378,11 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   worktree that was moved, but once `git worktree prune` or `git gc` has run, the admin entry is
   gone and only the files and the branch remain. Name that command in the text, and give the way
   back after it (G3c verify 3)
+- a regular expression passed to `awk` through `-v`: `awk` processes the escapes of a `-v`
+  value, so gawk turns `\(` into `(`, which the expression reads as a group, and a check that looks for a literal `(` fails on a
+  correct tree. Pass the expression through the environment and read it as `ENVIRON["re"]`, and
+  run the check once on a tree that must pass (build round 1 of the integrator
+  package's projection reset, the spec's check script)
 
 ## A step that runs a user's script
 
