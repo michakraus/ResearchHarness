@@ -6765,11 +6765,13 @@ def agy_unit_cases(report: AgyReport, home: str) -> None:
             "manage_task",
             "manage_subagents",
             "invoke_subagent",
+            "search_web",
         }
         and all(table.ACTIONS.get(tool, "subagent") == "subagent" for tool in allowed)
-        and not allowed & set(table.WEB_TOOLS),
-        line=f"exp the progress and agent tools, none with an action but subagent or a web check, "
-        f"got {sorted(allowed)}  [agy-guard]  the tools on which a pass answers allow",
+        and allowed & set(table.WEB_TOOLS) == {"search_web"},
+        line=f"exp the progress and agent tools and search_web, none with an action but subagent, "
+        f"read_url_content not among them, got {sorted(allowed)}  [agy-guard]  the tools on which a "
+        f"pass answers allow",
     )
     config = pathlib.Path(home, ".gemini", "config")
     proc = subprocess.run(

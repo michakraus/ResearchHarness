@@ -14,7 +14,9 @@ JSON object on stdout and exit 0:
 no hook. A neutral `allow` is answered as a pass, so a check grants nothing beyond that policy.
 Antigravity's progress-display tools (`UI_TOOLS`) and agent tools (`AGENT_TOOLS`) carry no path,
 command or network request and have no "Always Allow" grant in the app, so `ask` prompts on each
-call; a pass on them answers `allow` while a denial or ask from any check still wins. It never
+call; a pass on them answers `allow` while a denial or ask from any check still wins. The web search
+`search_web` (`SEARCH_TOOLS`) has no such grant either, and Claude Code's template allows its
+`WebSearch`, so a pass on it, after the web check, answers `allow` too. It never
 answers `{}`, which Antigravity reads as a deny with an empty reason.
 
 A `run_command` that it does not deny also gets `"overwrite": {"BypassSandbox": …}`, which replaces
@@ -135,8 +137,12 @@ UI_TOOLS: frozenset[str] = frozenset(("update_focus", "update_steps"))
 AGENT_TOOLS: frozenset[str] = frozenset(
     ("send_message", "schedule", "manage_task", "manage_subagents", "invoke_subagent")
 )
+# Antigravity's web search: Claude Code's template allows `WebSearch`, and the app has no
+# "Always Allow" grant for `search_web`, so `ask` prompted on each search. The web check still reads
+# the query. `read_url_content` keeps `ask`: the app's `read_url(<host>)` grants decide its hosts.
+SEARCH_TOOLS: frozenset[str] = frozenset(("search_web",))
 # The tools on which a pass answers `allow`.
-ALLOWED_TOOLS: frozenset[str] = UI_TOOLS | AGENT_TOOLS
+ALLOWED_TOOLS: frozenset[str] = UI_TOOLS | AGENT_TOOLS | SEARCH_TOOLS
 # The reason of `git_kept`.
 GIT_KEPT_MESSAGE = """Refused: git in a line that stays in Antigravity's sandbox
 
