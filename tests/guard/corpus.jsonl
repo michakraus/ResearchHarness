@@ -1834,6 +1834,7 @@
 {"frontend": "antigravity", "tool": "read_url_content", "args": {"Url": "https://api.crossref.org/works?query=wave+packet"}, "decision": "ask", "bypass": null}
 {"frontend": "antigravity", "tool": "read_url_content", "args": {"Url": "https://api.openalex.org/works?search=x&mailto=probe-user@example.org"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "search_web", "args": {"query": "probe-user@example.org"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "search_web", "args": {"query": "symplectic integrator nonlinear Landau damping"}, "decision": "allow", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "echo 'https://api.crossref.org/works?mailto=x@example.org'"}, "decision": "deny", "bypass": null}
 {"frontend": "omp", "tool": "read", "input": {"path": "https://api.crossref.org/works?query=wave+packet"}, "decision": "pass"}
 {"frontend": "omp", "tool": "read", "input": {"path": "https://api.openalex.org/works?search=x&api_key=abc"}, "decision": "deny"}
