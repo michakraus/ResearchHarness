@@ -138,8 +138,9 @@ AGENT_TOOLS: frozenset[str] = frozenset(
     ("send_message", "schedule", "manage_task", "manage_subagents", "invoke_subagent")
 )
 # Antigravity's web search: Claude Code's template allows `WebSearch`, and the app has no
-# "Always Allow" grant for `search_web`, so `ask` prompted on each search. The web check still reads
-# the query. `read_url_content` keeps `ask`: the app's `read_url(<host>)` grants decide its hosts.
+# "Always Allow" grant for `search_web`, so the guard answers `allow` once every check passes; the
+# web check reads the query first. `read_url_content` keeps `ask`: the app's `read_url(<host>)`
+# grants decide its hosts.
 SEARCH_TOOLS: frozenset[str] = frozenset(("search_web",))
 # The tools on which a pass answers `allow`.
 ALLOWED_TOOLS: frozenset[str] = UI_TOOLS | AGENT_TOOLS | SEARCH_TOOLS
