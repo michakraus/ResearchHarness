@@ -58,6 +58,12 @@ each mechanism: [Sandboxes](sandbox.md), [Permissions](permissions.md),
   path stays open by decision: Julia needs a writable depot. In `~/.cache` the template allows
   writes to `~/.cache/pocl` only; the `srt` settings of a frontend add its own cache, such as
   `~/.cache/claude` for `claude` and `~/.cache/opencode` for `opencode`.
+- **A session can write the programs of Quarto's data directory, which Quarto outside the sandbox
+  runs later.** The template allows writes to `~/Library/Application Support/quarto`, where
+  `quarto install` puts the tools that Quarto runs, such as a headless Chromium and veraPDF. A
+  sandboxed command can replace such a program, and a Quarto render that starts outside every
+  sandbox then runs it. This path stays open by decision: `quarto install` and `quarto publish`
+  need a writable data directory.
 - **Under `agentbox`, a command that a frontend runs can read the frontend's own credentials.**
   The `srt` settings of a frontend allow reads of its own credential files by name, and every
   other frontend's settings deny them: `~/.claude.json`, `~/.claude/.credentials.json` and the
