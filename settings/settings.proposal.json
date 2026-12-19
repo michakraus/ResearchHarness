@@ -840,6 +840,8 @@
         "~/Research",
         "~/.julia",
         "~/.cache/pocl",
+        "~/Library/Caches/quarto",
+        "~/Library/Application Support/quarto",
         "~/Library/Application Support/rtk",
         "~/.local/share/rtk",
         "~/.claude/agents",
