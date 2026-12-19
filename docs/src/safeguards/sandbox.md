@@ -35,7 +35,7 @@ command of a session:
 | `excludedCommands` | `git`, `gh`, `glab`, `ps` | these run outside the sandbox |
 
 **Files.** The write allowlist holds `~/Research`, `~/.julia`, the temporary directories, the
-cache of PoCL, the directories of rtk and a few directories of `~/.claude`. The write deny list holds the installed files, the settings and the
+cache of PoCL, the cache of Quarto, the directories of rtk and a few directories of `~/.claude`. The write deny list holds the installed files, the settings and the
 git hooks, and each `Edit` deny of the permission lists. The read deny list holds the files of
 keys and tokens, and each `Read` deny.
 
