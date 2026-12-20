@@ -925,6 +925,7 @@ def ci_test_runtime_cases(check: Check, jobs: dict[str, dict[str, object]]) -> N
             skip.get("if") == SKIP_MIN_IF
             and skip.get("shell") == "bash"
             and skip.get("env") == SKIP_MIN_ENV
+            and 'echo "::notice::' in str(skip.get("run", ""))
             and guards == dict.fromkeys(guarded, RUN_TEST_IF),
             f"CI.yml: {name} skips cache, buildpkg and runtest with a notice when min matches 1 -> "
             f"skip {skip}, guards {guards}",
