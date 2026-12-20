@@ -100,7 +100,9 @@ matches its template:
 | `TagBot.yml`, `codecov.yml`, `dependabot.yml` | the tag of a registered release, the coverage threshold, the weekly `[compat]` proposals | no |
 
 The matrix names Julia by the aliases `min` and `1`, so the names of the checks are the same in
-every repository without test groups. A suite too long for one job lists its groups in
+every repository without test groups. When `min` resolves to the same release as `1`, the `min`
+jobs skip the test run and pass with a notice, keeping the required check names. A suite too long
+for one job lists its groups in
 `test/ci-groups.toml`, and each `test` check then ends with ` - <group>`. With `split = false` in
 that file, all groups of an entry run in one job, and the checks keep the names of a repository
 without groups; `once` runs its groups on Julia `1` on Ubuntu alone on a pull request and a push
