@@ -848,7 +848,7 @@ def policy_cases(check: Check, root: pathlib.Path) -> None:
     policy = load_policy(POLICY)
     check(
         set(policy.frontends) == set(frontends.FRONTENDS)
-        and {"~/Research", "~/.julia", "~/.juliaup"} <= set(policy.read.allow)
+        and {"~/Research", "~/.julia", "~/.juliaup", "~/.elan"} <= set(policy.read.allow)
         and "~/.claude" in policy.frontends["claude"].state
         and "~/.omp" in policy.frontends["omp"].state
         and "~/.gemini" in policy.frontends["antigravity"].state
