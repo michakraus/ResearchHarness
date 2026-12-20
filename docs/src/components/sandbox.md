@@ -41,10 +41,10 @@ The read limit denies reads of the whole home directory and allows the paths of 
 again. `~/.opencode/bin` is among them, where OpenCode's installer puts the program on Linux;
 without it, `agentbox opencode` finds no program inside the sandbox. `~/.elan` is among them,
 elan's home with the Lean toolchains: without it, elan fails with `could not create home
-directory`, and neither `lake` nor the `lean-lsp` MCP server runs inside the sandbox. A path that the template
-denies stays hidden inside an allowed path: in `srt` a deny inside an allowed path wins. Each
-frontend's `own` lifts its own credential files from the deny lists of its file alone, and every
-frontend that does not name a file in its `own` still denies reads of it:
+directory`, and neither `lake` nor the `lean-lsp` MCP server runs inside the sandbox. A path
+that the template denies stays hidden inside an allowed path: in `srt` a deny inside an allowed
+path wins. Each frontend's `own` lifts its own credential files from the deny lists of its file
+alone, and every frontend that does not name a file in its `own` still denies reads of it:
 
 | frontend | `own` |
 |:--|:--|
