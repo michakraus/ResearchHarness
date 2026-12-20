@@ -31,8 +31,10 @@ a temporary directory. No subcommand of its own; `githooks.selftest` runs them.
   and prerelease waits for nothing; that test-other runs after no failure; the matrix, the name and
   the continue-on-error of each job; that static runs check.jl range on a pull request alone and
   installs JuliaFormatter in the range of the harness's [compat]; the
-  coverage of test alone; the triggers with the weekly cron, and the concurrency group with the
-  event. The script of its `groups` job, run for each event
+  coverage of test alone; the duplicate `min` skip steps and guards, the shared cache keys and
+  `include-matrix: false`, and `PTR_NUM_JOBS` and `OPENBLAS_NUM_THREADS` on the test jobs; the
+  triggers with the weekly cron, and the concurrency group with the event. The script of its
+  `groups` job, run for each event
   without a group file and with groups, `split` and `once`: the groups of the downgrade job, and the
   rows of `test` and `test-other`, with macOS and Windows on `1` for a pull request and a push to a
   branch and on `min` and `1` for a tag, the schedule, a run by hand and `merge_group`; one row per
@@ -136,6 +138,42 @@ DOWNGRADE_SKIP = ",".join(
 )
 # The jobs of CI.yml that run the tests.
 TESTED = ("test", "test-other", "prerelease")
+# The thread and worker environment of the Julia test jobs in CI.yml and Downgrade.yml.
+JULIA_THREADS = 2
+UBUNTU_WORKERS = 4
+OTHER_WORKERS = "${{ matrix.os == 'macOS-latest' && '3' || '4' }}"
+BLAS_THREADS = 1
+# The duplicate-min skip condition and the guard on cache, buildpkg and runtest in CI.yml.
+SKIP_MIN_IF = (
+    "matrix.version == 'min' && steps.julia.outputs.julia-version != '' "
+    "&& steps.julia.outputs.julia-version == steps.latest.outputs.julia-version"
+)
+RUN_TEST_IF = (
+    "matrix.version != 'min' || steps.julia.outputs.julia-version == '' "
+    "|| steps.julia.outputs.julia-version != steps.latest.outputs.julia-version"
+)
+SKIP_MIN_ENV = {
+    "MIN_VERSION": "${{ steps.julia.outputs.julia-version }}",
+    "LATEST_VERSION": "${{ steps.latest.outputs.julia-version }}",
+}
+CI_TEST_CACHE = {
+    "cache-name": (
+        "julia-cache;workflow=CI;arch=${{ matrix.arch }};"
+        "version=${{ matrix.version }};cov=${{ env.COVERAGE }}"
+    ),
+    "include-matrix": False,
+    "save-always": False,
+}
+CI_OTHER_CACHE = {
+    "cache-name": "julia-cache;workflow=CI;arch=${{ matrix.arch }};version=${{ matrix.version }};cov=false",
+    "include-matrix": False,
+    "save-always": False,
+}
+DOWNGRADE_CACHE = {
+    "cache-name": "julia-cache;workflow=Downgrade;version=min",
+    "include-matrix": False,
+    "save-always": False,
+}
 BASE_UUID = "00000000-0000-0000-0000-00000000000b"
 # The installed paths of the two files, relative to a repository.
 INSTALLED = (".github/workflows/Dependents.yml", ".github/dependents.jl")
@@ -843,10 +881,95 @@ def given(step: dict[str, object]) -> dict[str, object]:
     return cast("dict[str, object]", step.get("with") or {})
 
 
+def step_using(job: dict[str, object], action: str) -> dict[str, object]:
+    """The first step of a job that uses `action`, or an empty table."""
+    found = [s for s in job_steps(job) if str(s.get("uses", "")).startswith(f"{action}@")]
+    return found[0] if found else {}
+
+
 def given_to(job: dict[str, object], action: str) -> dict[str, object]:
     """The `with:` table of the first step of a job that uses `action`, or an empty table."""
-    found = [given(s) for s in job_steps(job) if str(s.get("uses", "")).startswith(f"{action}@")]
-    return found[0] if found else {}
+    return given(step_using(job, action))
+
+
+def ci_test_runtime_cases(check: Check, jobs: dict[str, dict[str, object]]) -> None:
+    """The setup-julia steps, duplicate-min skip guards, shared cache inputs and worker environment
+    of the test jobs of CI.yml."""
+    entry = {"version": "${{ matrix.version }}", "arch": "${{ matrix.arch }}"}
+    latest = ("latest", "matrix.version == 'min'", {"version": "1", "arch": "${{ matrix.arch }}"})
+    setup = {
+        name: [
+            (s.get("id"), s.get("if"), given(s))
+            for s in job_steps(jobs.get(name, {}))
+            if str(s.get("uses", "")).startswith("julia-actions/setup-julia@")
+        ]
+        for name in TESTED
+    }
+    check(
+        setup
+        == {
+            "test": [latest, ("julia", None, entry)],
+            "test-other": [latest, ("julia", None, entry)],
+            "prerelease": [(None, None, entry)],
+        },
+        f"CI.yml: test and test-other resolve Julia 1 before matrix.version on min, and prerelease "
+        f"sets up its matrix entry -> {setup}",
+    )
+    guarded = ("julia-actions/cache", "julia-actions/julia-buildpkg", "julia-actions/julia-runtest")
+    for name in ("test", "test-other"):
+        job = jobs.get(name, {})
+        skips = [s for s in job_steps(job) if s.get("name") == "Skip duplicate min run"]
+        skip: dict[str, object] = skips[0] if skips else {}
+        guards = {action: step_using(job, action).get("if") for action in guarded}
+        check(
+            skip.get("if") == SKIP_MIN_IF
+            and skip.get("shell") == "bash"
+            and skip.get("env") == SKIP_MIN_ENV
+            and 'echo "::notice::' in str(skip.get("run", ""))
+            and guards == dict.fromkeys(guarded, RUN_TEST_IF),
+            f"CI.yml: {name} skips cache, buildpkg and runtest with a notice when min matches 1 -> "
+            f"skip {skip}, guards {guards}",
+        )
+    caches = {name: given_to(jobs.get(name, {}), "julia-actions/cache") for name in TESTED}
+    check(
+        caches
+        == {
+            "test": CI_TEST_CACHE,
+            "test-other": CI_OTHER_CACHE,
+            "prerelease": {"save-always": False},
+        },
+        f"CI.yml: test and test-other share one cache across groups and events and save only on "
+        f"success -> {caches}",
+    )
+    envs = {
+        name: {
+            k: cast("dict[str, object]", jobs.get(name, {}).get("env") or {}).get(k)
+            for k in ("JULIA_NUM_THREADS", "PTR_NUM_JOBS", "OPENBLAS_NUM_THREADS")
+        }
+        for name in TESTED
+    }
+    check(
+        envs
+        == {
+            "test": {
+                "JULIA_NUM_THREADS": JULIA_THREADS,
+                "PTR_NUM_JOBS": UBUNTU_WORKERS,
+                "OPENBLAS_NUM_THREADS": BLAS_THREADS,
+            },
+            "test-other": {
+                "JULIA_NUM_THREADS": JULIA_THREADS,
+                "PTR_NUM_JOBS": OTHER_WORKERS,
+                "OPENBLAS_NUM_THREADS": BLAS_THREADS,
+            },
+            "prerelease": {
+                "JULIA_NUM_THREADS": JULIA_THREADS,
+                "PTR_NUM_JOBS": UBUNTU_WORKERS,
+                "OPENBLAS_NUM_THREADS": BLAS_THREADS,
+            },
+        },
+        f"CI.yml: test, test-other and prerelease set full-core ParallelTestRunner workers and one "
+        f"OpenBLAS thread while keeping two Julia threads -> {envs}",
+    )
 
 
 def matrix(job: dict[str, object]) -> object:
@@ -935,12 +1058,10 @@ def ci_cases(check: Check) -> None:
         f"CI.yml: only test, on Ubuntu with 1, measures and uploads the coverage -> codecov in {codecov}, "
         f"coverage {coverage}",
     )
-    entry = {"version": "${{ matrix.version }}", "arch": "${{ matrix.arch }}"}
-    setup = {name: given_to(jobs.get(name, {}), "julia-actions/setup-julia") for name in TESTED}
+    ci_test_runtime_cases(check, jobs)
     runtest = {name: given_to(jobs.get(name, {}), "julia-actions/julia-runtest") for name in TESTED}
     check(
-        setup == dict.fromkeys(TESTED, entry)
-        and runtest
+        runtest
         == {
             "test": {
                 "check_bounds": "auto",
@@ -950,8 +1071,7 @@ def ci_cases(check: Check) -> None:
             "test-other": {"check_bounds": "auto", "coverage": False, "test_args": "${{ matrix.args }}"},
             "prerelease": {"check_bounds": "auto", "coverage": False},
         },
-        f"CI.yml: test, test-other and prerelease set up the Julia and the architecture of their matrix "
-        f"entry, and test and test-other run the test arguments of their row -> setup {setup}, "
+        f"CI.yml: test and test-other run the test arguments of their row with check_bounds auto -> "
         f"runtest {runtest}",
     )
     on = triggers(data)
@@ -1210,13 +1330,22 @@ def downgrade_cases(check: Check) -> None:
     )
     job = jobs.get("downgrade", {})
     setup = given_to(job, "julia-actions/setup-julia")
+    cache = given_to(job, "julia-actions/cache")
     compat = given_to(job, "julia-actions/julia-downgrade-compat")
     runtest = given_to(job, "julia-actions/julia-runtest")
+    env = cast("dict[str, object]", job.get("env") or {})
     check(
         job.get("needs") == "groups"
         and job.get("continue-on-error") is True
         and matrix(job) == {"group": GROUPS_LIST}
+        and env
+        == {
+            "JULIA_NUM_THREADS": JULIA_THREADS,
+            "PTR_NUM_JOBS": UBUNTU_WORKERS,
+            "OPENBLAS_NUM_THREADS": BLAS_THREADS,
+        }
         and setup == {"version": "min"}
+        and cache == DOWNGRADE_CACHE
         and compat
         == {"mode": "forcedeps", "julia_version": "min", "projects": "., test", "skip": DOWNGRADE_SKIP}
         and runtest
@@ -1227,8 +1356,8 @@ def downgrade_cases(check: Check) -> None:
             "test_args": "${{ matrix.group }}",
         },
         f"the downgrade job runs each group at the lower bounds of both projects, as information -> "
-        f"{ {k: job.get(k) for k in ('needs', 'continue-on-error')} }, {matrix(job)}, {setup}, {compat}, "
-        f"{runtest}",
+        f"{ {k: job.get(k) for k in ('needs', 'continue-on-error')} }, {matrix(job)}, {env}, {setup}, "
+        f"{cache}, {compat}, {runtest}",
     )
 
 

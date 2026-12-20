@@ -363,10 +363,18 @@ the weekly run and a push to `main` do not replace each other's pending run.
 The matrix names Julia versions by alias, `min` and `1`, so the names of the checks stay the same
 in every repository without test groups. `test` and `test-other` share one job name, so a check
 has the same name as in one matrix over the three systems. Branch protection needs those fixed
-names. Only the entry of Julia `1` on Ubuntu measures coverage and sends it to Codecov, once per
-test group, or once with `split = false`. A repository that needs another job gets its own extra
-workflow file, not an edit of this one. No checkout keeps the token, because the build and the
-tests run code of the package and its dependencies.
+names. When `min` resolves to the same Julia release as `1`, `test` and `test-other` skip the
+cache, build and test steps and pass with a notice, keeping the required check names without
+running the suite twice.
+
+`test` and `test-other` share one depot cache across test groups and events of the same platform,
+architecture, Julia alias and coverage mode (`include-matrix: false`), saving only from successful
+jobs. `test`, `test-other` and `prerelease` set `PTR_NUM_JOBS` to the runner's core count (`4` on
+Ubuntu and Windows, `3` on macOS) and `OPENBLAS_NUM_THREADS: 1` while `JULIA_NUM_THREADS: 2` stays
+set for threading tests. Only the entry of Julia `1` on Ubuntu measures coverage and sends it to
+Codecov, once per test group, or once with `split = false`. A repository that needs another job
+gets its own extra workflow file, not an edit of this one. No checkout keeps the token, because
+the build and the tests run code of the package and its dependencies.
 
 ### Test groups
 
@@ -446,7 +454,9 @@ by hand, and weekly with `CI.yml`. GitHub reads no path filter for a tag, so eve
 | `downgrade` | the tests with each direct dependency of `Project.toml` and `test/Project.toml` at the lower bound of its `[compat]` entry, the two resolved together, on Julia `min`, once per test group, or once with `split = false`; information only |
 
 The workflow is advisory: `harness ci-protection` does not require it, because its path filter
-leaves most pull requests without its checks.
+leaves most pull requests without its checks. The `downgrade` job sets `PTR_NUM_JOBS: 4` and
+`OPENBLAS_NUM_THREADS: 1`, shares one depot cache across test groups (`include-matrix: false`),
+and saves only from successful jobs.
 
 ## `workflows/Dependents.yml`
 
