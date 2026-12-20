@@ -333,6 +333,11 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   correct configuration once the grant depends on the user's input. Derive the expectation from
   the rendered file that the tool reads, and test both forms (K2b finish, *Sandbox the agent
   frontends*)
+- **a snapshot of printed output that pins names the compiler generates:** a Lean `#print` of a
+  definition under `#guard_msgs` printed the auxiliary names `_proof_1` and `_proof_2`, so a
+  change of the proof alone changes the snapshot, with no change of the statement. Decide in the
+  spec which printed blocks may hold generated names, and name each such block in the pull
+  request (K, *a plan that registers the claims of formal project notes*)
 
 ## A numerical method
 
@@ -1887,3 +1892,9 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   docstring made four citations of one file stale, and a later rewrap moved them again. After the
   last edit to a cited file, print each cited line with `sed -n '<line>p' <file>` and compare it
   with the entry's claim (NI2c, *Port the solver consumers to the solver package*)
+- **a formal statement that is an instance of its source's statement in another setting:** a
+  claim anchored a Jacobi failure on a phase space to a theorem that shows the same construction
+  failing on `gl(3)`, and the critic read it as a parallel example, not a part of the anchored
+  statement. Decide in the spec, for each such claim, whether the instance states its anchor, and
+  name the part of the source that stays unformalised (K, *a plan that registers the claims of
+  formal project notes*)
