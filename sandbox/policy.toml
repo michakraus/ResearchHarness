@@ -20,6 +20,9 @@ allow = [
     "~/.zprofile",
     "~/.julia",
     "~/.juliaup",
+    # elan's home: the Lean toolchains, which `lean`, `lake` and `lean-lsp-mcp` run through elan.
+    # Without it elan finds no home inside the sandbox and fails.
+    "~/.elan",
     # OpenCode's installer puts the program here on Linux.
     "~/.opencode/bin",
     "~/Library/Caches",

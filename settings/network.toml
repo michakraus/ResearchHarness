@@ -138,6 +138,15 @@ infrastructure = [
     "storage.julialang.net",
     "julialang.org",
     "julialang-s3.julialang.org",
+    # Lean: Lake's Reservoir index and Mathlib's build cache. elan installs no toolchain inside
+    # the sandbox, where its home is read-only, so its release host is not listed.
+    "reservoir.lean-lang.org",
+    "cache.mathlib.org",
+    # Lean: the search services of lean-lsp-mcp (leansearch, Loogle, Lean Finder, premise search)
+    "leansearch.net",
+    "loogle.lean-lang.org",
+    "lean-lsp-proxy.leanfinder.workers.dev",
+    "leanpremise.net",
     # package registries
     "conda.anaconda.org",
     "registry.npmjs.org",
