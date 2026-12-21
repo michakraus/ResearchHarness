@@ -22,7 +22,7 @@ that are not concrete, and non-finite, empty or extreme-scale inputs.
 | a tool that reads files or a tree | 79 |
 | a step that runs a user's script | 20 |
 | a lint cleanup | 5 |
-| a migration of tests or of text | 91 |
+| a migration of tests or of text | 94 |
 | a port of formal proofs | 3 |
 
 An entry names the class of input. Most entries also give the mechanism of the failure and the
