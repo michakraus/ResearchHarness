@@ -523,11 +523,13 @@ binary below an npm prefix. It also runs the client against the real `fatou`, or
 line where none is on the `PATH` (`julia --startup-file=no fatou-lsp-test.jl`). CI runs it on
 Linux.
 
-## `julia-callers.jl`
+## `julia-callers.jl` and `julia-callers-test.jl`
 
 `julia-callers.jl` finds the callers of a function in a running Julia session. It reads the
 lowered code of each method that the target modules define. So it also sees a module-qualified
-definition. Include it in a session that has loaded the packages, for example through Kaimon:
+definition, and a call inside a closure, which it reports under the name of the method that
+encloses the closure. Include it in a session that has loaded the packages, for example through
+Kaimon:
 
 ```julia
 include(".../julia-callers.jl")

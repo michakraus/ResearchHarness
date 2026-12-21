@@ -216,7 +216,7 @@ Then, when `chezmoi` is on the `PATH`, it runs the kit's tests on the hook's int
 hook refuses the push with one line that names it. Without `chezmoi` it prints
 `skip  chezmoi: not found; CI runs the kit's tests`.
 Then it runs the Julia test files that the changed paths of the pushed range select: a change
-to `scripts/mutate.jl` selects `scripts/run-tests-test.jl`, a change to `Project.toml` all twelve,
+to `scripts/mutate.jl` selects `scripts/run-tests-test.jl`, a change to `Project.toml` all thirteen,
 and a change to `README.md` none. It prints each file's name and its usual time before it runs
 it; `scripts/run-tests-test.jl` is silent for about 11 minutes. The hook parses as Python 3.9,
 so the `python3` of macOS runs it up to its start on the environment's interpreter, and refuses
@@ -272,7 +272,7 @@ same lines; `changelog.d/README.md` gives the form. The job fails when the branc
 below `lib/`, `hooks/`, `adapters/`, `bin/`, `scripts/`, `githooks/`, `agents/`, `skills/` or
 `rules/` and adds no fragment. At a release, `harness changelog --apply` joins the fragments into
 `## Unreleased`.
-`.github/workflows/julia.yml` runs the thirteen Julia test files on Julia 1.13, and the rule tests
+`.github/workflows/julia.yml` runs the fourteen Julia test files on Julia 1.13, and the rule tests
 of ast-grep in its job `ast-grep`, when a `.jl` file, `Project.toml`, `githooks/pre-commit`,
 `githooks/pre-push`, a file below `ast-grep/` or the workflow itself changes, on a push to `main`
 or a pull request, and on a manual dispatch. A push to a topic branch runs neither workflow: its
