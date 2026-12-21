@@ -298,13 +298,22 @@ cost that does not depend on the scale.
 
 ## Allocation assertions
 
-**An `@allocated … == 0` assertion measures through a function barrier**, whose arguments have
-concrete types and which calls the function once before it measures:
+**An allocation assertion measures through a function barrier**, whose arguments have concrete
+types and which takes the minimum of several warm readings after one warm-up call (in
+`test/helpers/allocations.jl`):
 
 ```julia
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
+function min_allocated(n::Int, f::F, args...; kw...) where {F}
+    f(args...; kw...)
+    a = typemax(Int)
+    for _ in 1:n
+        a = min(a, @allocated f(args...; kw...))
+    end
+    return a
+end
+min_allocated(f::F, args...; kw...) where {F} = min_allocated(5, f, args...; kw...)
 ```
 
 Where no barrier can hold the call, guard the assertion with `Base.JLOptions().check_bounds != 1`
-and say in the row that `--check-bounds=yes` skips it. A control, `@test allocations(collect, a) > 0`,
+and say in the row that `--check-bounds=yes` skips it. A control, `@test min_allocated(collect, a) > 0`,
 shows that the helper sees an allocation.

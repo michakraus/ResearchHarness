@@ -487,6 +487,19 @@ call with an argument, such as `time(sol)`, or `@test_nowarn @time f()`. A time 
 variable and tested later, as `t = @elapsed f(); @test t < 1`, is a limit of the rule: it is no
 hit. The rule has the `files:` glob `**/test/**/*.jl`.
 
+## `rules/test-bare-allocated.yml`
+
+The rule `test-bare-allocated` finds a `@test` or `@test_broken` (qualified `Test.@test` and
+`Test.@test_broken` too, in macro or call form) whose expression calls `@allocated` or
+`@allocations` (also `Base.@allocated` and `Base.@allocations`). A single reading can carry a
+stray runtime or cross-thread allocation and fail at random, and a bare call at top-level or soft
+scope also counts dispatch boxing. Measure through a function barrier that takes the minimum of
+several warm readings, such as `min_allocated(f, args...)` in `test/helpers/allocations.jl`.
+
+A call of `@allocated` outside `@test`, such as inside a helper function or `@test_nowarn`, is no
+hit. A single reading kept in a variable and tested later, as `b = @allocated f(); @test b == 0`,
+is a limit of the rule: it is no hit. The rule has the `files:` glob `**/test/**/*.jl`.
+
 ## `rules/abstract-field.yml`
 
 The rule `abstract-field` finds a field of a struct, mutable or not, whose declared type is never
@@ -572,9 +585,10 @@ with `debug-probe` must hit exactly `src/probe.jl` and `ext/probe.jl`. A scan wi
 `test-throws-bare-type` must hit exactly `test/throws.jl`, with the severity `error`. A scan with
 `catch-binds-type-name` must hit exactly the three files `catch.jl` under `src/`, `ext/` and
 `test/`, with the severity `error`, and a scan with `catch-variable-unused` the same three files,
-with the severity `warning`. The files `clock.jl`, with one `@test @elapsed(f()) < 1`, and
-`fields.jl`, with one field `a::Any`, are in the same four directories. A scan with
-`test-wall-clock` must hit exactly `test/clock.jl`, and a scan with `abstract-field` exactly
+with the severity `warning`. The files `clock.jl`, with one `@test @elapsed(f()) < 1`, `alloc.jl`, with one
+`@test @allocated(f()) == 0`, and `fields.jl`, with one field `a::Any`, are in the same four
+directories. A scan with `test-wall-clock` must hit exactly `test/clock.jl`, a scan with
+`test-bare-allocated` exactly `test/alloc.jl`, and a scan with `abstract-field` exactly
 `src/fields.jl` and `ext/fields.jl`, each with the severity `error`.
 
 ### The `ast-grep` job of CI
@@ -584,10 +598,11 @@ workflow names `ast-grep/**`, so a change of a rule or a rule test alone starts 
 installs the release 0.51.2 of ast-grep, with its SHA-256, and builds the parser with
 `build-julia.sh`. `research-sgconfig.yml` names its paths relative to `~/Research`, so the job
 writes a configuration with the checkout's absolute paths. Then it runs `ast-grep test` and the
-six scans of `rule-tests/scope/`. The job fails when a test fails, when a test names a rule that
+seven scans of `rule-tests/scope/`. The job fails when a test fails, when a test names a rule that
 does not exist, when a scan does not hit exactly the files that the section above names, or when
 a hit of `test-throws-bare-type`, `catch-binds-type-name`, `catch-variable-unused`,
-`test-wall-clock` or `abstract-field` does not have the severity that the section above names.
+`test-wall-clock`, `test-bare-allocated` or `abstract-field` does not have the severity that the
+section above names.
 
 ## `.gitleaks.toml`
 

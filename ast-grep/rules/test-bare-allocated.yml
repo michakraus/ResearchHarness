@@ -1,0 +1,36 @@
+# A bare `@allocated` or `@allocations` inside `@test` reads a single sample and, at top-level or
+# soft scope, counts dynamic-dispatch boxing as well. A single warm reading can carry a stray
+# runtime or cross-thread allocation and fail at random. Measure through a function barrier that
+# takes the minimum of several warm readings, such as `min_allocated(f, args...)` in
+# `test/helpers/allocations.jl`. Tests live under `test/`, so the rule applies to those files only.
+id: test-bare-allocated
+language: julia
+severity: error
+message: "bare @allocated/@allocations inside @test; take the minimum of warm readings through a function barrier (e.g. min_allocated)"
+files:
+  - "**/test/**/*.jl"
+utils:
+  test-macro:
+    any:
+      - kind: macro_identifier
+        regex: '^@test(_broken)?$'
+      - kind: field_expression
+        has: { kind: macro_identifier, regex: '^@test(_broken)?$' }
+  alloc-macro:
+    kind: macrocall_expression
+    has:
+      nthChild: 1
+      any:
+        - kind: macro_identifier
+          regex: '^@allocat(ed|ions)$'
+        - kind: field_expression
+          has: { kind: macro_identifier, regex: '^@allocat(ed|ions)$' }
+rule:
+  kind: macrocall_expression
+  all:
+    - has: { nthChild: 1, matches: test-macro }
+    - has:
+        any: [ { kind: macro_argument_list }, { kind: argument_list } ]
+        has:
+          stopBy: end
+          matches: alloc-macro

@@ -1,0 +1,23 @@
+id: test-bare-allocated
+valid:
+  - "@test min_allocated(f, x) == 0"
+  - "@test min_allocated(() -> f(x)) == 0"
+  - "@test n_independent(min_allocated(f, a), min_allocated(f, b))"
+  - "function min_allocated(f::F, args...; kw...) where {F}\n    f(args...; kw...)\n    a = typemax(Int)\n    for _ in 1:5\n        a = min(a, @allocated f(args...; kw...))\n    end\n    return a\nend"
+  - "@test_nowarn @allocated f(x)"
+  - "@testset \"x\" begin\n    b = min_allocated(f, x)\n    @test b == 0\nend"
+  - "@test allocated == 0"
+invalid:
+  - "@test @allocated(f(x)) == 0"
+  - "@test (@allocated f(x)) == 0"
+  - "@test (@allocated f(x)) < 1024"
+  - "@test @allocations(f(x)) == 0"
+  - "@test (@allocations f(x)) <= 2"
+  - "@test Base.@allocated(f(x)) == 0"
+  - "@test Base.@allocations(f(x)) == 0"
+  - "Test.@test @allocated(f(x)) == 0"
+  - "@test_broken (@allocated f(x)) == 0"
+  - "Test.@test_broken @allocated(f(x)) == 0"
+  - "@test(@allocated(f(x)) == 0)"
+  - "@test minimum((@allocated f(x)) for _ in 1:5) == 0"
+  - "@testset \"x\" begin\n    @test (@allocated f(x)) == 0\nend"
