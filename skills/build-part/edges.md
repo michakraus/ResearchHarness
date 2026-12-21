@@ -1921,6 +1921,24 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   statement. Decide in the spec, for each such claim, whether the instance states its anchor, and
   name the part of the source that stays unformalised (K, *a plan that registers the claims of
   formal project notes*)
+- **an allocation check on macOS whose array exceeds `libmalloc`'s 2 MiB large-block cache
+  threshold (`2^21` B):** `libmalloc` on macOS arm64 reuses freed large blocks up to 2× larger for
+  allocations above 2 MiB, inflating `@allocated` even under a minimum of five warm readings
+  (`512 × 512 Float64` at `2 101 248` B and `1024 × 1024 Float32` at `4 194 368` B flaked under GC
+  churn while staying flat at `256 × 256`). Keep the measured array at or below 2 MiB and
+  stress-test the check under GC churn and larger prior frees (P2 round 1a, *Make the allocation
+  checks robust*)
+- **a unit test of a minimum-of-`n` allocation helper that spikes only on the first or interior
+  reading, or passes no keyword arguments:** a mutant that keeps only the last reading
+  (`bytes = @allocated ...`) or drops `; kw...` passes every assertion. Spike on the final reading
+  (`n + 1`) as well as an interior reading, and pass required keyword arguments whose values
+  control the allocation (P1 and P2 round 1a, *Make the allocation checks robust*)
+- **a positive allocation control that relies on compiler-elidable `SubArray` view allocations:** a
+  comparison kernel whose only allocations on Julia 1.12 and 1.13 are `@views` column views
+  allocates `0` B on Julia 1.14-rc1 and nightly once escape analysis eliminates the views, turning
+  the `> 0` control red on newer Julia versions. Use a positive control whose heap allocation
+  escapes into a caller-visible reference so no compiler pass can elide it (P1 CI `Julia pre`, the
+  optimiser package, *Make the allocation checks robust*)
 
 ## A port of formal proofs
 
