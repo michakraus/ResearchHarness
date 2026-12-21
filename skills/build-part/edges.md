@@ -20,6 +20,7 @@ pull request to the harness, as step 6 of the build-part skill says; after the m
 - [A step that runs a user's script](#a-step-that-runs-a-users-script)
 - [A lint cleanup](#a-lint-cleanup)
 - [A migration of tests or of text](#a-migration-of-tests-or-of-text)
+- [A port of formal proofs](#a-port-of-formal-proofs)
 
 ## Every part whose code takes numbers
 
@@ -1920,3 +1921,16 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   statement. Decide in the spec, for each such claim, whether the instance states its anchor, and
   name the part of the source that stays unformalised (K, *a plan that registers the claims of
   formal project notes*)
+
+## A port of formal proofs
+
+- **a ported Lean file that keeps imports its proofs do not use:** the prototype's imports come
+  along, the build passes, and no check reads them. Elaborate the file once without each Mathlib
+  import that the spec does not name (B and B2, *a plan that ports a book's Lean prototype*)
+- **a ported docstring that states more than its theorem:** the docstring repeats the source's
+  hypotheses and conclusions while the statement takes fewer. Read each docstring against its
+  binder list, not against the source (F, *a plan that ports a book's Lean prototype*)
+- **a findings check that lists the correction numbers it requires:** a findings section that
+  omits a correction which a claimed counterexample formalises still passes, because the list
+  comes from the spec's prose. Derive the list from the claims' anchors and their
+  counterexamples (H, *a plan that ports a book's Lean prototype*)
