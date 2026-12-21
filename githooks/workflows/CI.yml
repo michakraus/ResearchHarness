@@ -413,6 +413,7 @@ jobs:
                   fi
                   julia --project=docs - <<'JULIA'
                   using Markdown
+                  using REPL
                   using TOML
                   using Documenter: DocMeta, doctest
 

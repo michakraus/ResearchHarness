@@ -1595,7 +1595,7 @@ def doctest_reach_cases(check: Check, tmp: pathlib.Path, julia: str) -> None:
         and "stub-doctest:Probe" in p.stdout
         and "Doctest coverage: 7/7 block(s) in src/, 2 in docs/src/." in p.stdout,
         f"doctest reach passes on a package with 7 src/ and 2 docs/src/ blocks -> "
-        f"{p.returncode}, {p.stdout.strip()!r}, {p.stderr.strip()[-300:]!r}",
+        f"{p.returncode}, {p.stdout.strip()!r}, {p.stderr.strip()[:400]!r}",
     )
     orphan = write_probe_package(
         tmp / "orphan" / "OrphanProbe",
@@ -1643,7 +1643,7 @@ def doctest_reach_cases(check: Check, tmp: pathlib.Path, julia: str) -> None:
     check(
         p.returncode == 0 and "Doctest coverage: 0/0 block(s) in src/, 0 in docs/src/." in p.stdout,
         f"doctest reach passes on a package with no doctests -> "
-        f"{p.returncode}, {p.stdout.strip()!r}, {p.stderr.strip()[-300:]!r}",
+        f"{p.returncode}, {p.stdout.strip()!r}, {p.stderr.strip()[:400]!r}",
     )
     custom = write_probe_package(
         tmp / "custom" / "SetupProbe",
@@ -1660,7 +1660,7 @@ def doctest_reach_cases(check: Check, tmp: pathlib.Path, julia: str) -> None:
         and "stub-doctest:SetupProbe" in p.stdout
         and "Doctest coverage: 1/1 block(s) in src/, 0 in docs/src/." in p.stdout,
         f"doctest reach runs docs/doctestsetup.jl when present and passes -> "
-        f"{p.returncode}, {p.stdout.strip()!r}, {p.stderr.strip()[-300:]!r}",
+        f"{p.returncode}, {p.stdout.strip()!r}, {p.stderr.strip()[:400]!r}",
     )
 
 
