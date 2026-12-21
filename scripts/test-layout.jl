@@ -23,7 +23,7 @@
 # prints the required checks that they give.
 #
 # Two rules are not checked here, because no layout shows them: D6, the 60 s budget of a `core`
-# file, cold, and the JET half of D4, `test/quality/jet.jl` where the package has a hot or kernel
+# file, cold, and the JET part of D4, `test/quality/jet.jl` where the package has a hot or kernel
 # path. `run-tests.jl <repository> core` reports D6.
 #
 # The rule `compat` keeps the bounds in one place: the [compat] table of test/Project.toml or
@@ -184,6 +184,17 @@ const GATE = r"\b(ARGS|ENV)\b"
 const ISSUE = r"#\d+|issues/\d+"
 # the top-level directories of test/ that mirror no directory of src/
 const OWN_DIRS = ("quality", "helpers", "integration", "verification", "devices")
+const EXPLICIT_IMPORTS_CHECKS = (
+    :check_no_implicit_imports,
+    :check_no_stale_explicit_imports,
+    :check_all_explicit_imports_via_owners,
+    :check_all_explicit_imports_are_public,
+    :check_all_qualified_accesses_via_owners,
+    :check_all_qualified_accesses_are_public,
+    :check_no_self_qualified_accesses)
+const PUBLIC_CHECKS = (
+    :all_explicit_imports_are_public,
+    :all_qualified_accesses_are_public)
 
 function group_of(cond)
     cond isa Expr && cond.head === :call && length(cond.args) == 3 &&
@@ -542,6 +553,82 @@ function is_device_skip(m)
         m.args[3:end] in ([:(Metal.functional())], [:(CUDA.functional())])
 end
 
+"Whether `ex` is a `@test_broken` call or a `@test` call with `broken =` set."
+function is_broken_test(ex)
+    ex isa Expr && ex.head === :macrocall || return false
+    name = callee(ex)
+    name === Symbol("@test_broken") && return true
+    name === Symbol("@test") && any(a -> is_mark(a, :broken), ex.args[3:end]) && return true
+    return false
+end
+
+"Standalone ExplicitImports `check_*` calls in `ex` outside a broken-test macro."
+function bare_ei_checks(ex, out = Symbol[])
+    ex isa Expr || return out
+    is_broken_test(ex) && return out
+    (ex.head === :call || is_broadcast(ex)) &&
+        callee(ex) in EXPLICIT_IMPORTS_CHECKS && push!(out, callee(ex))
+    foreach(a -> bare_ei_checks(a, out), ex.args)
+    return out
+end
+
+"Whether `ast` imports or calls ExplicitImports."
+function uses_explicit_imports(ast)
+    any(ex -> mentions(ex, :ExplicitImports),
+        collect_exprs(ex -> ex.head in (:using, :import), ast)) ||
+        !isempty(calls_to((:test_explicit_imports, EXPLICIT_IMPORTS_CHECKS...), ast))
+end
+
+"Check the D4 ExplicitImports rules on `test/quality/aqua.jl` and `test/quality/explicit_imports.jl`."
+function explicit_imports_violations(v, repo, L, q, testproj)
+    aqua = q("aqua.jl")
+    if isfile(aqua)
+        ast = parsefile(aqua)
+        ast !== nothing && uses_explicit_imports(ast) &&
+            v("D4", "test/quality/aqua.jl runs ExplicitImports; move it to test/quality/explicit_imports.jl")
+    end
+    ei = q("explicit_imports.jl")
+    isfile(ei) || return
+    expected_group = "quality" in default_groups(repo) ? "quality" : "core"
+    for e in filter(e -> e.path == ei, L.entries)
+        e.group == expected_group ||
+            v("D4",
+                "test/quality/explicit_imports.jl is in group \"$(something(e.group, "none"))\", not \"$expected_group\"")
+    end
+    if isfile(testproj)
+        tp = TOML.parsefile(testproj)
+        haskey(get(tp, "deps", Dict()), "ExplicitImports") ||
+            v("D4",
+                "test/quality/explicit_imports.jl exists and test/Project.toml does not list ExplicitImports in [deps]")
+    end
+    ast = parsefile(ei)
+    ast === nothing && return
+    tei_calls = calls_to((:test_explicit_imports,), ast)
+    isempty(tei_calls) &&
+        v("D4", "test/quality/explicit_imports.jl does not call `test_explicit_imports`")
+    disabled = Symbol[]
+    for call in tei_calls
+        args = is_broadcast(call) ? call.args[2].args : call.args[2:end]
+        for arg in args
+            kws = arg isa Expr && arg.head === :parameters ? arg.args : (arg,)
+            for kw in kws
+                if kw isa Expr && kw.head in (:kw, :(=)) && length(kw.args) == 2 &&
+                   kw.args[1] in PUBLIC_CHECKS && kw.args[2] === false
+                    push!(disabled, kw.args[1])
+                end
+            end
+        end
+    end
+    for kw in unique(disabled)
+        v("D4",
+            "test/quality/explicit_imports.jl disables `$kw = false`; pass an `ignore` list instead")
+    end
+    for c in unique(bare_ei_checks(ast))
+        v("D4",
+            "test/quality/explicit_imports.jl calls `$c` directly; use `test_explicit_imports` instead")
+    end
+end
+
 """
 The lines of a test file that mark a test as broken or skipped, as `line => what`: each
 `@test_broken` and `@test_skip`, each `@test` with a `broken =` or `skip =` keyword, and each line
@@ -804,6 +891,7 @@ function violations(repo)
     # D4, D9: the quality files
     q(f) = normpath(joinpath(t, "quality", f))
     isfile(q("aqua.jl")) || v("D4", "test/quality/aqua.jl does not exist")
+    explicit_imports_violations(v, repo, L, q, testproj)
     src = joinpath(repo, "src")
     docs = vcat(files_in(src, ".jl"), files_in(joinpath(repo, "docs", "src"), ".md"))
     if any(f -> occursin("jldoctest", read(f, String)), docs) && !isfile(q("doctests.jl"))

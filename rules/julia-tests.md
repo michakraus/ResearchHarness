@@ -98,9 +98,46 @@ tagged with its rule, and exits 1 if there is any.
   directory. A test of several source files is in their deepest common directory. A test of the
   whole package is under `test/integration/`. `quality/`, `helpers/`, `integration/`,
   `verification/` and `devices/` mirror no directory of `src/`.
-- **The quality files are under `test/quality/`.** `aqua.jl` is in every package. `jet.jl` is where
-  the package has a hot or kernel path. `doctests.jl` is where the package has doctests, and it is
-  in the group `doctests` only.
+- **The quality files are under `test/quality/`.** `aqua.jl` is in every package.
+  `explicit_imports.jl` runs ExplicitImports in its own file, never inside `aqua.jl`. `jet.jl` is
+  where the package has a hot or kernel path. `doctests.jl` is where the package has doctests, and
+  it is in the group `doctests` only.
+- **`test/quality/explicit_imports.jl` checks the package and its tested extensions in one form.**
+  It sits in the group `quality` when `test/ci-groups.toml` defines `quality`, and in `core`
+  otherwise (matching `aqua.jl`). `test/Project.toml` lists `ExplicitImports` in `[deps]` with
+  `[compat] ExplicitImports = "1.15"`. Call `test_explicit_imports(<Package>; ...)` rather than
+  standalone `check_*` calls (which appear only inside `@test_broken` for a tracked issue), so no
+  check drops out silently. Keep `no_implicit_imports` on when the package is clean, and set
+  `no_implicit_imports = false` otherwise. Keep `all_explicit_imports_are_public` and
+  `all_qualified_accesses_are_public` on (never `false`); pass a named `ignore` tuple with a comment
+  naming the owner of each name. Check every extension whose trigger packages are in
+  `test/Project.toml` by its module (`Base.get_extension(<Package>, :<Ext>)`), and name any skipped
+  extension in a comment.
+
+  ```julia
+  using ExplicitImports
+  using <Package>
+  using Test
+
+  # Each name in an ignore tuple carries its owner in a comment.
+  const NON_PUBLIC_IMPORTS = (
+      :SomeInternal,  # UpstreamPkg
+  )
+  const NON_PUBLIC_QUALIFIED = (
+      :RefValue,      # Base
+  )
+
+  test_explicit_imports(<Package>;
+      no_implicit_imports = false,
+      all_explicit_imports_are_public = (; ignore = NON_PUBLIC_IMPORTS),
+      all_qualified_accesses_are_public = (; ignore = NON_PUBLIC_QUALIFIED))
+
+  # Check each extension whose triggers are in test/Project.toml.
+  # using <TriggerPkg>
+  # const EXT = Base.get_extension(<Package>, :<ExtName>)
+  # @test EXT isa Module
+  # test_explicit_imports(EXT)
+  ```
 - **Every file under `test/` is listed once in `runtests.jl`**, or is a helper under
   `test/helpers/`. A helper is included by the test files that use it, and never listed.
 - **A separate suite is outside the convention**: a top-level directory of `test/` with a

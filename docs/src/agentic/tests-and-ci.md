@@ -18,7 +18,8 @@ that its arguments name:
 | `metal`, `cuda` | the tests of a device backend | `metal` by default on Apple silicon, where the package has it; otherwise when named |
 | `broken` | a file that cannot load, with its issue | when named |
 
-Aqua and, where the package has a hot path, JET run as quality tests in `test/quality/`. The rule
+Aqua, ExplicitImports and, where the package has a hot path, JET run as quality tests in
+`test/quality/`. The rule
 [`julia-tests`](../components/rules.md#julia-tests) states the layout, and `test-layout.jl` checks
 it on every commit that touches `test/`. A fixed layout lets a script, not the agent, decide which
 tests a change reaches.
