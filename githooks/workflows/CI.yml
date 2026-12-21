@@ -477,8 +477,9 @@ jobs:
                       fence_char = '\0'
                       fence_len = 0
                       for line in eachline(path)
+                          inner = replace(line, r"^(?:[ \t]*>)*" => "")
                           if fence_len == 0
-                              fm = match(r"^[ \t]*(`{3,}|~{3,})(.*)$", line)
+                              fm = match(r"^[ \t]*(`{3,}|~{3,})(.*)$", inner)
                               if fm !== nothing
                                   ch = fm.captures[1][1]
                                   info = strip(fm.captures[2])
@@ -489,7 +490,7 @@ jobs:
                                   end
                               end
                           else
-                              s = strip(line)
+                              s = strip(inner)
                               if julia && s == "\"\"\""
                                   fence_len = 0
                                   continue

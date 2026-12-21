@@ -43,10 +43,11 @@ a temporary directory. No subcommand of its own; `githooks.selftest` runs them.
   and a push to a branch. A group twice, and each value of `split` and `once` that it refuses, writes
   nothing and is refused with the text that names the key. Where `julia` is on the PATH, the Julia
   script of its `doctest` job, run against fixture packages with a stub `Documenter`, passes on a
-  package with top-level, submodule, multi-binding, `@eval`-generated, admonition, tilde-fenced,
-  same-line-closed and manual `jldoctest` blocks beside a nested 4-backtick block, a commented-out
-  fence and an empty submodule, passes on an empty package and on one with `docs/doctestsetup.jl`,
-  and fails naming the file on an un-included `src/` file and on a docstring detached by a comment.
+  package with top-level, submodule, multi-binding, `@eval`-generated, admonition, blockquote,
+  tilde-fenced, same-line-closed and manual `jldoctest` blocks beside a nested 4-backtick block, a
+  commented-out fence and an empty submodule, passes on an empty package and on one with
+  `docs/doctestsetup.jl`, and fails naming the file on an un-included `src/` file and on a docstring
+  detached by a comment.
 - githooks/workflows/Downgrade.yml: its name, its triggers with their paths, the tags and the cron,
   the concurrency group of CI.yml, the `groups` job of CI.yml, and its downgrade job; `actionlint`
   passes on both CI.yml and Downgrade.yml, where it is on the PATH.
@@ -1453,6 +1454,7 @@ def write_probe_package(
 ) -> pathlib.Path:
     """Write a minimal Julia package at `pkg` with `sources` under `src/` and optional `docs` under
     `docs/`."""
+    pkg.mkdir(parents=True, exist_ok=True)
     (pkg / "Project.toml").write_text(f'name = "{name}"\nuuid = "{uuid}"\nversion = "0.1.0"\n')
     for rel, body in sources.items():
         path = pkg / "src" / rel
@@ -1491,6 +1493,14 @@ multi_a, multi_b
     ~~~
 """
 in_admonition() = 4
+
+"""
+> ```jldoctest
+> julia> 5 + 5
+> 10
+> ```
+"""
+in_blockquote() = 10
 
 """
 ````markdown
@@ -1583,8 +1593,8 @@ def doctest_reach_cases(check: Check, tmp: pathlib.Path, julia: str) -> None:
         p.returncode == 0
         and "stub-setdocmeta:Probe:DocTestSetup:true" in p.stdout
         and "stub-doctest:Probe" in p.stdout
-        and "Doctest coverage: 6/6 block(s) in src/, 2 in docs/src/." in p.stdout,
-        f"doctest reach passes on a package with 6 src/ and 2 docs/src/ blocks -> "
+        and "Doctest coverage: 7/7 block(s) in src/, 2 in docs/src/." in p.stdout,
+        f"doctest reach passes on a package with 7 src/ and 2 docs/src/ blocks -> "
         f"{p.returncode}, {p.stdout.strip()!r}, {p.stderr.strip()[-300:]!r}",
     )
     orphan = write_probe_package(
@@ -2062,7 +2072,10 @@ def cases(check: Check) -> None:
         downgrade_cases(check)
         lint_cases(check)
         if julia is None:
-            print("skip  githooks: no julia on the PATH; dependents.jl and verify-workflows.jl do not run")
+            print(
+                "skip  githooks: no julia on the PATH; CI.yml doctest, dependents.jl and "
+                "verify-workflows.jl do not run"
+            )
             return
         (tmp / "doctest").mkdir()
         doctest_reach_cases(check, tmp / "doctest", julia)

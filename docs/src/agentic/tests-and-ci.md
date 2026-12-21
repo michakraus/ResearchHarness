@@ -94,7 +94,7 @@ matches its template:
 | `test` | the tests on Julia `min` and `1` on Ubuntu, once per test group, or once with `split = false`: on `min`, without the groups of `once` for a pull request and a push to a branch | yes |
 | `test-other` | the tests on macOS and Windows once every `test` job passes, once per test group, or once with `split = false`: on Julia `1` for a pull request and a push to a branch, without the groups of `once`; on `min` and `1`, with every group, for the weekly run, a tag and a run by hand | yes, on `1` |
 | `prerelease` | the tests on Julia `pre` and `nightly` on Ubuntu, on every event | no: information only |
-| `doctest` | the doctests of the docstrings and of the manual, where `docs/Project.toml` exists, and a per-file check that every `jldoctest` block in `src/` was reached | yes |
+| `doctest` | the doctests of the docstrings and of the manual, where `docs/Project.toml` exists, and a per-file check that every `jldoctest` block in `src/` is reached | yes |
 | `Downgrade.yml` | the tests with each direct dependency at the lower bound of its `[compat]` entry, once per test group, or once with `split = false`, on a change of `Project.toml` or `test/Project.toml`, on a tag and weekly | no: information only |
 | `Documenter.yml` | the documentation build and its deploy | no |
 | `TagBot.yml`, `codecov.yml`, `dependabot.yml` | the tag of a registered release, the coverage threshold, the weekly `[compat]` proposals | no |
