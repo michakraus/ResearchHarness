@@ -1125,7 +1125,7 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   constructor:** moving a solver state of size `S` into the buffers makes a fresh-buffer step
   allocate `W + S + R`. A mutant that builds a solver inside the step allocates `b_shared = S + R`
   on shared buffers and `b_fresh = W + 2S + R` on fresh buffers, so `b_shared / b_fresh` stays
-  below `1/2` whenever `W > 0`, and the mutant survives `b_shared ≤ b_fresh ÷ 2`. Assert
+  below `1/2` whenever `W > R`, and the mutant survives `b_shared ≤ b_fresh ÷ 2`. Assert
   `b_shared ≤ b_buffers ÷ 2` beside it, where `b_buffers = W + S` is the allocation of building
   the buffers, so the mutant does not count `S` twice in the denominator (U round 1, *an audit of
   a Vlasov solver package*)
