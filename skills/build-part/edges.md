@@ -880,6 +880,14 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   the test guards against still lies far outside it (build round 2 of the integrator package's
   projection reset, *Redesign the solver interface of the integrators' base package and the
   integrator package*)
+- **a test or benchmark fixture whose initial field places a grid velocity on a periodic wrapping
+  discontinuity:** when simultaneous zero field and zero forcing hold a Nyquist velocity at the
+  Brillouin zone boundary `-Vmax`, a 1-ulp round-off sign flip across Julia versions or platforms
+  wraps the velocity to `+Vmax`, flipping the sign of a linear moment (such as the `k = 0`
+  current) and turning a time-reversibility or base-vs-head check into an `O(1)` jump while
+  quadratic energies stay unchanged. Shift the initial field off the boundary with a
+  divergence-free offset and guard the fixture with a `±eps(T)` perturbation before reversal
+  (E round 1 CI, *a Vlasov-package audit plan*)
 
 ## A type or an interface
 
