@@ -1100,7 +1100,8 @@ end
     for body in (
         "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture)\n",
         "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture;\n    no_implicit_imports = false,\n    all_explicit_imports_are_public = (; ignore = (:foo,)),\n    all_qualified_accesses_are_public = (; ignore = (:bar,)))\n",
-        "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture; no_stale_explicit_imports = false)\n@test_broken check_no_stale_explicit_imports(Fixture) === nothing  # issue #4\n")
+        "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture; no_stale_explicit_imports = false)\n@test_broken check_no_stale_explicit_imports(Fixture) === nothing  # issue #4\n",
+        "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture; no_stale_explicit_imports = false)\n@test check_no_stale_explicit_imports(Fixture) === nothing broken = true  # issue #4\n")
         code, lines = check(fixture(merge(ei_core, Changes("test/quality/explicit_imports.jl" => body))))
         @test code == 0
         @test isempty(lines)
@@ -1160,18 +1161,19 @@ end
     @test code == 1
     @test any(l -> occursin("[D4] test/quality/explicit_imports.jl exists and test/Project.toml does not list ExplicitImports in [deps]", l), lines)
 
-    # standalone check_* calls instead of test_explicit_imports
+    # standalone check_* calls (including broadcast) instead of test_explicit_imports
     code, lines = check(fixture(merge(ei_core, Changes("test/quality/explicit_imports.jl" =>
-        "using ExplicitImports, Fixture, Test\n@test check_no_implicit_imports(Fixture) === nothing\n"))))
+        "using ExplicitImports, Fixture, Test\n@test check_no_implicit_imports(Fixture) === nothing\ncheck_no_stale_explicit_imports.((Fixture,))\n"))))
     @test code == 1
     @test any(l -> occursin("[D4] test/quality/explicit_imports.jl does not call `test_explicit_imports`", l), lines)
     @test any(l -> occursin("[D4] test/quality/explicit_imports.jl calls `check_no_implicit_imports` directly", l), lines)
+    @test any(l -> occursin("[D4] test/quality/explicit_imports.jl calls `check_no_stale_explicit_imports` directly", l), lines)
 
-    # disabling public checks with `= false`
+    # disabling public checks with `= false` (deduplicated across calls)
     for kw in ("all_explicit_imports_are_public", "all_qualified_accesses_are_public")
         code, lines = check(fixture(merge(ei_core, Changes("test/quality/explicit_imports.jl" =>
-            "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture; $kw = false)\n"))))
+            "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture; $kw = false)\ntest_explicit_imports(Fixture; $kw = false)\n"))))
         @test code == 1
-        @test any(l -> occursin("[D4] test/quality/explicit_imports.jl disables `$kw = false`", l), lines)
+        @test count(l -> occursin("[D4] test/quality/explicit_imports.jl disables `$kw = false`", l), lines) == 1
     end
 end

@@ -23,7 +23,7 @@
 # prints the required checks that they give.
 #
 # Two rules are not checked here, because no layout shows them: D6, the 60 s budget of a `core`
-# file, cold, and the JET half of D4, `test/quality/jet.jl` where the package has a hot or kernel
+# file, cold, and the JET part of D4, `test/quality/jet.jl` where the package has a hot or kernel
 # path. `run-tests.jl <repository> core` reports D6.
 #
 # The rule `compat` keeps the bounds in one place: the [compat] table of test/Project.toml or
@@ -566,7 +566,8 @@ end
 function bare_ei_checks(ex, out = Symbol[])
     ex isa Expr || return out
     is_broken_test(ex) && return out
-    ex.head === :call && callee(ex) in EXPLICIT_IMPORTS_CHECKS && push!(out, callee(ex))
+    (ex.head === :call || is_broadcast(ex)) &&
+        callee(ex) in EXPLICIT_IMPORTS_CHECKS && push!(out, callee(ex))
     foreach(a -> bare_ei_checks(a, out), ex.args)
     return out
 end
@@ -605,17 +606,22 @@ function explicit_imports_violations(v, repo, L, q, testproj)
     tei_calls = calls_to((:test_explicit_imports,), ast)
     isempty(tei_calls) &&
         v("D4", "test/quality/explicit_imports.jl does not call `test_explicit_imports`")
+    disabled = Symbol[]
     for call in tei_calls
-        for arg in call.args[2:end]
+        args = is_broadcast(call) ? call.args[2].args : call.args[2:end]
+        for arg in args
             kws = arg isa Expr && arg.head === :parameters ? arg.args : (arg,)
             for kw in kws
                 if kw isa Expr && kw.head in (:kw, :(=)) && length(kw.args) == 2 &&
                    kw.args[1] in PUBLIC_CHECKS && kw.args[2] === false
-                    v("D4",
-                        "test/quality/explicit_imports.jl disables `$(kw.args[1]) = false`; pass an `ignore` list instead")
+                    push!(disabled, kw.args[1])
                 end
             end
         end
+    end
+    for kw in unique(disabled)
+        v("D4",
+            "test/quality/explicit_imports.jl disables `$kw = false`; pass an `ignore` list instead")
     end
     for c in unique(bare_ei_checks(ast))
         v("D4",
