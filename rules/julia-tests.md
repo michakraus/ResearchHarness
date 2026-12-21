@@ -145,6 +145,17 @@ tagged with its rule, and exits 1 if there is any.
   inherits the session's setting on 1.13. Beside a `check_bounds == 0` guard, write "skipped where
   a run forces `--check-bounds=yes`", never "`Pkg.test()` skips this". Where a single-point
   assertion is unavoidable, reproduce it under `--check-bounds=yes` before you believe it.
+- **Every allocation assertion takes the minimum of several warm readings through a function
+  barrier**, never a single `@allocated` reading and never a bare `@allocated` or `@allocations`
+  inside `@test` (enforced on added lines by the ast-grep rule `test-bare-allocated`). A single
+  reading can carry a stray runtime or cross-thread allocation and fail at random; a bare
+  `@allocated` or a closure over a non-const global or reassigned local also counts dispatch
+  boxing. Put the barrier in `test/helpers/allocations.jl` — `min_allocated(f::F, args...; kw...)`
+  (default 5 warm readings after one warm-up call) with positional
+  `min_allocated(n::Int, f::F, args...; kw...)` so `n` never collides with `f`'s keywords — and
+  check a positive control that allocates so the barrier cannot hide real allocations. For a
+  stateful call (`solve!`, `integrate!`, `step!`), reset the state before each reading or take the
+  minimum across steps of a run.
 - **An allocation assertion between two sizes is a difference under a stated tolerance**, never an
   exact equality: Windows quantises the figures by 16 bytes, in both directions. Pick the sizes so
   the tolerance sits orders of magnitude below what it must catch. A ceiling on the absolute figure

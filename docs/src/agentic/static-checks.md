@@ -81,7 +81,7 @@ breaking one.
 ## Syntax rules
 
 Some defects have a fixed shape in the syntax tree, and ast-grep finds them with the Julia
-grammar. The harness has twelve such rules, each with a test of positive and negative snippets:
+grammar. The harness has thirteen such rules, each with a test of positive and negative snippets:
 
 | rule | severity | finds |
 |:--|:--|:--|
@@ -93,6 +93,7 @@ grammar. The harness has twelve such rules, each with a test of positive and neg
 | `test-throws-bare-type` | `error` | `@test_throws` with a bare type in `test/`, which passes on any exception of that type |
 | `catch-binds-type-name` | `error` | `catch MethodError`, which binds a variable of that name and catches every exception |
 | `test-wall-clock` | `error` | a `@test` in `test/` that reads the wall clock, as `@elapsed`, `@time`, `@belapsed`, `time()`, `time_ns()` or `now()`, so its verdict follows the load of the machine |
+| `test-bare-allocated` | `error` | a `@test` or `@test_broken` in `test/` that calls `@allocated` or `@allocations` directly, instead of taking the minimum of warm readings through a function barrier |
 | `abstract-field` | `error` | a struct field in `src/` or `ext/` of type `Any`, `Function`, `Real`, `AbstractArray`, a bare `Vector`, `Matrix` or `Array`, or a type with a parameter `<:…` |
 | `unspecialised-callable` | `warning` | a `::Function` or `::Base.Callable` argument that the method only passes on or stores, so Julia does not specialise on it |
 | `float-accumulator` | `warning` | an accumulator started from a `Float64` literal in generic code |
