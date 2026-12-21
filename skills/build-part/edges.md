@@ -358,6 +358,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   type that the test passes there converts exactly — a seed `c = Δ` in `Float64` whose only off-type
   value is `1.0f0`. Name the mutant as caught in the precision that kills it, and say why the other
   cannot (M1b verify 3, *Simplify the optimiser package and the learning package for 0.9*)
+- **a precision wider than `Float64` that the base accepts, on a path that the part moves to a
+  dependency's routine that only LAPACK types reach:** a local copy that decomposed in `Float64`
+  and converted to `T` built a `BigFloat` model; the dependency's operator calls `eigen` in `T`
+  and raises a `MethodError`. A spec that decides `Float32` and `Float16` leaves it open, and a
+  parallel part's merged test can be the first to name it. List every element type the base
+  accepts, wider ones included, and decide each (S3 after the finish, an MHD package's audit plan)
 - a first trial step of `Inf`, or above the caller's ceiling; an invalid ceiling
 - an empty, a one-element or a zero-width case; the edge of a grid
 - **a reversed interval or domain (`lo > hi`) that the base type already accepts:** its steps are

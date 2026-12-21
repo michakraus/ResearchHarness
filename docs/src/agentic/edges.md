@@ -17,7 +17,7 @@ that are not concrete, and non-finite, empty or extreme-scale inputs.
 | kind of part | entries |
 |:--|--:|
 | a part that predicts what another tool reads or does | 64 |
-| a numerical method | 104 |
+| a numerical method | 105 |
 | a type or an interface | 54 |
 | a tool that reads files or a tree | 79 |
 | a step that runs a user's script | 20 |
