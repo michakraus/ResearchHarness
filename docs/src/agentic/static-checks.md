@@ -33,7 +33,7 @@ deleted, so that the instructions do not grow and nothing says the same thing tw
 | [public API diff](#the-public-api-before-a-release) | a public name or method that goes away | the `julia-release` skill, before a release | yes: the skill stops and asks you |
 | Aqua | piracy, ambiguities, stale dependencies and other package defects | the package's quality tests, `test/quality/aqua.jl` | yes, in the tests |
 | JET | type instabilities on chosen calls | the package's quality tests, where it has a hot path | yes, in the tests |
-| [ast-grep rules](#syntax-rules) | twelve classes of defect from the reviews | pre-commit, on the staged files, as [stage 2.7](../components/githooks.md#pre-commit-pre-commit-jl-and-pre-commit-test-jl); the harness CI, on its own rule tests | a rule of severity `error`, on a line that the commit adds |
+| [ast-grep rules](#syntax-rules) | thirteen classes of defect from the reviews | pre-commit, on the staged files, as [stage 2.7](../components/githooks.md#pre-commit-pre-commit-jl-and-pre-commit-test-jl); the harness CI, on its own rule tests | a rule of severity `error`, on a line that the commit adds |
 | ruff and basedpyright | style, lint and strict types of the harness's Python | the harness's own pre-commit and pre-push hooks, and its CI | yes |
 
 The pre-commit hook comes from the harness and is the same in every package: `harness githooks

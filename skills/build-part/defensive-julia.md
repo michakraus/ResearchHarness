@@ -564,8 +564,8 @@ function rhs!(r, x, c)
 end
 ```
 
-- **Check:** `@test (@allocated rhs!(r, x, c)) == 0` after a warm-up, behind a function
-  barrier, at two sizes.
+- **Check:** `@test min_allocated(rhs!, r, x, c) == 0` through a function barrier
+  (`test/helpers/allocations.jl`), at two sizes.
 - **Edge:** *A type or an interface*: "a mutable static array offered as an iterate", "a batch
   applied by indexing one sample per step".
 
