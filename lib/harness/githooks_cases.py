@@ -30,7 +30,8 @@ a temporary directory. No subcommand of its own; `githooks.selftest` runs them.
 - githooks/workflows/CI.yml: which job waits for which, so that test-other starts only after test
   and prerelease waits for nothing; that test-other runs after no failure; the matrix, the name and
   the continue-on-error of each job; that static runs check.jl range on a pull request alone and
-  installs JuliaFormatter in the range of the harness's [compat]; the
+  installs JuliaFormatter in the range of the harness's [compat]; that doctest checks reachability
+  of every `jldoctest` block in `src/` after `doctest(m)`; the
   coverage of test alone; the duplicate `min` skip steps and guards, the shared cache keys and
   `include-matrix: false`, and `PTR_NUM_JOBS` and `OPENBLAS_NUM_THREADS` on the test jobs; the
   triggers with the weekly cron, and the concurrency group with the event. The script of its
@@ -40,10 +41,16 @@ a temporary directory. No subcommand of its own; `githooks.selftest` runs them.
   branch and on `min` and `1` for a tag, the schedule, a run by hand and `merge_group`; one row per
   entry with `split = false`, and the groups of `once` on Ubuntu with `1` alone on a pull request
   and a push to a branch. A group twice, and each value of `split` and `once` that it refuses, writes
-  nothing and is refused with the text that names the key.
+  nothing and is refused with the text that names the key. Where `julia` is on the PATH, the Julia
+  script of its `doctest` job, run against fixture packages with a stub `Documenter`, passes on a
+  package with top-level, submodule, multi-binding, `@eval`-generated, admonition, blockquote,
+  tilde-fenced, same-line-closed and manual `jldoctest` blocks beside a nested 4-backtick block, a
+  commented-out fence and an empty submodule, passes on an empty package and on one with
+  `docs/doctestsetup.jl`, and fails naming the file on an un-included `src/` file and on a docstring
+  detached by a comment.
 - githooks/workflows/Downgrade.yml: its name, its triggers with their paths, the tags and the cron,
   the concurrency group of CI.yml, the `groups` job of CI.yml, and its downgrade job; `actionlint`
-  passes on it, and without shellcheck on CI.yml, where it is on the PATH.
+  passes on both CI.yml and Downgrade.yml, where it is on the PATH.
 - githooks/workflows/Dependents.yml: its trigger, concurrency group, permissions, jobs and matrix,
   the actions of its `uses:` lines, a second checkout of the dependent for the run against the
   default branch, a setup step and a test step against the head and against the default branch
@@ -1006,6 +1013,17 @@ def ci_cases(check: Check) -> None:
         any('Pkg.add(name = "JuliaFormatter", version = "2.14 - 2")' in r for r in runs),
         f"CI.yml: static installs JuliaFormatter in the range of the harness's [compat] -> {runs}",
     )
+    doctest_run = next(
+        (str(s.get("run", "")) for s in job_steps(jobs.get("doctest", {})) if s.get("name") == "Doctests"),
+        "",
+    )
+    check(
+        "doctest(m)" in doctest_run
+        and "Doctest coverage:" in doctest_run
+        and "Unreached or mismatched jldoctest blocks:" in doctest_run,
+        f"CI.yml: doctest runs doctest(m) and compares reached against written src/ blocks -> "
+        f"{doctest_run[:120]!r}",
+    )
     other = jobs.get("test-other", {})
     conditions = [str(other.get("if", "")), *(str(s.get("if", "")) for s in job_steps(other))]
     after = [c for c in conditions if any(w in c for w in ("always()", "failure()", "cancelled()"))]
@@ -1362,18 +1380,288 @@ def downgrade_cases(check: Check) -> None:
 
 
 def lint_cases(check: Check) -> None:
-    """actionlint on CI.yml without shellcheck, whose doctest step has a finding of its own, and on
-    Downgrade.yml with it."""
+    """actionlint on CI.yml and Downgrade.yml, with shellcheck on both."""
     actionlint = shutil.which("actionlint")
     if actionlint is None:
         print("skip  githooks: no actionlint on the PATH; CI.yml and Downgrade.yml are not linted")
         return
-    for path, flags in ((CI_YML, ["-shellcheck="]), (DOWNGRADE_YML, [])):
-        p = run([actionlint, *flags, str(path)])
+    for path in (CI_YML, DOWNGRADE_YML):
+        p = run([actionlint, str(path)])
         check(
             p.returncode == 0,
-            f"actionlint {' '.join(flags)} passes on {path.name} -> {p.returncode} {p.stdout.strip()[-300:]}",
+            f"actionlint passes on {path.name} -> {p.returncode} {p.stdout.strip()[-300:]}",
         )
+
+
+def doctest_script() -> str:
+    """The Julia script of the `Doctests` step of CI.yml, between `<<'JULIA'` and `JULIA`."""
+    _, jobs = template(CI_YML)
+    run_text = next(
+        (str(s["run"]) for s in job_steps(jobs.get("doctest", {})) if s.get("name") == "Doctests"),
+        "",
+    )
+    marker = "<<'JULIA'\n"
+    start = run_text.find(marker)
+    end = run_text.rfind("\nJULIA")
+    if start < 0 or end <= start:
+        return ""
+    return run_text[start + len(marker) : end + 1]
+
+
+def write_stub_documenter(stub_root: pathlib.Path) -> pathlib.Path:
+    """A minimal Documenter package at `stub_root / 'Documenter'` so the `Doctests` script runs
+    offline against fixture packages without installing the real Documenter."""
+    pkg = stub_root / "Documenter"
+    (pkg / "src").mkdir(parents=True)
+    (pkg / "Project.toml").write_text(
+        'name = "Documenter"\nuuid = "00000000-0000-0000-0000-0000000000d1"\nversion = "1.20.0"\n'
+    )
+    (pkg / "src" / "Documenter.jl").write_text(
+        "module Documenter\n"
+        "module DocMeta\n"
+        "setdocmeta!(m::Module, k::Symbol, v; recursive::Bool = false) = "
+        'println("stub-setdocmeta:", nameof(m), ":", k, ":", recursive)\n'
+        "end\n"
+        'doctest(m::Module) = println("stub-doctest:", nameof(m))\n'
+        "end\n"
+    )
+    return stub_root
+
+
+def run_doctest_script(
+    julia: str, pkg_dir: pathlib.Path, script: str, stub_root: pathlib.Path
+) -> subprocess.CompletedProcess[str]:
+    """Run the extracted `Doctests` Julia script in `pkg_dir` against the stub `Documenter`."""
+    env = dict(os.environ) | {"JULIA_LOAD_PATH": f"@:{stub_root}:@stdlib"}
+    return subprocess.run(
+        [julia, "--startup-file=no", "--compiled-modules=no", "--project=.", "-"],
+        cwd=pkg_dir,
+        env=env,
+        input=script,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=TIMEOUT,
+    )
+
+
+def write_probe_package(
+    pkg: pathlib.Path,
+    name: str,
+    uuid: str,
+    sources: Mapping[str, str],
+    docs: Mapping[str, str] | None = None,
+) -> pathlib.Path:
+    """Write a minimal Julia package at `pkg` with `sources` under `src/` and optional `docs` under
+    `docs/`."""
+    pkg.mkdir(parents=True, exist_ok=True)
+    (pkg / "Project.toml").write_text(f'name = "{name}"\nuuid = "{uuid}"\nversion = "0.1.0"\n')
+    for rel, body in sources.items():
+        path = pkg / "src" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+    for rel, body in (docs or {}).items():
+        path = pkg / "docs" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+    return pkg
+
+
+PROBE_MAIN_JL = '''module Probe
+
+"""
+```jldoctest
+julia> top()
+1
+```
+"""
+top() = 1
+
+"""
+```jldoctest; setup = :(x = 1)
+julia> x + 1
+2
+```
+"""
+multi_a, multi_b
+
+"""
+!!! note
+    ~~~jldoctest
+    julia> 2 + 2
+    4
+    ~~~
+"""
+in_admonition() = 4
+
+"""
+> ```jldoctest
+> julia> 5 + 5
+> 10
+> ```
+"""
+in_blockquote() = 10
+
+"""
+````markdown
+```jldoctest
+julia> 99
+99
+```
+````
+"""
+nested_example() = 0
+
+# ```jldoctest
+# julia> 0
+# 0
+# ```
+
+"""
+```jldoctest
+julia> 3 + 3
+6
+```"""
+same_line_close() = 6
+
+for op in (:gen_a, :gen_b)
+    @eval begin
+        """
+        ```jldoctest
+        julia> 4 + 4
+        8
+        ```
+        """
+        $op() = 8
+    end
+end
+
+module EmptySub
+    bare_helper(x) = x
+end
+
+include("sub.jl")
+
+end
+'''
+
+PROBE_SUB_JL = '''module Sub
+
+"""
+```jldoctest sub
+julia> sub_val()
+7
+```
+"""
+sub_val() = 7
+
+end
+'''
+
+PROBE_MANUAL_MD = """# Probe
+
+```jldoctest
+julia> 1 + 1
+2
+```
+
+```jldoctest demo
+julia> 2 + 3
+5
+```
+"""
+
+
+def doctest_reach_cases(check: Check, tmp: pathlib.Path, julia: str) -> None:
+    """The `Doctests` Julia script of CI.yml on fixture packages with a stub Documenter: clean
+    coverage with diverse fences and bindings, an un-included file, a docstring detached by a
+    comment, an empty package, and a custom `docs/doctestsetup.jl`."""
+    script = doctest_script()
+    check(bool(script), "CI.yml: Doctests step holds a JULIA heredoc script")
+    if not script:
+        return
+    stub_root = write_stub_documenter(tmp / "stub")
+    clean = write_probe_package(
+        tmp / "clean" / "Probe",
+        "Probe",
+        "00000000-0000-0000-0000-0000000000c1",
+        {"Probe.jl": PROBE_MAIN_JL, "sub.jl": PROBE_SUB_JL},
+        {"src/index.md": PROBE_MANUAL_MD},
+    )
+    p = run_doctest_script(julia, clean, script, stub_root)
+    check(
+        p.returncode == 0
+        and "stub-setdocmeta:Probe:DocTestSetup:true" in p.stdout
+        and "stub-doctest:Probe" in p.stdout
+        and "Doctest coverage: 7/7 block(s) in src/, 2 in docs/src/." in p.stdout,
+        f"doctest reach passes on a package with 7 src/ and 2 docs/src/ blocks -> "
+        f"{p.returncode}, {p.stdout.strip()!r}, {p.stderr.strip()[:400]!r}",
+    )
+    orphan = write_probe_package(
+        tmp / "orphan" / "OrphanProbe",
+        "OrphanProbe",
+        "00000000-0000-0000-0000-0000000000c2",
+        {
+            "OrphanProbe.jl": "module OrphanProbe\nend\n",
+            "orphan.jl": '"""\n```jldoctest\njulia> 1\n1\n```\n"""\nunused() = 1\n',
+        },
+    )
+    p = run_doctest_script(julia, orphan, script, stub_root)
+    combined = p.stdout + p.stderr
+    check(
+        p.returncode != 0 and "src/orphan.jl: reached 0, written 1" in combined,
+        f"doctest reach fails on an un-included src/ file and names it -> "
+        f"{p.returncode}, {combined.strip()[-300:]!r}",
+    )
+    detached = write_probe_package(
+        tmp / "detached" / "DetachedProbe",
+        "DetachedProbe",
+        "00000000-0000-0000-0000-0000000000c3",
+        {
+            "DetachedProbe.jl": 'module DetachedProbe\ninclude("detached.jl")\nend\n',
+            "detached.jl": (
+                '"""\n```jldoctest\njulia> detached()\n1\n```\n"""\n'
+                "# a comment between docstring and definition\n"
+                "detached() = 1\n"
+            ),
+        },
+    )
+    p = run_doctest_script(julia, detached, script, stub_root)
+    combined = p.stdout + p.stderr
+    check(
+        p.returncode != 0 and "src/detached.jl: reached 0, written 1" in combined,
+        f"doctest reach fails on a docstring detached by a comment and names it -> "
+        f"{p.returncode}, {combined.strip()[-300:]!r}",
+    )
+    empty = write_probe_package(
+        tmp / "empty" / "EmptyProbe",
+        "EmptyProbe",
+        "00000000-0000-0000-0000-0000000000c4",
+        {"EmptyProbe.jl": "module EmptyProbe\nf(x) = x\nend\n"},
+    )
+    p = run_doctest_script(julia, empty, script, stub_root)
+    check(
+        p.returncode == 0 and "Doctest coverage: 0/0 block(s) in src/, 0 in docs/src/." in p.stdout,
+        f"doctest reach passes on a package with no doctests -> "
+        f"{p.returncode}, {p.stdout.strip()!r}, {p.stderr.strip()[:400]!r}",
+    )
+    custom = write_probe_package(
+        tmp / "custom" / "SetupProbe",
+        "SetupProbe",
+        "00000000-0000-0000-0000-0000000000c5",
+        {"SetupProbe.jl": 'module SetupProbe\n"""\n```jldoctest\njulia> 1\n1\n```\n"""\ng() = 1\nend\n'},
+        {"doctestsetup.jl": 'println("custom-setup-ran")\n'},
+    )
+    p = run_doctest_script(julia, custom, script, stub_root)
+    check(
+        p.returncode == 0
+        and "custom-setup-ran" in p.stdout
+        and "stub-setdocmeta:" not in p.stdout
+        and "stub-doctest:SetupProbe" in p.stdout
+        and "Doctest coverage: 1/1 block(s) in src/, 0 in docs/src/." in p.stdout,
+        f"doctest reach runs docs/doctestsetup.jl when present and passes -> "
+        f"{p.returncode}, {p.stdout.strip()!r}, {p.stderr.strip()[:400]!r}",
+    )
 
 
 def julia_script(
@@ -1784,8 +2072,13 @@ def cases(check: Check) -> None:
         downgrade_cases(check)
         lint_cases(check)
         if julia is None:
-            print("skip  githooks: no julia on the PATH; dependents.jl and verify-workflows.jl do not run")
+            print(
+                "skip  githooks: no julia on the PATH; CI.yml doctest, dependents.jl and "
+                "verify-workflows.jl do not run"
+            )
             return
+        (tmp / "doctest").mkdir()
+        doctest_reach_cases(check, tmp / "doctest", julia)
         (tmp / "script").mkdir()
         script_cases(check, tmp / "script", julia)
         if not (install.JULIA_ENV / "Project.toml").is_file():

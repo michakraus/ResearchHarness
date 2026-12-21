@@ -147,8 +147,8 @@ Judge `cd <worktree> && git diff origin/main...HEAD`.
    which you check by reading, with no second Julia; Aqua; no comment between a docstring and its definition; comments in present tense
    with no history. Formatting and the CHANGELOG's wording are the verifier's, after the last
    round, and the full docs build is the pull request's Documentation workflow (`Documenter.yml`),
-   not CI's Doctests job, which runs only `doctest`; judge only that a CHANGELOG
-   entry exists where the part asks for one.
+   not CI's Doctests job, which runs `doctest` and the `src/` reachability check, not `makedocs`;
+   judge only that a CHANGELOG entry exists where the part asks for one.
 8. **Check the scope.** Quote anything in the diff that the part does not name.
 9. **Check the size.** Quote code that could be shorter and as easy to read, and say by how much.
    For each new name, run `julia --startup-file=no

@@ -5,9 +5,10 @@ description: What breaks a Documenter build in this tree, what every other check
 
 # Documentation builds in a Julia repository
 
-The full build is the **Documentation** workflow, `Documenter.yml`. CI's Doctests job runs only
-`doctest(m)`, and it passes a broken `@ref`. `Pkg.test()` skips the docs. Only a `makedocs` run
-checks docstring attachment, cross-references and `checkdocs`.
+The full build is the **Documentation** workflow, `Documenter.yml`. CI's Doctests job runs
+`doctest(m)` and the `src/` reachability check, not `makedocs`, and it passes a broken `@ref`.
+`Pkg.test()` skips the docs. Only a `makedocs` run checks general docstring attachment,
+cross-references and `checkdocs`.
 
 ## Run the build after the last source edit
 
