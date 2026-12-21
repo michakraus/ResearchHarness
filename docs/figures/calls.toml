@@ -145,12 +145,6 @@ at = "skills/plan-parts/SKILL.md:253"
 label = "premise check, one per part"
 
 [[call]]
-caller = "julia-structure"
-callee = "exhaustive-auditor"
-at = "skills/julia-structure/SKILL.md:3"
-label = "an all/none claim"
-
-[[call]]
 caller = "editor"
 callee = "writer"
 at = "agents/editor.md:69"

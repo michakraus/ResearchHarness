@@ -1374,7 +1374,6 @@ MOVED = [
             "julia-package-audit",
             "julia-performance",
             "julia-release",
-            "julia-structure",
             "julia-surgical-fix",
             "latex-revision",
             "math-verify",

@@ -146,7 +146,7 @@ const NUMBERS = Dict("nine" => 9, "ten" => 10, "eleven" => 11, "twelve" => 12, "
         @test get(NUMBERS, m[1], -1) == length(files)
     end
 
-    @testset "the docs, the header and the skill state exit 3 and the mark" begin
+    @testset "the docs and the header state exit 3 and the mark" begin
         header = join(filter(l -> startswith(l, "#"), split(read(SCRIPT, String), '\n')), '\n')
         page = section(read(joinpath(ROOT, "docs", "src", "components", "scripts.md"), String),
             "`julia-methods.jl`")
@@ -155,11 +155,5 @@ const NUMBERS = Dict("nine" => 9, "ten" => 10, "eleven" => 11, "twelve" => 12, "
             @test occursin(MARK, text)
             @test occursin("--all", text)
         end
-        skill = read(joinpath(ROOT, "skills", "julia-structure", "SKILL.md"), String)
-        start = findfirst("### `julia-methods.jl`", skill)
-        stop = findnext("\n### ", skill, last(start))
-        part = skill[first(start):first(stop)]
-        @test occursin("status 3", part)
-        @test occursin("search_methods", part)
     end
 end

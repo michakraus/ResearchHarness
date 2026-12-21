@@ -160,7 +160,8 @@ like a definition to any text search, and a fifth of this tree is written that w
 | anything spanning all the repositories | Kaimon `grep_code`, with `path` set to an absolute directory. It is the cross-repository tool and **needs no session**, only the server; each hit carries its enclosing function or struct |
 
 **An empty result from any of them is UNKNOWN, never a negative.** Say which tool produced the
-answer. The `julia-structure` skill has the full routing.
+answer. The section "Structural questions about Julia code" of the Harness docs page
+`docs/src/components/scripts.md` gives what each tool is blind to.
 
 ## Judge code quality critically
 

@@ -253,7 +253,7 @@ REJECTED = [
     ("tools:\n  - \tRead", 3),  # a tab at the start of an item
     ("tools:\n  - Read\t", 3),  # a tab at the end of an item
     ("tools: Read, Bash", 2),  # a list key with a scalar value
-    ("skills: julia-structure", 2),  # the same, one skill
+    ("skills: julia-surgical-fix", 2),  # the same, one skill
     ("description:\n  - x", 2),  # a scalar key with a block list
 ]
 
