@@ -149,8 +149,8 @@ desc: Every edge of calls.toml: the build-part, build-reviewed and plan-parts sk
 ```
 
 This figure shows every entry of `calls.toml`. It adds the skill `plan-parts`, which sends each
-part's spec to a `reader` that measures its facts. An agent that is not in this figure is spawned only from your
-session. Only the agents with the tool `agent` can spawn another agent: `julia-builder`,
-`python-builder`, `part-builder`, `julia-pr-shepherd` and `editor`. Each spawn costs a new
-context, so an agent spawns another only where a fresh context or a smaller model does the work
-better.
+part's spec to a `reader` that measures its facts. An agent that is not in this figure is spawned
+only from your session. Only the agents with the tool `agent` can spawn another agent:
+`julia-builder`, `python-builder`, `part-builder`, `julia-pr-shepherd` and `editor`. Each spawn
+costs a new context, so an agent spawns another only where a fresh context or a smaller model does
+the work better.

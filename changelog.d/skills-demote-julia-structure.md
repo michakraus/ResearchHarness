@@ -7,4 +7,5 @@
   question, what each tool is blind to, and why an empty result is unknown. `julia-builder` and
   `julia-pr-reviewer` no longer preload the skill, `rules/julia-code.md` points at the section,
   and the install, the settings proposal, the OpenCode permissions and the skill-trigger queries
-  drop it.
+  drop it. `harness install` reports each installed copy as `EXTRA` and leaves it; remove those
+  by hand.

@@ -422,10 +422,10 @@ julia --startup-file=no julia-methods.jl <package-dir> --all
 ```
 
 The first argument is a path. Keep `--startup-file=no`: a startup file that loads Revise starts
-its file watcher, whose EMFILE errors on stdout can bury the report. The script asks the language server of `fatou` for the symbols of
-each file, through `fatou-lsp.jl`. It reports definitions only. It does not say which method a
-call dispatches to, and it does not find callers. On an empty result, the script exits with
-status 1; an empty result is not a negative result.
+its file watcher, whose EMFILE errors on stdout can bury the report. The script asks the language
+server of `fatou` for the symbols of each file, through `fatou-lsp.jl`. It reports definitions
+only. It does not say which method a call dispatches to, and it does not find callers. On an empty
+result, the script exits with status 1; an empty result is not a negative result.
 
 A name on the command line can have definitions with more than one qualified spelling, such as
 `f` and `M.f`, or `A.f` and `B.f`. The definitions do not tell whether such methods extend one
@@ -563,8 +563,8 @@ into one entry. Four tools read the code as Julia, or at least keep the enclosin
 `julia-methods.jl` needs no session and no manifest, so it is the only one of these tools that
 works on a package that does not load. It reports definitions only.
 
-`search_methods` answers dispatch on real argument types, and it is the only tool here that sees
-methods that a package generates at load time, such as the methods of a `for … @eval` loop. It
+`search_methods` answers dispatch on real argument types. It sees the methods that a package
+generates at load time, such as the methods of a `for … @eval` loop, which no parser sees. It
 answers about the copy of each package that the manifest resolves, in the depot, not about the
 working tree, and that copy can be a version behind. A question about the code that you are about
 to change is a question about the working tree. One session also loads one set of packages and
