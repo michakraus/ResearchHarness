@@ -47,7 +47,8 @@ function section(text, name)
     return join(lines[start:(stop === nothing ? end : stop - 1)], '\n')
 end
 
-const NUMBERS = Dict("nine" => 9, "ten" => 10, "eleven" => 11, "twelve" => 12, "thirteen" => 13)
+const NUMBERS = Dict("nine" => 9, "ten" => 10, "eleven" => 11, "twelve" => 12, "thirteen" => 13,
+    "fourteen" => 14)
 
 @testset "julia-methods.jl" verbose = true begin
     if Sys.which("fatou") === nothing

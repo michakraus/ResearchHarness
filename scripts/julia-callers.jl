@@ -13,6 +13,12 @@
 # `names(M)` alone therefore misses it, which is the same class of miss that the static graph
 # makes for a different reason.
 #
+# A call inside a closure — a comprehension, a generator, a `do` block, an anonymous function —
+# is in a method of the closure's type, not of the function that writes it. The module binding of
+# a closure type holds the type and no instance, so the script takes that type's methods from the
+# method table by signature, and reports the call under the name of the outermost method that
+# constructs the closure.
+#
 # Usage, inside a session that has already loaded the packages of interest:
 #
 #     include(".../julia-callers.jl")
@@ -33,10 +39,35 @@
 # For the second claim, sweep the text of every repository as well.
 
 """
+    is_closure_type(v, targets) -> Bool
+
+Whether `v` is a function type defined in one of `targets`: the type of a closure, whose module
+binding holds the type and no instance, or, harmlessly, the type of an ordinary function.
+"""
+function is_closure_type(v, targets)
+    v isa Type || return false
+    T = Base.unwrap_unionall(v)
+    return T isa DataType && T <: Function && parentmodule(T) in targets
+end
+
+"""
+    selftype(m::Method) -> Union{Core.TypeName, Nothing}
+
+The type name of the function that `m` is a method of, read from its signature.
+"""
+function selftype(m::Method)
+    sig = Base.unwrap_unionall(m.sig)
+    sig isa DataType || return nothing
+    F = Base.unwrap_unionall(sig.parameters[1])
+    return F isa DataType ? F.name : nothing
+end
+
+"""
     methods_defined_in(targets) -> Vector{Method}
 
 Every method whose defining module is one of `targets`, found by walking the module tree from
-`Main` and taking the method tables of every function reachable from it.
+`Main` and taking the method tables of every function reachable from it, and the methods of every
+closure type that the targets define.
 """
 function methods_defined_in(targets)
     seen = Set{Method}()
@@ -55,8 +86,15 @@ function methods_defined_in(targets)
                 continue
             end
             v isa Module && push!(stack, v)
-            v isa Function || continue
-            for m in methods(v)
+            ms = if v isa Function
+                methods(v)
+            elseif is_closure_type(v, targets)
+                world = Base.get_world_counter()
+                [x.method for x in Base._methods_by_ftype(Tuple{v, Vararg{Any}}, -1, world)]
+            else
+                continue
+            end
+            for m in ms
                 if m.module in targets && !(m in seen)
                     push!(seen, m)
                     push!(out, m)
@@ -81,31 +119,62 @@ function globalrefs(st)
 end
 
 """
+    enclosers(irs) -> Dict{Core.TypeName, Method}
+
+For each closure type, the method whose lowered IR constructs it: the method that encloses the
+closure. `irs` holds each method with its lowered IR.
+"""
+function enclosers(irs)
+    own = Set(selftype(m) for (m, _) in irs)
+    out = Dict{Core.TypeName, Method}()
+    for (m, ir) in irs, st in ir.code, g in globalrefs(st)
+        isdefined(g.mod, g.name) || continue
+        v = getfield(g.mod, g.name)
+        v isa Type || continue
+        T = Base.unwrap_unionall(v)
+        T isa DataType && T <: Function && T.name in own && T.name !== selftype(m) || continue
+        out[T.name] = m
+    end
+    return out
+end
+
+"""
     callers(target::Function, targets) -> Vector{String}
 
 Every method defined in `targets` whose lowered IR references `target`, as
 `module.name @ file:line`. Matching is on the `GlobalRef`, not on the printed form of the
-statement, so a variable that merely shares the name does not match.
+statement, so a variable that merely shares the name does not match. A call inside a closure is
+reported under the name of the outermost method that encloses it, at the closure's file and line,
+or at that method's where the closure has none: a comprehension's or a generator's closure
+carries file `none` and line 0.
 """
 function callers(target::Function, targets)
     name = nameof(target)
     owner = parentmodule(target)
-    out = String[]
+    irs = Tuple{Method, Core.CodeInfo}[]
     for m in methods_defined_in(targets)
         ir = try
             Base.uncompressed_ir(m)
         catch
             continue
         end
+        push!(irs, (m, ir))
+    end
+    encloser = enclosers(irs)
+    out = String[]
+    for (m, ir) in irs
         for st in ir.code, g in globalrefs(st)
             g.name === name || continue
             resolves = g.mod === owner ||
                        (isdefined(g.mod, name) && getfield(g.mod, name) === target)
-            if resolves
-                push!(out, string(m.module, ".", m.name, " @ ",
-                    basename(string(m.file)), ":", m.line))
-                break
+            resolves || continue
+            e = m
+            while haskey(encloser, selftype(e))
+                e = encloser[selftype(e)]
             end
+            at = m.line > 0 ? m : e
+            push!(out, string(e.module, ".", e.name, " @ ", basename(string(at.file)), ":", at.line))
+            break
         end
     end
     return sort(unique(out))
