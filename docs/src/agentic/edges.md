@@ -10,7 +10,7 @@ decides each one before the build. This page describes the catalogue and how it 
 ## The edge catalogue
 
 The catalogue is one file of the harness, `skills/build-part/edges.md`. It has about 400 entries,
-one bullet each, in seven sections, one for each kind of part. A first section holds two classes
+one bullet each, in eight sections, one for each kind of part. A first section holds two classes
 that every part whose code takes numbers decides at plan time, whatever its kind: element types
 that are not concrete, and non-finite, empty or extreme-scale inputs.
 
@@ -23,6 +23,7 @@ that are not concrete, and non-finite, empty or extreme-scale inputs.
 | a step that runs a user's script | 20 |
 | a lint cleanup | 5 |
 | a migration of tests or of text | 91 |
+| a port of formal proofs | 3 |
 
 An entry names the class of input. Most entries also give the mechanism of the failure and the
 remedy, and a new entry names the part that found it. Two short entries of the section for a
