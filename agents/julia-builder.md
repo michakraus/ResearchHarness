@@ -165,10 +165,9 @@ that check passes.
    `@inferred` and `@allocated` in a cold process for a method on a hot path, with every
    allocation assertion in the form of *Allocation assertions* in `evidence.md`; a script that the
    part names, from a clean checkout. The full docs build is the pull request's Documentation workflow
-   (`Documenter.yml`); CI's Doctests job runs `doctest(<Package>)` and the `src/` reachability
-   check, not `makedocs`. The
-   run on the Julia floor goes under *Left for the dispatcher* as *The floor runs once* in
-   `evidence.md` says.
+   (`Documenter.yml`); CI's Doctests job runs `doctest(<Package>)` and the `src/` reachability check,
+   not `makedocs`. The run on the Julia floor goes under *Left for the dispatcher* as *The floor runs
+   once* in `evidence.md` says.
 8. **Read the *Done when* again against the diff.** Every clause has a PASS row, and nothing in
    the diff is outside the part.
 9. **Reread the text of your change**, last, once the code does not change. Read
