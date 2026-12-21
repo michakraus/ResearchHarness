@@ -1,6 +1,6 @@
 # The call edges of the harness: one [[call]] entry for each spawn of an agent by an agent or a
-# skill. docs/.vitepress/theme/figures/calls.data.ts lays out the figures of docs/src/agentic/agents.md from this file,
-# and `harness test` checks it (lib/harness/docs.py).
+# skill. docs/.vitepress/theme/figures/calls.data.ts lays out the figures of
+# docs/src/agentic/agents.md from this file, and `harness test` checks it (lib/harness/docs.py).
 #
 #   caller  the agent or skill that spawns
 #   callee  the agent it spawns
