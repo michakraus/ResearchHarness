@@ -1,5 +1,5 @@
 # The call edges of the harness: one [[call]] entry for each spawn of an agent by an agent or a
-# skill. docs/.vitepress/calls.mjs draws the figures of docs/src/agentic/agents.md from this file,
+# skill. docs/.vitepress/theme/figures/calls.data.ts lays out the figures of docs/src/agentic/agents.md from this file,
 # and `harness test` checks it (lib/harness/docs.py).
 #
 #   caller  the agent or skill that spawns
@@ -9,8 +9,8 @@
 #   effort  only where the caller sets an effort other than the callee's own
 #   label   the text on the edge: when or why the caller spawns
 #
-# The order of the entries sets the order of the boxes in each row of a figure that runs
-# downwards, so a new or removed entry can make edges cross; `npm run docs:check` names them.
+# The order of the entries sets which boxes share a row of a figure that runs downwards, so a
+# new or removed entry can make edges cross; `npm run docs:check` names them.
 #
 # The model and the effort of each node come from its source's frontmatter and from
 # examples/models.toml, never from this file. A caller that spawns one callee at two efforts has
