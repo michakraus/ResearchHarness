@@ -1089,3 +1089,89 @@ end
     @test code != 0
     @test isfile(joinpath(dir, "test", "integration", "ran"))
 end
+
+@testset "D4: ExplicitImports form and placement" begin
+    ei_tp = tp("[compat]\n" => "ExplicitImports = \"7d51a73a-1435-4ff3-83d9-f097790105c7\"\n\n[compat]\nExplicitImports = \"1.15\"\n")
+    ei_core = merge(
+        ei_tp,
+        rt(AQUA_LINE => AQUA_LINE * "    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\n"))
+
+    # valid forms: plain, with ignore lists, with no_implicit_imports = false, and with @test_broken check_*
+    for body in (
+        "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture)\n",
+        "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture;\n    no_implicit_imports = false,\n    all_explicit_imports_are_public = (; ignore = (:foo,)),\n    all_qualified_accesses_are_public = (; ignore = (:bar,)))\n",
+        "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture; no_stale_explicit_imports = false)\n@test_broken check_no_stale_explicit_imports(Fixture) === nothing  # issue #4\n")
+        code, lines = check(fixture(merge(ei_core, Changes("test/quality/explicit_imports.jl" => body))))
+        @test code == 0
+        @test isempty(lines)
+    end
+
+    # valid placement in `quality` when test/ci-groups.toml defines `quality`
+    quality_cfg = merge(
+        ei_tp,
+        Changes(
+            "test/ci-groups.toml" => "groups = [\"core\", \"quality\", \"slow\"]\nonce = [\"quality\"]\n",
+            "test/quality/explicit_imports.jl" => "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture)\n"),
+        rt("const GROUPS = isempty(ARGS) ? [\"core\", \"slow\"] : ARGS\n" =>
+               "const GROUPS = isempty(ARGS) ? [\"core\", \"quality\", \"slow\"] : ARGS\n",
+            AQUA_LINE => "",
+            "if \"doctests\" in GROUPS\n" =>
+                "if \"quality\" in GROUPS\n    @safetestset \"Aqua\" include(\"quality/aqua.jl\")\n    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\nend\nif \"slow\" in GROUPS\nend\nif \"doctests\" in GROUPS\n"))
+    code, lines = check(fixture(quality_cfg))
+    @test code == 0
+    @test isempty(lines)
+
+    # ExplicitImports inside aqua.jl is rejected
+    code, lines = check(fixture(Changes("test/quality/aqua.jl" =>
+        "using Aqua, ExplicitImports, Fixture, Test\nAqua.test_all(Fixture)\ntest_explicit_imports(Fixture)\n")))
+    @test code == 1
+    @test any(l -> occursin("[D4] test/quality/aqua.jl runs ExplicitImports", l), lines)
+
+    # wrong group: in `slow` when no `quality` group exists
+    slow_ei = merge(
+        ei_tp,
+        Changes("test/quality/explicit_imports.jl" => "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture)\n"),
+        rt("if \"doctests\" in GROUPS\n" =>
+            "if \"slow\" in GROUPS\n    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\nend\nif \"doctests\" in GROUPS\n"))
+    code, lines = check(fixture(slow_ei))
+    @test code == 1
+    @test any(l -> occursin("[D4] test/quality/explicit_imports.jl is in group \"slow\", not \"core\"", l), lines)
+
+    # wrong group: in `core` when test/ci-groups.toml defines `quality`
+    core_when_quality = merge(
+        ei_tp,
+        Changes(
+            "test/ci-groups.toml" => "groups = [\"core\", \"quality\", \"slow\"]\nonce = [\"quality\"]\n",
+            "test/quality/explicit_imports.jl" => "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture)\n"),
+        rt("const GROUPS = isempty(ARGS) ? [\"core\", \"slow\"] : ARGS\n" =>
+               "const GROUPS = isempty(ARGS) ? [\"core\", \"quality\", \"slow\"] : ARGS\n",
+            AQUA_LINE => "    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\n",
+            "if \"doctests\" in GROUPS\n" =>
+                "if \"quality\" in GROUPS\n    @safetestset \"Aqua\" include(\"quality/aqua.jl\")\nend\nif \"slow\" in GROUPS\nend\nif \"doctests\" in GROUPS\n"))
+    code, lines = check(fixture(core_when_quality))
+    @test code == 1
+    @test any(l -> occursin("[D4] test/quality/explicit_imports.jl is in group \"core\", not \"quality\"", l), lines)
+
+    # missing ExplicitImports in test/Project.toml [deps]
+    no_dep = merge(
+        rt(AQUA_LINE => AQUA_LINE * "    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\n"),
+        Changes("test/quality/explicit_imports.jl" => "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture)\n"))
+    code, lines = check(fixture(no_dep))
+    @test code == 1
+    @test any(l -> occursin("[D4] test/quality/explicit_imports.jl exists and test/Project.toml does not list ExplicitImports in [deps]", l), lines)
+
+    # standalone check_* calls instead of test_explicit_imports
+    code, lines = check(fixture(merge(ei_core, Changes("test/quality/explicit_imports.jl" =>
+        "using ExplicitImports, Fixture, Test\n@test check_no_implicit_imports(Fixture) === nothing\n"))))
+    @test code == 1
+    @test any(l -> occursin("[D4] test/quality/explicit_imports.jl does not call `test_explicit_imports`", l), lines)
+    @test any(l -> occursin("[D4] test/quality/explicit_imports.jl calls `check_no_implicit_imports` directly", l), lines)
+
+    # disabling public checks with `= false`
+    for kw in ("all_explicit_imports_are_public", "all_qualified_accesses_are_public")
+        code, lines = check(fixture(merge(ei_core, Changes("test/quality/explicit_imports.jl" =>
+            "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture; $kw = false)\n"))))
+        @test code == 1
+        @test any(l -> occursin("[D4] test/quality/explicit_imports.jl disables `$kw = false`", l), lines)
+    end
+end
