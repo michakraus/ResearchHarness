@@ -35,6 +35,7 @@ jobs:
           - scripts/base-tree-test.jl
           - scripts/dispatch-delta-test.jl
           - scripts/julia-methods-test.jl
+          - scripts/julia-callers-test.jl
           - scripts/concrete-fields-test.jl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
