@@ -409,11 +409,11 @@ def selftest():
             return f"TRACEBACK {type(e).__name__}: {e}"
         return None
 
-    # The parser on the repository's own tree: 12 skills, of which 10 can fire.
+    # The parser on the repository's own tree: 11 skills, of which 9 can fire.
     try:
         queries, skills = read_queries(), skill_names()
         sizes = sorted((len(load), len(near)) for load, near in queries.values())
-        ok = len(queries) == 12 and sum(skills.values()) == 10 and sizes == [(0, 1)] * 2 + [(10, 5)] * 10
+        ok = len(queries) == 11 and sum(skills.values()) == 9 and sizes == [(0, 1)] * 2 + [(10, 5)] * 9
         check(ok, f"the repository's query files: {len(queries)} skills, sizes {sorted(set(sizes))}")
     except HarnessError as e:
         check(False, f"the repository's query files: {e}")
@@ -656,7 +656,7 @@ def selftest():
     harness = [sys.executable, str(REPO / "bin" / "harness"), "skill-triggers"]
     p = subprocess.run(harness, capture_output=True, text=True, check=False, timeout=60)
     check(
-        p.returncode == 1 and "152 sessions" in p.stdout and "Traceback" not in p.stderr,
+        p.returncode == 1 and "137 sessions" in p.stdout and "Traceback" not in p.stderr,
         f"the dry run exits {p.returncode}: {p.stdout.strip().splitlines()[-1:]!r}",
     )
     p = subprocess.run([*harness, "--apply"], capture_output=True, text=True, check=False, timeout=60)
