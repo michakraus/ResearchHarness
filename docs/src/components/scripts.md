@@ -561,7 +561,7 @@ into one entry. Four tools read the code as Julia, or at least keep the enclosin
 | which methods exist, and where, without loading the package | [`julia-methods.jl`](#julia-methods-jl-and-julia-methods-test-jl) |
 | which method runs for given argument types | Kaimon `search_methods` on a session that loads the package |
 | which methods take a type as an argument | Kaimon `search_methods` with the type as the query |
-| who calls a function, and whether it is dead, where the package loads | [`julia-callers.jl`](#julia-callers-jl) |
+| who calls a function, and whether it is dead, where the package loads | [`julia-callers.jl`](#julia-callers-jl-and-julia-callers-test-jl) |
 | a pattern across many repositories | Kaimon `grep_code` with an absolute `path` |
 
 `julia-methods.jl` needs no session and no manifest, so it is the only one of these tools that
