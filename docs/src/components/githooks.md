@@ -353,7 +353,7 @@ on a pull request, by hand, and weekly on Monday at 03:17 UTC. It reads the pack
 | `test` | the tests on Julia `min` and `1` on Ubuntu, one job per row of `groups` |
 | `test-other` | the tests on macOS and Windows, one job per row of `groups`; it starts only after every job of `test` passes |
 | `prerelease` | the tests on Julia `pre` and `nightly` on Ubuntu, the whole suite, on every event; information only |
-| `doctest` | `doctest` of the package on Julia `1` on Ubuntu, where `docs/Project.toml` exists |
+| `doctest` | `doctest` of the package on Julia `1` on Ubuntu, where `docs/Project.toml` exists, followed by a per-file reachability check of every `jldoctest` block written in `src/` |
 | `static` | `check.jl range` on the base and the head of a pull request, on Julia `1` on Ubuntu, after it installs JuliaFormatter; a pull request only. Its check is `Static checks` |
 
 So a pull request runs Ubuntu on `min` and `1`, and macOS and Windows on `1` once Ubuntu is green.
@@ -375,6 +375,13 @@ set for threading tests. Only the entry of Julia `1` on Ubuntu measures coverage
 Codecov, once per test group, or once with `split = false`. A repository that needs another job
 gets its own extra workflow file, not an edit of this one. No checkout keeps the token, because
 the build and the tests run code of the package and its dependencies.
+
+After `doctest(m)`, the `doctest` job walks the loaded package module and its submodules in the
+same way Documenter does. It counts the `jldoctest` blocks reached in their docstrings per file,
+deduplicating shared source locations, and compares each count against the `jldoctest` fences
+written in `src/`. It prints the counts for `src/` and `docs/src/` and fails on any mismatch, so
+an un-included file or a docstring detached by a comment cannot pass behind Documenter's
+`Pass 1 | Total 1` summary.
 
 ### Test groups
 
