@@ -15,7 +15,6 @@ tools:
 skills:
   - julia-package-audit
   - julia-performance
-  - julia-structure
 isolation: worktree
 ---
 

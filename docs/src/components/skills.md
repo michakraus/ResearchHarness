@@ -21,8 +21,8 @@ lists near misses that must load another skill or none.
 it. Run it after you change a description.
 
 The skills fall into four groups. `plan-parts`, `build-part` and `build-reviewed` plan work as
-parts and build them. Five skills are for Julia code: structure, performance, the package audit,
-the surgical fix and the release. `math-verify` and `latex-revision` are for mathematics and
+parts and build them. Four skills are for Julia code: performance, the package audit, the
+surgical fix and the release. `math-verify` and `latex-revision` are for mathematics and
 manuscripts. `wait-what` and `which-model` are small session helpers that the user types.
 
 ## `plan-parts`
@@ -109,26 +109,6 @@ round that opens the pull request, the session reads the whole diff against the 
 It runs no advisor, no arbitrator and no second critic without the user. It does not merge, and it
 does not change a part's part tier. Use `build-part` for a part of part tier `build`, and
 `plan-parts` to choose a part tier.
-
-## `julia-structure`
-
-`julia-structure` answers structural questions about Julia code with tools that read the code as
-Julia. Grep does not see a module-qualified method definition as a definition, and it does not
-know which method dispatch picks.
-
-It loads when a request asks where a name is defined, what calls a function, which method runs,
-what a signature change breaks, whether code is dead, or how a package is laid out. It routes each
-question to one tool:
-
-- `scripts/julia-methods.jl` lists the methods of a name without a Julia session. It works on a
-  package that does not load.
-- Kaimon `search_methods`, in a live session, tells which method runs for given argument types.
-- `scripts/julia-callers.jl` finds the callers of a function and dead code from the lowered code.
-- Kaimon `grep_code` searches all the repositories with a regular expression.
-
-Each tool has blind spots, so an empty result is unknown, not a negative. The answer names the
-tool that gave it. The skill reads code and changes nothing. For a claim that nothing uses a name,
-use the `exhaustive-auditor` agent. For a whole-package sweep, use `julia-package-audit`.
 
 ## `julia-performance`
 

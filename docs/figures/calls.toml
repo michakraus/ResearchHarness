@@ -95,13 +95,13 @@ label = "a long run"
 [[call]]
 caller = "julia-builder"
 callee = "julia-branch-verifier"
-at = "agents/julia-builder.md:302"
+at = "agents/julia-builder.md:301"
 label = "before the pull request"
 
 [[call]]
 caller = "julia-builder"
 callee = "changelog-scribe"
-at = "agents/julia-builder.md:315"
+at = "agents/julia-builder.md:314"
 label = "a CHANGELOG fix"
 
 [[call]]
@@ -143,12 +143,6 @@ caller = "plan-parts"
 callee = "reader"
 at = "skills/plan-parts/SKILL.md:253"
 label = "premise check, one per part"
-
-[[call]]
-caller = "julia-structure"
-callee = "exhaustive-auditor"
-at = "skills/julia-structure/SKILL.md:3"
-label = "an all/none claim"
 
 [[call]]
 caller = "editor"

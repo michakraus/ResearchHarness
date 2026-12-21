@@ -26,7 +26,6 @@ tools:
   - mcp/kaimon/edit_code
 skills:
   - julia-surgical-fix
-  - julia-structure
 ---
 
 **Contents**

@@ -421,10 +421,11 @@ julia --startup-file=no julia-methods.jl <package-dir> <name> [<name> …]
 julia --startup-file=no julia-methods.jl <package-dir> --all
 ```
 
-The first argument is a path. The script asks the language server of `fatou` for the symbols of
-each file, through `fatou-lsp.jl`. It reports definitions only. It does not say which method a
-call dispatches to, and it does not find callers. On an empty result, the script exits with
-status 1; an empty result is not a negative result.
+The first argument is a path. Keep `--startup-file=no`: a startup file that loads Revise starts
+its file watcher, whose EMFILE errors on stdout can bury the report. The script asks the language
+server of `fatou` for the symbols of each file, through `fatou-lsp.jl`. It reports definitions
+only. It does not say which method a call dispatches to, and it does not find callers. On an empty
+result, the script exits with status 1; an empty result is not a negative result.
 
 A name on the command line can have definitions with more than one qualified spelling, such as
 `f` and `M.f`, or `A.f` and `B.f`. The definitions do not tell whether such methods extend one
@@ -434,15 +435,16 @@ status 3. With `--all`, the heading of such a name carries the mark
 `more than one qualified spelling`, and the status stays 0 or 1. Status 0 does not prove one
 function: `f` defined in two submodules has one spelling and names two functions.
 
-The skill `julia-structure`, the rule `julia-code` and the agents `exhaustive-auditor`,
-`julia-branch-verifier`, `julia-critic` and `julia-load-doctor` use it. For dispatch, use
-Kaimon's `search_methods` on a warm session. For callers, use `julia-callers.jl`.
+The rule `julia-code` and the agents `exhaustive-auditor`, `julia-branch-verifier`,
+`julia-critic` and `julia-load-doctor` use it. For dispatch, use Kaimon's `search_methods` on a
+warm session. For callers, use `julia-callers.jl`.
+[Structural questions about Julia code](#structural-questions-about-julia-code) compares the tools.
 
 `julia-methods-test.jl` runs the script against the real `fatou` on small fixture packages that
 it writes under `tempdir()`, or prints a skip line where no `fatou` is on the `PATH`
 (`julia --startup-file=no julia-methods-test.jl`, about 75 s). It also checks that CI runs it,
-that `development.md` gives the number of test files in the CI matrix, and that this section, the
-script's header and the skill `julia-structure` state status 3. CI runs it on Linux.
+that `development.md` gives the number of test files in the CI matrix, and that this section and
+the script's header state status 3. CI runs it on Linux.
 
 ## `concrete-fields.jl` and `concrete-fields-test.jl`
 
@@ -539,9 +541,58 @@ It sees only what the session has loaded, and the copy of each package that the 
 resolves, not the working tree. Test files and unloaded package extensions are not in the
 result. So a `dead` verdict means "nothing loaded calls it", not "nothing calls it".
 
-The skill `julia-structure`, the rule `julia-code` and the agents `exhaustive-auditor` and
-`julia-branch-verifier` use it. For a package that does not load, use `julia-methods.jl` for the
-definitions, and a text search for the uses.
+The rule `julia-code` and the agents `exhaustive-auditor` and `julia-branch-verifier` use it. For
+a package that does not load, use `julia-methods.jl` for the definitions, and a text search for
+the uses.
+
+## Structural questions about Julia code
+
+Julia dispatches on all arguments, so a method added to an existing function is not a new name. A
+text search for the name finds the new call site and says nothing about the methods that exist.
+The usual way to implement an interface is a module-qualified definition, such as
+`ExampleBase.nsamples(p::Problem) = …`, and no text search recognises it as a definition. An index
+keyed by the qualified name and without the signature merges every method of one name in one file
+into one entry. Four tools read the code as Julia, or at least keep the enclosing definition:
+
+| the question | the tool |
+|:--|:--|
+| which methods exist, and where, without loading the package | [`julia-methods.jl`](#julia-methods-jl-and-julia-methods-test-jl) |
+| which method runs for given argument types | Kaimon `search_methods` on a session that loads the package |
+| which methods take a type as an argument | Kaimon `search_methods` with the type as the query |
+| who calls a function, and whether it is dead, where the package loads | [`julia-callers.jl`](#julia-callers-jl) |
+| a pattern across many repositories | Kaimon `grep_code` with an absolute `path` |
+
+`julia-methods.jl` needs no session and no manifest, so it is the only one of these tools that
+works on a package that does not load. It reports definitions only.
+
+`search_methods` answers dispatch on real argument types. It sees the methods that a package
+generates at load time, such as the methods of a `for … @eval` loop, which no parser sees. It
+answers about the copy of each package that the manifest resolves, in the depot, not about the
+working tree, and that copy can be a version behind. A question about the code that you are about
+to change is a question about the working tree. One session also loads one set of packages and
+their dependencies, and packages with conflicting compat bounds cannot share a session.
+
+`julia-callers.jl` reads the code of the loaded packages, so it skips a file that no `include`
+reaches, which a text search reports as live.
+
+`grep_code` runs a regular expression over the working tree, needs the Kaimon server and no
+session, and gives each hit its enclosing function or struct. It respects `.gitignore` unless
+`no_ignore = true`. It caps the hits that it prints and states the true total in its header, so
+read the header before you conclude anything about completeness. A hit is text: it does not tell
+a definition from a call.
+
+**An empty result is unknown, never a negative.** Each tool is blind in its own way:
+
+| tool | blind to |
+|:--|:--|
+| `julia-methods.jl` | uses, dispatch, and methods that a macro or `@eval` generates; `references` on a qualified name returns 0 |
+| Kaimon `search_methods` | code that the session does not load (a package that does not load, the tests, an unloaded extension) and the working tree |
+| `julia-callers.jl` | the same, and calls that `eval` or string interpolation builds |
+| `grep_code` and `grep` | a qualified definition as a definition; a local variable with the same name counts as a use |
+
+State which tool gave an answer. When two tools disagree, say which answer you believe and why.
+The agent `exhaustive-auditor` makes a claim that nothing uses a name, from a text sweep of the
+whole scope.
 
 ## `parts-table.awk`
 

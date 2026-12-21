@@ -445,7 +445,6 @@
       "Edit(/{home}/.claude/skills/julia-package-audit/**)",
       "Edit(/{home}/.claude/skills/julia-performance/**)",
       "Edit(/{home}/.claude/skills/julia-release/**)",
-      "Edit(/{home}/.claude/skills/julia-structure/**)",
       "Edit(/{home}/.claude/skills/julia-surgical-fix/**)",
       "Edit(/{home}/.claude/skills/latex-revision/**)",
       "Edit(/{home}/.claude/skills/math-verify/**)",
