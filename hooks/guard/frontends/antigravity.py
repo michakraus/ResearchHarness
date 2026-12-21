@@ -131,11 +131,12 @@ WEB_TOOLS = {"read_url_content": "web.fetch", "search_web": "web.search"}
 # grant in the app, so the guard answers `allow` once every check passes.
 UI_TOOLS: frozenset[str] = frozenset(("update_focus", "update_steps"))
 # Antigravity's agent tools: a message to another agent of the session, a wake-up of the agent
-# itself, the list, status or stop of its own background tasks and subagents, and the start of a
-# subagent. They carry no path, command or network request and have no "Always Allow" grant in the
-# app either; each tool call of a started subagent passes the guard on its own.
+# itself, the list, status or stop of its own background tasks and subagents, the start of a
+# subagent, and the structured result with which a subagent ends. They carry no path, command or
+# network request and have no "Always Allow" grant in the app either; each tool call of a started
+# subagent passes the guard on its own.
 AGENT_TOOLS: frozenset[str] = frozenset(
-    ("send_message", "schedule", "manage_task", "manage_subagents", "invoke_subagent")
+    ("send_message", "schedule", "manage_task", "manage_subagents", "invoke_subagent", "finish")
 )
 # Antigravity's web search: Claude Code's template allows `WebSearch`, and the app has no
 # "Always Allow" grant for `search_web`, so the guard answers `allow` once every check passes; the

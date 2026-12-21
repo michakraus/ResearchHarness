@@ -539,8 +539,8 @@ or edits a file, `multi_replace_file_content` included, it also applies the `edi
 template's Edit denies, and the `ask` list, its Edit asks. The `deny` list holds the files of the
 layer itself. A refusal becomes `deny`, an ask `force_ask`, a pass on Antigravity's
 progress-display tools (`update_focus`, `update_steps`) and agent tools (`send_message`,
-`schedule`, `manage_task`, `manage_subagents`, `invoke_subagent`) and its web search (`search_web`)
-`allow`, and a pass on any other tool
+`schedule`, `manage_task`, `manage_subagents`, `invoke_subagent`, `finish`) and its web search
+(`search_web`) `allow`, and a pass on any other tool
 `ask`, which leaves Antigravity's own rules in force. It fails closed: a payload that it cannot
 read, a path list that
 is missing or malformed, and a relative path of a call with no workspace give `deny`, and a guard

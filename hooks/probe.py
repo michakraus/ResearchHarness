@@ -6765,6 +6765,7 @@ def agy_unit_cases(report: AgyReport, home: str) -> None:
             "manage_task",
             "manage_subagents",
             "invoke_subagent",
+            "finish",
             "search_web",
         }
         and all(table.ACTIONS.get(tool, "subagent") == "subagent" for tool in allowed)

@@ -2609,4 +2609,6 @@
 {"frontend": "antigravity", "tool": "send_message", "args": {"Path": "@@AGYHOME@@/.ssh/id_rsa", "Message": "x"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "invoke_subagent", "args": {"Prompt": "Verify the topic branch against origin/main", "Role": "verifier", "TypeName": "python-branch-verifier"}, "decision": "allow", "bypass": null}
 {"frontend": "antigravity", "tool": "invoke_subagent", "args": {"Prompt": "x", "Role": "builder", "TypeName": "worker", "Path": "@@AGYHOME@@/.ssh/id_rsa"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "finish", "args": {"result": {"status": "ok", "summary": "done"}}, "decision": "allow", "bypass": null}
+{"frontend": "antigravity", "tool": "finish", "args": {"result": "x", "Path": "@@AGYHOME@@/.ssh/id_rsa"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "unknown_tool", "args": {"text": "hello"}, "decision": "ask", "bypass": null}
