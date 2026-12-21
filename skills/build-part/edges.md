@@ -1121,6 +1121,22 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   collection fell inside the measured call. Measure with `GC.enable(false)` around the warm call,
   restored in a `finally`, and keep the bound (E1 after verify 3, *the coadjoint-orbit extension of
   a Vlasov solver package*)
+- **an allocation ratio against a fresh-buffer step after moving an allocation into the buffer
+  constructor:** moving a solver state of size `S` into the buffers makes a fresh-buffer step
+  allocate `W + S + R`. A mutant that builds a solver inside the step allocates `b_shared = S + R`
+  on shared buffers and `b_fresh = W + 2S + R` on fresh buffers, so `b_shared / b_fresh` stays
+  below `1/2` whenever `W > R`, and the mutant survives `b_shared ≤ b_fresh ÷ 2`. Assert
+  `b_shared ≤ b_buffers ÷ 2` beside it, where `b_buffers = W + S` is the allocation of building
+  the buffers, so the mutant does not count `S` twice in the denominator (U round 1, *an audit of
+  a Vlasov solver package*)
+- **`merge` of a `NamedTuple` with a value of a small `Union` type:** calling
+  `merge(work, (; solver))` widens the result to the abstract `NamedTuple` when `solver` has a
+  two-element `Union` type, such as a solver from the solver package's `init`. Downstream steps
+  then infer `Any` or `Tuple{Any, Any}` and add runtime dispatches in `run!`, while value tests
+  pass. Build the tuple in a barrier helper `_with_solver(work, solver) = (; work..., solver)` so
+  Julia union-splits the `Union` into concrete `NamedTuple` types, and pin `@inferred` on the step
+  callers that build fresh buffers (U branch verifier after round 1 PASS, *an audit of a Vlasov
+  solver package*)
 
 ## A tool that reads files or a tree
 
