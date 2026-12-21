@@ -122,7 +122,8 @@ end
     enclosers(irs) -> Dict{Core.TypeName, Method}
 
 For each closure type, the method whose lowered IR constructs it: the method that encloses the
-closure. `irs` holds each method with its lowered IR.
+closure. `irs` holds each method with its lowered IR. The name of a closure type starts with `#`;
+a callable struct that subtypes `Function` has no encloser, so its call method keeps its name.
 """
 function enclosers(irs)
     own = Set(selftype(m) for (m, _) in irs)
@@ -132,7 +133,8 @@ function enclosers(irs)
         v = getfield(g.mod, g.name)
         v isa Type || continue
         T = Base.unwrap_unionall(v)
-        T isa DataType && T <: Function && T.name in own && T.name !== selftype(m) || continue
+        T isa DataType && T <: Function && T.name in own && T.name !== selftype(m) &&
+            startswith(string(T.name.name), '#') || continue
         out[T.name] = m
     end
     return out
@@ -173,7 +175,8 @@ function callers(target::Function, targets)
                 e = encloser[selftype(e)]
             end
             at = m.line > 0 ? m : e
-            push!(out, string(e.module, ".", e.name, " @ ", basename(string(at.file)), ":", at.line))
+            push!(out, string(e.module, ".", e.name, " @ ", basename(string(at.file)), ":",
+                at.line))
             break
         end
     end

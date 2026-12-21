@@ -526,7 +526,8 @@ Linux.
 `julia-callers.jl` finds the callers of a function in a running Julia session. It reads the
 lowered code of each method that the target modules define. So it also sees a module-qualified
 definition, and a call inside a closure, which it reports under the name of the method that
-encloses the closure. Include it in a session that has loaded the packages, for example through Kaimon:
+encloses the closure. Include it in a session that has loaded the packages, for example through
+Kaimon:
 
 ```julia
 include(".../julia-callers.jl")
