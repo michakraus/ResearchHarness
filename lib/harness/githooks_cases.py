@@ -148,7 +148,7 @@ TESTED = ("test", "test-other", "prerelease")
 # The thread and worker environment of the Julia test jobs in CI.yml and Downgrade.yml.
 JULIA_THREADS = 2
 UBUNTU_WORKERS = 4
-OTHER_WORKERS = "${{ matrix.os == 'macOS-latest' && '3' || '4' }}"
+OTHER_WORKERS = "${{ matrix.os == 'macOS-latest' && '2' || '4' }}"
 BLAS_THREADS = 1
 # The duplicate-min skip condition and the guard on cache, buildpkg and runtest in CI.yml.
 SKIP_MIN_IF = (
@@ -974,8 +974,8 @@ def ci_test_runtime_cases(check: Check, jobs: dict[str, dict[str, object]]) -> N
                 "OPENBLAS_NUM_THREADS": BLAS_THREADS,
             },
         },
-        f"CI.yml: test, test-other and prerelease set full-core ParallelTestRunner workers and one "
-        f"OpenBLAS thread while keeping two Julia threads -> {envs}",
+        f"CI.yml: test, test-other and prerelease set ParallelTestRunner workers (4 on Ubuntu and "
+        f"Windows, 2 on macOS) and one OpenBLAS thread while keeping two Julia threads -> {envs}",
     )
 
 

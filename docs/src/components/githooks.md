@@ -369,9 +369,9 @@ running the suite twice.
 
 `test` and `test-other` share one depot cache across test groups and events of the same platform,
 architecture, Julia alias and coverage mode (`include-matrix: false`), saving only from successful
-jobs. `test`, `test-other` and `prerelease` set `PTR_NUM_JOBS` to the runner's core count (`4` on
-Ubuntu and Windows, `3` on macOS) and `OPENBLAS_NUM_THREADS: 1` while `JULIA_NUM_THREADS: 2` stays
-set for threading tests. Only the entry of Julia `1` on Ubuntu measures coverage and sends it to
+jobs. `test`, `test-other` and `prerelease` set `PTR_NUM_JOBS` (`4` on Ubuntu and Windows, `2` on
+macOS to stay within its 7 GB RAM limit) and `OPENBLAS_NUM_THREADS: 1` while `JULIA_NUM_THREADS: 2`
+stays set for threading tests. Only the entry of Julia `1` on Ubuntu measures coverage and sends it to
 Codecov, once per test group, or once with `split = false`. A repository that needs another job
 gets its own extra workflow file, not an edit of this one. No checkout keeps the token, because
 the build and the tests run code of the package and its dependencies.
