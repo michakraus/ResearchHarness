@@ -1,0 +1,1 @@
+- **Record four numerical edge classes in `skills/build-part/edges.md`.** Adds entries for `LinearAlgebra.norm` on `Float16`/subnormal-square ranges and empty `Iterators.map` views, `ForwardDiff` lexicographic `Dual(0, 1) > 0` positivity guards, `ForwardDiff.Tag` registration and `Dual{Nothing, Bool, 1}` setup probes, and graded non-uniform mesh overflow guards.
