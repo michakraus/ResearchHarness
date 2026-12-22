@@ -1,0 +1,1 @@
+- **Cap macOS `ParallelTestRunner` workers at two in `CI.yml`.** `test-other` sets `PTR_NUM_JOBS` to `2` on `macOS-latest` and `4` on `windows-latest`, while `test` and `prerelease` keep `4` on `ubuntu-latest`, so concurrent Julia workers stay within the 7 GB RAM limit of hosted macOS runners and avoid swap and GC thrashing.
