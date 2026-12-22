@@ -888,6 +888,34 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   quadratic energies stay unchanged. Shift the initial field off the boundary with a
   divergence-free offset and guard the fixture with a `±eps(T)` perturbation before reversal
   (E round 1 CI, *a Vlasov-package audit plan*)
+- **a hand-rolled norm replaced by `LinearAlgebra.norm` in `Float16` or near the square root of
+  `floatmin(T)`, or widened through `Iterators.map` on an empty view:** on Julia 1.13,
+  `LinearAlgebra.generic_norm2` squares `Float16` entries and narrow subnormal-square ranges
+  (`1e-23..1e-20` in `Float32`, `1e-161..1e-155` in `Float64`) before widening, losing relative
+  accuracy, while `LinearAlgebra.norm(Iterators.map(Float32, @view x[1:0]))` throws `MethodError`
+  because the generator has `eltype === Any`. Widen `Float16` inputs with a typed fallback or guard
+  empty views, and test both empty views and subnormal-square magnitudes in every precision the part
+  claims (S11 and S12 round 1, an MHD package's audit plan)
+- **a positivity guard `x > zero(R)` assumed to reject zero-primal `ForwardDiff.Dual` inputs:**
+  under `ForwardDiff` 1.5, `<` compares `(value, partials)` lexicographically, so
+  `ForwardDiff.Dual(zero(T), one(T)) > zero(Dual)` evaluates to `true` and reaches `exponent` or
+  `log` with a zero primal, throwing `DomainError`. Check the primal value (`ForwardDiff.value` or
+  `floor`/`ceil` in pure `Base`) and probe every positivity guard with `ForwardDiff.Dual(zero(T),
+  one(T))` in `Float64` and `Float32` (S11 round 1a, an MHD package's audit plan)
+- **a `ForwardDiff.Dual` tag written as a bare type literal, or a setup probe that checks
+  `x isa Real && !(x isa Bool)` on dual returns:** an unregistered bare tag type fails with
+  `DualMismatchError` when a user callback calls `ForwardDiff.derivative` inside the dual
+  evaluation, while `ForwardDiff.Dual{Nothing, Bool, 1}` and a foreign-tag `Dual` satisfy
+  `Real && !(x isa Bool)` and fail only at runtime. Register every internal tag with
+  `ForwardDiff.Tag(f, V)`, test nested `ForwardDiff.derivative` callbacks, and probe setup guards
+  with `Dual(true, false)` and a foreign-tag `Dual` (S13 pre-critic and round 1, an MHD package's
+  audit plan)
+- **an overflow or underflow guard removed as unreachable from a uniform-mesh bound:** a
+  quadrature-node guard such as `1 / R^3` that cannot overflow on a uniform mesh triggers on a
+  strongly graded non-uniform mesh whose first cell sits near `1e-103` (`Float64`) or `1f-13`
+  (`Float32`) while the domain endpoint stays `O(1)`. Probe every mesh-geometry guard on a graded
+  non-uniform mesh before removing it, and keep a graded-mesh test beside uniform-mesh cases (S12
+  rounds 1a and 1b, an MHD package's audit plan)
 
 ## A type or an interface
 
