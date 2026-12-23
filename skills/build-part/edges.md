@@ -853,6 +853,27 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   start above `rmax` must still keep the mass, and every test started below the cap, so the branch
   ran in no test. Start one test above each cap and assert every invariant there (E4 verify 2, the
   same plan)
+- **an invariance test on a state cut to a rank between two nearly equal weights:** the kept
+  subspace depends on rounding there, so two states that agree in exact arithmetic differ by far
+  more than `eps`. The cut at rank 6 lay between weights that differ by 0.9 % of the largest. Once a
+  dense factor replaced the separable one, the test passed on the local machine and failed on some
+  x86 runners. Compare the uncut states, with a bound from the backward error of the factorisation,
+  or cut at a measured gap (M5b round 2, *Develop bracket-based Vlasov methods for small
+  computers*)
+- **an invariant bounded by a multiple of `eps(T)` after steps of an iterative implicit solve:** a
+  solve that stops at a residual relative to `‖b‖` has a relative forward error of up to `‖A⁻¹‖`
+  times that residual times `‖b‖ / ‖x‖`, and this ratio grew from 260 at step 10 to 1.0e4 at
+  step 15. One passing run does not prove the bound: a run at 124 `eps` met the bound of 839 `eps`,
+  and one-ulp changes of its start broke it in 13 of 600 draws on the base. Measure the ratio over
+  the run, assert where it leaves a margin, and repeat the check over one-ulp draws before the
+  critic (M5b round 2, the same plan)
+- **one round-off bound for several components, taken from the largest of them, that selects a
+  shortcut:** a uniform component of 1e15 made a component that varies by 1 pass as uniform, the
+  constructor took the path of a constant potential, and the energy came out at 0.58 in place of
+  0.37. No critic of three rounds tested it, and the dispatcher dismissed the review comment because
+  no mesh resolves such a shift; a flat profile along the large component needs no resolution. Give
+  each component its own bound, and test a large uniform component beside a varying one of order 1
+  (M5b, review of the pull request, the same plan)
 - **a branch-free formula that selects with a multiplicative factor at a point a model produces
   exactly:** `sign(x)`, `flipsign` or `min` at `x = 0` has a zero derivative there, so the curvature
   is lost. A logistic factor selected by `sign(x)` gave a second derivative of SiLU at `0` of `0`
