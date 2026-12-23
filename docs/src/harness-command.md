@@ -406,9 +406,9 @@ Example = "https://github.com/example/Example.jl.git"
 "A Paper Title" = "https://git.example.org/example/papers/a-paper.git"
 ```
 
-The fixed repositories are `knowledge`, `environment`, `tasks` and `library`.
-The groups are `packages`, `experiments`, `papers`, `books`, `talks` and `projects`. Another key
-is an error, and so is a directory name that holds a `/` or starts with `.`.
+The fixed repositories are `knowledge`, `environment`, `tasks`, `library`, `latex` and `formal`.
+The groups are `packages`, `experiments`, `papers`, `books`, `talks`, `projects` and `reports`.
+Another key is an error, and so is a directory name that holds a `/` or starts with `.`.
 `examples/repositories.toml` shows a whole table.
 
 The table is optional. Without it, `repos` takes each git repository that it finds directly below
@@ -1397,9 +1397,9 @@ The format case and `verify-workflows.jl` also need the Julia environment of the
 The subcommands `harness clone [SELECTION ...] [--apply]` and
 `harness repos status|pull|push|sync [SELECTION ...]`. They read the repository table,
 `repositories.toml` beside the profile or `$RESEARCH_HARNESS_REPOSITORIES`. A top-level key
-names a fixed repository (`knowledge`, `environment`, `tasks`, `library`), and a
-table names a group (`packages`, `experiments`, `papers`, `books`, `talks`, `projects`); each
-directory is the key in title case below the research root. `load_table` refuses an unknown key
+names a fixed repository (`knowledge`, `environment`, `tasks`, `library`, `latex`, `formal`), and
+a table names a group (`packages`, `experiments`, `papers`, `books`, `talks`, `projects`,
+`reports`); each directory is the key in title case below the research root. `load_table` refuses an unknown key
 and a directory name that has a `/` or starts with `.`. Without a table, `repos` takes each git
 repository that it finds, and `clone` stops.
 

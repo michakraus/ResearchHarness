@@ -72,10 +72,11 @@ from urllib.parse import urlparse
 
 from . import HarnessError, changing, outcome
 from . import profile as profile_module
-from .githooks import WIKI_REPOSITORIES, git, research_root
+from .githooks import git, research_root
 
-GROUPS = ["packages", "experiments", "papers", "books", "talks", "projects"]
-FIXED = [name.lower() for name in WIKI_REPOSITORIES]
+GROUPS = ["packages", "experiments", "papers", "books", "talks", "projects", "reports"]
+# Not `githooks.WIKI_REPOSITORIES`: that list names the repositories that get the wiki-lint hook.
+FIXED = ["knowledge", "environment", "tasks", "library", "latex", "formal"]
 PUSH_DEFAULT = ["packages", "experiments"]
 # The parallel fetches and pull-request queries.
 WORKERS = 8
@@ -812,6 +813,41 @@ def selftest():
         check(
             "Knowledge" not in [e.name for e in entries(args(), [], PUSH_DEFAULT)],
             "push and sync default to the packages and experiments",
+        )
+
+        table.write_text(
+            f'latex = "{urls["paper"]}"\nformal = "{urls["paper"]}"\n\n[reports]\n"A Report" = "{urls["paper"]}"\n'
+        )
+        new = ["latex", "formal", "reports"]
+        (root / "Latex").mkdir()
+        (root / "Reports" / "Plain").mkdir(parents=True)
+        run("git", "init", "-q", str(root / "Reports" / "Stray"))
+        _, out = quiet(cmd_status, args(selection=new))
+        check(
+            "MISSING" in next(line for line in out.splitlines() if line.startswith("Latex "))
+            and "Reports/Stray" in out
+            and "Reports/Plain" not in out,
+            "status reports a fixed directory that is no repository as missing, and passes over one in a group",
+        )
+        check(
+            raises(lambda: cmd_clone(args(selection=new, apply=True))) and not (root / "Formal").exists(),
+            "a fixed directory that is no repository stops the clone",
+        )
+        (root / "Latex").rmdir()
+        code, _ = quiet(cmd_clone, args(apply=True))
+        check(
+            code == 0 and all(is_clone(root / d) for d in ("Latex", "Formal", "Reports/A Report")),
+            "clone without a selection clones latex, formal and the reports",
+        )
+        check(
+            not {"Latex", "Formal", "Reports/A Report"} & {e.name for e in entries(args(), [], PUSH_DEFAULT)},
+            "push and sync leave latex, formal and the reports out by default",
+        )
+        table.unlink()
+        names = {e.name for e in entries(args(), new, GROUPS)}
+        check(
+            names == {"Latex", "Formal", "Reports/A Report", "Reports/Stray"},
+            f"without a table, the selection takes the repositories that exist: {sorted(names)}",
         )
 
         composed, decomposed = "Poincaré", "Poincaré"

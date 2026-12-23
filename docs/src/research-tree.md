@@ -43,13 +43,16 @@ one of them, and links each to its section in *Components*.
 [`worker`](components/agents.md#worker) reads the directory's own instruction file before its
 first edit in `Packages`, `Experiments`, `Projects` or `Papers`.
 
-The tree has four more directories that the subcommands of the `harness` command know:
+The tree has seven more directories that the subcommands of the `harness` command know:
 
 | directory | what it holds |
 |:--|:--|
 | `Environment` | the notes about the machine and the harness, with the evidence behind each rule, and, in the example, the [tree instructions](concepts.md#tree-instructions) |
 | `Tasks` | the task files: one Markdown plan for each task, with its parts table and the state of each part |
 | `Books` and `Talks` | the books and the talks, one repository each, as in `Papers` |
+| `Reports` | the research reports, one repository each |
+| `Latex` | the LaTeX files that the manuscripts share, such as the preamble: a manuscript that finds them by a relative path does not build without this repository |
+| `Formal` | the formal proofs, in one repository |
 
 ## Your own layout
 
@@ -76,8 +79,8 @@ below the research tree, `$RESEARCH_ROOT`, or `~/Research` if it is not set:
   `Packages` and `Experiments`. `harness ci-protection` also protects the Harness checkout that
   runs it.
 - `harness clone` and `harness repos` look in the group directories `Packages`, `Experiments`,
-  `Papers`, `Books`, `Talks` and `Projects`, and for the fixed repositories `Knowledge`,
-  `Environment`, `Tasks` and `Library`.
+  `Papers`, `Books`, `Talks`, `Projects` and `Reports`, and for the fixed repositories
+  `Knowledge`, `Environment`, `Tasks`, `Library`, `Latex` and `Formal`.
 - `harness wiki-lint-hook` looks for the prose repositories, `Knowledge` and `Library` among
   them. `harness wiki-lint` reads the same names.
 
@@ -145,8 +148,8 @@ the command for each repository. `repos push` and `repos sync` run the pre-push 
 repository, and a hook that runs a full test suite can take a long time.
 
 `status`, `pull` and `clone` take every group (`packages`, `experiments`, `papers`, `books`,
-`talks`, `projects`) and every fixed repository (`knowledge`, `environment`, `tasks`,
-`library`) when you name none; `push` and `sync` take `packages` and
+`talks`, `projects`, `reports`) and every fixed repository (`knowledge`, `environment`, `tasks`,
+`library`, `latex`, `formal`) when you name none; `push` and `sync` take `packages` and
 `experiments`.
 
 The copies of `githooks` and `workflows` are tracked files in each repository. Read the
