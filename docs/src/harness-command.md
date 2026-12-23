@@ -1399,9 +1399,9 @@ The subcommands `harness clone [SELECTION ...] [--apply]` and
 `repositories.toml` beside the profile or `$RESEARCH_HARNESS_REPOSITORIES`. A top-level key
 names a fixed repository (`knowledge`, `environment`, `tasks`, `library`, `latex`, `formal`), and
 a table names a group (`packages`, `experiments`, `papers`, `books`, `talks`, `projects`,
-`reports`); each directory is the key in title case below the research root. `load_table` refuses an unknown key
-and a directory name that has a `/` or starts with `.`. Without a table, `repos` takes each git
-repository that it finds, and `clone` stops.
+`reports`); each directory is the key in title case below the research root. `load_table` refuses
+an unknown key and a directory name that has a `/` or starts with `.`. Without a table, `repos`
+takes each git repository that it finds, and `clone` stops.
 
 `clone` refuses the whole run when a directory is in the way, before the first clone. `status`,
 `pull`, `push` and `sync` fetch in parallel, eight at a time, and `status` asks `gh` or `glab`
