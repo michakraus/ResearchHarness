@@ -630,6 +630,11 @@ that must not. Each `near` entry names the skill that the query belongs to, or `
 `/`, and must not occur twice in one file. A `near` entry must not name the skill of its own file.
 On another count or form, `harness skill-triggers` exits with status 2.
 
+A query should carry its object: a formula, a line of code, a finding or a path such as
+`Packages/Example`. The session has no earlier message and no open file. On "check this identity"
+alone it asks which identity and loads no skill, and the rate then measures the query, not the
+description.
+
 `fixtures/` holds recorded `stream-json` output of Claude Code sessions, with the private content
 removed, and some streams written by hand. The cases of `harness test` read them to check how a
 session's output is judged.

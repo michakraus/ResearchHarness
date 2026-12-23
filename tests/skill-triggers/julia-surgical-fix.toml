@@ -1,22 +1,23 @@
 # The triggering queries of skills/julia-surgical-fix: `load` should load it, `near` should not.
+# Each query carries its object, since the session has no earlier message and no open file.
 
 load = [
-    "fix the findings",
-    "address the review comments",
-    "apply the fixes from the review",
-    "clean this up",
-    "make the change and re-check it",
-    "fix the three findings of the report and touch nothing else",
-    "Behebe die Findings aus dem Review",
-    "address the reviewer's comments on the PR branch",
-    "apply the fix for finding 2 and verify it again",
-    "fix only what the review flagged, nothing more",
+    "fix this finding: Packages/Example/src/solve.jl:41 returns nothing when maxiter is 0, it should throw an ArgumentError",
+    "address the review comment on Packages/Example/src/Example.jl:12: the loop starts at 0, but the array is 1-based",
+    "apply the fix from the review of Packages/Example: Vector{T} in place of Vector{Any} at src/cache.jl:20",
+    "the audit of Packages/Example found an unused import of LinearAlgebra in src/Example.jl, clean that up",
+    "change abs(x)^2 to abs2(x) at Packages/Example/src/norms.jl:7 as the reviewer asked, and re-check it",
+    "fix these two findings in Packages/Example and touch nothing else: src/grid.jl:58 divides by n, not by n - 1; src/grid.jl:71 ignores the keyword periodic",
+    "Behebe das Finding aus dem Review: Packages/Example/src/step.jl:33 überschreibt das Argument u",
+    "the reviewer of the PR on Packages/Example wants a test for mean_flux with an empty input, add it",
+    "apply the fix for finding 2 and verify it again: Packages/Example/src/io.jl:15 leaves the file open after an error",
+    "CI on Packages/Example reports UndefVarError: dt at src/run.jl:9, fix only that, nothing more",
 ]
 
 near = [
-    { query = "audit this package", skill = "julia-package-audit" },
-    { query = "measure the allocations before and after", skill = "julia-performance" },
-    { query = "who calls this before I change it?", skill = "none" },
-    { query = "revise the paper as the referee report asks", skill = "latex-revision" },
-    { query = "review this pull request", skill = "none" },
+    { query = "audit the package Packages/Example", skill = "julia-package-audit" },
+    { query = "measure the allocations of [x; x] and of vcat(x, x) for a vector x of 100 floats", skill = "julia-performance" },
+    { query = "who calls mean_flux in Packages/Example? I want to change it", skill = "none" },
+    { query = "revise Papers/Example/paper.tex as the referee report in referee.txt asks", skill = "latex-revision" },
+    { query = "review pull request 12 of Packages/Example", skill = "none" },
 ]

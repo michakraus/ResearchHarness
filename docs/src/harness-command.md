@@ -1029,10 +1029,13 @@ sessions that `--apply` starts.
 | `--apply` | run the sessions and write the report |
 | `--model ALIAS` | the model of the sessions; `--apply` needs it |
 
-`--apply` runs one `claude -p` session of 3 turns per query, **at your cost**, and writes the
-report to `$RESEARCH_ROOT/.scratch/skill-triggers/<date>-<model>.md`.
+`--apply` runs one `agentbox claude -p` session of 3 turns per query, **at your cost**, and writes
+the report to `$RESEARCH_ROOT/.scratch/skill-triggers/<date>-<model>.md`. When a session cannot log
+in, or `agentbox` refuses to start it, the run stops at once, prints the message, and writes no
+report.
 
-**Exit status:** the dry run exits 1; `--apply` exits 0 when every skill passes, else 1.
+**Exit status:** the dry run exits 1; `--apply` exits 0 when every skill passes, 2 when a session
+cannot log in or does not start, else 1.
 
 **Where to run it:** in your own terminal.
 
@@ -1740,9 +1743,10 @@ whether each skill loads on the right queries.
 
 It reads `tests/skill-triggers/<skill>.toml` for each skill of `skills/`. The dry run prints the
 number of queries per skill and the number of sessions that `--apply` starts. `--apply` runs each
-query as one `claude -p` session of 3 turns on the model that `--model` names, without the tools
-that write or run commands. A query loads a skill when the first `Skill` call of the first three
-assistant messages names it. A failed query runs twice more, and the majority counts. A skill
+query as one `agentbox claude -p` session of 3 turns on the model that `--model` names, without the
+tools that write or run commands. A session that cannot log in, or that `agentbox` refuses to
+start, ends the run with status 2. A query loads a skill when the first `Skill` call of the first
+three assistant messages names it. A failed query runs twice more, and the majority counts. A skill
 passes when at least 8 of its 10 `load` queries load it and at most 1 of its 5 `near` queries does.
 The report goes to `.scratch/skill-triggers/` below the research root. Every session costs tokens.
 

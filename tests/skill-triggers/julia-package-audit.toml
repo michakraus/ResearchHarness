@@ -1,22 +1,23 @@
 # The triggering queries of skills/julia-package-audit: `load` should load it, `near` should not.
+# Each query carries its object, since the session has no earlier message and no open file.
 
 load = [
-    "audit this package",
-    "verify the package",
-    "review the whole package for code quality",
-    "is there any type piracy in this package?",
-    "check the package for type instabilities and avoidable allocations",
-    "does this package duplicate functionality from its dependencies?",
-    "find stale comments and historical notes in the docs of this package",
-    "are the comments in present tense? compact them where you can",
-    "Prüf das ganze Paket auf sauberen, knappen Code",
-    "sweep this Julia package for correctness and quality and give me a findings report",
+    "audit the package Packages/Example",
+    "verify the package Packages/Example",
+    "review all of Packages/Example for code quality",
+    "is there any type piracy in Packages/Example?",
+    "check Packages/Example for type instabilities and avoidable allocations",
+    "does Packages/Example duplicate functionality from its dependencies?",
+    "find stale comments and historical notes in the docs of Packages/Example",
+    "are the comments of Packages/Example in present tense? compact them where you can",
+    "Prüf das ganze Paket Packages/Example auf sauberen, knappen Code",
+    "sweep the Julia package Packages/Example for correctness and quality and give me a findings report",
 ]
 
 near = [
-    { query = "why is this function allocating?", skill = "julia-performance" },
-    { query = "benchmark this change against main", skill = "julia-performance" },
-    { query = "who calls this function before I change its signature?", skill = "none" },
-    { query = "fix the findings from the audit", skill = "julia-surgical-fix" },
-    { query = "review PR #31", skill = "none" },
+    { query = "why does the function f(x) = [x, x] allocate?", skill = "julia-performance" },
+    { query = "benchmark the branch faster-step of Packages/Example against main", skill = "julia-performance" },
+    { query = "who calls mean_flux in Packages/Example before I change its signature?", skill = "none" },
+    { query = "fix this finding from the audit: Packages/Example/src/grid.jl:58 divides by n, not by n - 1", skill = "julia-surgical-fix" },
+    { query = "review pull request 31 of Packages/Example", skill = "none" },
 ]

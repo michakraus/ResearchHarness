@@ -1,22 +1,23 @@
 # The triggering queries of skills/plan-parts: `load` should load it, `near` should not.
+# Each query carries its object, since the session has no earlier message and no open file.
 
 load = [
-    "plan this task",
-    "break this into pull requests",
-    "what can run in parallel here?",
-    "which parts need a decision first?",
-    "sharpen the done-condition of part C for the critic",
-    "write the parts table for this plan",
-    "Zerleg die Aufgabe in Teile, je ein PR",
-    "add the collision map and the specs to the finished plan",
-    "which tier should each part get?",
-    "plan the migration as parts with done-conditions",
+    "plan this task: move the file readers of Packages/Example into a package of their own",
+    "break Tasks/Port the tests.md into pull requests",
+    "what in Tasks/Rewrite the docs.md can be done at the same time?",
+    "which parts of Tasks/Port the tests.md need a decision first?",
+    "sharpen the done-condition of part C in Tasks/Port the tests.md for the critic",
+    "write the parts table for Tasks/Rewrite the docs.md",
+    "Zerleg Tasks/Port the tests.md in Teile, je ein PR",
+    "add the collision map and the specs to the finished plan in Tasks/Rewrite the docs.md",
+    "which tier should each part of Tasks/Port the tests.md get?",
+    "plan the migration of Packages/Example from JSON to TOML files as parts with done-conditions",
 ]
 
 near = [
-    { query = "build the next part", skill = "build-part" },
-    { query = "run the open parts", skill = "build-part" },
-    { query = "build this reviewed part", skill = "build-reviewed" },
-    { query = "check this part's branch before the PR opens", skill = "none" },
-    { query = "take PR #9 to green", skill = "none" },
+    { query = "build the next part of Tasks/Port the tests.md", skill = "build-part" },
+    { query = "run the open parts of Tasks/Rewrite the docs.md", skill = "build-part" },
+    { query = "build part T of Tasks/Port the tests.md, its tier is reviewed", skill = "build-reviewed" },
+    { query = "check the branch port/part-a of Packages/Example before its PR opens", skill = "none" },
+    { query = "take pull request 9 of Packages/Example to green", skill = "none" },
 ]

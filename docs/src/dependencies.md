@@ -393,7 +393,7 @@ of the four frontends that the harness configures.
 `harness install` writes the Claude Code layer into `~/.claude/`: the agents, skills,
 [rules](concepts.md#rule),
 instructions, commands and hooks, and the permission settings of `~/.claude/settings.json`.
-`harness skill-triggers --apply` runs `claude -p` to measure which skill loads on a query.
+`harness skill-triggers --apply` runs `agentbox claude -p` to measure which skill loads on a query.
 
 The harness does not need Claude Code to run. Without it, nothing reads the layer in
 `~/.claude/`, and the skill-trigger test cannot run.
