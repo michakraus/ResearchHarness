@@ -30,6 +30,7 @@ const GROUPS = isempty(ARGS) ? ["core", "slow"] : ARGS
 
 if "core" in GROUPS
     @safetestset "Aqua" include("quality/aqua.jl")
+    @safetestset "ExplicitImports" include("quality/explicit_imports.jl")
     @safetestset "Options" include("base/options.jl")
     @safetestset "Whole package" include("integration/solve.jl")
 end
@@ -58,12 +59,14 @@ Weak = "0.3"
 
 const TEST_PROJECT = """
 [deps]
+ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
 SafeTestsets = "1bc83da4-3b8d-516f-aca4-4fe02f6d838f"
 Shared = "11111111-1111-1111-1111-111111111111"
 TestOnly = "33333333-3333-3333-3333-333333333333"
 Weak = "22222222-2222-2222-2222-222222222222"
 
 [compat]
+ExplicitImports = "1.15"
 """
 
 const DOCS_PROJECT = """
@@ -82,6 +85,7 @@ const FILES = Dict(
     "test/Project.toml" => TEST_PROJECT,
     "test/runtests.jl" => RUNTESTS,
     "test/quality/aqua.jl" => "using Aqua, Fixture\nAqua.test_all(Fixture)\n",
+    "test/quality/explicit_imports.jl" => "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture)\n",
     "test/quality/doctests.jl" => "using Documenter, Fixture\ndoctest(Fixture; manual = false)\n",
     "test/base/options.jl" => "using Test, Random, Fixture\nRandom.seed!(1)\ninclude(\"../helpers/data.jl\")\n@test rand() < 2\n",
     "test/base/old_api.jl" => "using Test, Fixture\n@test_broken Fixture.h() == 1   # issue #12\n",
@@ -121,6 +125,7 @@ end
 
 const DOCTESTS_SLOW = "if \"slow\" in GROUPS\n    @safetestset \"Doctests\" include(\"quality/doctests.jl\")\nend\n"
 const AQUA_LINE = "    @safetestset \"Aqua\" include(\"quality/aqua.jl\")\n"
+const EI_LINE = "    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\n"
 const DOCTESTS_GROUP = "if \"doctests\" in GROUPS\n    @safetestset \"Doctests\" include(\"quality/doctests.jl\")\nend\n"
 const OTHER_IN_DOCTESTS = "if \"doctests\" in GROUPS\n    @safetestset \"Other\" include(\"base/other.jl\")\nend\n"
 # test/quality/doctests.jl in the group `core`
@@ -141,6 +146,7 @@ using Fixture
 const TESTS = [
     "core" => [
         "Aqua" => "quality/aqua.jl",
+        "ExplicitImports" => "quality/explicit_imports.jl",
         "Options" => "base/options.jl",
         "Whole package" => "integration/solve.jl",
     ],
@@ -198,10 +204,12 @@ end
     # each pair of TESTS is one entry, with its group, label and line
     es = L.layout(fixture(prt())).entries
     @test [(e.group, e.label, relpath(e.path, dirname(e.file)), e.line) for e in es] == [
-        ("core", "Aqua", "quality/aqua.jl", 6), ("core", "Options", "base/options.jl", 7),
-        ("core", "Whole package", "integration/solve.jl", 8),
-        ("doctests", "Doctests", "quality/doctests.jl", 11),
-        ("broken", "Old API", "base/old_api.jl", 14)]
+        ("core", "Aqua", "quality/aqua.jl", 6),
+        ("core", "ExplicitImports", "quality/explicit_imports.jl", 7),
+        ("core", "Options", "base/options.jl", 8),
+        ("core", "Whole package", "integration/solve.jl", 9),
+        ("doctests", "Doctests", "quality/doctests.jl", 12),
+        ("broken", "Old API", "base/old_api.jl", 15)]
     @test all(e -> e.kind === :parallel && basename(e.file) == "runtests.jl", es)
 end
 
@@ -263,10 +271,9 @@ const MUTATIONS = [
     "D2" => prt("\"Aqua\" => \"quality/aqua.jl\"" => "\"Aqua\" => joinpath(\"quality\", \"aqua.jl\")"),
     # no TESTS
     "D2" => prt("const TESTS = [" => "const TABLE = ["),
-    # a group with no file, a group twice, no group `core`
+    # a group with no file, a group twice (`no group core` also triggers D4 and is in PARALLEL_CASES)
     "D2" => prt(PBROKEN => "    \"slow\" => [],\n" * PBROKEN),
     "D2" => prt("        \"Whole package\"" => "    ],\n    \"core\" => [\n        \"Whole package\""),
-    "D2" => prt("\"core\" => [" => "\"slow\" => ["),
     # a statement of the template changed: retries, SELECTED from ARGS, another package
     "D2" => prt("retries = 0," => "retries = 2,"),
     "D2" => prt("const SELECTED = filter(!startswith(\"--\"), ARGS)" => "const SELECTED = ARGS"),
@@ -291,6 +298,7 @@ const MUTATIONS = [
     # a listed file at the top level of test/ with no src/<name>.jl
     "D3" => TOP_LISTED,
     "D4" => merge(Changes("test/quality/aqua.jl" => nothing), rt(AQUA_LINE => "")),
+    "D4" => merge(Changes("test/quality/explicit_imports.jl" => nothing), rt(EI_LINE => "")),
     "D5" => rt("\"core\", \"slow\"]" => "\"core\"]"),
     "D5" => rt("if \"broken\" in GROUPS" => "if \"extra\" in GROUPS"),
     "D5" =>
@@ -465,6 +473,7 @@ const GROUPS = isempty(ARGS) ? (Sys.isapple() && Sys.ARCH === :aarch64 ? ["core"
 
 if "core" in GROUPS
     @safetestset "Aqua" include("quality/aqua.jl")
+    @safetestset "ExplicitImports" include("quality/explicit_imports.jl")
     @safetestset "JET" include("quality/jet.jl")
     @safetestset "Options" include("base/options.jl")          # tests src/base/options.jl
     @safetestset "Line searches" include("globalization/linesearch.jl")
@@ -541,7 +550,7 @@ end
     lines = check(fixture(rt("include(\"integration/solve.jl\")" => "include(joinpath(\"integration\", \"solve.jl\"))")))
     @test code == 1
     @test any(
-        l -> occursin("[D2] runtests.jl:8: `include` of a path that is not a literal", l),
+        l -> occursin("[D2] runtests.jl:9: `include` of a path that is not a literal", l),
         lines)
     # the file it names is then not reached, which D8 reports
     @test all(l -> occursin("[D2]", l) || occursin("[D8] integration/solve.jl", l), lines)
@@ -934,26 +943,27 @@ const PARALLEL_CASES = [
         prt("        \"Whole package\"" => "    ],\n    \"core\" => [\n        \"Whole package\""),
         ["[D2] group \"core\" is in TESTS more than once"]),
     ("no group core", prt("\"core\" => [" => "\"slow\" => ["),
-        ["[D2] TESTS has no group \"core\""]),
+        ["[D2] TESTS has no group \"core\"",
+            "[D4] test/quality/explicit_imports.jl is in group \"slow\", not \"core\""]),
     ("retries = 2", prt("retries = 0," => "retries = 2,"),
-        ["[D2] runtests.jl:24: call is not a statement of the parallel form",
+        ["[D2] runtests.jl:25: call is not a statement of the parallel form",
             "[D2] runtests.jl has no `runtests(Fixture, filter(startswith(\"--\"), ARGS);` of the parallel form"]),
     ("using SafeTestsets beside using ParallelTestRunner",
         prt("using ParallelTestRunner\n" => "using ParallelTestRunner\nusing SafeTestsets\n"),
         ["[D2] runtests.jl:2: `using SafeTestsets` is of the serial form, in a runtests.jl of the parallel form"]),
     ("an `if` of a group in the parallel form",
         prt(PRUNTESTS => "if \"core\" in GROUPS\nend\n" * PRUNTESTS),
-        ["[D2] runtests.jl:24: `if \"core\" in GROUPS` is of the serial form, in a runtests.jl of the parallel form"]),
+        ["[D2] runtests.jl:25: `if \"core\" in GROUPS` is of the serial form, in a runtests.jl of the parallel form"]),
     ("a statement out of its order",
         prt("using ParallelTestRunner\nusing Fixture\n" => "using Fixture\nusing ParallelTestRunner\n"),
         ["[D2] runtests.jl:2: using is out of the order of the parallel form"]),
     ("a statement after one that follows it in the template",
         prt("using Fixture\n\n" => "\n", "const SELECTED" => "using Fixture\nconst SELECTED"),
-        ["[D2] runtests.jl:17: using is out of the order of the parallel form"]),
+        ["[D2] runtests.jl:18: using is out of the order of the parallel form"]),
     ("a statement twice", prt("using Fixture\n" => "using Fixture\nusing Fixture\n"),
         ["[D2] runtests.jl:3: using is repeated"]),
     ("GROUPS twice", prt(PPLAIN => PPLAIN * PPLAIN),
-        ["[D5] runtests.jl:20: GROUPS is defined again"]),
+        ["[D5] runtests.jl:21: GROUPS is defined again"]),
     ("no GROUPS", prt(PPLAIN => ""), ["[D5] runtests.jl does not define GROUPS"]),
     ("GROUPS from ARGS",
         prt(PPLAIN => "const GROUPS = isempty(ARGS) ? [\"core\", \"slow\"] : ARGS\n"),
@@ -975,7 +985,7 @@ const PARALLEL_CASES = [
         ["[D10] base/old_api.jl is in `broken` with no issue on its line"]),
     ("a statement that the parser warns about",
         Changes("test/runtests.jl" => PARALLEL * "try nothing finally nothing catch end\n"),
-        ["[D2] runtests.jl:32: try is not a statement of the parallel form"]),
+        ["[D2] runtests.jl:33: try is not a statement of the parallel form"]),
     ("the two `using` joined by `;`",
         prt("using ParallelTestRunner\nusing Fixture\n" => "using ParallelTestRunner; using Fixture\n"),
         ["[D2] runtests.jl:1: toplevel is not a statement of the parallel form",
@@ -1012,7 +1022,7 @@ end
         rt("include(\"integration/solve.jl\")" => "include(\"integration/runtests.jl\")"),
         Changes("test/integration/solve.jl" => nothing, "test/integration/runtests.jl" => PARALLEL))))
     @test code == 1
-    @test any(l -> occursin("[D2] integration/runtests.jl:24: `include` of a path that is not a literal", l),
+    @test any(l -> occursin("[D2] integration/runtests.jl:25: `include` of a path that is not a literal", l),
         lines)
 end
 
@@ -1091,31 +1101,30 @@ end
 end
 
 @testset "D4: ExplicitImports form and placement" begin
-    ei_tp = tp("[compat]\n" => "ExplicitImports = \"7d51a73a-1435-4ff3-83d9-f097790105c7\"\n\n[compat]\nExplicitImports = \"1.15\"\n")
-    ei_core = merge(
-        ei_tp,
-        rt(AQUA_LINE => AQUA_LINE * "    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\n"))
-
     # valid forms: plain, with ignore lists, with no_implicit_imports = false, and with @test_broken check_*
     for body in (
         "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture)\n",
         "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture;\n    no_implicit_imports = false,\n    all_explicit_imports_are_public = (; ignore = (:foo,)),\n    all_qualified_accesses_are_public = (; ignore = (:bar,)))\n",
         "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture; no_stale_explicit_imports = false)\n@test_broken check_no_stale_explicit_imports(Fixture) === nothing  # issue #4\n",
         "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture; no_stale_explicit_imports = false)\n@test check_no_stale_explicit_imports(Fixture) === nothing broken = true  # issue #4\n")
-        code, lines = check(fixture(merge(ei_core, Changes("test/quality/explicit_imports.jl" => body))))
+        code, lines = check(fixture(Changes("test/quality/explicit_imports.jl" => body)))
         @test code == 0
         @test isempty(lines)
     end
 
+    # missing test/quality/explicit_imports.jl is rejected
+    code, lines = check(fixture(merge(Changes("test/quality/explicit_imports.jl" => nothing), rt(EI_LINE => ""))))
+    @test code == 1
+    @test any(l -> occursin("[D4] test/quality/explicit_imports.jl does not exist", l), lines)
+
     # valid placement in `quality` when test/ci-groups.toml defines `quality`
     quality_cfg = merge(
-        ei_tp,
         Changes(
-            "test/ci-groups.toml" => "groups = [\"core\", \"quality\", \"slow\"]\nonce = [\"quality\"]\n",
-            "test/quality/explicit_imports.jl" => "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture)\n"),
+            "test/ci-groups.toml" => "groups = [\"core\", \"quality\", \"slow\"]\nonce = [\"quality\"]\n"),
         rt("const GROUPS = isempty(ARGS) ? [\"core\", \"slow\"] : ARGS\n" =>
                "const GROUPS = isempty(ARGS) ? [\"core\", \"quality\", \"slow\"] : ARGS\n",
             AQUA_LINE => "",
+            EI_LINE => "",
             "if \"doctests\" in GROUPS\n" =>
                 "if \"quality\" in GROUPS\n    @safetestset \"Aqua\" include(\"quality/aqua.jl\")\n    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\nend\nif \"slow\" in GROUPS\nend\nif \"doctests\" in GROUPS\n"))
     code, lines = check(fixture(quality_cfg))
@@ -1129,24 +1138,21 @@ end
     @test any(l -> occursin("[D4] test/quality/aqua.jl runs ExplicitImports", l), lines)
 
     # wrong group: in `slow` when no `quality` group exists
-    slow_ei = merge(
-        ei_tp,
-        Changes("test/quality/explicit_imports.jl" => "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture)\n"),
-        rt("if \"doctests\" in GROUPS\n" =>
-            "if \"slow\" in GROUPS\n    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\nend\nif \"doctests\" in GROUPS\n"))
+    slow_ei = rt(
+        EI_LINE => "",
+        "if \"doctests\" in GROUPS\n" =>
+            "if \"slow\" in GROUPS\n    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\nend\nif \"doctests\" in GROUPS\n")
     code, lines = check(fixture(slow_ei))
     @test code == 1
     @test any(l -> occursin("[D4] test/quality/explicit_imports.jl is in group \"slow\", not \"core\"", l), lines)
 
     # wrong group: in `core` when test/ci-groups.toml defines `quality`
     core_when_quality = merge(
-        ei_tp,
         Changes(
-            "test/ci-groups.toml" => "groups = [\"core\", \"quality\", \"slow\"]\nonce = [\"quality\"]\n",
-            "test/quality/explicit_imports.jl" => "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture)\n"),
+            "test/ci-groups.toml" => "groups = [\"core\", \"quality\", \"slow\"]\nonce = [\"quality\"]\n"),
         rt("const GROUPS = isempty(ARGS) ? [\"core\", \"slow\"] : ARGS\n" =>
                "const GROUPS = isempty(ARGS) ? [\"core\", \"quality\", \"slow\"] : ARGS\n",
-            AQUA_LINE => "    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\n",
+            AQUA_LINE => "",
             "if \"doctests\" in GROUPS\n" =>
                 "if \"quality\" in GROUPS\n    @safetestset \"Aqua\" include(\"quality/aqua.jl\")\nend\nif \"slow\" in GROUPS\nend\nif \"doctests\" in GROUPS\n"))
     code, lines = check(fixture(core_when_quality))
@@ -1154,16 +1160,15 @@ end
     @test any(l -> occursin("[D4] test/quality/explicit_imports.jl is in group \"core\", not \"quality\"", l), lines)
 
     # missing ExplicitImports in test/Project.toml [deps]
-    no_dep = merge(
-        rt(AQUA_LINE => AQUA_LINE * "    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\n"),
-        Changes("test/quality/explicit_imports.jl" => "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture)\n"))
+    no_dep = tp("ExplicitImports = \"7d51a73a-1435-4ff3-83d9-f097790105c7\"\n" => "",
+        "ExplicitImports = \"1.15\"\n" => "")
     code, lines = check(fixture(no_dep))
     @test code == 1
     @test any(l -> occursin("[D4] test/quality/explicit_imports.jl exists and test/Project.toml does not list ExplicitImports in [deps]", l), lines)
 
     # standalone check_* calls (including broadcast) instead of test_explicit_imports
-    code, lines = check(fixture(merge(ei_core, Changes("test/quality/explicit_imports.jl" =>
-        "using ExplicitImports, Fixture, Test\n@test check_no_implicit_imports(Fixture) === nothing\ncheck_no_stale_explicit_imports.((Fixture,))\n"))))
+    code, lines = check(fixture(Changes("test/quality/explicit_imports.jl" =>
+        "using ExplicitImports, Fixture, Test\n@test check_no_implicit_imports(Fixture) === nothing\ncheck_no_stale_explicit_imports.((Fixture,))\n")))
     @test code == 1
     @test any(l -> occursin("[D4] test/quality/explicit_imports.jl does not call `test_explicit_imports`", l), lines)
     @test any(l -> occursin("[D4] test/quality/explicit_imports.jl calls `check_no_implicit_imports` directly", l), lines)
@@ -1171,8 +1176,8 @@ end
 
     # disabling public checks with `= false` (deduplicated across calls)
     for kw in ("all_explicit_imports_are_public", "all_qualified_accesses_are_public")
-        code, lines = check(fixture(merge(ei_core, Changes("test/quality/explicit_imports.jl" =>
-            "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture; $kw = false)\ntest_explicit_imports(Fixture; $kw = false)\n"))))
+        code, lines = check(fixture(Changes("test/quality/explicit_imports.jl" =>
+            "using ExplicitImports, Fixture, Test\ntest_explicit_imports(Fixture; $kw = false)\ntest_explicit_imports(Fixture; $kw = false)\n")))
         @test code == 1
         @test count(l -> occursin("[D4] test/quality/explicit_imports.jl disables `$kw = false`", l), lines) == 1
     end

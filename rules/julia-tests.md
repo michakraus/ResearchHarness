@@ -98,8 +98,8 @@ tagged with its rule, and exits 1 if there is any.
   directory. A test of several source files is in their deepest common directory. A test of the
   whole package is under `test/integration/`. `quality/`, `helpers/`, `integration/`,
   `verification/` and `devices/` mirror no directory of `src/`.
-- **The quality files are under `test/quality/`.** `aqua.jl` is in every package.
-  `explicit_imports.jl` runs ExplicitImports in its own file, never inside `aqua.jl`. `jet.jl` is
+- **The quality files are under `test/quality/`.** `aqua.jl` and `explicit_imports.jl` are in every
+  package; ExplicitImports runs in `explicit_imports.jl`, never inside `aqua.jl`. `jet.jl` is
   where the package has a hot or kernel path. `doctests.jl` is where the package has doctests, and
   it is in the group `doctests` only.
 - **`test/quality/explicit_imports.jl` checks the package and its tested extensions in one form.**
@@ -112,7 +112,10 @@ tagged with its rule, and exits 1 if there is any.
   `all_qualified_accesses_are_public` on (never `false`); pass a named `ignore` tuple with a comment
   naming the owner of each name. Check every extension whose trigger packages are in
   `test/Project.toml` by its module (`Base.get_extension(<Package>, :<Ext>)`), and name any skipped
-  extension in a comment.
+  extension in a comment. `test_explicit_imports(<Package>; ...)` walks every extension already
+  loaded in the session, including in a reused `ParallelTestRunner` worker. Merge every extension
+  ignore tuple into the root call's ignore tuple. Keep each extension's own call scoped to its own
+  tuple.
 
   ```julia
   using ExplicitImports

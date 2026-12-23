@@ -64,6 +64,7 @@ const LAYOUT_FILES = [
     "test/Project.toml" => """
         [deps]
         Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+        ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
         SafeTestsets = "1bc83da4-3b8d-516f-aca4-4fe02f6d838f"
         Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
         """,
@@ -74,10 +75,13 @@ const LAYOUT_FILES = [
 
         if "core" in GROUPS
             @safetestset "Aqua" include("quality/aqua.jl")
+            @safetestset "ExplicitImports" include("quality/explicit_imports.jl")
             @safetestset "Double" include("integration/double.jl")
         end
         """,
     "test/quality/aqua.jl" => "using Aqua, Fixture\n\nAqua.test_all(Fixture)\n",
+    "test/quality/explicit_imports.jl" =>
+        "using ExplicitImports, Fixture\n\ntest_explicit_imports(Fixture)\n",
     "test/integration/double.jl" => "using Test, Fixture\n\n@test double(2) == 4\n",
 ]
 

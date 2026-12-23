@@ -588,7 +588,7 @@ function explicit_imports_violations(v, repo, L, q, testproj)
             v("D4", "test/quality/aqua.jl runs ExplicitImports; move it to test/quality/explicit_imports.jl")
     end
     ei = q("explicit_imports.jl")
-    isfile(ei) || return
+    isfile(ei) || (v("D4", "test/quality/explicit_imports.jl does not exist"); return)
     expected_group = "quality" in default_groups(repo) ? "quality" : "core"
     for e in filter(e -> e.path == ei, L.entries)
         e.group == expected_group ||
