@@ -167,8 +167,8 @@ LIVE = set()
 LIVE_LOCK = threading.Lock()
 
 
-def stop(p):
-    """Kill the process group of the child `p`, which `run_part` starts as a group of its own."""
+def stop(p: subprocess.Popen[str]) -> None:
+    """Kill the process group of the child `p`, which was started as a group of its own."""
     with contextlib.suppress(ProcessLookupError):
         os.killpg(p.pid, signal.SIGKILL)
 
