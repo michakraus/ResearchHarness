@@ -2010,7 +2010,7 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   allocation checks robust*)
 - **a unit test of a minimum-of-`n` allocation helper that checks only a spike on the final reading
   (`n + 1`) and never makes call `n + 1` the sole clean reading:** a mutant that measures only the
-  first warm call (running calls `2:n` unmeasured) or drops the final call `n + 1` from `min`
+  first warm call (running calls `3:(n + 1)` unmeasured) or drops the final call `n + 1` from `min`
   passes a spike-on-last check. Add a spike on the first measured call (`2`) and a case that
   allocates on every measured call except `n + 1`, for both default `n = 5` and an explicit `n > 1`
   (P17 review, *Make the allocation checks robust*)
