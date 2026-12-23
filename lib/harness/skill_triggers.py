@@ -10,11 +10,16 @@ query that should not and the skill it belongs to (a skill name, or `none`). A s
 limits the dry run and `--apply` to the query files of the skills it names.
 
 The dry run prints the counts per skill and the number of sessions an `--apply` starts. `--apply`
-runs each query as one `claude -p` session of 3 turns on the model it names, in the research tree,
-without `Edit`, `Write`, `NotebookEdit`, `Agent` and `Bash`, and reads its `stream-json` output: a
-query loads skill s when the first `Skill` call in the first 3 top-level assistant messages names
-s. A query whose verdict fails its expectation runs twice more, and the majority of the three
-counts. A session that errors or times out is UNKNOWN and runs once more.
+runs each query as one `agentbox claude -p` session of 3 turns on the model it names, in the research
+tree, without `Edit`, `Write`, `NotebookEdit`, `Agent` and `Bash`, and reads its `stream-json`
+output: a query loads skill s when the first `Skill` call in the first 3 top-level assistant
+messages names s. A query whose verdict fails its expectation runs twice more, and the majority of
+the three counts. A session that errors or times out is UNKNOWN and runs once more; one that cannot
+log in ends the run with exit 2 and the session's message, and writes no report.
+
+A session has no earlier message and no open file, so a query carries its object: a formula, a line
+of code, a finding or a path. To "check this identity" alone, the session asks which identity, and
+loads no skill whatever the description says.
 
 A skill passes with at least 8 of its 10 `load` queries loading it and at most 1 of its 5 `near`
 queries loading it; a skill with model invocation off passes when its `near` query does not load
@@ -31,6 +36,7 @@ import pathlib
 import subprocess
 import tempfile
 import tomllib
+from collections.abc import Callable, Sequence
 from typing import Any, cast
 
 from . import REPO, HarnessError, changing, jsonio
@@ -47,6 +53,8 @@ LOAD_MIN, NEAR_MAX = 8, 1  # its pass rule
 MESSAGES = 3  # the assistant messages that a Skill call counts in, and the session's --max-turns
 TIMEOUT = 120  # seconds per session
 UNKNOWN = "UNKNOWN"  # the verdict of a session that errors or times out
+# The command of a session: the guard refuses the tool calls of a `claude` outside `agentbox`.
+CLAUDE = ("agentbox", "claude")
 
 
 def skill_names(directory=SKILLS):
@@ -197,13 +205,22 @@ def skill_verdict(fires, loads, load_unknown, false_loads, near_unknown):
     return UNKNOWN
 
 
-def session(query: str, model: str, root: str | pathlib.Path, claude: str | pathlib.Path, timeout: float):
-    """One `claude -p` session on `query`: (its verdict, its `result` event or None). The query
-    goes in on stdin, so a query that starts with `-` is no flag; `--output-format stream-json`
-    under `-p` needs `--verbose`. The session has MESSAGES turns, and lacks `Edit`, `Write`,
-    `NotebookEdit`, `Agent` and `Bash`, so it runs nothing in the research tree."""
+def login_error(result: dict[str, Any] | None) -> str | None:
+    """The message of a session whose `result` event says that it could not log in, else None."""
+    text = (result or {}).get("result")
+    if isinstance(text, str) and (result or {}).get("is_error") and text.startswith("Failed to authenticate"):
+        return " ".join(text.split())
+    return None
+
+
+def session(query: str, model: str, root: str | pathlib.Path, claude: Sequence[str], timeout: float):
+    """One `claude -p` session on `query`, started with the command `claude`: (its verdict, its
+    `result` event or None). The query goes in on stdin, so a query that starts with `-` is no flag;
+    `--output-format stream-json` under `-p` needs `--verbose`. The session has MESSAGES turns, and
+    lacks `Edit`, `Write`, `NotebookEdit`, `Agent` and `Bash`, so it runs nothing in the research
+    tree. A session that cannot log in raises, because every later one fails in the same way."""
     command = [
-        claude,
+        *claude,
         "-p",
         "--verbose",
         "--output-format",
@@ -226,15 +243,18 @@ def session(query: str, model: str, root: str | pathlib.Path, claude: str | path
     except subprocess.TimeoutExpired:
         return UNKNOWN, None
     except OSError as e:
-        raise HarnessError(f"cannot run {claude}: {e.strerror}") from None
-    return verdict(p.stdout)
+        raise HarnessError(f"cannot run {claude[0]}: {e.strerror}") from None
+    loaded, result = verdict(p.stdout)
+    if message := login_error(result):
+        raise HarnessError(f"the session cannot log in: {message}")
+    return loaded, result
 
 
 def cell(text):
     return str(text).replace("|", "\\|")
 
 
-def apply(queries, skills, model, root, claude="claude", timeout=TIMEOUT):
+def apply(queries, skills, model, root, claude: Sequence[str] = CLAUDE, timeout: float = TIMEOUT):
     """Run every query, print the table and the totals, write the report; the exit status."""
     if not pathlib.Path(root).is_dir():
         raise HarnessError(f"the research root {root} is not a directory")
@@ -298,7 +318,7 @@ def apply(queries, skills, model, root, claude="claude", timeout=TIMEOUT):
     try:
         version = (
             subprocess.run(
-                [claude, "--version"],
+                [*claude, "--version"],
                 capture_output=True,
                 text=True,
                 stdin=subprocess.DEVNULL,
@@ -394,7 +414,7 @@ def selftest():
 
     total = wrong = 0
 
-    def check(ok, label):
+    def check(ok: object, label: str) -> None:
         nonlocal total, wrong
         total, wrong = total + 1, wrong + (not ok)
         print(f"{'ok ' if ok else 'BAD'}  skill-triggers: {label}")
@@ -715,7 +735,7 @@ def selftest():
                     {"julia-performance": True, "wait-what": False},
                     "fixture-model",
                     tmp / "root",
-                    claude=str(claude),
+                    claude=(str(claude),),
                     timeout=timeout,
                 )
             calls: list[dict[str, Any]] = [
@@ -816,7 +836,15 @@ def selftest():
         f"a failing skill exits 1: exit {status}",
     )
 
+    # A session that cannot log in ends the run; another API error is UNKNOWN, as above.
+    got = refused(lambda: scenario({"default": ["login-error"]}, queries))
+    check(
+        got is not None and "cannot log in: Failed to authenticate: this login" in got,
+        f"a session that cannot log in raises its message: {got!r}",
+    )
+
     apply_skill_case(check, harness)
+    apply_login_case(check, harness)
     # A curated skill that fails parse_file, as read_queries raises it, is one wrong case of
     # apply_skill_case, not the end of `harness test`.
     from unittest import mock
@@ -838,39 +866,62 @@ def selftest():
     return total, wrong
 
 
-def apply_skill_case(check, harness):
-    """The subcommand's --apply with --skill, run as `harness`, on the fake `claude` in PATH and a
-    fixture research tree: one session, the near query of wait-what. A query file that read_queries
-    refuses is a wrong case that names the refusal."""
+def run_wait_what(harness: list[str], tmp: pathlib.Path, fixture: str):
+    """The subcommand's --apply on wait-what, run as `harness` in the fixture research tree
+    `tmp`/root, with the stub `agentbox` in PATH: it takes only the frontend `claude`, and runs the
+    fake `claude`, which is not in PATH and prints `fixture`."""
     import sys
 
+    for name in ("bin", "box", "root"):
+        (tmp / name).mkdir()
+    claude, agentbox = tmp / "box" / "claude", tmp / "bin" / "agentbox"
+    claude.write_text(f"#!{sys.executable}\n" + FAKE_CLAUDE)
+    agentbox.write_text(f'#!/bin/sh\n[ "$1" = claude ] || exit 2\nshift\nexec "{claude}" "$@"\n')
+    for program in (claude, agentbox):
+        program.chmod(0o755)
+    (tmp / "box" / "plan.json").write_text(json.dumps({"default": [fixture], "fixtures": str(FIXTURES)}))
+    env = os.environ | {
+        "PATH": f"{tmp / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}",
+        "RESEARCH_ROOT": str(tmp / "root"),
+    }
+    return subprocess.run(
+        [*harness, "--apply", "--model", "fixture-model", "--skill", "wait-what"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+        timeout=60,
+    )
+
+
+def apply_login_case(check: Callable[[bool, str], None], harness: list[str]):
+    """The subcommand on a session that cannot log in: exit 2, one line, and no report."""
     with tempfile.TemporaryDirectory(prefix="harness-skill-triggers-") as tmp:
         tmp = pathlib.Path(tmp)
-        (tmp / "bin").mkdir()
-        (tmp / "root").mkdir()
-        (tmp / "bin" / "claude").write_text(f"#!{sys.executable}\n" + FAKE_CLAUDE)
-        (tmp / "bin" / "claude").chmod(0o755)
-        (tmp / "bin" / "plan.json").write_text(
-            json.dumps({"default": ["no-skill"], "fixtures": str(FIXTURES)})
+        p = run_wait_what(harness, tmp, "login-error")
+        reports = list((tmp / "root").rglob("*.md"))
+        check(
+            p.returncode == 2
+            and len(p.stderr.strip().splitlines()) == 1
+            and "claude auth login" in p.stderr
+            and not reports,
+            f"--apply without a login exits {p.returncode}, {len(reports)} reports: {p.stderr.strip()[-200:]!r}",
         )
-        env = os.environ | {
-            "PATH": f"{tmp / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}",
-            "RESEARCH_ROOT": str(tmp / "root"),
-        }
-        p = subprocess.run(
-            harness + ["--apply", "--model", "fixture-model", "--skill", "wait-what"],
-            capture_output=True,
-            text=True,
-            env=env,
-            check=False,
-            timeout=60,
-        )
+
+
+def apply_skill_case(check: Callable[[bool, str], None], harness: list[str]):
+    """The subcommand's --apply with --skill, run as `harness`, on the fake `claude` behind the stub
+    `agentbox` and a fixture research tree: one session, the near query of wait-what. A query file
+    that read_queries refuses is a wrong case that names the refusal."""
+    with tempfile.TemporaryDirectory(prefix="harness-skill-triggers-") as tmp:
+        tmp = pathlib.Path(tmp)
+        p = run_wait_what(harness, tmp, "no-skill")
         calls = (
             [
                 jsonio.loads(line, where="calls.jsonl")
-                for line in (tmp / "bin" / "calls.jsonl").read_text().splitlines()
+                for line in (tmp / "box" / "calls.jsonl").read_text().splitlines()
             ]
-            if (tmp / "bin" / "calls.jsonl").is_file()
+            if (tmp / "box" / "calls.jsonl").is_file()
             else []
         )
         reports = list((tmp / "root").rglob("*.md"))
@@ -898,7 +949,7 @@ def register(sub):
             description="Test whether each skill loads on the queries of "
             "tests/skill-triggers/<skill>.toml. Without --apply it prints the counts "
             "per skill and the number of sessions, and exits 1; --apply --model ALIAS "
-            "runs one `claude -p` session per query, at the user's cost, and writes "
+            "runs one `agentbox claude -p` session per query, at the user's cost, and writes "
             "the report below .scratch/skill-triggers/ of the research tree.",
         ),
         help="run the sessions and write the report; without it, print the counts",

@@ -132,7 +132,7 @@ run prints the number of queries per skill and the number of sessions that an `-
 harness skill-triggers
 ```
 
-`--apply --model <alias>` runs each query as one `claude -p` session on that model. Each session
+`--apply --model <alias>` runs each query as one `agentbox claude -p` session on that model. Each session
 costs tokens, which you pay. `--skill <name>` limits the test to one skill, and it can repeat:
 
 ```bash

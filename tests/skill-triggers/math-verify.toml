@@ -1,22 +1,23 @@
 # The triggering queries of skills/math-verify: `load` should load it, `near` should not.
+# Each query carries its object, since the session has no earlier message and no open file.
 
 load = [
-    "verify this derivation",
-    "check this identity",
-    "is this integrator symplectic?",
-    "does this scheme preserve the energy?",
-    "check the Jacobi identity for this bracket",
-    "verify the order of the method",
-    "confirm this result numerically",
-    "is this conservation law exact?",
-    "Beweise, dass diese Abbildung symplektisch ist",
-    "prove that this discrete Lagrangian gives a second-order method",
+    "verify this derivation: L = v^2/2 - U(q) gives p = v, so H = p*v - L = p^2/2 + U(q)",
+    "check this identity: curl(curl A) = grad(div A) - laplacian(A)",
+    "is the integrator p1 = p0 - h*U'(q0), q1 = q0 + h*p1 symplectic?",
+    "does the implicit midpoint rule preserve the energy H = p^2/2 + q^4/4?",
+    "check the Jacobi identity for the bracket {f, g} = x . (grad f x grad g) on R^3",
+    "verify that q1 = q0 + h*f(q0 + h/2*f(q0)) is a method of order two",
+    "confirm numerically that the trapezoidal rule for the integral of exp(x) over [0, 1] has an error of order h^2",
+    "is |x|^2 conserved exactly by x1 = x0 + h*S*(x0 + x1)/2 with a skew-symmetric S?",
+    "Beweise, dass die Abbildung (q, p) -> (q + h*p, p - h*sin(q + h*p)) symplektisch ist",
+    "prove that the discrete Lagrangian h*L((q0 + q1)/2, (q1 - q0)/h) gives a second-order method",
 ]
 
 near = [
-    { query = "check every claim of paper.tex before submission", skill = "none" },
-    { query = "benchmark this integrator", skill = "julia-performance" },
-    { query = "revise the paper", skill = "latex-revision" },
-    { query = "find the reference for this result", skill = "none" },
-    { query = "is this function type stable?", skill = "julia-performance" },
+    { query = "check every claim of Papers/Example/paper.tex before submission", skill = "none" },
+    { query = "benchmark f(x) = sum(abs2, x) against a hand-written loop for 1000 floats", skill = "julia-performance" },
+    { query = "revise the introduction of Papers/Example/paper.tex", skill = "latex-revision" },
+    { query = "find the reference for the result that a symplectic integrator nearly conserves a modified energy", skill = "none" },
+    { query = "is the Julia function f(x) = x > 0 ? x : 0 type stable?", skill = "julia-performance" },
 ]
