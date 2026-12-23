@@ -41,12 +41,13 @@ import time
 import tomllib
 from collections.abc import Callable, Sequence
 from typing import Any, cast
+from unittest import mock
 
 from . import REPO, HarnessError, changing, jsonio
 from .frontmatter import parse_file
 from .githooks import research_root
 from .sources import curated_skills
-from .testrun import stop
+from .worktree import stop
 
 SKILLS = REPO / "skills"
 QUERIES = REPO / "tests" / "skill-triggers"
@@ -224,7 +225,8 @@ def session(query: str, model: str, root: str | pathlib.Path, claude: Sequence[s
     lacks `Edit`, `Write`, `NotebookEdit`, `Agent` and `Bash`, so it runs nothing in the research
     tree. A session that cannot log in, or that `agentbox` refuses to start, raises, because every
     later one fails in the same way. The session is a process group of its own, which a timeout or a
-    Ctrl-C kills whole: `claude` is a child of the process that `agentbox` becomes."""
+    Ctrl-C stops whole: `claude` is a child of the process that `agentbox` becomes, and `stop` sends
+    SIGTERM first, on which the worktree broker of `agentbox` removes its files."""
     command = [
         *claude,
         "-p",
@@ -258,7 +260,6 @@ def session(query: str, model: str, root: str | pathlib.Path, claude: Sequence[s
         out, err = p.communicate(query, timeout=timeout)
     except subprocess.TimeoutExpired:
         stop(p)
-        p.communicate()
         return UNKNOWN, None
     except BaseException:
         stop(p)
@@ -871,8 +872,8 @@ def selftest():
         got = login_error(result)
         check(result is not None and got is None, f"no login error, {label}: {got!r}")
 
-    # The launcher: its own refusal ends the run, and a timeout stops the program behind it, which
-    # would write `late` one second after the timeout.
+    # The launcher: its own refusal ends the run, and a timeout or a Ctrl-C stops the program behind
+    # it, which would write `late` or `interrupted` two seconds after its start.
     with tempfile.TemporaryDirectory(prefix="harness-skill-triggers-") as scratch:
         box = pathlib.Path(scratch)
         launcher = box / "agentbox"
@@ -880,29 +881,52 @@ def selftest():
         def launch(body: str, timeout: float) -> object:
             launcher.write_text(f"#!/bin/sh\n{body}\n")
             launcher.chmod(0o755)
-            return session("a query", "fixture-model", box, [str(launcher)], timeout)
+            try:
+                return session("a query", "fixture-model", box, [str(launcher)], timeout)
+            except HarnessError as e:
+                return str(e)
 
-        got = refused(lambda: launch("echo 'agentbox: no srt here' >&2; exit 2", TIMEOUT))
-        check(
-            got == "the session does not start: agentbox: no srt here",
-            f"a refusal of agentbox raises its message: {got!r}",
-        )
-        got = launch("echo 'agentbox: a warning' >&2; exit 1", TIMEOUT)
-        check(got == (UNKNOWN, None), f"another failure behind agentbox is UNKNOWN: {got!r}")
+        answer = FIXTURES / "no-skill.jsonl"
+        for label, body, expected in [
+            (
+                "a refusal of agentbox raises its message",
+                "echo 'agentbox: no srt here' >&2; exit 2",
+                "the session does not start: agentbox: no srt here",
+            ),
+            (
+                "another exit status behind agentbox is UNKNOWN",
+                "echo 'agentbox: a warning' >&2; exit 1",
+                (UNKNOWN, None),
+            ),
+            (
+                "another message with exit 2 is UNKNOWN",
+                "echo 'error: unknown option' >&2; exit 2",
+                (UNKNOWN, None),
+            ),
+            (
+                "a session with a result is no refusal",
+                f"cat \"{answer}\"; echo 'agentbox: a warning' >&2; exit 2",
+                verdict(answer.read_text()),
+            ),
+        ]:
+            got = launch(body, TIMEOUT)
+            check(got == expected, f"{label}: {str(got)[:80]!r}")
+        with mock.patch.object(subprocess.Popen, "communicate", side_effect=[KeyboardInterrupt, ("", "")]):
+            try:
+                got = launch("(sleep 2; touch interrupted) & wait", TIMEOUT)
+            except KeyboardInterrupt:
+                got = "interrupted"
+        check(got == "interrupted", f"a Ctrl-C ends the run: {got!r}")
         got = launch("(sleep 2; touch late) & wait", 1)
         time.sleep(2)
-        check(
-            got == (UNKNOWN, None) and not (box / "late").exists(),
-            f"a timeout is UNKNOWN and stops the program behind the launcher: {got!r},"
-            f" late: {(box / 'late').exists()}",
-        )
+        check(got == (UNKNOWN, None), f"a timeout is UNKNOWN: {got!r}")
+        for name in ("late", "interrupted"):
+            check(not (box / name).exists(), f"the program behind the launcher is stopped: no file {name}")
 
     apply_skill_case(check, harness)
     apply_login_case(check, harness)
     # A curated skill that fails parse_file, as read_queries raises it, is one wrong case of
     # apply_skill_case, not the end of `harness test`.
-    from unittest import mock
-
     results = []
     with mock.patch(
         f"{__name__}.read_queries", side_effect=HarnessError("x/SKILL.md: the model 'bogus' is not a tier")
