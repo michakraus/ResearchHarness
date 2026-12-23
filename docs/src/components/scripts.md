@@ -33,9 +33,9 @@ It prints one line per violation, `<repository>: [<rule>] <what>`, and exits 1 w
 one. A repository in the convention gives no output and exit status 0. It does not check rule D6,
 the 60 s limit of a `core` file; `run-tests.jl <repository> core` reports that. Nor does it check
 the JET part of rule D4, `test/quality/jet.jl` where the package has a hot or kernel path. For
-ExplicitImports, rule D4 rejects ExplicitImports in `test/quality/aqua.jl` and checks the group,
-`test/Project.toml` dependency, `test_explicit_imports` call, standalone `check_*` calls and
-public-check flags of `test/quality/explicit_imports.jl` whenever that file exists.
+ExplicitImports, rule D4 requires `test/quality/explicit_imports.jl` in every package, rejects
+ExplicitImports in `test/quality/aqua.jl`, and checks the group, `test/Project.toml` dependency,
+`test_explicit_imports` call, standalone `check_*` calls and public-check flags.
 
 `harness githooks --apply` copies the script into `.githooks/` of each repository. The
 `pre-commit` hook (see [Git hooks and workflows](githooks.md)) runs that copy on a commit that
