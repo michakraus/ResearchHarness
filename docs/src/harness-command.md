@@ -610,6 +610,10 @@ check. A reference tree gets the checks of paths and line citations; `Tasks` get
 the task board too. The lint skips each `CHANGELOG.md`. It reads only the working tree: no model,
 no index, no network.
 
+A path is relative to the research root. In a repository that holds a directory of its own name, as
+a Lean library does, it can also be relative to the repository: `Formal/A.lean` names
+`Formal/Formal/A.lean` when the first of the two does not exist.
+
 Without a `TREE`, the lint skips a tree that is not cloned on this machine, and a line before the
 totals names it: `not cloned, so not linted: Library.`. A path into it counts as a path into any
 other repository that is not cloned. A `TREE` that does not exist is an error, and so is a
