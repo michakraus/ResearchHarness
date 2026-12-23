@@ -1996,6 +1996,29 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   the `> 0` control red on newer Julia versions. Use a positive control whose heap allocation
   escapes into a caller-visible reference so no compiler pass can elide it (P1 CI `Julia pre`, the
   optimiser package, *Make the allocation checks robust*)
+- **a stateful solver or integrator measured across repeated warm calls without resetting its
+  iterate:** running `solve!` or `steps!` six times on the same state converges on the warm-up call
+  and runs calls 2–6 from the converged iterate with zero work, or drifts into a failed iterate
+  that exits early at `0` B. Reset the mutable state before every measured reading, verify non-zero
+  work or state movement, and check that every measured call succeeds (P3 and P22 round 1, the
+  solver package and the integrator package, *Make the allocation checks robust*)
+- **an allocation-introducing mutant or probe whose allocated array never escapes:**
+  `length(Vector{Float64}(undef, 16))` and an unused `Base.inferencebarrier(Vector{Float64}(...))`
+  elide or dead-code-eliminate to `0` B on Julia 1.13, causing positive controls to fail or mutants
+  to survive as equivalent. Escape the array into a caller-visible `Ref(Float64[])` in test probes,
+  and wrap mutant allocations in `Base.donotdelete(...)` (P17 round 1 and P18–P25, *Make the
+  allocation checks robust*)
+- **a unit test of a minimum-of-`n` allocation helper that checks only a spike on the final reading
+  (`n + 1`) and never makes call `n + 1` the sole clean reading:** a mutant that measures only the
+  first warm call (running calls `2:n` unmeasured) or drops the final call `n + 1` from `min`
+  passes a spike-on-last check. Add a spike on the first measured call (`2`) and a case that
+  allocates on every measured call except `n + 1`, for both default `n = 5` and an explicit `n > 1`
+  (P17 review, *Make the allocation checks robust*)
+- **a test-suite migration whose census predates concurrent merges on `origin/main`:** test files
+  merged on `main` after the census keep local `@allocated` helpers and make file counts stale.
+  Merge `origin/main`, re-grep `test/` for `@allocated` and `@allocations`, and re-derive every
+  file and assertion count against the merged tree (P5 and P6 round 1, *Make the allocation checks
+  robust*)
 
 ## A port of formal proofs
 
