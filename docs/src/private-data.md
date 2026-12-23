@@ -89,8 +89,10 @@ describes the job.
 
 The tree instructions are a directory of a private repository, in the example
 `~/Research/Environment`. The repositories of the research tree each have their own remote.
-`harness clone` clones them on a new machine, and `harness repos sync` pulls and pushes them.
-[The research tree](research-tree.md#clone-sync-and-trust) describes both.
+`harness clone` clones them on a new machine, and `harness repos pull` fast-forwards them.
+`harness repos sync` pulls and pushes the packages and the experiments. When you name a group or a
+fixed repository, it takes only that one, for example `harness repos sync environment`.
+[The research tree](research-tree.md#clone-sync-and-trust) describes these subcommands.
 
 ## The limits
 

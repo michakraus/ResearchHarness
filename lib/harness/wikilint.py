@@ -29,7 +29,7 @@ The checks, numbered as the comments below number them:
         from a reference tree into a vault: WARN; one that names no page: WARN
   7     a vault page that nothing links to: WARN
   8-9   a backticked path that does not exist: WARN; a line citation past the end of its file:
-        ERROR
+        ERROR; `Formal/A.lean` also names `Formal/Formal/A.lean`, as `Root.resolve` says
   10    a generated block with no generator: WARN
   13    a topic of `Knowledge/` without its `Projects/` counterpart, and the reverse: WARN
   14    the task board's schema in `Tasks/`
@@ -107,6 +107,8 @@ PATH_PREFIXES = (
     "Bibliography/",
     "Latex/",
     "Talks/",
+    "Formal/",
+    "Reports/",
 )
 SKIP_DIRS = frozenset({".git", ".obsidian", ".claude", "vendor", "__pycache__"})
 
@@ -611,10 +613,16 @@ class Root:
     path: str
 
     def resolve(self, p: str) -> str:
-        """An absolute path for a tree-relative or `~`-relative path spelt in prose."""
+        """An absolute path for a tree-relative or `~`-relative path spelt in prose. A Lean library
+        keeps its sources in a directory of its own name, so a path that is missing below the root
+        and exists below that directory is relative to the repository: `Formal/A.lean` can name
+        `Formal/Formal/A.lean`."""
         if p.startswith("~/"):
             return f"{pathlib.Path.home()}/{p[2:]}"
-        return p if p.startswith("/") else f"{self.path}/{p}"
+        if p.startswith("/"):
+            return p
+        plain, inner = f"{self.path}/{p}", f"{self.path}/{p.partition('/')[0]}/{p}"
+        return inner if not exists(plain) and exists(inner) else plain
 
     def relative(self, path: str) -> str | None:
         """`path` relative to the root, after `..` and `.` are folded; None outside the root."""
@@ -1460,6 +1468,29 @@ def rule_cases(check: Callable[[bool, str], None], tmp: pathlib.Path) -> None:
         (is_file(target), is_file(target + "/"), exists(target + "/"), is_dir(f"{root}/Packages/P/"))
         == (True, False, False, True),
         "a path that ends in / names a directory only",
+    )
+    lean = write_tree(
+        tmp,
+        {
+            "Knowledge/README.md": (
+                "# K\n\n`Formal/lakefile.toml`, `Formal/Sub/`, `Formal/Sub/A.lean:1`,\n"
+                "`Formal/Sub/A.lean:9`, `Formal/Sub/B.lean`, `Reports/R/gone.qmd`, `Other/x`\n"
+            ),
+            "Formal/lakefile.toml": "x\n",
+            "Formal/Formal/Sub/A.lean": "x\n",
+        },
+    )
+    lines, _ = output(lean, ["Knowledge"])
+    got = [line for line in lines if line.startswith(("ERROR  [", "WARN  ["))]
+    check(
+        got
+        == [
+            "ERROR  [line-citation]  Knowledge/README.md:4 — `Formal/Sub/A.lean:9` names line 9; "
+            "the file has 1",
+            "WARN  [path]  Knowledge/README.md:4 — `Formal/Sub/B.lean` does not exist",
+            "WARN  [path]  Knowledge/README.md:4 — `Reports/R/gone.qmd` does not exist",
+        ],
+        f"a path into Formal or Reports is checked, and one relative to a Lean repository resolves: {got}",
     )
 
     lines, code = output(root, ["Knowledge"])

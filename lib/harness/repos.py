@@ -622,6 +622,7 @@ def selftest():
     from unittest import mock
 
     from .sweep import GIT
+    from .wikilint import PATH_PREFIXES
 
     results = []
 
@@ -708,6 +709,8 @@ def selftest():
             (tmp / "bad.toml").write_text(bad)
             check(raises(lambda: load_table(tmp / "bad.toml")), f"{label} is refused")
         check(raises(lambda: selectors(["slides"], GROUPS)), "an unknown selection is refused")
+        unknown = [k for k in GROUPS + FIXED if f"{directory(k)}/" not in PATH_PREFIXES]
+        check(not unknown, f"wiki-lint knows the directory of each group and fixed repository: {unknown}")
 
         code, _ = quiet(cmd_clone, args())
         check(code == 1 and not root.exists(), "the clone dry run plans and writes nothing")
