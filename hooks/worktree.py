@@ -839,10 +839,10 @@ def manifest_fits(project, manifest):
 INFINITY = (float("inf"),) * 3
 
 
-def parse_version(text):
+def parse_version(text: str) -> tuple[int, ...] | None:
     """`1`, `1.2` or `1.2.3` as a tuple of one to three integers, or None."""
     parts = text.strip().split(".")
-    if not 1 <= len(parts) <= 3 or not all(p.isdigit() for p in parts):
+    if not 1 <= len(parts) <= 3 or not all(p.isascii() and p.isdigit() for p in parts):
         return None
     return tuple(int(p) for p in parts)
 
@@ -900,6 +900,8 @@ def remove(payload: dict[str, JsonValue], profile: Path | None = None) -> None:
     where = payload.get("worktree_path", "")
     if not isinstance(where, str):
         raise Refusal(f"the hook input's worktree_path {where!r} is not a string")
+    if "\0" in where:
+        raise Refusal(f"{where!r} holds a NUL byte, which no path holds")
     path = Path(where).resolve()
     if path.parent != ROOT.resolve():
         raise Refusal(f"{path} is not directly under {ROOT}; this hook removes only the worktrees it creates")

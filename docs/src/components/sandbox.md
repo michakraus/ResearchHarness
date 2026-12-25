@@ -409,7 +409,8 @@ and writes two files of mode 600 in the directory: the settings file of the sess
 `<pid>-box.json`, the frontend's settings with `127.0.0.1:<port>` appended to
 `network.allowedDomains`, and last the address file `<pid>.addr`, the line
 `127.0.0.1:<port> <token>`. `agentbox` waits at most 5 seconds for that line, reads it with
-`read -r`, checks that the address is `127.0.0.1:<digits>` and the token 64 hex digits, and exports
+`read -r`, checks that the address is `127.0.0.1:<port>` (port 1 to 65535) and the token 64 hex
+digits, and exports
 
 | variable | value |
 |:--|:--|
