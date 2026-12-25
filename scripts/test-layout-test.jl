@@ -832,6 +832,24 @@ push!(CI_GROUP_CASES,
     end
 end
 
+@testset "CI_GROUP_NAME rejects a trailing newline" begin
+    @test occursin(L.CI_GROUP_NAME, "training")
+    @test !occursin(L.CI_GROUP_NAME, "training\n")
+    dir = fixture(Changes("test/ci-groups.toml" => "groups = [\"core\", \"slow\", \"training\\n\"]\n"))
+    _, problems = L.ci_groups(dir)
+    @test any(
+        p -> occursin("group \"training\n\" of test/ci-groups.toml is not lower-case letters and digits", p),
+        problems)
+    @test any(
+        v -> occursin("[ci-groups] group \"training\n\" of test/ci-groups.toml is not lower-case letters and digits", v),
+        L.violations(dir))
+    code, lines = check(dir)
+    @test code == 1
+    @test occursin(
+        "[ci-groups] group \"training\n\" of test/ci-groups.toml is not lower-case letters and digits",
+        join(lines, "\n"))
+end
+
 # (what, the text of test/ci-groups.toml or `nothing` for none, the `(split, once)` of `ci_options`)
 const CI_OPTION_CASES = [
     ("no group file", nothing, (true, String[])),
@@ -865,6 +883,26 @@ const CI_OPTION_CASES = [
     end
 end
 
+@testset "ci_groups, ci_workflows, ci_once and ci_options infer concrete Vector{String} lists" begin
+    dir = fixture(Changes(
+        "test/ci-groups.toml" => GROUPED_TOML * "workflows = [\"Metal.yml\"]\nonce = [\"long\"]\n",
+        ".github/workflows/Metal.yml" => "name: Metal\n"))
+    toml = L.TOML.parsefile(joinpath(dir, "test", "ci-groups.toml"))
+    @test only(Base.return_types(L.ci_groups, (String,))) ==
+          Union{Tuple{Nothing, Vector{String}}, Tuple{Vector{String}, Vector{String}}}
+    @test only(Base.return_types(L.ci_workflows, (String, Dict{String, Any}))) ==
+          Tuple{Vector{String}, Vector{String}}
+    @test only(Base.return_types(L.ci_once, (Dict{String, Any}, Vector{String}))) ==
+          Tuple{Vector{String}, Vector{String}}
+    @test only(Base.return_types(L.ci_options, (String,))) ==
+          Tuple{Bool, Vector{String}}
+    gs, probs = @inferred Union{Tuple{Nothing, Vector{String}}, Tuple{Vector{String}, Vector{String}}} L.ci_groups(dir)
+    @test gs == ["core", "slow", "long"] && isempty(probs)
+    @test (@inferred L.ci_workflows(dir, toml)) == (["Metal.yml"], String[])
+    @test (@inferred L.ci_once(toml, gs)) == (["long"], String[])
+    @test (@inferred L.ci_options(dir)) == (true, ["long"])
+end
+
 @testset "tests_table reads the parsed runtests.jl" begin
     table = L.tests_table(Meta.parseall(PARALLEL))
     @test first.(table) == ["core", "doctests", "broken"]
@@ -875,6 +913,26 @@ end
     @test L.tests_table(parallel("const TESTS = [" => "const TESTS = TABLE = [")) === nothing
     @test L.tests_table(parallel("\"core\" => [" => "CORE => [")) === nothing
     @test L.tests_table(Meta.parseall("const TESTS = []\n")) == []
+end
+
+@testset "tests_lines reports the label's line for a multiline prefix pair" begin
+    dir = fixture(prt(
+        "        \"Old API\" => \"base/old_api.jl\",   # issue #12\n" =>
+        "        (=>)(\n            \"Old API\", \"base/old_api.jl\"),   # issue #12\n"))
+    lines = L.tests_lines(joinpath(dir, "test", "runtests.jl"))
+    @test lines == [6, 7, 8, 9, 12, 16]
+    # D10 reads the label's line (16), which holds `# issue #12`, not the `=>` line (15).
+    code, out = check(dir)
+    @test code == 0
+    @test isempty(out)
+    # Moving `# issue #12` to the `=>` line (15) leaves line 16 without an issue, so D10 fails.
+    dir_bad = fixture(prt(
+        "        \"Old API\" => \"base/old_api.jl\",   # issue #12\n" =>
+        "        (=>)(   # issue #12\n            \"Old API\", \"base/old_api.jl\"),\n"))
+    code_bad, out_bad = check(dir_bad)
+    @test code_bad == 1
+    @test length(out_bad) == 1
+    @test endswith(only(out_bad), ": [D10] base/old_api.jl is in `broken` with no issue on its line")
 end
 
 @testset "a nested runtests.jl is not checked for the platform line" begin
