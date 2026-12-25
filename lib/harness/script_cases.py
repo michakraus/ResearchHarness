@@ -60,6 +60,18 @@ runs them.
   after the run; the helper decrypts and answers only `get` for its URL's host; each refusal exits
   2 with one line `sealed: …` and no token; a Ctrl-C reaches `age` and gh; and at an injected
   expiry of the time limit the script kills `age`.
+- scripts/migrate-known-issues.py on fixture `KNOWN_ISSUES.md` files and with a stub `gh` first on
+  the PATH: parses all five heading/entry formats (`### K<n> ·`, `### A/B/C/D<n> ·`,
+  `### KI-<n> ·`, `## KI-<n> ·`, and bullet-less inline-kind `## KI-<n> · <kind> · <title>`),
+  ignores inline 4-backtick spans under CommonMark fence tracking, fails loudly on skipped
+  non-preamble text (including text before the first heading, preamble bullets/fences, and lone
+  CR line endings), unknown kinds, duplicate IDs and unclosed fences, normalises annotated and
+  compound kinds, enforces `--allowed-owners` (defaulting to `Profile.org`) before invoking `gh`,
+  defaults to dry-run for `sync-labels` and `file`, validates manifest entry IDs and the 1,000-
+  issue list ceiling, skips already-migrated IDs idempotently via `[<ID>]` and `Legacy ID: <ID>`
+  (LF and CRLF), passes issue bodies via `--body-file` in a temp directory, truncates titles above
+  200 characters on a word boundary while preserving the full lead sentence in the body, and
+  writes `legacy_id -> #number` to `--map-out` on `--apply`.
 """
 
 import importlib.util
@@ -92,6 +104,48 @@ SPEC_BUNDLE = REPO / "scripts" / "spec-bundle.py"
 SPEC_VALIDATE = REPO / "scripts" / "spec-validate.py"
 PROBE = REPO / "scripts" / "probe-agentbox.py"
 GH_TOKEN = REPO / "scripts" / "gh-token.py"
+MIGRATE_KNOWN_ISSUES = REPO / "scripts" / "migrate-known-issues.py"
+# The stub `gh` of the migrate-known-issues cases: appends each call as a JSON record to
+# $MIGRATE_GH_LOG (capturing the body file text when --body-file is given), returns the JSON in
+# $MIGRATE_GH_ISSUES for `issue list`, and assigns sequential issue numbers for `issue create`.
+MIGRATE_GH_STUB = """#!{python}
+import json, os, pathlib, sys
+log = pathlib.Path(os.environ["MIGRATE_GH_LOG"])
+state = pathlib.Path(os.environ["MIGRATE_GH_STATE"])
+args = sys.argv[1:]
+body_text = None
+body_path = None
+if "--body-file" in args:
+    idx = args.index("--body-file")
+    body_path = args[idx + 1]
+    body_text = pathlib.Path(body_path).read_text(encoding="utf-8")
+with log.open("a", encoding="utf-8") as f:
+    f.write(json.dumps({{"args": args, "body_file": body_path, "body_text": body_text}}) + "\\n")
+if args[:2] == ["issue", "list"]:
+    sys.stdout.write(pathlib.Path(os.environ["MIGRATE_GH_ISSUES"]).read_text(encoding="utf-8"))
+    sys.exit(0)
+if args[:2] == ["issue", "create"]:
+    n = int(state.read_text(encoding="utf-8").strip()) if state.exists() else 100
+    n += 1
+    state.write_text(str(n), encoding="utf-8")
+    repo = args[args.index("--repo") + 1]
+    print(f"https://github.com/{{repo}}/issues/{{n}}")
+    sys.exit(0)
+if args[:2] == ["label", "create"]:
+    sys.exit(0)
+sys.stderr.write(f"unexpected gh args: {{args!r}}\\n")
+sys.exit(1)
+"""
+MIGRATE_EXPECTED_LABELS = (
+    "kind:defect",
+    "kind:missing-test",
+    "kind:dead-code",
+    "kind:docs",
+    "kind:upstream",
+    "kind:not-verified",
+    "kind:found-late",
+    "migrated-from-known-issues",
+)
 # The `github.com` directory of the token store, relative to the home directory.
 GH_STORE = pathlib.PurePosixPath(".config", "research-harness", "forge", "github.com")
 # The exit status of scripts/gh-token.py on a refusal.
@@ -3593,6 +3647,724 @@ def spec_gate_cases(check: Callable[[object, str], None]) -> None:
     spec_format(check)
 
 
+def migrate_run(
+    args: list[str],
+    stub_dir: pathlib.Path | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run scripts/migrate-known-issues.py with `args` and optional stub PATH and env."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RESEARCH_HARNESS_")}
+    if stub_dir is not None:
+        env["PATH"] = f"{stub_dir}:{env.get('PATH', '')}"
+    if extra_env is not None:
+        env.update(extra_env)
+    return subprocess.run(
+        [sys.executable, str(MIGRATE_KNOWN_ISSUES), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+        env=env,
+    )
+
+
+def migrate_gh_calls(log: pathlib.Path) -> list[dict[str, object]]:
+    """The recorded stub `gh` calls from `log`, parsed via `jsonio.loads`."""
+    if not log.exists():
+        return []
+    return [
+        cast("dict[str, object]", jsonio.loads(line, where=str(log)))
+        for line in log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def migrate_parse_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """All five heading/entry formats, CommonMark fence safety, kind normalisation, `--tree`, and
+    loud failures on skipped text, unknown kinds, duplicate IDs and unclosed fences."""
+    fixture = tmp / "KNOWN_ISSUES.md"
+    fixture.write_text(
+        "# Known issues\n\n"
+        "Preamble line before any entry.\n\n"
+        "## Group A\n\n"
+        "Introductory note before entries in Group A.\n\n"
+        "### K1 · Standard K entry with inline 4-backtick span\n\n"
+        "- location: `src/a.jl` `def f(`\n"
+        "- evidence: check markdown output:\n"
+        '  ```` @test startswith(x, "```math\\n") ````.\n'
+        "  ```julia\n"
+        "  ### K99 · Fake heading inside backtick fence\n"
+        "  ```\n"
+        "- kind: defect, upstream behaviour\n"
+        "- found: 2026-10-01\n\n"
+        "### A5 · Letter-prefixed entry with tilde fence\n\n"
+        "- **location:** `src/b.jl`\n"
+        "- **problem:** Detailed problem paragraph.\n"
+        "- **evidence:**\n"
+        "  ~~~text\n"
+        "  ### K98 · Fake heading inside tilde fence\n"
+        "  ~~~\n"
+        "- **kind:** defect (a limit of the Krylov solve)\n"
+        "- **found:** #12\n\n"
+        "### B2 · Dead code entry\n\n"
+        "- location: `src/dead.jl`\n"
+        "- evidence: unused helper.\n"
+        "- kind: dead code\n"
+        "- found: 2026-10-02\n\n"
+        "### C3 · Found late entry\n\n"
+        "- location: `src/c.jl`\n"
+        "- evidence: outside domain.\n"
+        "- kind: found late\n"
+        "- found: 2026-10-03\n\n"
+        "### D4 · Not verified entry\n\n"
+        "- location: `src/d.jl`\n"
+        "- evidence: unverified.\n"
+        "- kind: not verified\n"
+        "- found: 2026-10-04\n\n"
+        "### KI-3 · Level-3 KI entry\n\n"
+        "- location: `src/ki3.jl`\n"
+        "- evidence: weak mutant coverage.\n"
+        "- kind: weak test\n"
+        "- found: 2026-10-05\n\n"
+        "## KI-1 · Level-2 KI entry with bold fields\n\n"
+        "- **Kind:** docs (stale comment)\n"
+        "- **Evidence:** old path named in comment.\n"
+        "- **Fix:** rename the path.\n\n"
+        "## KI-2 · missing test · Bullet-less inline-kind entry\n\n"
+        "No test compares two unequal axes.\n"
+        "The mutant survives the suite.\n\n"
+        "[#12]: https://example.org/org/repo/pull/12\n",
+        encoding="utf-8",
+    )
+    p = migrate_run(["parse", "--file", str(fixture)])
+    records: list[dict[str, object]] = []
+    if p.returncode == 0:
+        records = cast("list[dict[str, object]]", jsonio.loads(p.stdout, where="parse stdout", top=list))
+    ids = [r.get("id") for r in records]
+    check(
+        p.returncode == 0 and ids == ["K1", "A5", "B2", "C3", "D4", "KI-3", "KI-1", "KI-2"],
+        f"migrate parse reads all five formats and ignores fenced headings and inline 4-backtick spans -> "
+        f"exit {p.returncode}, ids {ids}, err {p.stderr.strip()!r}",
+    )
+    by_id = {str(r.get("id")): r for r in records}
+    required_keys = {"id", "title", "location", "evidence", "kind", "found", "raw"}
+    check(
+        bool(records) and all(required_keys <= set(r) for r in records),
+        f"every parsed record holds {sorted(required_keys)}",
+    )
+    check(
+        by_id.get("K1", {}).get("labels") == ["kind:defect", "kind:upstream"]
+        and by_id.get("A5", {}).get("labels") == ["kind:defect"]
+        and by_id.get("B2", {}).get("labels") == ["kind:dead-code"]
+        and by_id.get("C3", {}).get("labels") == ["kind:found-late"]
+        and by_id.get("D4", {}).get("labels") == ["kind:not-verified"]
+        and by_id.get("KI-3", {}).get("labels") == ["kind:missing-test"]
+        and by_id.get("KI-1", {}).get("labels") == ["kind:docs"]
+        and by_id.get("KI-2", {}).get("labels") == ["kind:missing-test"]
+        and "unequal axes" in str(by_id.get("KI-2", {}).get("evidence", "")),
+        f"kind normalisation maps compound, annotated, weak test, and inline kinds -> "
+        f"{ {k: v.get('labels') for k, v in by_id.items()} }",
+    )
+    # --tree walks repositories and skips hidden directories such as .git and .worktrees.
+    tree = tmp / "tree"
+    for rel, text in (
+        ("repo-a/KNOWN_ISSUES.md", "# Known issues\n\n### K1 · One\n\n- kind: defect\n"),
+        ("sub/repo-b/KNOWN_ISSUES.md", "# Known issues\n\n### K2 · Two\n\n- kind: docs\n"),
+        (".worktrees/skip/KNOWN_ISSUES.md", "# Known issues\n\n### K9 · Skip\n\n- kind: defect\n"),
+    ):
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tree / rel).write_text(text, encoding="utf-8")
+    out_json = tmp / "tree.json"
+    pt = migrate_run(["parse", "--tree", str(tree), "--out", str(out_json)])
+    tree_records: list[dict[str, object]] = []
+    if pt.returncode == 0 and out_json.exists():
+        tree_records = cast(
+            "list[dict[str, object]]",
+            jsonio.loads(out_json.read_text(encoding="utf-8"), where=str(out_json), top=list),
+        )
+    check(
+        pt.returncode == 0
+        and [(r.get("repo"), r.get("id")) for r in tree_records] == [("repo-a", "K1"), ("repo-b", "K2")],
+        f"migrate parse --tree walks visible repos, skips .worktrees, and writes --out -> "
+        f"exit {pt.returncode}, {[(r.get('repo'), r.get('id')) for r in tree_records]}",
+    )
+    # CRLF files are accepted cleanly.
+    crlf_file = tmp / "crlf.md"
+    crlf_file.write_bytes(b"# Known issues\r\n\r\n### K1 \xc2\xb7 CRLF entry\r\n\r\n- kind: defect\r\n")
+    p_crlf = migrate_run(["parse", "--file", str(crlf_file)])
+    crlf_records = (
+        cast("list[dict[str, object]]", jsonio.loads(p_crlf.stdout, where="crlf stdout", top=list))
+        if p_crlf.returncode == 0
+        else []
+    )
+    check(
+        p_crlf.returncode == 0 and [r.get("id") for r in crlf_records] == ["K1"],
+        f"migrate parse accepts CRLF line endings -> exit {p_crlf.returncode}, err {p_crlf.stderr.strip()!r}",
+    )
+    # Loud failures: skipped non-preamble text, lone CR, preamble bullets/fences, unknown inline
+    # kind, unknown/missing kind, duplicate ID, unclosed fence.
+    for label, bad_bytes, expected_err in (
+        (
+            "unrecognized level-3 heading",
+            b"# Known issues\n\n### Not an ID heading\n\n- kind: defect\n",
+            "unrecognised heading",
+        ),
+        (
+            "headingless bullets",
+            b"- Unheaded bug 1\n- Unheaded bug 2\n",
+            "before first heading",
+        ),
+        (
+            "headingless prose",
+            b"Some known issue without heading.\n",
+            "before first heading",
+        ),
+        (
+            "text before H1 heading",
+            b"Orphan line.\n\n# Known issues\n\n### K1 \xc2\xb7 One\n\n- kind: defect\n",
+            "before first heading",
+        ),
+        (
+            "fenced block before first heading",
+            b"```py\nx = 1\n```\n",
+            "before first heading",
+        ),
+        (
+            "lone CR line ending",
+            b"# Known issues\r### K1 \xc2\xb7 One\r- kind: defect\r",
+            "CR",
+        ),
+        (
+            "bullet under H1 preamble",
+            b"# Known issues\n\n- **kind:** defect\n- something broken\n",
+            "preamble",
+        ),
+        (
+            "star bullet under H1 preamble",
+            b"# Known issues\n\n* unheaded item\n",
+            "preamble",
+        ),
+        (
+            "fenced block under H1 preamble",
+            b"# Known issues\n\n```text\ncode\n```\n",
+            "preamble",
+        ),
+        (
+            "unknown inline kind with bullet kind",
+            b"# Known issues\n\n## KI-1 \xc2\xb7 mystery \xc2\xb7 Bad kind title\n\n- kind: defect\n",
+            "unknown kind 'mystery'",
+        ),
+        (
+            "unknown inline kind without bullet",
+            b"# Known issues\n\n## KI-1 \xc2\xb7 mystery \xc2\xb7 Bad kind title\n\nEvidence prose.\n",
+            "unknown kind 'mystery'",
+        ),
+        (
+            "stray text under group heading",
+            b"# Known issues\n\n## Upstream\n\nOrphan paragraph.\n",
+            "skipped non-preamble text",
+        ),
+        (
+            "unheaded bullet under group heading",
+            b"# Known issues\n\n## Upstream\n\n- unheaded bullet\n\n"
+            b"### K1 \xc2\xb7 After\n\n- kind: defect\n",
+            "unheaded bullet",
+        ),
+        (
+            "unknown kind",
+            b"# Known issues\n\n### K1 \xc2\xb7 Bad kind\n\n- kind: mystery\n",
+            "unknown kind 'mystery'",
+        ),
+        (
+            "missing kind",
+            b"# Known issues\n\n### K1 \xc2\xb7 No kind\n\n- location: `a.py`\n",
+            "no `kind` field",
+        ),
+        (
+            "duplicate ID",
+            b"# Known issues\n\n### K1 \xc2\xb7 First\n\n- kind: defect\n\n"
+            b"### K1 \xc2\xb7 Two\n\n- kind: docs\n",
+            "duplicate entry ID",
+        ),
+        (
+            "unclosed fence",
+            b"# Known issues\n\n### K1 \xc2\xb7 Unclosed\n\n- kind: defect\n"
+            b"- evidence:\n  ```python\n  x = 1\n",
+            "unclosed fenced code block",
+        ),
+    ):
+        bad_file = tmp / f"bad-{label.replace(' ', '-')}.md"
+        bad_file.write_bytes(bad_bytes)
+        pb = migrate_run(["parse", "--file", str(bad_file)])
+        check(
+            pb.returncode == 2 and expected_err in pb.stderr and "Traceback" not in pb.stderr,
+            f"migrate parse refuses {label} loudly -> exit {pb.returncode}, {pb.stderr.strip()!r}",
+        )
+
+
+def migrate_guard_and_sync_cases(
+    check: Callable[[object, str], None], tmp: pathlib.Path, stub_dir: pathlib.Path
+) -> None:
+    """Owner allowlist guard, Profile.org default, dry-run and `--apply` for `sync-labels`."""
+    log = tmp / "guard-gh.log"
+    state = tmp / "guard-gh.state"
+    issues = tmp / "guard-issues.json"
+    issues.write_text("[]\n", encoding="utf-8")
+    env = {"MIGRATE_GH_LOG": str(log), "MIGRATE_GH_STATE": str(state), "MIGRATE_GH_ISSUES": str(issues)}
+    manifest = tmp / "one.json"
+    manifest.write_text(
+        json.dumps(
+            [{"id": "K1", "title": "One", "location": "", "evidence": "", "kind": "defect", "found": ""}]
+        ),
+        encoding="utf-8",
+    )
+    # Owner outside --allowed-owners is refused with zero gh calls for both sync-labels and file.
+    for subcmd, extra in (
+        ("sync-labels", ["--apply"]),
+        ("file", ["--manifest", str(manifest), "--apply"]),
+    ):
+        log.unlink(missing_ok=True)
+        p = migrate_run(
+            [subcmd, "--repo", "outsider-org/example-repo", "--allowed-owners", "example-org", *extra],
+            stub_dir=stub_dir,
+            extra_env=env,
+        )
+        calls = migrate_gh_calls(log)
+        check(
+            p.returncode == 2 and "Traceback" not in p.stderr and not calls and "outsider-org" in p.stderr,
+            f"migrate {subcmd} refuses owner outside --allowed-owners with zero gh calls -> "
+            f"exit {p.returncode}, calls {len(calls)}, err {p.stderr.strip()!r}",
+        )
+    # Invalid --repo formats (dot segments, trailing newline) are refused with zero gh calls.
+    for bad_repo in ("no-slash-repo", "example-org/..", "example-org/.", "example-org/repo\n"):
+        log.unlink(missing_ok=True)
+        p_bad_repo = migrate_run(
+            ["sync-labels", "--repo", bad_repo, "--allowed-owners", "example-org", "--apply"],
+            stub_dir=stub_dir,
+            extra_env=env,
+        )
+        check(
+            p_bad_repo.returncode == 2
+            and "invalid --repo" in p_bad_repo.stderr
+            and "Traceback" not in p_bad_repo.stderr
+            and not migrate_gh_calls(log),
+            f"migrate sync-labels refuses invalid --repo {bad_repo!r} -> "
+            f"exit {p_bad_repo.returncode}, err {p_bad_repo.stderr.strip()!r}",
+        )
+    # Valid dot-prefixed repository name (.github) is accepted.
+    log.unlink(missing_ok=True)
+    p_dot_repo = migrate_run(
+        ["sync-labels", "--repo", "example-org/.github", "--allowed-owners", "example-org"],
+        stub_dir=stub_dir,
+        extra_env=env,
+    )
+    check(
+        p_dot_repo.returncode == 0 and not migrate_gh_calls(log),
+        f"migrate sync-labels accepts example-org/.github in dry-run -> exit {p_dot_repo.returncode}",
+    )
+    # Default --allowed-owners reads Profile.org from --profile for both sync-labels and file.
+    prof = tmp / "profile.toml"
+    prof.write_text(
+        'memory_project = "m"\n'
+        'tree_agents = "/tmp/a"\n'
+        'org = ["Profile-Org"]\n'
+        'repository_roots = ["/tmp/r"]\n'
+        'leak = ["secret-token"]\n',
+        encoding="utf-8",
+    )
+    for subcmd, extra in (
+        ("sync-labels", ["--apply"]),
+        ("file", ["--manifest", str(manifest), "--apply"]),
+    ):
+        log.unlink(missing_ok=True)
+        p_prof_deny = migrate_run(
+            [subcmd, "--repo", "other-org/repo", "--profile", str(prof), *extra],
+            stub_dir=stub_dir,
+            extra_env=env,
+        )
+        check(
+            p_prof_deny.returncode == 2
+            and "other-org" in p_prof_deny.stderr
+            and "Traceback" not in p_prof_deny.stderr
+            and not migrate_gh_calls(log),
+            f"migrate {subcmd} defaults allowlist to Profile.org and refuses other-org -> "
+            f"exit {p_prof_deny.returncode}, err {p_prof_deny.stderr.strip()!r}",
+        )
+    # Dry-run sync-labels and file with case-insensitive Profile.org match succeed.
+    log.unlink(missing_ok=True)
+    p_dry = migrate_run(
+        ["sync-labels", "--repo", "profile-org/repo", "--profile", str(prof)],
+        stub_dir=stub_dir,
+        extra_env=env,
+    )
+    check(
+        p_dry.returncode == 0
+        and not migrate_gh_calls(log)
+        and all(name in p_dry.stdout for name in MIGRATE_EXPECTED_LABELS),
+        f"migrate sync-labels dry-run matches Profile.org case-insensitively and makes zero gh calls -> "
+        f"exit {p_dry.returncode}, calls {len(migrate_gh_calls(log))}",
+    )
+    log.unlink(missing_ok=True)
+    p_file_prof = migrate_run(
+        ["file", "--repo", "profile-org/repo", "--manifest", str(manifest), "--profile", str(prof)],
+        stub_dir=stub_dir,
+        extra_env=env,
+    )
+    file_prof_calls = migrate_gh_calls(log)
+    check(
+        p_file_prof.returncode == 0
+        and len(file_prof_calls) == 1
+        and cast("list[str]", file_prof_calls[0]["args"])[:2] == ["issue", "list"],
+        f"migrate file dry-run matches Profile.org case-insensitively -> "
+        f"exit {p_file_prof.returncode}, calls {len(file_prof_calls)}",
+    )
+    # --apply creates/updates all 8 canonical labels with --force.
+    log.unlink(missing_ok=True)
+    p_apply = migrate_run(
+        ["sync-labels", "--repo", "example-org/repo", "--allowed-owners", "example-org", "--apply"],
+        stub_dir=stub_dir,
+        extra_env=env,
+    )
+    calls = migrate_gh_calls(log)
+    synced = [
+        cast("list[str]", c["args"])[2]
+        for c in calls
+        if cast("list[str]", c["args"])[:2] == ["label", "create"]
+    ]
+    check(
+        p_apply.returncode == 0
+        and tuple(synced) == MIGRATE_EXPECTED_LABELS
+        and all("--force" in cast("list[str]", c["args"]) for c in calls),
+        f"migrate sync-labels --apply syncs all 8 canonical labels with --force -> "
+        f"exit {p_apply.returncode}, synced {synced}",
+    )
+
+
+def migrate_file_cases(
+    check: Callable[[object, str], None], tmp: pathlib.Path, stub_dir: pathlib.Path
+) -> None:
+    """Idempotency, dry-run safety, `--body-file`, title truncation, compound labels, and
+    `--map-out` for `file`."""
+    log = tmp / "file-gh.log"
+    state = tmp / "file-gh.state"
+    issues = tmp / "file-issues.json"
+    existing = [
+        {"number": 10, "title": "[K1] Already by title", "body": "no legacy line"},
+        {"number": 11, "title": "Renamed title without prefix", "body": "Legacy ID: K2\n\nDetails."},
+        {"number": 12, "title": "[K10] Different ID sharing prefix", "body": "Legacy ID: K10"},
+        {"number": 13, "title": "Renamed CRLF body issue", "body": "Legacy ID: K5\r\n\r\nDetails.\r\n"},
+    ]
+    issues.write_text(json.dumps(existing), encoding="utf-8")
+    long_title = " ".join(f"word{i}" for i in range(45))
+    manifest_entries = [
+        {
+            "id": "K1",
+            "title": "Skip via title",
+            "location": "a.py",
+            "evidence": "e1",
+            "kind": "defect",
+            "found": "2026-01-01",
+        },
+        {
+            "id": "K2",
+            "title": "Skip via body",
+            "location": "b.py",
+            "evidence": "e2",
+            "kind": "docs",
+            "found": "2026-01-02",
+        },
+        {
+            "id": "K5",
+            "title": "Skip via CRLF body",
+            "location": "e.py",
+            "evidence": "e5",
+            "kind": "defect",
+            "found": "2026-01-05",
+        },
+        {
+            "id": "K3",
+            "title": "Compound kind with shell chars",
+            "location": "`src/x.py` `def run(`",
+            "evidence": "runs `$(echo hi)` with backticks",
+            "kind": "defect, upstream behaviour",
+            "found": "#42",
+            "verified": "2026-12-25 at abc1234",
+        },
+        {
+            "id": "K4",
+            "title": long_title,
+            "location": "src/long.py",
+            "evidence": "e4",
+            "kind": "weak test",
+            "found": "2026-01-04",
+        },
+    ]
+    manifest = tmp / "manifest.json"
+    manifest.write_text(json.dumps(manifest_entries), encoding="utf-8")
+    env = {"MIGRATE_GH_LOG": str(log), "MIGRATE_GH_STATE": str(state), "MIGRATE_GH_ISSUES": str(issues)}
+    map_out = tmp / "map.json"
+    # Dry-run: reads existing issues, creates nothing, writes no map file.
+    p_dry = migrate_run(
+        [
+            "file",
+            "--repo",
+            "example-org/repo",
+            "--manifest",
+            str(manifest),
+            "--allowed-owners",
+            "example-org",
+            "--map-out",
+            str(map_out),
+        ],
+        stub_dir=stub_dir,
+        extra_env=env,
+    )
+    dry_calls = migrate_gh_calls(log)
+    dry_creates = [c for c in dry_calls if cast("list[str]", c["args"])[:2] == ["issue", "create"]]
+    check(
+        p_dry.returncode == 0 and not dry_creates and not map_out.exists(),
+        f"migrate file dry-run creates zero issues and writes no --map-out -> "
+        f"exit {p_dry.returncode}, creates {len(dry_creates)}, map exists {map_out.exists()}",
+    )
+    # --apply: skips K1, K2 and K5, creates only K3 and K4 via --body-file, writes --map-out.
+    log.unlink(missing_ok=True)
+    p_apply = migrate_run(
+        [
+            "file",
+            "--repo",
+            "example-org/repo",
+            "--manifest",
+            str(manifest),
+            "--allowed-owners",
+            "example-org",
+            "--apply",
+            "--map-out",
+            str(map_out),
+        ],
+        stub_dir=stub_dir,
+        extra_env=env,
+    )
+    calls = migrate_gh_calls(log)
+    list_calls = [c for c in calls if cast("list[str]", c["args"])[:2] == ["issue", "list"]]
+    list_args = cast("list[str]", list_calls[0]["args"]) if list_calls else []
+    check(
+        len(list_calls) == 1
+        and list_args
+        == [
+            "issue",
+            "list",
+            "--repo",
+            "example-org/repo",
+            "--state",
+            "all",
+            "--limit",
+            "1000",
+            "--json",
+            "number,title,body",
+        ],
+        f"migrate file calls gh issue list with --repo, --state all, --limit 1000 -> {list_args}",
+    )
+    creates = [c for c in calls if cast("list[str]", c["args"])[:2] == ["issue", "create"]]
+    k3_args = cast("list[str]", creates[0]["args"]) if len(creates) >= 1 else []
+    k4_args = cast("list[str]", creates[1]["args"]) if len(creates) >= 2 else []
+    k3_body = str(creates[0].get("body_text") or "") if len(creates) >= 1 else ""
+    k4_body = str(creates[1].get("body_text") or "") if len(creates) >= 2 else ""
+    k4_title = k4_args[k4_args.index("--title") + 1] if "--title" in k4_args else ""
+    k3_labels = [k3_args[i + 1] for i, a in enumerate(k3_args) if a == "--label"]
+    body_files_left = [
+        str(c["body_file"])
+        for c in creates
+        if isinstance(c.get("body_file"), str) and pathlib.Path(str(c["body_file"])).exists()
+    ]
+    body_file_names = [
+        pathlib.Path(str(c["body_file"])).name for c in creates if isinstance(c.get("body_file"), str)
+    ]
+    mapping = jsonio.load(map_out) if map_out.exists() else {}
+    check(
+        p_apply.returncode == 0
+        and len(creates) == 2
+        and "--body" not in k3_args
+        and "--body-file" in k3_args
+        and body_file_names == ["body.md", "body.md"]
+        and not body_files_left
+        and k3_labels == ["kind:defect", "kind:upstream", "migrated-from-known-issues"]
+        and "Legacy ID: K3" in k3_body
+        and "`$(echo hi)`" in k3_body
+        and "2026-12-25 at abc1234" in k3_body
+        and "`src/x.py`" in k3_body
+        and "#42" in k3_body,
+        f"migrate file --apply skips K1/K2/K5 (including CRLF body), creates K3 with compound labels "
+        f"and --body-file body.md -> exit {p_apply.returncode}, creates {len(creates)}, "
+        f"labels {k3_labels}, names {body_file_names}, left {body_files_left}",
+    )
+    full_k4 = f"[K4] {long_title}"
+    check(
+        len(k4_title) <= 200
+        and k4_title.startswith("[K4] ")
+        and k4_title.endswith("…")
+        and full_k4.startswith(k4_title[:-1] + " ")
+        and long_title in k4_body
+        and "Legacy ID: K4" in k4_body
+        and mapping == {"K1": "#10", "K2": "#11", "K3": "#101", "K4": "#102", "K5": "#13"},
+        f"migrate file truncates long title cleanly at word boundary <= 200, keeps full lead in body, "
+        f"writes --map-out -> len {len(k4_title)}, title {k4_title[-25:]!r}, map {mapping}",
+    )
+    # Retry with newly created issues present in gh issue list makes zero create calls.
+    issues.write_text(
+        json.dumps(
+            [
+                *existing,
+                {"number": 101, "title": "[K3] Compound kind with shell chars", "body": k3_body},
+                {"number": 102, "title": k4_title, "body": k4_body},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    log.unlink(missing_ok=True)
+    p_retry = migrate_run(
+        [
+            "file",
+            "--repo",
+            "example-org/repo",
+            "--manifest",
+            str(manifest),
+            "--allowed-owners",
+            "example-org",
+            "--apply",
+            "--map-out",
+            str(map_out),
+        ],
+        stub_dir=stub_dir,
+        extra_env=env,
+    )
+    retry_creates = [
+        c for c in migrate_gh_calls(log) if cast("list[str]", c["args"])[:2] == ["issue", "create"]
+    ]
+    check(
+        p_retry.returncode == 0
+        and not retry_creates
+        and jsonio.load(map_out) == {"K1": "#10", "K2": "#11", "K3": "#101", "K4": "#102", "K5": "#13"},
+        f"migrate file retry creates zero duplicate issues and preserves --map-out -> "
+        f"exit {p_retry.returncode}, creates {len(retry_creates)}",
+    )
+
+
+def migrate_file_boundary_cases(
+    check: Callable[[object, str], None], tmp: pathlib.Path, stub_dir: pathlib.Path
+) -> None:
+    """Manifest ID validation and the 1,000-issue `gh issue list` ceiling boundary."""
+    log = tmp / "bound-gh.log"
+    state = tmp / "bound-gh.state"
+    issues = tmp / "bound-issues.json"
+    env = {"MIGRATE_GH_LOG": str(log), "MIGRATE_GH_STATE": str(state), "MIGRATE_GH_ISSUES": str(issues)}
+    manifest = tmp / "bound-manifest.json"
+    manifest.write_text(
+        json.dumps([{"id": "K1", "title": "One", "kind": "defect"}]),
+        encoding="utf-8",
+    )
+    # Invalid manifest entry IDs (path traversal, prefix+suffix escape, newline) are refused before gh.
+    for bad_id in ("../escaped_marker", "K1/../escaped", "K1\n", "K1\nextra"):
+        bad_manifest = tmp / "bad-id-manifest.json"
+        bad_manifest.write_text(
+            json.dumps([{"id": bad_id, "title": "Bad", "kind": "defect"}]),
+            encoding="utf-8",
+        )
+        log.unlink(missing_ok=True)
+        p_bad_id = migrate_run(
+            [
+                "file",
+                "--repo",
+                "example-org/repo",
+                "--manifest",
+                str(bad_manifest),
+                "--allowed-owners",
+                "example-org",
+                "--apply",
+            ],
+            stub_dir=stub_dir,
+            extra_env=env,
+        )
+        check(
+            p_bad_id.returncode == 2
+            and "invalid entry id" in p_bad_id.stderr
+            and "Traceback" not in p_bad_id.stderr
+            and not migrate_gh_calls(log),
+            f"migrate file refuses invalid manifest id {bad_id!r} with zero gh calls -> "
+            f"exit {p_bad_id.returncode}, err {p_bad_id.stderr.strip()!r}",
+        )
+    # Issue-list ceiling: 999 existing issues pass; 1000 existing issues fail loudly with zero creates.
+    issues.write_text(
+        json.dumps([{"number": i, "title": f"Existing {i}", "body": ""} for i in range(1, 1000)]),
+        encoding="utf-8",
+    )
+    log.unlink(missing_ok=True)
+    p_999 = migrate_run(
+        [
+            "file",
+            "--repo",
+            "example-org/repo",
+            "--manifest",
+            str(manifest),
+            "--allowed-owners",
+            "example-org",
+        ],
+        stub_dir=stub_dir,
+        extra_env=env,
+    )
+    check(
+        p_999.returncode == 0,
+        f"migrate file accepts 999 existing issues below the 1000 limit -> exit {p_999.returncode}",
+    )
+    issues.write_text(
+        json.dumps([{"number": i, "title": f"Existing {i}", "body": ""} for i in range(1, 1001)]),
+        encoding="utf-8",
+    )
+    log.unlink(missing_ok=True)
+    p_1000 = migrate_run(
+        [
+            "file",
+            "--repo",
+            "example-org/repo",
+            "--manifest",
+            str(manifest),
+            "--allowed-owners",
+            "example-org",
+            "--apply",
+        ],
+        stub_dir=stub_dir,
+        extra_env=env,
+    )
+    creates_1000 = [
+        c for c in migrate_gh_calls(log) if cast("list[str]", c["args"])[:2] == ["issue", "create"]
+    ]
+    check(
+        p_1000.returncode == 2
+        and "1000" in p_1000.stderr
+        and "Traceback" not in p_1000.stderr
+        and not creates_1000,
+        f"migrate file refuses when gh issue list hits the 1000 limit with zero creates -> "
+        f"exit {p_1000.returncode}, creates {len(creates_1000)}, err {p_1000.stderr.strip()!r}",
+    )
+
+
+def migrate_known_issues_cases(check: Callable[[object, str], None]) -> None:
+    """The cases of scripts/migrate-known-issues.py, with fixture files and a stub `gh`."""
+    check(MIGRATE_KNOWN_ISSUES.is_file(), f"{MIGRATE_KNOWN_ISSUES.name} exists")
+    if not MIGRATE_KNOWN_ISSUES.is_file():
+        return
+    with tempfile.TemporaryDirectory(prefix="harness-migrate-ki-") as name:
+        tmp = pathlib.Path(name)
+        stub_dir = tmp / "bin"
+        stub_dir.mkdir()
+        stub_gh = stub_dir / "gh"
+        stub_gh.write_text(MIGRATE_GH_STUB.format(python=sys.executable), encoding="utf-8")
+        stub_gh.chmod(0o755)
+        migrate_parse_cases(check, tmp)
+        migrate_guard_and_sync_cases(check, tmp, stub_dir)
+        migrate_file_cases(check, tmp, stub_dir)
+        migrate_file_boundary_cases(check, tmp, stub_dir)
+
+
 def selftest() -> tuple[int, int]:
     """The copies leave out each name that the sandbox denies to read, and the spec gate refuses a
     part that spans repositories: (number of cases, number wrong)."""
@@ -3620,6 +4392,7 @@ def selftest() -> tuple[int, int]:
     probe_cases(check)
     gh_token_cases(check)
     sealed_cases(check)
+    migrate_known_issues_cases(check)
     with tempfile.TemporaryDirectory(prefix="harness-script-timeouts-") as tmp:
         timeout_cases(check, pathlib.Path(tmp))
     with tempfile.TemporaryDirectory(prefix="harness-script-include-") as tmp:
