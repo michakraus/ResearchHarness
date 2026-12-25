@@ -730,7 +730,7 @@ the same ruleset without `merge_queue`; there the required checks are the jobs o
 repository the ruleset also blocks a merge while a review thread is unresolved, and requires no
 approving review. It also turns on auto-merge and the deletion of merged branches. It reads the
 current state first and writes only what differs. It refuses to run unless `verify-workflows.jl`
-passes: a required check that never reports leaves every pull request pending.
+passes: a required check that never reports leaves every pull request or merge group pending.
 
 | option | meaning |
 |:--|:--|
@@ -1632,7 +1632,7 @@ of each check, and with the ruleset of each list judged against the other list. 
 repositories with a scratch research root, with and without a group file, check
 `required_checks` with `split` and `once`, that it parses the group file once and that it
 refuses each malformed group file, fill the rows that the script of the `groups` job writes for a
-pull request into `CI.yml` and compare its contexts with `required_checks`, and run the
+pull request and for a merge group into `CI.yml` and compare its contexts with `required_checks`, and run the
 subcommand there with `gh` replaced. Cases of `github_token`, in a scratch home with `decrypt`
 and `program` replaced and a stub of `gh` that prints its environment, check that no sealed
 secret leaves `gh` as it is, that a sealed secret is decrypted once for every call of the block,

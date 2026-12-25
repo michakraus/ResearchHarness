@@ -356,7 +356,8 @@ package name from `Project.toml` at run time, so one file fits every repository.
 | `doctest` | `doctest` of the package on Julia `1` on Ubuntu, where `docs/Project.toml` exists, followed by a per-file reachability check of every `jldoctest` block written in `src/` |
 | `static` | `check.jl range` on the base and the head of a pull request, on Julia `1` on Ubuntu, after it installs JuliaFormatter; a pull request only. Its check is `Static checks` |
 
-So a pull request runs Ubuntu on `min` and `1`, and macOS and Windows on `1` once Ubuntu is green.
+So a pull request or merge group runs Ubuntu on `min` and `1`, and macOS and Windows on `1` once
+Ubuntu is green.
 The weekly run and a tag run the full matrix. One concurrency group holds one ref and one event, so
 the weekly run and a push to `main` do not replace each other's pending run.
 
@@ -404,7 +405,8 @@ The file lists `core`, `slow` and the repository's own groups, and `GROUPS` in `
 runs exactly these groups for empty `ARGS`, so `Pkg.test()` and the `pre-push` hook still run
 every group. The rule `julia-tests`, `scripts/test-layout.jl` and `verify-workflows.jl` check
 this. `harness ci-protection` reads the file and requires the check of each job of a pull
-request: one per group for each required Julia check, unless the keys below change the jobs.
+request or merge group: one per group for each required Julia check, unless the keys below change
+the jobs.
 
 Two optional keys of the file plan the jobs. `split = false` runs all groups of a matrix entry
 in one job, with no group in its name, so the required checks are the five of a repository
@@ -419,7 +421,7 @@ split = false
 once = ["quality", "verification"]
 ```
 
-| key | a job of an entry | its test arguments | required checks of a pull request |
+| key | a job of an entry | its test arguments | required checks of a pull request or merge group |
 |:--|:--|:--|:--|
 | neither | one per group | the group | each Julia check once per group |
 | `split = false` | one | every group, joined by a space | the five of a repository without groups |
@@ -544,7 +546,7 @@ of each repository that has a tracked `docs/make.jl`.
 It does not go into a repository that the profile key `docs_exceptions` or `docs_additions`
 names. Such a repository keeps its own file: its documentation is a pipeline of several jobs, or
 it needs an extra step. The doctests do not run here; the `doctest` job of `CI.yml` runs them. It
-runs on the events of `CI.yml` but the weekly one, on Ubuntu with Julia `1`. The checkout does
+runs on the events of `CI.yml` except `merge_group` and the weekly one, on Ubuntu with Julia `1`. The checkout does
 not keep the token: the deploy pushes from a new repository of its own, with `DOCUMENTER_KEY` or
 `GITHUB_TOKEN`. A private repository names `devbranch` in its `deploydocs` call: without it,
 Documenter reads the default branch with `git remote show origin`, which needs the token there,
@@ -610,7 +612,7 @@ It checks these points:
 
 Without `--quiet`, it prints the required checks of a repository without test groups, and those of
 each repository whose `test/ci-groups.toml` passes point 6, with its `split` and `once`: the
-checks of the jobs of a pull request, as `harness ci-protection` requires them. It prints none for
+checks of the jobs of a pull request or merge group, as `harness ci-protection` requires them. It prints none for
 a repository whose file fails point 6. It also checks that a repository of
 `docs_additions` keeps the body of `Documenter.yml`. It reports the repositories whose `doctest`
 job skips itself. It exits with status 1 when a repository deviates. It reads the profile for

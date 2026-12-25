@@ -47,9 +47,9 @@
 #      of CI.yml writes the matrix rows from the file: one test job per group, or with
 #      `split = false` one per matrix entry, and with `once` some groups on Ubuntu with `1` alone
 #      on a pull request, a merge group and a push to a branch. harness ci-protection requires the
-#      check of each row of a pull request, so a group file that does not match the suite splits it
-#      wrong. The list that this script prints for a repository follows `split` and `once`, and it
-#      prints none for a group file that this check refuses.
+#      check of each row of a pull request or a merge group, so a group file that does not match
+#      the suite splits it wrong. The list that this script prints for a repository follows `split`
+#      and `once`, and it prints none for a group file that this check refuses.
 #      Each extra workflow that the file names in `workflows`, such as Metal.yml, exists in
 #      .github/workflows/; harness ci-protection requires its jobs too, and check 4 parses it.
 
@@ -79,9 +79,9 @@ const QUIET = "--quiet" in ARGS
 const TEST_JOB_NAME = "Julia \${{ matrix.version }} - \${{ matrix.os }} - \${{ matrix.arch }}\${{ matrix.group && format(' - {0}', matrix.group) || '' }}"
 const DOCTEST_JOB_NAME = "Doctests - \${{ matrix.os }}"
 
-# The Julia checks that CI.yml reports on every pull request: `test` on Ubuntu with `min` and `1`,
-# and `test-other` on macOS and Windows with `1`. `min` on macOS and Windows runs on no pull
-# request, merge group or push to a branch, so it is no required check. The same list as
+# The Julia checks that CI.yml reports on every pull request and merge group: `test` on Ubuntu with
+# `min` and `1`, and `test-other` on macOS and Windows with `1`. `min` on macOS and Windows runs on
+# no pull request, merge group or push to a branch, so it is no required check. The same list as
 # REQUIRED_CHECKS of lib/harness/protection.py, which a case of `harness test` compares with what
 # this prints.
 const JULIA_CHECKS = [
@@ -91,16 +91,17 @@ const JULIA_CHECKS = [
     "Julia 1 - windows-latest - default",
 ]
 
-"The Julia check of the one entry that runs the groups of `once` on a pull request."
+"The Julia check of the one entry that runs the groups of `once` on a pull request, a merge group or a push to a branch."
 const ONCE_CHECK = "Julia 1 - ubuntu-latest - default"
 
 """
     required_checks(groups = nothing; split = true, once = String[])
 
 The required checks of a repository with the test groups `groups`, or with none for `nothing`:
-the contexts of the rows that CI.yml's `groups` job writes for a pull request, and the doctest
-check. With `split`, each Julia check comes once per group that its entry runs, every group on
-`ONCE_CHECK` and the groups outside `once` elsewhere; with `split = false`, once with no group.
+the contexts of the rows that CI.yml's `groups` job writes for a pull request or a merge group,
+and the doctest check. With `split`, each Julia check comes once per group that its entry runs,
+every group on `ONCE_CHECK` and the groups outside `once` elsewhere; with `split = false`, once
+with no group.
 """
 function required_checks(groups = nothing; split = true, once = String[])
     julia = if groups === nothing || !split
