@@ -144,17 +144,6 @@
 - kind: defect
 - found: 2026-10-16, the critic of publish part P5
 
-### K73 · A public file cites a task file that the repository does not hold.
-
-- location: `adapters/opencode/opencode.jsonc` `See Tasks/Migrate the Claude Code project memory.md.`
-- evidence: `adapters/opencode/opencode.jsonc`
-  `See Tasks/Migrate the Claude Code project memory.md.` cites `Tasks/Migrate the Claude Code
-  project memory.md`; `git ls-files` lists no `Tasks/` file. A reader of the public repository
-  cannot open it. The harness's own `Tasks/` convention (`Tasks/CLAUDE.md`,
-  `Board.base`, the test fixtures) is not such a citation.
-- kind: docs
-- found: 2026-10-16, the builder of publish part P6
-
 ### K74 · `mutate.jl --warm` is unsound for a mutant that changes a method signature.
 
 - location: `scripts/mutate-worker.jl` `BASELINE FAIL $bad fails after the mutant`
@@ -240,16 +229,6 @@
 - kind: defect
 - found: 2026-10-19
 
-### K80 · A profile with no `home` key, loaded with `HOME` set to the empty string, gets `home = "/"`.
-
-- location: `lib/harness/profile.py` `def expand_home(`
-- evidence: `expand_home` takes the default of `home` from `pathlib.Path.home()`, which gives
-  `/` for an empty `HOME`, and `/` is an absolute path, so the profile loads and a `~/…` value
-  loses its home directory. A profile of the required keys with `tree_agents = "~/a"`, loaded
-  with `HOME=""`, gives `home` `/` and `tree_agents` `/a`, with no error.
-- kind: defect
-- found: 2026-10-20
-
 ### K81 · The `home-path` rule of `.gitleaks.toml` finds a macOS home path but no Linux home path.
 
 - location: `.gitleaks.toml` `regex = '''(?:/Users|/home)/`
@@ -329,15 +308,6 @@
   "Under oh-my-pi" section. The same test is at `adapters/omp/adapter.py`
   `or "isolation" in fm.body` and `adapters/opencode/adapter.py` `or "isolation" in body),`.
 - kind: defect
-- found: #78
-
-### K97 · The OpenCode skill rule says "Claude Code loads them for you" for a single skill.
-
-- location: `adapters/opencode/UNDER-OPENCODE.md` `Claude Code loads them for you`
-- evidence: the rule writes "Claude Code loads them for you" whatever the number of skills.
-  `adapters/opencode/fixtures/expected/judge.md` `Claude Code loads them for you` shows it for the
-  one skill `which-model`.
-- kind: docs
 - found: #78
 
 ### K98 · `gh pr review` from an Antigravity subagent may need a permission prompt.
@@ -665,18 +635,6 @@
 - kind: defect
 - found: 2026-11-08, the fourth pre-PR verification of `guard/bypass-gaps`
 
-### K142 · `install_tree` fails after it has linked the new tree when a file or a link is in `<command>/`.
-
-- location: `lib/harness/setup.py` `if other.name != release.version:`
-- evidence: after `part.replace(link)`, the loop calls `shutil.rmtree` on each entry of
-  `<command>/` but the new version. A file there, such as the `.DS_Store` that Finder writes, makes
-  it raise `Not a directory`, and a link makes it raise too. The step
-  then reports `cannot install the tree of …`, while `~/.local/bin` already links into the new
-  version, and the old version stays. Read from the code, not probed. The srt step removes only
-  the links and the directories (`remove_others`).
-- kind: defect
-- found: 2026-11-08, the review of the srt pin's pull request
-
 ### K143 · `harness setup` counts a pre-release as its release.
 
 - location: `lib/harness/setup.py` `def installed_version(`
@@ -711,16 +669,6 @@
 - kind: found late
 - found: 2026-11-09, the review of the cmux and caches pull request of `agentbox`
 
-### K146 · A frontend probe past its time limit expects `holds <word>`, also where it expects the word to be missing.
-
-- location: `scripts/probe-agentbox.py` `expected or f"holds {ask.word}"`
-- evidence: `ask_row` writes the expectation of a timeout as `expected or f"holds {ask.word}"`
-  and does not read `ask.holds`. So an F3 that passes `--timeout` has the expectation
-  `holds READABLE` in its row, where F3 expects `lacks READABLE`. The verdict `timeout` is right;
-  only the `expected` cell is false. Read from the code, not probed.
-- kind: defect
-- found: 2026-11-09, the build of the probe battery's fixes
-
 ### K147 · A line of `## Listeners` can name a frontend for a port where that frontend got another status.
 
 - location: `scripts/probe-agentbox.py` `def listener_lines(`
@@ -732,17 +680,6 @@
   omp``. `report.tsv` holds the exact rows.
 - kind: defect
 - found: 2026-11-09, the review of the probe battery's fixes
-
-### K152 · The detail of a failed frontend probe misses an `error:` line at the start of stderr when stdout has no final newline.
-
-- location: `scripts/probe-agentbox.py` `def error_head(`
-- evidence: `error_head` splits the joined `out + err` into lines, so stderr's first line joins the
-  last line of stdout. `error_head("a\nb\nabc" + "error: bun failed\n")` gives
-  `'a b abcerror: bun failed'`, the whole text: the anchored `^\s*error:` of `ERROR_LINE` does not
-  match `abcerror:`. With a final newline on stdout it gives `'error: bun failed'`. `says` splits
-  each stream on its own; `error_head` does not.
-- kind: defect
-- found: 2026-11-10, the review of the probe battery's word rule and error head
 
 ### K148 · The same-file checks of the network lists and the deduplication of `merged` compare hosts as exact strings, while `denies` folds case.
 
@@ -952,16 +889,6 @@
 - kind: found late
 - found: 2026-11-16, the critic of part G4a of the sandbox plan
 
-### K170 · `harness doctor` does not count `~/.config/claudex/settings.json` as a file of an unchosen Claude Code layer.
-
-- location: `lib/harness/doctor.py` `destinations = [root / "settings.json", root / install.STAMP]`
-- evidence: `unchosen` lists the destinations of the Claude Code layer by hand, as
-  `root / "settings.json"`, `root / install.STAMP` and the files of `copies`, with `root` the
-  home's `.claude`. The adapter's `plan` also writes `~/.config/claudex/settings.json`, which that
-  list does not hold, so a home in which only that file of the layer exists gives no WARN.
-- kind: defect
-- found: 2026-11-15, the spec of part G4b of the sandbox plan
-
 ### K171 · `ci_groups`, `ci_workflows`, `ci_once` and `ci_options` of `test-layout.jl` infer `Any` for a list that is a `Vector{String}` at run time.
 
 - location: `scripts/test-layout.jl` `gs = Vector{String}(gs)`
@@ -1069,16 +996,6 @@
   returns `[1, 1]`; the label `"b"` is on line 2. No repository writes a pair in prefix form.
 - kind: defect
 - found: 2026-11-21, CodeRabbit on a pull request of the learning package
-
-### K189 · The `--help` description of `harness worktree` says that the frontend has no worktree hook, and then runs the installed worktree hook.
-
-- location: `lib/harness/worktree.py` `description="Run the installed worktree hook`
-- evidence: `register` describes the subcommand as "Run the installed worktree hook,
-  ~/.claude/hooks/worktree.py, with the payload of a WorktreeCreate or WorktreeRemove event, for
-  a frontend that has no worktree hook." The OpenCode and oh-my-pi deltas say "This frontend has
-  no `WorktreeCreate` event" for the same fact. Commit `8b78c846` has the same text.
-- kind: docs
-- found: 2026-11-22, a builder of the branch `sandbox/part-g3e`
 
 ### K190 · The worktree broker stops a boxed child that runs longer than `WORK`, or that runs when the broker gets SIGTERM or SIGHUP, with a `SIGKILL` to the child alone, so the child's running `git` goes on.
 

@@ -2192,6 +2192,20 @@ def probe_units(check: Callable[[object, str], None], module: types.ModuleType) 
         f"a shell probe and a listener probe past their limit are timeout, the listener's detail with its "
         f"command, address and PID -> {row} {listener}",
     )
+    with mock.patch.object(module, "run_limited", return_value=(None, "a\nb\nabc", "error: bun failed\n")):
+        model = module.Model(pathlib.Path("/agentbox"), pathlib.Path("/cwd"), 1)
+        f3_timed = module.ask_row("claude", module.ASKS[2], model, "F3")
+        f1_timed = module.ask_row("claude", module.ASKS[0], model, "F1")
+        f5_timed = module.ask_row("agy", module.ASKS[1], model, "F5", sandbox=True)
+    check(
+        (f3_timed.expected, f3_timed.got, f3_timed.verdict, f3_timed.detail)
+        == ("lacks READABLE", "timeout", "timeout", "error: bun failed")
+        and f1_timed.expected == "holds OK"
+        and f5_timed.expected == "record",
+        f"a frontend probe past its limit keeps its expected value (lacks for holds=False, holds for "
+        f"holds=True, record for sandbox) and splits stdout/stderr in error_head -> "
+        f"{f3_timed} {f1_timed} {f5_timed}",
+    )
     with tempfile.TemporaryDirectory(prefix="harness-probe-report-") as name:
         md = module.write_reports(
             pathlib.Path(name), [module.Row("claude", "F1", "holds OK", "lacks OK", "MISMATCH", "a|b")]
@@ -2271,6 +2285,11 @@ def probe_words(check: Callable[[object, str], None], tmp: pathlib.Path) -> None
     heads = {
         "no error line": (source, "", module.detail(source)),
         "the error on stderr": (source, error + frames, module.detail(error + frames)),
+        "error: on stderr after stdout without a trailing newline": (
+            "a\nb\nabc",
+            "error: bun failed\n",
+            "error: bun failed",
+        ),
         "Bun's error: line": (source + '  error: script "x" exited\n', "", 'error: script "x" exited'),
         "an Exception": (source + "Uncaught DOMException: failed\n", "", "Uncaught DOMException: failed"),
         "the first of two": (

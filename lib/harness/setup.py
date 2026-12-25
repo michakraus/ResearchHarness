@@ -1274,9 +1274,7 @@ def install_tree(
             tree.rename(target)
             for part, link in zip(parts, links, strict=True):
                 part.replace(link)
-            for other in base.iterdir():
-                if other.name != release.version:
-                    shutil.rmtree(other)
+            remove_others(base, release.version)
         except OSError as e:
             return f"cannot install the tree of {release.url} into {target}: {e.strerror or e}"
     finally:
@@ -3687,6 +3685,27 @@ def member(name: str, link: str = "") -> tarfile.TarInfo:
     return info
 
 
+def tree_cleanup_case(
+    case: Case, m: Machine, tree: pathlib.Path, links: Sequence[pathlib.Path], rel: Release
+) -> None:
+    """`install_tree` beside a stray file and a symlink below `<command>/` removes the symlink and
+    old versions, keeps the file and the symlink's target, and links into the new version."""
+    (tree.parent / ".DS_Store").write_text("", encoding="utf-8")
+    kept = m.home / "kept"
+    kept.mkdir()
+    (tree.parent / "24.10.0").symlink_to(kept)
+    failure = install_tree(m, "node", NODE, rel)
+    versions = sorted(p.name for p in tree.parent.iterdir())
+    case(
+        f"an install beside a file and a link to a directory below node/ removes the link and "
+        f"24.12.0, keeps the file and the directory, and links into 24.11.1: {failure} {versions}",
+        ok=failure is None
+        and versions == [".DS_Store", "24.11.1"]
+        and kept.is_dir()
+        and all(link.readlink() == tree / "bin" / p for link, p in zip(links, NODE, strict=True)),
+    )
+
+
 def tree_cases(case: Case, tmp: pathlib.Path) -> None:
     """The Node.js release, a whole tree: unpacked below ~/.local/share/research-harness/node/
     <version>/ and linked into ~/.local/bin; a mismatch, an HTTP error and a second redirect write
@@ -3753,6 +3772,7 @@ def tree_cases(case: Case, tmp: pathlib.Path) -> None:
             f"the tree of the same version again replaces itself: {failure}",
             ok=failure is None and (tree.parent / "24.12.0" / "bin" / "node").is_file(),
         )
+        tree_cleanup_case(case, m, tree, links, release("good.tar.xz", good))
 
         m = machine()
         failure = install_tree(m, "node", NODE, release("deep.tar.xz", deep))
