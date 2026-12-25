@@ -55,10 +55,11 @@ or an added job fails `harness test` rather than leave every pull request pendin
 Rulesets. Each repository has one ruleset, named `main`, matched by name and updated in place;
 one that matches no branch is repaired, not duplicated. More than one named `main` is an error; rulesets of other
 names are left alone. Rulesets need a public repository on the Free plan, and organisation-level
-rulesets need the Team plan, which a free organisation does not have. Packages and experiments
-carry a `merge_queue` rule (`MERGE`, `ALLGREEN`, 250 min timeout covering the serial `groups`,
-`test`, and `test-other` chain); the Harness omits it because its `"changelog fragment"` check
-runs on `pull_request` only.
+rulesets need the Team plan, which a free organisation does not have. Organisation-owned packages
+and experiments carry a `merge_queue` rule (`MERGE`, `ALLGREEN`, 250 min timeout covering the
+serial `groups`, `test`, and `test-other` chain); user-owned repositories omit it because GitHub
+rejects `merge_queue` on personal accounts, and the Harness omits it because its
+`"changelog fragment"` check runs on `pull_request` only.
 
 Admin bypass. The admin bypass is load-bearing. `bypass_actors` gives the repository-admin role
 (actor_id 5) the `always` mode, so the owner can push the narrow direct-to-main commits: a release
@@ -366,22 +367,29 @@ def verify_workflows():
     print("workflows are canonical.\n")
 
 
-def resolve(repo: pathlib.Path) -> tuple[str, str]:
-    """(slug, branch) of a repository that can be protected; a skip or a failure otherwise."""
+def resolve(repo: pathlib.Path) -> tuple[str, str, bool]:
+    """(slug, branch, is_org) of a repository that can be protected; a skip or a failure otherwise."""
     url = githooks.git(repo, "remote", "get-url", "origin").stdout.strip()
     m = re.match(r"(?:git@github\.com:|https://github\.com/)(.+?)(?:\.git)?$", url)
     if not m or "/" not in m.group(1):
-        return "skip", "no github origin"
+        return "skip", "no github origin", False
     slug = m.group(1)
     owner, name = slug.split("/", 1)
     query = (
         "query($o:String!, $n:String!) { repository(owner:$o, name:$n) "
-        "{ nameWithOwner isPrivate viewerPermission defaultBranchRef { name } } }"
+        "{ nameWithOwner isPrivate viewerPermission defaultBranchRef { name } owner { __typename } } }"
     )
     data = gh_object("api", "graphql", "-f", f"query={query}", "-F", f"o={owner}", "-F", f"n={name}")
-    meta = (data.get("data") or {}).get("repository") or {}
-    canonical = meta.get("nameWithOwner") or ""
-    branch = (meta.get("defaultBranchRef") or {}).get("name") or ""
+    data_obj: object = data.get("data")
+    repo_obj: object = (
+        cast("dict[str, object]", data_obj).get("repository") if isinstance(data_obj, dict) else None
+    )
+    meta: dict[str, object] = cast("dict[str, object]", repo_obj) if isinstance(repo_obj, dict) else {}
+    canonical_obj = meta.get("nameWithOwner")
+    canonical = canonical_obj if isinstance(canonical_obj, str) else ""
+    ref_obj = meta.get("defaultBranchRef")
+    branch_obj: object = cast("dict[str, object]", ref_obj).get("name") if isinstance(ref_obj, dict) else None
+    branch = branch_obj if isinstance(branch_obj, str) else ""
     if not SLUG.fullmatch(canonical):
         raise GhError(f"cannot resolve {slug}")
     if canonical != slug:
@@ -390,12 +398,18 @@ def resolve(repo: pathlib.Path) -> tuple[str, str]:
             f"`cd {repo} && git remote set-url origin https://github.com/{canonical}`"
         )
     if meta.get("viewerPermission") != "ADMIN":
-        return "skip", f"viewer permission is {meta.get('viewerPermission')}, protection needs ADMIN"
+        return "skip", f"viewer permission is {meta.get('viewerPermission')}, protection needs ADMIN", False
     if meta.get("isPrivate"):
-        return "skip", "repository is private; protected branches need a paid plan"
+        return "skip", "repository is private; protected branches need a paid plan", False
     if not BRANCH.fullmatch(branch):
         raise GhError(f"cannot read the default branch of {slug}")
-    return slug, branch
+    owner_obj = meta.get("owner")
+    owner_type: object = (
+        cast("dict[str, object]", owner_obj).get("__typename") if isinstance(owner_obj, dict) else None
+    )
+    if owner_type not in ("Organization", "User"):
+        raise GhError(f"cannot read the owner type of {slug}")
+    return canonical, branch, owner_type == "Organization"
 
 
 def ruleset_id(slug):
@@ -819,12 +833,12 @@ def protect(args: argparse.Namespace) -> int:
     changes = failed = denied = 0
     for repo, checks in targets():
         try:
-            slug, branch = resolve(repo)
+            slug, branch, is_org = resolve(repo)
             if slug == "skip":
                 print(f"{repo.name:<28} SKIP   {branch}")
                 continue
             rid = ruleset_id(slug)
-            merge_queue = repo != REPO
+            merge_queue = repo != REPO and is_org
             todo = (
                 plan_classic(slug, branch, rid, checks, merge_queue=merge_queue)
                 if cast("bool", args.remove_classic)
@@ -1661,10 +1675,10 @@ def _has_expected_merge_queue(calls: list[tuple[str, ...]]) -> bool:
     return len(rules) == 5 and rules[4] == {"type": "merge_queue", "parameters": MERGE_QUEUE_PARAMETERS}
 
 
-def _fake_resolve(repo: pathlib.Path) -> tuple[str, str]:
+def _fake_resolve(repo: pathlib.Path) -> tuple[str, str, bool]:
     """Fake `resolve` for `command_cases` and `denied_message`: every target resolves to `o/<name>`
-    on `main`."""
-    return f"o/{repo.name}", "main"
+    on `main` as an organisation-owned repository."""
+    return f"o/{repo.name}", "main", True
 
 
 def _fake_ruleset_object(*argv: str) -> dict[str, Any]:
@@ -1703,6 +1717,32 @@ def _default_merge_queue_ok(
     return ok, (plan_default, apply_calls, classic_err)
 
 
+def _user_owned_merge_queue_ok(
+    run: Callable[..., tuple[int, list[str]]],
+    writes_for: Callable[[str, str], list[tuple[str, ...]]],
+) -> tuple[bool, object]:
+    """Verify `--apply` omits `merge_queue` on user-owned repositories and keeps it on org ones."""
+
+    def mixed_resolve(repo: pathlib.Path) -> tuple[str, str, bool]:
+        return f"o/{repo.name}", "main", repo.name != "A"
+
+    def no_rid(_slug: str) -> None:
+        return None
+
+    status, lines = run(apply=True, remove_classic=False, rid=no_rid, resolver=mixed_resolve)
+    posts_user_a = writes_for("POST", "repos/o/A/rulesets")
+    posts_org_c = writes_for("POST", "repos/o/C/rulesets")
+    ok = (
+        status == 0
+        and _required_in(posts_user_a) == REQUIRED_CHECKS
+        and len(_payload_rules(posts_user_a)) == 4
+        and not _has_merge_queue(posts_user_a)
+        and _required_in(posts_org_c) == REQUIRED_CHECKS
+        and _has_expected_merge_queue(posts_org_c)
+    )
+    return ok, (posts_user_a, posts_org_c, lines)
+
+
 def command_cases() -> tuple[int, int]:
     """`cmd_ci_protection` on a scratch research root with `gh` replaced: each target is planned,
     written and read back with its own list of required checks and `merge_queue` flag."""
@@ -1718,7 +1758,13 @@ def command_cases() -> tuple[int, int]:
     def writes_for(method: str, path: str) -> list[tuple[str, ...]]:
         return [w for w in written if method in w and w[3] == path]
 
-    def run(*, apply: bool, remove_classic: bool, rid: Callable[[str], int | None]) -> tuple[int, list[str]]:
+    def run(
+        *,
+        apply: bool,
+        remove_classic: bool,
+        rid: Callable[[str], int | None],
+        resolver: Callable[[pathlib.Path], tuple[str, str, bool]] = _fake_resolve,
+    ) -> tuple[int, list[str]]:
         written.clear()
         out = io.StringIO()
         args = argparse.Namespace(apply=apply, remove_classic=remove_classic)
@@ -1729,7 +1775,7 @@ def command_cases() -> tuple[int, int]:
                 sys.modules[__name__],
                 verify_workflows=lambda: None,
                 github_token=contextlib.nullcontext,
-                resolve=_fake_resolve,
+                resolve=resolver,
                 ruleset_id=rid,
                 gh=fake_gh,
                 gh_object=_fake_ruleset_object,
@@ -1852,9 +1898,67 @@ def command_cases() -> tuple[int, int]:
         and "unexpected merge queue rule" in lines[2],
     )
 
-    ok, seen = _default_merge_queue_ok(written, fake_gh)
-    check("plan_ruleset, apply_ruleset and plan_classic default to merge_queue=True", seen, ok=ok)
+    for label, (ok, seen) in (
+        (
+            "plan_ruleset, apply_ruleset and plan_classic default to merge_queue=True",
+            _default_merge_queue_ok(written, fake_gh),
+        ),
+        (
+            "--apply omits merge_queue on user-owned repositories and keeps it on organisation-owned ones",
+            _user_owned_merge_queue_ok(run, writes_for),
+        ),
+    ):
+        check(label, seen, ok=ok)
     return total, wrong
+
+
+def resolve_cases() -> tuple[int, int]:
+    """`resolve` reads `owner.__typename` and fails closed when it is absent or unexpected."""
+    wrong = 0
+
+    def resolve_with(owner_typename: str | None) -> tuple[str, str, bool]:
+        fake_git = mock.Mock(stdout="https://github.com/o/R.git\n")
+        owner_obj = {"__typename": owner_typename} if owner_typename is not None else {}
+        payload = {
+            "data": {
+                "repository": {
+                    "nameWithOwner": "o/R",
+                    "isPrivate": False,
+                    "viewerPermission": "ADMIN",
+                    "defaultBranchRef": {"name": "main"},
+                    "owner": owner_obj,
+                }
+            }
+        }
+        with (
+            mock.patch.object(githooks, "git", return_value=fake_git),
+            mock.patch.object(sys.modules[__name__], "gh_object", return_value=payload),
+        ):
+            return resolve(pathlib.Path("R"))
+
+    got_org = resolve_with("Organization")
+    got_user = resolve_with("User")
+    try:
+        resolve_with(None)
+        missing_err = ""
+    except GhError as e:
+        missing_err = str(e)
+
+    cases = [
+        ("resolve reports is_org=True for Organization", got_org, got_org == ("o/R", "main", True)),
+        ("resolve reports is_org=False for User", got_user, got_user == ("o/R", "main", False)),
+        (
+            "resolve fails closed when owner.__typename is absent",
+            missing_err,
+            "cannot read the owner type of o/R" in missing_err,
+        ),
+    ]
+    for label, seen, ok in cases:
+        wrong += not ok
+        print(f"{'ok ' if ok else 'BAD'}  ci-protection resolve: {label}")
+        if not ok:
+            print(f"     got {seen!r}")
+    return len(cases), wrong
 
 
 def denied_message(env: dict[str, str] | None, errors: list[str]) -> str:
@@ -2059,6 +2163,7 @@ def selftest():
         template_cases,
         token_cases,
         command_cases,
+        resolve_cases,
         denied_cases,
     ):
         n, w = cases()

@@ -1,0 +1,1 @@
+- **Omit `merge_queue` on personal user-owned repositories in `harness ci-protection`.** `resolve()` now queries `owner { __typename }` and only adds GitHub's `merge_queue` rule to organisation-owned repositories, preventing `Invalid rule 'merge_queue'` validation errors on user-owned repositories.
