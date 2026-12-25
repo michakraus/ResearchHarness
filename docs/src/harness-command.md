@@ -990,31 +990,41 @@ parts that it names, once for the unmutated copy and once per valid mutant.
 ### `changelog`
 
 ```text
-harness changelog [--apply | --check BASE]
+harness changelog [--root DIR] [--heading TEXT] [--apply | --check BASE]
 ```
 
-Joins the changelog fragments of the harness checkout into its `CHANGELOG.md`. A fragment is a
-file `changelog.d/*.md` other than `README.md`, and holds the entry of one branch;
-`changelog.d/README.md` gives its name and its form. The dry run prints the `## Unreleased` block
-that the fragments make: each fragment's text, with a final newline added where it lacks one,
-separated by one blank line. The newest fragment comes first, by the committer date of the commit
-that added it; a fragment that no commit holds comes before them, and fragments of the same date
-go by file name.
+Joins the changelog fragments of a repository (by default the harness checkout) into its
+`CHANGELOG.md`. A fragment is a file `changelog.d/*.md` other than `README.md`, and holds the
+entry of one branch; `changelog.d/README.md` gives its name and its form. The dry run prints the
+unreleased block that the fragments make: each fragment's text, with a final newline added where
+it lacks one, separated by one blank line. The newest fragment comes first, by the committer date
+of the commit that added it; a fragment that no commit holds comes before them, and fragments of
+the same date go by file name. When fragments carry section suffixes (`.breaking.md`,
+`.feature.md`, `.fix.md`, `.changed.md`), they are grouped under `### Breaking Changes`,
+`### New Features`, `### Bug Fixes` (or `### Fixes` where the target `CHANGELOG.md` uses that
+heading) and `### Changed`, merging into existing subsections without duplicates.
 
 | option | meaning |
 |:--|:--|
-| `--apply` | put the block at the top of the `## Unreleased` section of `CHANGELOG.md`, above its entries, and delete the fragments. Without that heading, it inserts `## Unreleased` above the first `## ` heading, or at the end |
-| `--check BASE` | read `git diff --name-status BASE...HEAD`, and fail when the branch changes a path below `lib/`, `hooks/`, `adapters/`, `bin/`, `scripts/`, `githooks/`, `agents/`, `skills/` or `rules/` and adds no fragment |
+| `--root DIR` | non-empty repository root directory to inspect or update (default: the harness checkout) |
+| `--heading TEXT` | single-line non-empty level-2 section heading in `CHANGELOG.md` without leading or trailing whitespace (default: `## Unreleased`, also matching an existing `## [Unreleased]` or `## [Unreleased] — ...` heading) |
+| `--apply` | put the block at the top of the matched section of `CHANGELOG.md`, above its entries, and delete the fragments. Without that heading, it inserts the heading above the first `## ` heading, or at the end |
+| `--check BASE` | read `git diff --name-status BASE...HEAD`, and fail when the branch changes a path below `lib/`, `hooks/`, `adapters/`, `bin/`, `scripts/`, `githooks/`, `agents/`, `skills/` or `rules/`, adds no fragment, and carries no `Changelog: none` commit trailer in `BASE..HEAD` |
 
-A fragment that is empty, holds only whitespace, holds a carriage return or is not UTF-8 stops the
-dry run and `--apply`; the message names it, and no file changes.
+A fragment that is empty, holds only whitespace, holds a carriage return, is not UTF-8, or carries
+an unrecognised section suffix (or an empty/whitespace-only stem) in a package or sectioned
+repository stops the dry run and `--apply`; a `CHANGELOG.md` that cannot be read, is not UTF-8, or
+holds a carriage return, or a `Project.toml` that cannot be read or parsed, stops both as well.
+The message names the file, and no file changes.
 
 **Exit status:** without `--check`, 0 when there is no fragment, or after `--apply`; 1 when the
-dry run prints a block; 2 on a bad fragment or a failure. With `--check`, 0 when a fragment is
-added or no code changes; 1 when code changes without a fragment, and the output names the first
-such path; 2 when `BASE` is empty or git cannot resolve it.
+dry run prints a block; 2 on a bad fragment, an invalid `--root` or `--heading`, or a failure.
+With `--check`, 0 when a fragment is added, a `Changelog: none` trailer is present in
+`BASE..HEAD`, or no code changes; 1 when code changes without a fragment or trailer, and the
+output names the first such path; 2 when `BASE` is empty or git cannot resolve it.
 
-**Where to run it:** in the harness checkout. CI runs `--check` on each pull request.
+**Where to run it:** in the harness checkout, or against another repository with `--root`. CI runs
+`--check` on each pull request.
 
 ### `skill-triggers`
 
@@ -1686,21 +1696,25 @@ payload group.
 
 ### `changelog.py`
 
-The subcommand `harness changelog [--apply | --check BASE]`, the changelog fragments of the
-harness checkout. Each branch writes its entry into a file of `changelog.d/`, so two pull requests
-never change the same lines of `CHANGELOG.md`. `fragments` lists the fragments, every
-`changelog.d/*.md` but `README.md`, and the dry run and `--apply` read that list. The dry run
-prints the `## Unreleased` block that they make, newest first by the committer date of the commit
-that added each; `--apply` writes the block at the top of the `## Unreleased` section of
-`CHANGELOG.md` and deletes the fragments. `--check BASE` reads
-`git diff --name-status -z BASE...HEAD`; `unrecorded`, a function of the changed paths and their
-status alone, names the first path below a code directory when no added path is a fragment. CI
-runs `--check` on each pull request.
+The subcommand `harness changelog [--root DIR] [--heading TEXT] [--apply | --check BASE]`, the
+changelog fragments of a repository (by default the harness checkout). Each branch writes its entry
+into a file of `changelog.d/`, so two pull requests never change the same lines of `CHANGELOG.md`.
+`fragments` lists the fragments, every `changelog.d/*.md` but `README.md`, and the dry run and
+`--apply` read that list. The dry run prints the unreleased block that they make, newest first by
+the committer date of the commit that added each, grouped into canonical subsections when section
+suffixes (`.breaking.md`, `.feature.md`, `.fix.md`, `.changed.md`) are used (normalising `.fix.md`
+under `### Fixes` where the target `CHANGELOG.md` uses that spelling); `--apply` writes the block
+into the matched section of `CHANGELOG.md` (matching `## Unreleased`, `## [Unreleased]`, or
+`## [Unreleased] — ...` when `--heading` is omitted, and merging subsections without duplicates)
+and deletes the fragments. `--check BASE` reads `git diff --name-status -z BASE...HEAD`;
+`unrecorded`, a function of the changed paths and their status alone, names the first path below a
+code directory when no added path is a fragment, and `has_none_trailer` checks `BASE..HEAD` for a
+case-insensitive `Changelog: none` trailer. CI runs `--check` on each pull request.
 
-Its cases check the join, the insertion into `CHANGELOG.md`, the order and the path
-classification without git, and the dry run, `--apply` and `--check` on scratch repositories with
-fixed commit dates. The sweep does not run it, because it reads the harness checkout and its
-history, not the fixture.
+Its cases check the join, the insertion and sectioned subsection merging into `CHANGELOG.md`, the
+order, the path classification without git, and the dry run, `--apply`, `--root`, `--heading`, and
+`--check` (including `Changelog: none` trailers) on scratch repositories with fixed commit dates.
+The sweep does not run it, because it reads the harness checkout and its history, not the fixture.
 
 ### `mutate.py`
 

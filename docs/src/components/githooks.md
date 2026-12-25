@@ -170,12 +170,17 @@ julia --startup-file=no .githooks/check.jl range BASE HEAD    # the diff of BASE
 
 The `changelog` stage runs on a range only, because a pull request can add its entry in a later
 commit. `Project.toml` changes when its tables differ once `[compat]` is dropped, or when it does
-not parse; a bump of a bound alone, as Dependabot opens it, needs no entry. The range records its
-change when it adds a fragment `changelog.d/<name>.md` other than `README.md`, when it adds a line
-that is not blank to `CHANGELOG.md` below a heading that is no released heading of the merge base,
-such as `## [Unreleased]` or the heading of a release that the range adds, or when a commit of the
-range has the trailer `Changelog: none`. A line of the preamble and an edit of a released section
-record nothing. A change of the tests, the docs or the CI alone needs no entry.
+not parse; a bump of a bound alone, as Dependabot opens it, needs no entry. When the base commit
+holds `changelog.d/`, a pull request may not edit `CHANGELOG.md` directly unless it is a release
+commit (bumps `version` in `Project.toml` and deletes fragments) or a rollup commit (deletes
+fragments with no `src/` or `ext/` change), and added fragments in a package repository (where
+`Project.toml` defines `name`, or fails to parse as UTF-8 TOML) must have a non-empty stem ending
+with `.breaking.md`, `.feature.md`, `.fix.md`, or `.changed.md`. The range records its change when
+it adds a valid fragment under `changelog.d/` other than `README.md`, when it adds a line that is
+not blank to `CHANGELOG.md` below a heading that is no released heading of the merge base (when no
+`changelog.d/` exists in the base, or on a release commit), or when a commit of the range has the
+trailer `Changelog: none`. A line of the preamble and an edit of a released section record
+nothing. A change of the tests, the docs or the CI alone needs no entry.
 
 The `tense` stage reads the lines that the diff adds, from the hunks of `git diff -U0 -M`: the
 comments and the triple-quoted strings of a `.jl` file below `src/` or `ext/`, and `README.md`,
@@ -329,12 +334,13 @@ gh api repos/<owner>/<repo>/commits/<SHA>/comments --input notes.json
 
 The version comes from `Project.toml`. The notes are the `CHANGELOG.md` section of that version.
 The JSON goes to stdout. On a failure, the script writes the reason to stderr, nothing to stdout,
-and exits 1. It fails when the section is missing or empty, or when a breaking release has no
-heading that contains "breaking". The first version of a package is never breaking. The skill
-`julia-release` runs it.
+and exits 1. It fails when any un-folded `changelog.d/*.md` fragment other than `README.md`
+remains in the package directory, when the section is missing or empty, or when a breaking release
+has no heading that contains "breaking". The first version of a package is never breaking. The
+skill `julia-release` runs it.
 
-`release-notes-test.jl` checks the script on fixtures, among them the two cases that must fail
-with an empty stdout.
+`release-notes-test.jl` checks the script on fixtures, including the failure cases that must exit
+1 with an empty stdout.
 
 ```bash
 julia --startup-file=no release-notes-test.jl
