@@ -1010,9 +1010,9 @@ heading) and `### Changed`, merging into existing subsections without duplicates
 
 A fragment that is empty, holds only whitespace, holds a carriage return, is not UTF-8, or carries
 an unrecognised section suffix (or an empty/whitespace-only stem) in a package or sectioned
-repository stops the dry run and `--apply`; a `CHANGELOG.md` that is not UTF-8 or holds a carriage
-return, or a `Project.toml` that cannot be read or parsed, stops both as well. The message names
-the file, and no file changes.
+repository stops the dry run and `--apply`; a `CHANGELOG.md` that cannot be read, is not UTF-8, or
+holds a carriage return, or a `Project.toml` that cannot be read or parsed, stops both as well.
+The message names the file, and no file changes.
 
 **Exit status:** without `--check`, 0 when there is no fragment, or after `--apply`; 1 when the
 dry run prints a block; 2 on a bad fragment, an invalid `--root` or `--heading`, or a failure.

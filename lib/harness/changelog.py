@@ -957,7 +957,7 @@ def selftest() -> tuple[int, int]:
             "register accepts --root . as Path()",
         )
 
-        # Sectioned fragment assembly: heading order (MU2), newest-first within sections, validation.
+        # Sectioned fragment assembly: heading order, newest-first within sections, validation.
         sec_root = repo(pkg_cl)
         (sec_root / "Project.toml").write_text('name = "Fixture"\nversion = "0.1.0"\n')
         commit(sec_root, "2026-01-01", "project", "Project.toml")
@@ -1259,7 +1259,7 @@ def selftest() -> tuple[int, int]:
             f"flat repo accepts dotted fragment filename -> {dry_dots!r}",
         )
 
-        # --check BASE: Changelog: none trailer support (MU1).
+        # --check BASE: Changelog: none trailer support.
         tr_root = repo()
         git(tr_root, ["switch", "-q", "-c", "trailer-none"], env)
         (tr_root / "lib").mkdir()

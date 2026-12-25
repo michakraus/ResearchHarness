@@ -191,7 +191,7 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
             @test code == 1
         end
         @testset "direct CHANGELOG.md edit fails in a changelog.d/ repository" begin
-            # Feature PR editing CHANGELOG.md directly is refused (MU3).
+            # Feature PR editing CHANGELOG.md directly is refused.
             code, out = range_check(
                 [Dict(CODE, "CHANGELOG.md" => unreleased("* `f` doubles.")) => "f"];
                 base = FRAGMENT_BASE,

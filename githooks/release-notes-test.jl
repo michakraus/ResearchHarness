@@ -236,7 +236,7 @@ end
     @testset "un-folded changelog.d/ fragments are refused" begin
         changelog = "# Release Notes\n\n## 0.1.1\n\n### Fixes\n\n* A patch.\n"
 
-        # A remaining sectioned fragment refuses with exit 1 and empty stdout (MU4).
+        # A remaining sectioned fragment refuses with exit 1 and empty stdout.
         code, out, err = run_on_with_stderr(
             "0.1.1",
             changelog;
