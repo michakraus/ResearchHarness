@@ -254,6 +254,8 @@ def merge_subsection(sec_body: list[str], sub_heading: str, block: str) -> list[
     before = list(sec_body[:insert_at])
     while before and not before[-1].strip():
         before.pop()
+    if before and not before[-1].endswith("\n"):
+        before[-1] += "\n"
     rest_lines = list(sec_body[insert_at:])
     while rest_lines and not rest_lines[0].strip():
         rest_lines.pop(0)
@@ -940,6 +942,15 @@ def selftest() -> tuple[int, int]:
         check_(
             fix_heading_for(mixed_fix_cl) == "### Fixes",
             "### Fixes in target section wins over ### Bug Fixes in an older release",
+        )
+
+        # Appending a new subsection after a file with no trailing newline keeps a blank line.
+        no_eof_nl = "# Changelog\n\n## [Unreleased]\n\n### Breaking Changes\n\n* Old."
+        check_(
+            insert_sectioned(no_eof_nl, [("### New Features", "* New.\n")])
+            == "# Changelog\n\n## [Unreleased]\n\n### Breaking Changes\n\n* Old.\n\n"
+            "### New Features\n\n* New.\n",
+            "insert_sectioned keeps a blank line after a prior subsection lacking a trailing newline",
         )
 
         # Sectioned validation: empty, CR, non-UTF-8, malformed suffixes in package repos and mixed sets.
