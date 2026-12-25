@@ -714,22 +714,23 @@ harness ci-protection [--apply] [--remove-classic]
 ```
 
 Protects the default branch of each repository that has a `CI.yml` with a GitHub ruleset named
-`main`, which requires the status checks that the canonical `CI.yml` reports on every pull
-request: Julia `min` and `1` on Ubuntu, Julia `1` on macOS and Windows, and the doctests. A
+`main`, which requires the status checks that the canonical `CI.yml` reports on every pull request
+and merge group: Julia `min` and `1` on Ubuntu, Julia `1` on macOS and Windows, and the doctests. A
 repository with a `test/ci-groups.toml` requires each of these Julia checks once per test group,
 as `CI.yml` names its jobs there, and the jobs of each workflow that the file names in
 `workflows`, such as `Metal.yml` (each named workflow must run on every pull request and every
 merge group, with no job gated on `if: github.event_name == 'pull_request'`). With `split = false`
 in the file, it requires each Julia check once, with no group; with `once`, it requires a group of
-`once` on Julia `1` on Ubuntu alone, as a pull request or merge group runs it. It refuses a file whose `split` or `once` the `groups` job of `CI.yml`
-refuses, with the same text. Each package and experiment ruleset also includes a `merge_queue` rule
-(`MERGE`, `ALLGREEN`, 250-minute check response timeout). Then it protects the Harness itself, the
-checkout that runs the command, with the same ruleset without `merge_queue`; there the required
-checks are the jobs of `.github/workflows/test.yml` that report on every pull request and are not
-warnings. In every repository the ruleset also blocks a merge while a review thread is unresolved,
-and requires no approving review. It also turns on auto-merge and the deletion of merged branches. It reads the
-current state first and writes only what differs. It refuses to run unless `verify-workflows.jl` passes: a required check that
-never reports leaves every pull request pending.
+`once` on Julia `1` on Ubuntu alone, as a pull request or merge group runs it. It refuses a file
+whose `split` or `once` the `groups` job of `CI.yml` refuses, with the same text. Each package and
+experiment ruleset also includes a `merge_queue` rule (`MERGE`, `ALLGREEN`, 250-minute check
+response timeout). Then it protects the Harness itself, the checkout that runs the command, with
+the same ruleset without `merge_queue`; there the required checks are the jobs of
+`.github/workflows/test.yml` that report on every pull request and are not warnings. In every
+repository the ruleset also blocks a merge while a review thread is unresolved, and requires no
+approving review. It also turns on auto-merge and the deletion of merged branches. It reads the
+current state first and writes only what differs. It refuses to run unless `verify-workflows.jl`
+passes: a required check that never reports leaves every pull request pending.
 
 | option | meaning |
 |:--|:--|

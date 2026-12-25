@@ -627,8 +627,8 @@ def required_checks(repo: pathlib.Path) -> list[str]:
     """The required checks of a package or an experiment: REQUIRED_CHECKS without a group file, and
     with one, the contexts of the rows of `test` and `test-other` that CI.yml's `groups` job writes
     for a pull request or a merge group, then the doctest check and the checks of each workflow that
-    the file names in `workflows` (checked with `workflow_checks(..., merge_group=True)`, so each
-    extra workflow must run on every pull request and merge group and cannot gate a job on
+    the file names in `workflows` (verified by `group_file` / `ci_workflows` to run on every pull
+    request and merge group, and by `workflow_checks(..., merge_group=True)` to gate no job on
     `if: github.event_name == 'pull_request'`). With `split` true, each `Julia` check comes once per
     group that its entry runs, ` - <group>` at its end, as CI.yml names its jobs: every group on
     ONCE_ENTRY, and the groups outside `once` elsewhere. With `split = false`, each comes once, with
