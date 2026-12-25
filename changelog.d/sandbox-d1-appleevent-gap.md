@@ -1,1 +1,0 @@
-- **The probe file `sandbox/probe-daemon.jl` has a constant `OPEN_GAPS`.** It names the negative probes that the Kaimon profile does not stop, which report `:allowed` under the profile, and the cases of `harness test jobsandbox` pin its value and check that the file's header comment expects no exception class of an open gap.

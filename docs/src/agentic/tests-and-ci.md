@@ -117,15 +117,16 @@ the default branch with those names as required checks, and refuses to run while
 
 The harness is Python and has its own suite. [`harness test`](../harness-command.md#test) runs the
 selftest of each module in a process of its own, the hook probe and the verb sweep. Its CI has
-three workflows:
+four workflows:
 
 | workflow | jobs |
 |:--|:--|
 | `test.yml` | `python`, `empty-home`, `changelog`, `systemd`, `dotfiles`, `lint`, `leaks`, `strict` |
 | `julia.yml` | `test`, the tests of the Julia scripts, and `ast-grep`, the tests of the syntax rules |
 | `docs.yml` | `docs`, the build and the checks of this site |
+| `changelog-rollup.yml` | `rollup`, the monthly rollup of `changelog.d/` fragments into `CHANGELOG.md` via a pull request |
 
-[Development](../development.md#ci) describes each job.
+[Development](../development.md#ci) describes the test, Julia and documentation jobs.
 
 ## Planned
 

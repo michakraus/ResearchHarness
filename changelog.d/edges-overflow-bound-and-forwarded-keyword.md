@@ -1,1 +1,0 @@
-- **`edges.md` names two more edge classes: a relative test whose residual and bound overflow together, and a keyword forwarded to a sub-call that a test reads only at its default.** A spec for a numerical method or an interface now decides both before its build.
