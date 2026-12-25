@@ -777,8 +777,8 @@ three subcommands with fixture files and a stub `gh`. No skill or agent calls it
 model, assistant, or automated reviewer, and prints one TSV row per flagged passage.
 
 ```bash
-python3 screen-pdf.py [--stage {1,2,3}] [--model <name>] [--no-prefilter] [--ollama-url <url>] <pdf> ...
-python3 screen-pdf.py --measure <dataset.json> [--models <name> ...] --out <measurement.md> [--ollama-url <url>]
+python3 screen-pdf.py [--stage {1,2,3}] [--model <name>] [--no-prefilter] [--ollama-url <url>] [--criterion <text>] <pdf> ...
+python3 screen-pdf.py --measure <dataset.json> [--models <name> ...] --out <measurement.md> [--ollama-url <url>] [--criterion <text>]
 ```
 
 - **Stage 1 (hidden text, deterministic):** extracts each page's text spans with PyMuPDF (`fitz`)

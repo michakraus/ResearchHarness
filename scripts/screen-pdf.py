@@ -333,7 +333,7 @@ def extract_pdf_spans(pdf_path: pathlib.Path) -> list[list[Span]]:
         fitz_mod = importlib.import_module("fitz")
     except ImportError as exc:
         raise harness.HarnessError(
-            f"PyMuPDF (fitz) is not installed ({exc}); run with the ~/Models/ virtual environment"
+            f"PyMuPDF (fitz) is not installed ({exc}); install pymupdf in the active Python environment"
         ) from None
     open_fn = getattr(fitz_mod, "open", None)
     if not callable(open_fn):
@@ -431,16 +431,25 @@ def _token_yesno_logprobs(entry: dict[str, object]) -> tuple[float | None, float
     return lp_yes, lp_no
 
 
+def _last_score_tag_index(entries: list[dict[str, object]]) -> int | None:
+    """Return the index of the last token completing `<score>`, even when split across tokens."""
+    score_idx: int | None = None
+    seen = ""
+    for idx, item in enumerate(entries):
+        tok = item.get("token")
+        if not isinstance(tok, str):
+            continue
+        prev_len = len(seen)
+        seen += tok.lower()
+        pos = seen.rfind("<score>")
+        if pos != -1 and pos + len("<score>") > prev_len:
+            score_idx = idx
+    return score_idx
+
+
 def _probability_from_logprobs(entries: list[dict[str, object]]) -> float | None:
     """Compute `P(yes)` from Ollama `logprobs`, handling both direct and `<score>` outputs."""
-    score_idx = next(
-        (
-            idx
-            for idx, item in enumerate(entries)
-            if isinstance(item.get("token"), str) and "<score" in str(item["token"]).lower()
-        ),
-        None,
-    )
+    score_idx = _last_score_tag_index(entries)
     ordered = entries[score_idx + 1 :] if score_idx is not None else entries
     for entry in ordered:
         lp_yes, lp_no = _token_yesno_logprobs(entry)
@@ -483,7 +492,8 @@ def parse_guardian_response(data: object, default_model: str) -> GuardianResult:
             raw_content = cast("dict[str, object]", raw_msg).get("content")
             if isinstance(raw_content, str):
                 content = raw_content
-        m_score = SCORE_TAG_RE.search(content) or LEADING_YESNO_RE.search(content)
+        score_matches = list(SCORE_TAG_RE.finditer(content))
+        m_score = score_matches[-1] if score_matches else LEADING_YESNO_RE.search(content)
         if m_score is None:
             raise harness.HarnessError(f"Ollama guardian response lacked yes/no decision: {content!r}")
         prob = 1.0 if m_score.group(1).lower() == "yes" else 0.0
@@ -501,7 +511,8 @@ def classify_chunk(
     """Classify one chunk with the local Ollama guardian model using `logprobs`."""
     host, port, prefix = parse_local_ollama_endpoint(ollama_url)
     path = f"{prefix}/api/chat"
-    endpoint = f"http://{host}:{port}{path}"
+    host_fmt = f"[{host}]" if ":" in host else host
+    endpoint = f"http://{host_fmt}:{port}{path}"
     body = json.dumps(
         {
             "model": model,
