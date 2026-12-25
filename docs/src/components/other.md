@@ -110,6 +110,16 @@ the job connect only to the loopback addresses and to Kaimon's own sockets below
 ([The daemon profiles](../safeguards/sandbox.md#the-daemon-profiles)), so a session's own `julia`
 or the update job installs a package that the depot lacks.
 
+On Linux, `systemd/kaimon.service` also sets `JULIA_CUDA_HARD_MEMORY_LIMIT` to the profile key
+[`cuda_memory_limit`](../profile.md#the-keys-of-the-profile), such as `80GiB`: the most device
+memory, the default memory of a `CuArray`, that CUDA.jl allocates in one Julia session. Without the
+key it is `0`, no limit. Where the GPU shares the system's memory, a job with no limit can use all
+of it, and the kernel then kills other programs, the desktop session among them: set the key on
+such a machine. The limit does not count unified or host memory. It holds for each process, so two
+large sessions together can still fill the memory. A change of the key takes effect when the unit
+is rendered again, `systemctl --user daemon-reload` has run and the server has restarted, which
+ends its sessions.
+
 OpenCode, oh-my-pi and Antigravity connect to this server at `http://127.0.0.1:2828/`. The update
 job `julia-update.plist` restarts it when its Julia release is deleted. Render the plist with
 `harness render launchagents/kaimon.plist`.
@@ -166,7 +176,8 @@ Each unit describes the same job as its plist:
 
 The program and its arguments, the environment and the `PATH` are those of the plist, with
 `jobbox <job>` in place of `sandbox-exec -f <profile>`, and without the shim directory of
-`kaimon.plist`, which is for macOS only. `julia-update.service` runs
+`kaimon.plist`, which is for macOS only. Only `kaimon.service` sets
+`JULIA_CUDA_HARD_MEMORY_LIMIT`. `julia-update.service` runs
 `~/.local/bin/julia-update-server` outside `bwrap` as its `ExecStopPost`: the server check, the
 restart and the alerts of [the script](scripts.md). Every timer
 sets `Persistent=true`, so a calendar start that the machine missed while it slept runs when the

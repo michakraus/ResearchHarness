@@ -1324,7 +1324,7 @@ the profile does not have, the subcommand exits with status 2. Every subcommand 
 every machine when `template_host` is not set, and `memory/<short host name>` on every other
 machine. The template
 host is the machine whose Claude Code memory is the template for the other machines; the profile
-key `template_host` names it by its short host name.
+key `template_host` names it by its short host name. `cuda_memory_limit` is `0` without its key.
 `get` prints one value, one line for each item of a list; on a key that the profile does not
 have, it exits with status 2. `render` of the settings template also adds its network rules
 (`network.py`). Each subcommand loads the profile into a frozen dataclass, `Profile`, and exits
@@ -1850,7 +1850,9 @@ each unit and its plist in `launchagents/` with `examples/profile.toml`. Then it
 describe one job: the program and its arguments, after the `sandbox-exec -f <profile>` that the
 plist starts with on macOS, the working directory, the environment and its `PATH`, after the
 shim directory `~/.config/research-harness/sandbox/shims` that such a plist may put first on its
-`PATH` and after the pair `JULIA_PKG_OFFLINE=true`, which such a plist alone may set,
+`PATH`, after the pair `JULIA_PKG_OFFLINE=true`, which such a plist alone may set, and after the
+variable `JULIA_CUDA_HARD_MEMORY_LIMIT`, which `kaimon.service` alone may set, to the profile's
+`cuda_memory_limit`,
 the timer's triggers, the start at login, and `Restart=always` where the plist has
 `KeepAlive`. A section, a key or a repeated key that the check does not read is a problem. A
 continued line is a problem too. Every element of the `PATH` must be an absolute directory that
@@ -1859,8 +1861,9 @@ too. An empty element,
 which means the working directory, is a problem. The cases also apply a mutant to the rendered
 templates and expect a problem: for example a removed restart, an extra trigger or a
 session-writable directory on the `PATH`. Last, they check that `render` gives
-`autocommit_branch` its default when the profile has no such key: `main`, and
-`memory/<short host name>` on a host that is not the template host. One case checks that the
+`cuda_memory_limit` and `autocommit_branch` their defaults when the profile has no such key: `0`
+for the first; for the second `main`, and `memory/<short host name>` on a host that is not the
+template host. One case checks that the
 plist and the unit of `claude-autocommit` start the interpreter that `bin/harness` names by
 default for the profile's home, with the installed copy of the script as its argument; another,
 that those of `worktree-sweep` start the same interpreter on the installed worktree hook with

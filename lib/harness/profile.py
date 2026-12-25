@@ -12,7 +12,8 @@ The profile is a TOML file of every value that names a person, an institution or
 dataclass. The keys of REQUIRED must be there, and every key is one of REQUIRED or OPTIONAL, of
 its type, a required list is not empty, each `org` entry is a GitHub account name, and the
 `claude_remote` URL, which `harness setup` clones into ~/.claude, starts with `https://` or
-`git@`; any other profile exits 2 with one line that names the file, the key and, but for an
+`git@`, and `cuda_memory_limit`, "0" without the key, is a size such as `80GiB` or `0`; any other
+profile exits 2 with one line that names the file, the key and, but for an
 unknown key, the type or the entry, and a retired key with the step that replaces it
 (`checked`). `home` is optional: the running user's home directory without it. A string value
 that is `~` or starts with `~/`, an item of a list too, means `home` (`expand_home`).
@@ -36,7 +37,8 @@ is no value (`values`). The render-only `providers` is no key of the profile: `h
 fills it from providers.toml, and `render` and `leaks` give it as {}, so that the template renders
 no provider (`context`). `autocommit_branch` is never missing: without it, `load` gives `main` on
 the machine whose short host name is `template_host` or without `template_host`, and
-`memory/<short host name>` on every other (`branch_default`).
+`memory/<short host name>` on every other (`branch_default`). Nor is `cuda_memory_limit`: it is
+"0" without the key.
 The optional table `[setup]` holds the choices of this machine (`setup_table`): `frontends`, the
 frontends whose layers `harness install` installs, and `components`, of which `julia` makes
 `harness install` install the Julia environment; both are required in the table, each a list of
@@ -136,8 +138,8 @@ class Setup:
 class Profile:
     """The profile, as `load` gives it: every value with `~` expanded. A list is a tuple. Without
     its key, `home`, `harness` and `autocommit_branch` have the values that `load` gives,
-    `template_host`, `launchd_prefix`, `claude_remote` and `lean_project` are "", `setup` is
-    `Setup()`, and an optional list is ()."""
+    `template_host`, `launchd_prefix`, `claude_remote` and `lean_project` are "",
+    `cuda_memory_limit` is "0", no limit, `setup` is `Setup()`, and an optional list is ()."""
 
     home: str
     harness: str
@@ -151,6 +153,7 @@ class Profile:
     launchd_prefix: str = ""
     claude_remote: str = ""
     lean_project: str = ""
+    cuda_memory_limit: str = "0"
     setup: Setup = dataclasses.field(default_factory=Setup)
     docs_exceptions: tuple[str, ...] = ()
     docs_additions: tuple[str, ...] = ()
@@ -177,6 +180,7 @@ OPTIONAL = {
     "launchd_prefix": STRING,
     "claude_remote": STRING,
     "lean_project": STRING,
+    "cuda_memory_limit": STRING,
     "setup": TABLE,
     "docs_exceptions": LIST,
     "docs_additions": LIST,
@@ -188,6 +192,10 @@ OPTIONAL = {
 GITHUB_NAME = re.compile(r"(?=.{1,39}\Z)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
 # The starts of a `claude_remote` URL, the remote that `harness setup` clones into ~/.claude.
 REMOTE_STARTS = ("https://", "git@")
+# A `cuda_memory_limit`: a number with a unit that CUDA.jl reads in JULIA_CUDA_HARD_MEMORY_LIMIT, or
+# `0`, which it reads as no limit. Two more forms that CUDA.jl reads are refused: `50%`, because a
+# `%` starts a specifier in a systemd unit, and `80`, which is 80 bytes and most likely a mistake.
+MEMORY_LIMIT = re.compile(r"0|[0-9]+(?:\.[0-9]+)?(?:[KMG]iB|[kMG]B)")
 # The keys of `[setup]`, each with its type; `develop` is the one optional key.
 SETUP_KEYS = {"frontends": LIST, "components": LIST, "develop": BOOL}
 
@@ -235,6 +243,7 @@ def load(
         launchd_prefix=strings.get("launchd_prefix", ""),
         claude_remote=strings.get("claude_remote", ""),
         lean_project=strings.get("lean_project", ""),
+        cuda_memory_limit=strings.get("cuda_memory_limit", "0"),
         setup=setup,
         docs_exceptions=lists.get("docs_exceptions", ()),
         docs_additions=lists.get("docs_additions", ()),
@@ -250,8 +259,9 @@ def checked(
     at `path`. A retired key exits 2 with the step that replaces it; then an unknown key, a table
     other than `[setup]` among them, a missing key of REQUIRED, a value that is not of its key's
     type and an empty list of REQUIRED, each naming `path`, the key and, but for an unknown key,
-    the type; then an `org` entry that is no GitHub account name (GITHUB_NAME), naming it, and a
-    `claude_remote` that starts with neither of REMOTE_STARTS, naming it."""
+    the type; then an `org` entry that is no GitHub account name (GITHUB_NAME), a `claude_remote`
+    that starts with neither of REMOTE_STARTS, and a `cuda_memory_limit` that is no MEMORY_LIMIT,
+    each naming it."""
     if "develop" in data:
         raise HarnessError(
             f"{path}: the top-level key `develop` is retired: move the line `develop = …` into the "
@@ -301,6 +311,7 @@ def checked(
             "digits and single hyphens, 1 to 39 characters, not starting or ending with a hyphen"
         )
     checked_remote(strings.get("claude_remote"), path)
+    checked_limit(strings.get("cuda_memory_limit"), path)
     return strings, lists, setup
 
 
@@ -310,6 +321,16 @@ def checked_remote(url: str | None, path: pathlib.Path) -> None:
     if url is not None and not url.startswith(REMOTE_STARTS):
         raise HarnessError(
             f"{path}: `claude_remote` is {url!r}, not a URL that starts with " + " or ".join(REMOTE_STARTS)
+        )
+
+
+def checked_limit(limit: str | None, path: pathlib.Path) -> None:
+    """A `cuda_memory_limit` `limit` of the profile at `path` that is no MEMORY_LIMIT exits 2, naming
+    it; None, a profile without the key, passes."""
+    if limit is not None and not MEMORY_LIMIT.fullmatch(limit):
+        raise HarnessError(
+            f"{path}: `cuda_memory_limit` is {limit!r}, not a size such as '80GiB', a number with one of "
+            "the units KiB, MiB, GiB, kB, MB and GB, or '0' for no limit"
         )
 
 
@@ -419,8 +440,8 @@ def expand_home(
 
 def values(profile: Profile) -> dict[str, str | list[str]]:
     """The values of `profile` by name, as a template reads them, and `harness get` for each key but
-    `develop`: each field but `setup`, a tuple as a list, and no optional string that the profile
-    leaves unset, so that a placeholder of one is an error, as for a key that the profile lacks."""
+    `develop`: each field but `setup`, a tuple as a list, and no optional string that is "" without
+    its key, so that a placeholder of one that the profile leaves unset is an error."""
     out: dict[str, str | list[str]] = {
         "home": profile.home,
         "harness": profile.harness,
@@ -430,6 +451,7 @@ def values(profile: Profile) -> dict[str, str | list[str]]:
         "repository_roots": list(profile.repository_roots),
         "leak": list(profile.leak),
         "autocommit_branch": profile.autocommit_branch,
+        "cuda_memory_limit": profile.cuda_memory_limit,
         "docs_exceptions": list(profile.docs_exceptions),
         "docs_additions": list(profile.docs_additions),
         "protected_dir": list(profile.protected_dir),
@@ -2492,6 +2514,7 @@ def schema_cases() -> tuple[int, int]:
             "launchd_prefix": "",
             "claude_remote": "",
             "lean_project": "",
+            "cuda_memory_limit": "0",
             "setup": Setup(),
             "docs_exceptions": (),
             "docs_additions": (),
@@ -2966,6 +2989,42 @@ def home_cases():
     return n, wrong
 
 
+def limit_cases() -> tuple[int, int]:
+    """The cases of `cuda_memory_limit`, each through `load` of a profile in a scratch directory: a
+    size with a unit or `0` loads and `get` gives it, and any other string is refused, naming it:
+    (number of cases, number wrong)."""
+    wrong, n = 0, 0
+
+    def check(ok: bool, label: str) -> None:  # noqa: FBT001 -- the form of every selftest's check
+        nonlocal wrong, n
+        n += 1
+        wrong += not ok
+        print(f"{'ok ' if ok else 'BAD'}  profile: cuda_memory_limit: {label}")
+
+    with tempfile.TemporaryDirectory(prefix="harness-limit-") as tmp:
+        path = pathlib.Path(tmp) / "profile.toml"
+
+        def limit(value: str) -> str:
+            """`harness get cuda_memory_limit` of a profile with the value; a refusal's message in
+            its place."""
+            path.write_text(profile_text(home='"/h"', cuda_memory_limit=json.dumps(value)))
+            try:
+                return str(get(load(path), "cuda_memory_limit"))
+            except HarnessError as e:
+                return f"error: {e}"
+
+        for value in ("0", "80GiB", "1.5GiB", "512MiB", "64KiB", "80GB", "512MB", "64kB"):
+            got = limit(value)
+            check(got == value, f"{value!r} loads, and `get` prints it -> {got!r}")
+        for value in ("", "80", "80 GiB", "80GiB\n", "80gib", "80TiB", "50%", "-1GiB", ".5GiB", "none"):
+            got = limit(value)
+            check(
+                refused(got, "profile.toml", "cuda_memory_limit", "80GiB") and repr(value) in got,
+                f"{value!r} is refused, naming it -> {got}",
+            )
+    return n, wrong
+
+
 def branch_cases():
     """The cases of the default of `autocommit_branch`, each through `load` of a profile in a
     scratch directory under a host name that `socket.gethostname` gives inside this process, and
@@ -3067,8 +3126,8 @@ def branch_cases():
 
 def selftest():
     """The render's cases, the tree-name cases, the cases of `home` and `~`, of `autocommit_branch`,
-    of the schema of the profile and of the model tables, the cases of `--commits`, and the
-    `origin` case, the kit case, the case with no environment, the cases of an
+    of `cuda_memory_limit`, of the schema of the profile and of the model tables, the cases of
+    `--commits`, and the `origin` case, the kit case, the case with no environment, the cases of an
     environment without the tools of the strict profile, the cases of a check of the strict profile
     that fails, the branch cases and the cases of a push to main of the pre-push hook:
     (number of cases, number wrong)."""
@@ -3094,7 +3153,8 @@ def selftest():
     n, w = commit_cases()
     ns, ws = schema_cases()
     nm, wm = models_schema_cases()
-    n, w = n + n0 + n1 + ns + nm, w + w0 + w1 + ws + wm
+    nl, wl = limit_cases()
+    n, w = n + n0 + n1 + ns + nm + nl, w + w0 + w1 + ws + wm + wl
     n2, w2 = prepush_case()
     # As inside a git hook: git's exec path first on the PATH.
     exec_path = subprocess.run(
