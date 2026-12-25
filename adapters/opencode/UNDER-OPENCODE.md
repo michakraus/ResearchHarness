@@ -4,7 +4,7 @@ This agent is ported from Claude Code. Where the text below names a Claude Code 
 
 ## skills
 
-**Load the {skills} with the `skill` tool before you start.** Claude Code loads them for you; OpenCode does not. You may load no other skill.
+**Load the {skills} with the `skill` tool before you start.** Claude Code preloads an agent's skills; OpenCode does not. You may load no other skill.
 
 ## worktree
 

@@ -233,7 +233,7 @@ def register(sub: fmt.Subcommands) -> None:
         help="make or remove a worktree through the installed worktree hook",
         description="Run the installed worktree hook, ~/.claude/hooks/worktree.py, with the "
         "payload of a WorktreeCreate or WorktreeRemove event, for a frontend that has no "
-        "worktree hook. Without --apply it prints the request and exits 1; --apply runs the "
+        "WorktreeCreate event. Without --apply it prints the request and exits 1; --apply runs the "
         "hook in the working directory and prints its output, the worktree's path for add.",
     )
     actions = parser.add_subparsers(dest="action", metavar="<action>", required=True)

@@ -747,10 +747,10 @@ class Doctor:
         choose and whose layer is on disk: one file or more that its plan would install exists at
         its destination. OpenCode, oh-my-pi and Antigravity are planned alone, as `harness install`
         plans them; the Claude Code layer's files are the Claude Code adapter's `copies`, its
-        settings.json and its stamp, which need no read below ~/.claude. OpenCode without its
-        directory has no layer on disk and is not planned. A plan that refuses is a WARN that names
-        the frontend and the refusal. The lines of a plan are not printed, and nothing is written
-        or removed."""
+        settings.json, its claudex settings.json and its stamp, which need no read below ~/.claude.
+        OpenCode without its directory has no layer on disk and is not planned. A plan that refuses
+        is a WARN that names the frontend and the refusal. The lines of a plan are not printed, and
+        nothing is written or removed."""
         args = argparse.Namespace(
             profile=self.args.profile, models=self.args.models, force=False, apply=False
         )
@@ -770,9 +770,14 @@ class Doctor:
             try:
                 with contextlib.redirect_stdout(io.StringIO()):
                     if name == "claude":
-                        root = pathlib.Path.home() / ".claude"
-                        made = cast("types.SimpleNamespace", frontends.adapter(name).copies(ctx))
+                        claude = frontends.adapter(name)
+                        home = pathlib.Path.home()
+                        root = home / ".claude"
+                        made = cast("types.SimpleNamespace", claude.copies(ctx))
                         destinations = [root / "settings.json", root / install.STAMP]
+                        claudex = cast("str | None", getattr(claude, "CLAUDEX", None))
+                        if claudex:
+                            destinations.append(home / claudex / "settings.json")
                         destinations += [f[0] for f in cast("list[tuple[pathlib.Path, ...]]", made.files)]
                     else:
                         frontends.planned(ctx, (name,))
@@ -3148,6 +3153,14 @@ def setup_cases(
             ("claude",),
             "1 file(s)",
             "claude, only settings.json",
+        ),
+        (
+            '["opencode"]',
+            (".config/claudex/settings.json",),
+            (),
+            ("claude",),
+            "1 file(s)",
+            "claude, only claudex settings.json",
         ),
         (
             '["opencode"]',
