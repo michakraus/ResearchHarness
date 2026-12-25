@@ -1344,11 +1344,11 @@ def template_cases() -> tuple[int, int]:
     """`workflow_checks` on the canonical CI.yml: refused as it is, because its matrices read the
     outputs of the `groups` job; and with the rows that the script of that job writes for one event
     filled in as the `include` of `test` and `test-other`, and the group term of a name read as the
-    group's suffix, the contexts that the event reports. A pull request reports `Test groups`,
-    `Static checks` and REQUIRED_CHECKS, or GROUPED_CHECKS with the groups `core` and `long`, and
-    for each group file the two and the list of `required_checks`; the weekly run adds `min` on
-    macOS and Windows. `workflow_checks` lists a job whose `if:` names a pull request on every
-    event, so `Static checks` is in the weekly list too. Neither of the two is required."""
+    group's suffix, the contexts that the event reports. A pull request or a merge group reports
+    `Test groups`, `Static checks` and REQUIRED_CHECKS, or GROUPED_CHECKS with the groups `core`
+    and `long`, and for each group file the two and the list of `required_checks`; the weekly run
+    adds `min` on macOS and Windows. `workflow_checks` lists a job whose `if:` names a pull request
+    on every event, so `Static checks` is in the weekly list too. Neither of the two is required."""
     ci = REPO / "githooks" / "workflows" / "CI.yml"
     text = ci.read_text()
     pr = ("pull_request", "refs/pull/1/merge")

@@ -75,8 +75,8 @@ push to the pull request.
    with a spec-delta spec, each round also runs the spec's checks on the head and pushes the branch
    for CI. [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl) runs these checks of a Julia
    package as one command; the dispatcher runs it beside each critic round of a Julia part.
-3. **CI**, on every push to an open pull request, on a push to `main` or `master`, and weekly:
-   the workflow `CI.yml` below.
+3. **CI**, on every push to an open pull request, on a merge group, on a push to `main` or `master`,
+   and weekly: the workflow `CI.yml` below.
 
 The shared pre-push hook runs `Pkg.test` on a push to `main` or `master` only; a push of another
 branch passes at once, and CI tests it once its pull request is open. **Known issue (K133):** the
@@ -92,8 +92,8 @@ matches its template:
 | job or file | what it runs | required |
 |:--|:--|:--|
 | `groups` | reads `test/ci-groups.toml`, where the file exists, and writes the matrix rows of `test` and `test-other` for the event | no |
-| `test` | the tests on Julia `min` and `1` on Ubuntu, once per test group, or once with `split = false`: on `min`, without the groups of `once` for a pull request and a push to a branch | yes |
-| `test-other` | the tests on macOS and Windows once every `test` job passes, once per test group, or once with `split = false`: on Julia `1` for a pull request and a push to a branch, without the groups of `once`; on `min` and `1`, with every group, for the weekly run, a tag and a run by hand | yes, on `1` |
+| `test` | the tests on Julia `min` and `1` on Ubuntu, once per test group, or once with `split = false`: on `min`, without the groups of `once` for a pull request, a merge group and a push to a branch | yes |
+| `test-other` | the tests on macOS and Windows once every `test` job passes, once per test group, or once with `split = false`: on Julia `1` for a pull request, a merge group and a push to a branch, without the groups of `once`; on `min` and `1`, with every group, for the weekly run, a tag and a run by hand | yes, on `1` |
 | `prerelease` | the tests on Julia `pre` and `nightly` on Ubuntu, on every event | no: information only |
 | `doctest` | the doctests of the docstrings and of the manual, where `docs/Project.toml` exists, and a per-file check that every `jldoctest` block in `src/` is reached | yes |
 | `Downgrade.yml` | the tests with each direct dependency at the lower bound of its `[compat]` entry, once per test group, or once with `split = false`, on a change of `Project.toml` or `test/Project.toml`, on a tag and weekly | no: information only |
@@ -106,8 +106,8 @@ jobs skip the test run and pass with a notice, keeping the required check names.
 for one job lists its groups in
 `test/ci-groups.toml`, and each `test` check then ends with ` - <group>`. With `split = false` in
 that file, all groups of an entry run in one job, and the checks keep the names of a repository
-without groups; `once` runs its groups on Julia `1` on Ubuntu alone on a pull request and a push
-to a branch; see
+without groups; `once` runs its groups on Julia `1` on Ubuntu alone on a pull request, a merge
+group and a push to a branch; see
 [test groups](../components/githooks.md#test-groups). [`harness ci-protection`](../harness-command.md#ci-protection) sets a ruleset on
 the default branch with those names as required checks, and refuses to run while
 `verify-workflows.jl` fails. A red required check stops the merge; the

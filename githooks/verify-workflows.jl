@@ -46,10 +46,10 @@
 #      for an empty selection, so the CI jobs together run what Pkg.test() runs. The `groups` job
 #      of CI.yml writes the matrix rows from the file: one test job per group, or with
 #      `split = false` one per matrix entry, and with `once` some groups on Ubuntu with `1` alone
-#      on a pull request and a push to a branch. harness ci-protection requires the check of each
-#      row of a pull request, so a group file that does not match the suite splits it wrong. The
-#      list that this script prints for a repository follows `split` and `once`, and it prints
-#      none for a group file that this check refuses.
+#      on a pull request, a merge group and a push to a branch. harness ci-protection requires the
+#      check of each row of a pull request, so a group file that does not match the suite splits it
+#      wrong. The list that this script prints for a repository follows `split` and `once`, and it
+#      prints none for a group file that this check refuses.
 #      Each extra workflow that the file names in `workflows`, such as Metal.yml, exists in
 #      .github/workflows/; harness ci-protection requires its jobs too, and check 4 parses it.
 
@@ -80,9 +80,10 @@ const TEST_JOB_NAME = "Julia \${{ matrix.version }} - \${{ matrix.os }} - \${{ m
 const DOCTEST_JOB_NAME = "Doctests - \${{ matrix.os }}"
 
 # The Julia checks that CI.yml reports on every pull request: `test` on Ubuntu with `min` and `1`,
-# and `test-other` on macOS and Windows with `1`. `min` on macOS and Windows runs on no pull request
-# or push to a branch, so it is no required check. The same list as REQUIRED_CHECKS of
-# lib/harness/protection.py, which a case of `harness test` compares with what this prints.
+# and `test-other` on macOS and Windows with `1`. `min` on macOS and Windows runs on no pull
+# request, merge group or push to a branch, so it is no required check. The same list as
+# REQUIRED_CHECKS of lib/harness/protection.py, which a case of `harness test` compares with what
+# this prints.
 const JULIA_CHECKS = [
     "Julia min - ubuntu-latest - default",
     "Julia 1 - ubuntu-latest - default",
