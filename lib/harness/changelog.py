@@ -1,18 +1,23 @@
 """Changelog fragments: each branch adds its entry as a file of `changelog.d/`, and a release joins
 them into `CHANGELOG.md`. Two pull requests then never edit the same lines.
 
-    harness changelog [--apply]
-    harness changelog --check BASE
+    harness changelog [--root DIR] [--heading TEXT] [--apply]
+    harness changelog [--root DIR] --check BASE
 
-A fragment is a file `changelog.d/*.md` other than `README.md`. The dry run prints the
-`## Unreleased` block that the fragments make, newest first by the committer date of the commit
-that added each fragment; a fragment that no commit holds comes first, and ties go by file name.
-`--apply` puts the block at the top of the `## Unreleased` section of `CHANGELOG.md` and deletes
-the fragments. A fragment that is empty, holds only whitespace, holds a carriage return or is not
-UTF-8 stops both with exit 2, and nothing is written.
+A fragment is a file `changelog.d/*.md` other than `README.md`. The dry run prints the unreleased
+block that the fragments make, newest first by the committer date of the commit that added each
+fragment; a fragment that no commit holds comes first, and ties go by file name. When fragments
+carry section suffixes (`.breaking.md`, `.feature.md`, `.fix.md`, `.changed.md`), they are grouped
+under `### Breaking Changes`, `### New Features`, `### Bug Fixes` (or `### Fixes` where the target
+`CHANGELOG.md` uses that heading), and `### Changed`. `--apply` puts the block into `CHANGELOG.md`
+under `--heading` (defaulting to `## Unreleased`, or an existing `## [Unreleased]` /
+`## [Unreleased] — ...` heading) and deletes the fragments. A fragment that is empty, holds only
+whitespace, holds a carriage return, is not UTF-8, or carries an unrecognised suffix in a package
+or sectioned repository stops both with exit 2, and nothing is written.
 
 `--check BASE` reads `git diff --name-status BASE...HEAD`: a branch that changes a path below one
-of CODE and adds no fragment exits 1, and names the first such path.
+of CODE, adds no fragment, and carries no `Changelog: none` commit trailer in `BASE..HEAD` exits 1,
+and names the first such path.
 """
 
 import argparse
@@ -20,35 +25,49 @@ import contextlib
 import io
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
-from typing import cast
+import tomllib
+from collections.abc import Callable
+from typing import TypeVar, cast
 
-from . import REPO, HarnessError, outcome
+from . import REPO, HarnessError, fmt, outcome
 
 DIRECTORY = "changelog.d"
 HEADING = "## Unreleased"
+# Package unreleased heading: `## [Unreleased]` or `## [Unreleased] — targeting X.Y.Z`.
+UNRELEASED_HEADING = re.compile(r"^## \[Unreleased\](?:[ \t]+[-\u2013\u2014].*)?$")
+# Section suffixes and their canonical subsection headings, in output order.
+SECTIONS: tuple[tuple[str, str], ...] = (
+    (".breaking.md", "### Breaking Changes"),
+    (".feature.md", "### New Features"),
+    (".fix.md", "### Bug Fixes"),
+    (".changed.md", "### Changed"),
+)
+FIX_HEADING = "### Bug Fixes"
+FIX_ALT_HEADING = "### Fixes"
 # The directories whose change needs a changelog entry.
 CODE = ("lib/", "hooks/", "adapters/", "bin/", "scripts/", "githooks/", "agents/", "skills/", "rules/")
 
 
-def git(root, args, env=None):
+def git(
+    root: pathlib.Path,
+    args: list[str],
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     """One git command in `root`; the caller reads its exit status."""
-    # The callers pass a path, a list of strings and an environment or None.
-    command = [shutil.which("git") or "git", *cast("list[str]", args)]
-    where, environment = cast("pathlib.Path", root), cast("dict[str, str] | None", env)
-    return subprocess.run(
-        command, cwd=where, env=environment, capture_output=True, text=True, check=False, timeout=60
-    )
+    command = [shutil.which("git") or "git", *args]
+    return subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, check=False, timeout=60)
 
 
-def fragments(root):
+def fragments(root: pathlib.Path) -> list[pathlib.Path]:
     """The fragments of `root`'s changelog.d/, by file name."""
     return sorted(p for p in (root / DIRECTORY).glob("*.md") if p.name != "README.md" and p.is_file())
 
 
-def entry(path, root):
+def entry(path: pathlib.Path, root: pathlib.Path) -> str:
     """The text of one fragment, with a final newline; a fragment that is not one entry raises."""
     rel = path.relative_to(root)
     try:
@@ -62,7 +81,7 @@ def entry(path, root):
     return text if text.endswith("\n") else text + "\n"
 
 
-def added(path, root, env=None):
+def added(path: pathlib.Path, root: pathlib.Path, env: dict[str, str] | None = None) -> int | None:
     """The committer date, in seconds, of the last commit of HEAD's history that added `path`, or
     None when no such commit holds it."""
     p = git(root, ["log", "-1", "--diff-filter=A", "--format=%ct", "--", str(path.relative_to(root))], env)
@@ -71,68 +90,273 @@ def added(path, root, env=None):
     return int(p.stdout) if p.stdout.strip() else None
 
 
-def newest_first(dated):
+def newest_first(dated: list[tuple[pathlib.Path, int | None]]) -> list[pathlib.Path]:
     """The paths of (path, date) pairs: no date first, then the newest date, then by file name."""
-    return [path for path, date in sorted(dated, key=lambda e: (e[1] is not None, -(e[1] or 0), e[0].name))]
+    return [path for path, _date in sorted(dated, key=lambda e: (e[1] is not None, -(e[1] or 0), e[0].name))]
 
 
-def join(texts):
+def join(texts: list[str]) -> str:
     """The entries, each ending in a newline, separated by one blank line."""
     return "\n".join(texts)
 
 
-def insert(changelog, block):
-    """`changelog` with `block` at the top of its `## Unreleased` section; without that heading, a
+def validate_heading(heading: str | None) -> str | None:
+    """Verify an explicit `--heading` value is a non-empty level-2 Markdown heading."""
+    if heading is None:
+        return None
+    if not heading.startswith("## ") or not heading[3:].strip():
+        raise HarnessError(f"--heading {heading!r} must be a non-empty '## ' heading")
+    return heading
+
+
+def matches_heading(line: str, heading: str | None = None) -> bool:
+    """Whether `line` matches the target level-2 heading (`heading` verbatim, or `## Unreleased` /
+    `## [Unreleased]` / `## [Unreleased] — ...` when `heading` is None)."""
+    stripped = line.rstrip()
+    if heading is not None:
+        return stripped == heading
+    return stripped == HEADING or UNRELEASED_HEADING.fullmatch(stripped) is not None
+
+
+def target_heading(changelog: str | None, heading: str | None = None) -> str:
+    """The level-2 heading text used for insertion or dry-run output."""
+    if heading is not None:
+        return heading
+    if changelog is not None:
+        for line in changelog.splitlines():
+            if matches_heading(line, None):
+                return line.rstrip()
+    return HEADING
+
+
+def has_package_project(root: pathlib.Path) -> bool:
+    """Whether `root/Project.toml` exists and defines a non-empty string `name`."""
+    project = root / "Project.toml"
+    if not project.is_file():
+        return False
+    try:
+        data = tomllib.loads(project.read_bytes().decode("utf-8"))
+    except OSError, UnicodeDecodeError, tomllib.TOMLDecodeError:
+        return False
+    name = data.get("name")
+    return isinstance(name, str) and bool(name.strip())
+
+
+def section_of(name: str) -> str | None:
+    """The canonical subsection heading for fragment filename `name`, or None if unrecognised."""
+    for suffix, sub_heading in SECTIONS:
+        if name.endswith(suffix) and len(name) > len(suffix):
+            return sub_heading
+    return None
+
+
+def fix_heading_for(changelog: str | None, heading: str | None = None) -> str:
+    """`### Fixes` when `changelog` uses that spelling for fixes, else `### Bug Fixes`."""
+    if changelog is None:
+        return FIX_HEADING
+    lines = changelog.splitlines()
+    start = next((i for i, line in enumerate(lines) if matches_heading(line, heading)), None)
+    if start is not None:
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        sec_stripped = {line.rstrip() for line in lines[start + 1 : end]}
+        if FIX_HEADING in sec_stripped:
+            return FIX_HEADING
+        if FIX_ALT_HEADING in sec_stripped:
+            return FIX_ALT_HEADING
+    all_stripped = {line.rstrip() for line in lines}
+    if FIX_ALT_HEADING in all_stripped and FIX_HEADING not in all_stripped:
+        return FIX_ALT_HEADING
+    return FIX_HEADING
+
+
+def section_rank(sub_heading: str) -> int:
+    """Canonical ordering rank of a subsection heading."""
+    ranks = {
+        "### Breaking Changes": 0,
+        "### New Features": 1,
+        FIX_HEADING: 2,
+        FIX_ALT_HEADING: 2,
+        "### Changed": 3,
+    }
+    return ranks.get(sub_heading, 4)
+
+
+def assemble_sections(
+    ordered: list[pathlib.Path],
+    texts: dict[pathlib.Path, str],
+    root: pathlib.Path,
+    fix_heading: str,
+) -> list[tuple[str, str]] | None:
+    """Group `ordered` into `(subsection_heading, block)` pairs in canonical order, or return None
+    for flat repositories. Rejects unrecognised suffixes in package repositories and mixed sets."""
+    kinds = [(path, section_of(path.name)) for path in ordered]
+    pkg = has_package_project(root)
+    has_any = any(kind is not None for _, kind in kinds)
+    if not pkg and not has_any:
+        return None
+    bad = next((path for path, kind in kinds if kind is None), None)
+    if bad is not None:
+        allowed = ", ".join(suffix for suffix, _ in SECTIONS)
+        raise HarnessError(f"{bad.relative_to(root)}: unrecognised section suffix (expected {allowed})")
+    grouped: dict[str, list[str]] = {sub: [] for _, sub in SECTIONS}
+    for path, kind in kinds:
+        if kind is not None:
+            grouped[kind].append(texts[path])
+    sections: list[tuple[str, str]] = []
+    for _, canonical in SECTIONS:
+        entries = grouped[canonical]
+        if entries:
+            label = fix_heading if canonical == FIX_HEADING else canonical
+            sections.append((label, join(entries)))
+    return sections
+
+
+def render_sections(sections: list[tuple[str, str]]) -> str:
+    """Render `(subsection_heading, block)` pairs separated by blank lines."""
+    return "\n".join(f"{sub}\n\n{block}" for sub, block in sections)
+
+
+def insert(changelog: str, block: str, heading: str | None = None) -> str:
+    """`changelog` with `block` at the top of the matched level-2 section; without that heading, a
     new section above the first `## ` heading, or at the end."""
     lines = changelog.splitlines(keepends=True)
-    heading = next((i for i, line in enumerate(lines) if line.rstrip() == HEADING), None)
-    if heading is not None:
-        rest = next((i for i in range(heading + 1, len(lines)) if lines[i].strip()), len(lines))
+    idx = next((i for i, line in enumerate(lines) if matches_heading(line, heading)), None)
+    if idx is not None:
+        actual = lines[idx].rstrip()
+        rest = next((i for i in range(idx + 1, len(lines)) if lines[i].strip()), len(lines))
         after = ["\n", *lines[rest:]] if rest < len(lines) else []
-        return "".join([*lines[:heading], f"{HEADING}\n\n", block, *after])
-    section = f"{HEADING}\n\n{block}"
+        return "".join([*lines[:idx], f"{actual}\n\n", block, *after])
+    label = heading if heading is not None else HEADING
+    section = f"{label}\n\n{block}"
     first = next((i for i, line in enumerate(lines) if line.startswith("## ")), None)
     if first is not None:
         return "".join([*lines[:first], section, "\n", *lines[first:]])
     return changelog.rstrip("\n") + "\n\n" + section if changelog else section
 
 
-def plan(root, env=None):
-    """The fragments in the order of the block, and the block; a bad fragment raises."""
+def merge_subsection(sec_body: list[str], sub_heading: str, block: str) -> list[str]:
+    """Insert `block` into `sub_heading` inside `sec_body`, creating the subsection in canonical
+    order if absent and avoiding duplicate subsection headings."""
+    block_lines = block.splitlines(keepends=True)
+    pos = next((i for i, line in enumerate(sec_body) if line.rstrip() == sub_heading), None)
+    if pos is not None:
+        rest = next((i for i in range(pos + 1, len(sec_body)) if sec_body[i].strip()), len(sec_body))
+        after = ["\n", *sec_body[rest:]] if rest < len(sec_body) else []
+        return [*sec_body[:pos], f"{sub_heading}\n", "\n", *block_lines, *after]
+    rank = section_rank(sub_heading)
+    sub_indices = [i for i, line in enumerate(sec_body) if line.startswith("### ")]
+    prior = [i for i in sub_indices if section_rank(sec_body[i].rstrip()) < rank]
+    if prior:
+        last_prior = prior[-1]
+        insert_at = next((i for i in sub_indices if i > last_prior), len(sec_body))
+    else:
+        insert_at = 0
+    before = list(sec_body[:insert_at])
+    while before and not before[-1].strip():
+        before.pop()
+    rest_lines = list(sec_body[insert_at:])
+    while rest_lines and not rest_lines[0].strip():
+        rest_lines.pop(0)
+    prefix = [*before, "\n"] if before else []
+    suffix = ["\n", *rest_lines] if rest_lines else []
+    return [*prefix, f"{sub_heading}\n", "\n", *block_lines, *suffix]
+
+
+def insert_sectioned(changelog: str, sections: list[tuple[str, str]], heading: str | None = None) -> str:
+    """`changelog` with each `(subsection, block)` merged into the matched level-2 section."""
+    lines = changelog.splitlines(keepends=True)
+    idx = next((i for i, line in enumerate(lines) if matches_heading(line, heading)), None)
+    if idx is None:
+        return insert(changelog, render_sections(sections), heading=heading)
+    actual = lines[idx].rstrip()
+    end = next((i for i in range(idx + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    sec_body = list(lines[idx + 1 : end])
+    while sec_body and not sec_body[0].strip():
+        sec_body.pop(0)
+    while sec_body and not sec_body[-1].strip():
+        sec_body.pop()
+    for sub_heading, block in sections:
+        sec_body = merge_subsection(sec_body, sub_heading, block)
+    after = ["\n", *lines[end:]] if end < len(lines) else []
+    return "".join([*lines[:idx], f"{actual}\n\n", *sec_body, *after])
+
+
+def plan_entries(
+    root: pathlib.Path,
+    env: dict[str, str] | None = None,
+    fix_heading: str = FIX_HEADING,
+) -> tuple[list[pathlib.Path], list[tuple[str, str]] | None, str]:
+    """The ordered fragments, sectioned `(heading, block)` pairs (or None if flat), and flat block."""
     paths = fragments(root)
     texts = {path: entry(path, root) for path in paths}
     ordered = newest_first([(path, added(path, root, env)) for path in paths])
-    return ordered, join([texts[path] for path in ordered])
+    if not ordered:
+        return [], None, ""
+    sections = assemble_sections(ordered, texts, root, fix_heading)
+    block = render_sections(sections) if sections is not None else join([texts[path] for path in ordered])
+    return ordered, sections, block
 
 
-def write(root, apply, env=None):
+def plan(root: pathlib.Path, env: dict[str, str] | None = None) -> tuple[list[pathlib.Path], str]:
+    """The fragments in the order of the block, and the block; a bad fragment raises."""
+    ordered, _, block = plan_entries(root, env)
+    return ordered, block
+
+
+def read_changelog(target: pathlib.Path) -> str | None:
+    """Read UTF-8 text of `target`, or None if absent; invalid UTF-8 raises."""
+    if not target.is_file():
+        return None
+    try:
+        return target.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        raise HarnessError(f"{target.name}: not UTF-8") from None
+
+
+def write(
+    root: pathlib.Path,
+    *,
+    apply: bool,
+    env: dict[str, str] | None = None,
+    heading: str | None = None,
+) -> int:
     """The dry run, or with `apply` the join; prints what it does and returns the number of
     fragments."""
-    ordered, block = plan(root, env)
+    validated = validate_heading(heading)
+    target = root / "CHANGELOG.md"
+    existing = read_changelog(target)
+    display_heading = target_heading(existing, validated)
+    fix_heading = fix_heading_for(existing, validated)
+    ordered, sections, block = plan_entries(root, env, fix_heading)
     if not ordered:
         print("no fragments")
         return 0
     if not apply:
-        print(f"{HEADING}\n\n{block}", end="")
+        print(f"{display_heading}\n\n{block}", end="")
         return len(ordered)
-    target = root / "CHANGELOG.md"
-    if not target.is_file():
+    if existing is None:
         raise HarnessError(f"{target.name}: no such file")
-    target.write_bytes(insert(target.read_bytes().decode("utf-8"), block).encode("utf-8"))
+    updated = (
+        insert_sectioned(existing, sections, heading=validated)
+        if sections is not None
+        else insert(existing, block, heading=validated)
+    )
+    target.write_bytes(updated.encode("utf-8"))
     for path in ordered:
         path.unlink()
     print(
-        f"CHANGELOG.md: {len(ordered)} entries added to {HEADING}; removed "
+        f"CHANGELOG.md: {len(ordered)} entries added to {display_heading}; removed "
         + ", ".join(str(path.relative_to(root)) for path in ordered)
     )
     return len(ordered)
 
 
-def changes(output):
+def changes(output: str) -> list[tuple[str, str]]:
     """The (status, path) pairs of `git diff --name-status -z` output; a rename or copy gives a pair
     for each of its two paths."""
     fields = output.split("\0")
-    pairs, i = [], 0
+    pairs: list[tuple[str, str]] = []
+    i = 0
     while i < len(fields) and fields[i]:
         status = fields[i]
         count = 2 if status[0] in "RC" else 1
@@ -141,23 +365,36 @@ def changes(output):
     return pairs
 
 
-def is_fragment(path):
+def is_fragment(path: str) -> bool:
     """Whether a path of the repository is a fragment."""
     parent, _, name = path.rpartition("/")
     return parent == DIRECTORY and name.endswith(".md") and name != "README.md"
 
 
-def unrecorded(pairs):
+def unrecorded(pairs: list[tuple[str, str]]) -> str | None:
     """The first changed path below CODE when no fragment is added, else None."""
     if any(status == "A" and is_fragment(path) for status, path in pairs):
         return None
     return next((path for _, path in pairs if path.startswith(CODE)), None)
 
 
-def check(root, base, env=None):
-    """Exit 1 when the branch changes code since `base` and adds no fragment, else 0. An empty `base`
-    raises: git reads `...HEAD` as `HEAD...HEAD`, which changes nothing. `--end-of-options` keeps a
-    `base` that starts with `-` from being read as an option."""
+def has_none_trailer(root: pathlib.Path, base: str, env: dict[str, str] | None = None) -> bool:
+    """Whether any commit in `base..HEAD` carries a `Changelog: none` trailer (case-insensitive)."""
+    p = git(
+        root,
+        ["log", "--format=%(trailers:key=Changelog,valueonly)", "--end-of-options", f"{base}..HEAD"],
+        env,
+    )
+    if p.returncode != 0:
+        raise HarnessError(f"git log {base}..HEAD: {p.stderr.strip()}")
+    return any(line.strip().lower() == "none" for line in p.stdout.splitlines())
+
+
+def check(root: pathlib.Path, base: str, env: dict[str, str] | None = None) -> int:
+    """Exit 1 when the branch changes code since `base`, adds no fragment, and has no
+    `Changelog: none` trailer in `base..HEAD`, else 0. An empty `base` raises: git reads `...HEAD`
+    as `HEAD...HEAD`, which changes nothing. `--end-of-options` keeps a `base` that starts with `-`
+    from being read as an option."""
     if not base:
         raise HarnessError("BASE is empty")
     p = git(root, ["diff", "--name-status", "-z", "--end-of-options", f"{base}...HEAD"], env)
@@ -167,46 +404,78 @@ def check(root, base, env=None):
     if path is None:
         print(f"ok: a fragment is added below {DIRECTORY}/, or no path below {', '.join(CODE)} changes")
         return 0
+    if has_none_trailer(root, base, env):
+        print("ok: Changelog: none trailer present")
+        return 0
     print(f"{path} changes and no fragment is added below {DIRECTORY}/; changelog.d/README.md gives its form")
     return 1
 
 
-def cmd_changelog(args, root=REPO, env=None):
-    if args.check is not None:
-        return check(root, args.check, env)
-    return outcome(args, write(root, args.apply, env))
+def cmd_changelog(
+    args: argparse.Namespace,
+    root: pathlib.Path = REPO,
+    env: dict[str, str] | None = None,
+) -> int:
+    arg_root = cast("pathlib.Path | str | None", getattr(args, "root", None))
+    target_root = pathlib.Path(arg_root) if arg_root is not None else root
+    if not target_root.is_dir():
+        raise HarnessError(f"{target_root}: not a directory")
+    check_base = cast("str | None", getattr(args, "check", None))
+    if check_base is not None:
+        return check(target_root, check_base, env)
+    heading = cast("str | None", getattr(args, "heading", None))
+    apply = bool(getattr(args, "apply", False))
+    return outcome(args, write(target_root, apply=apply, env=env, heading=heading))
 
 
-def register(sub):
+def register(sub: fmt.Subcommands) -> None:
     p = sub.add_parser(
         "changelog",
         help="join the fragments of changelog.d/ into CHANGELOG.md, or check that a branch adds one",
-        description="Print the ## Unreleased block that the fragments of changelog.d/ make, newest "
-        "first, and exit 1 when there is one. --apply puts the block into CHANGELOG.md "
-        "and deletes the fragments. --check BASE exits 1 when the branch changes code "
-        "since BASE and adds no fragment.",
+        description="Print the unreleased block that the fragments of changelog.d/ make, newest "
+        "first (grouped by section when section suffixes are present), and exit 1 when there is "
+        "one. --apply puts the block into CHANGELOG.md and deletes the fragments. --check BASE "
+        "exits 1 when the branch changes code since BASE, adds no fragment, and carries no "
+        "Changelog: none trailer.",
+    )
+    p.add_argument(
+        "--root",
+        type=pathlib.Path,
+        default=None,
+        help="repository root (default: the harness repository)",
+    )
+    p.add_argument(
+        "--heading",
+        metavar="TEXT",
+        default=None,
+        help=f"section heading in CHANGELOG.md (default: {HEADING}, or an existing ## [Unreleased] heading)",
     )
     modes = p.add_mutually_exclusive_group()
     modes.add_argument(
         "--apply", action="store_true", help="write the block into CHANGELOG.md and delete the fragments"
     )
     modes.add_argument(
-        "--check", metavar="BASE", help="exit 1 when the branch changes code since BASE and adds no fragment"
+        "--check",
+        metavar="BASE",
+        help="exit 1 when the branch changes code since BASE and adds no fragment or Changelog: none trailer",
     )
     p.set_defaults(run=cmd_changelog)
 
 
-def selftest():
+_T = TypeVar("_T")
+
+
+def selftest() -> tuple[int, int]:
     """The cases of the fragments, the join, the insertion and the check: (number of cases, number
     wrong)."""
     total = wrong = 0
 
-    def check_(ok, label):
+    def check_(ok: object, label: str) -> None:
         nonlocal total, wrong
         total, wrong = total + 1, wrong + (not ok)
         print(f"{'ok ' if ok else 'BAD'}  changelog: {label}")
 
-    def raises(f):
+    def raises(f: Callable[[], object]) -> str | None:
         """The message of the HarnessError that `f()` raises, or None."""
         try:
             quiet(f)
@@ -214,7 +483,7 @@ def selftest():
             return str(e)
         return None
 
-    def quiet(f):
+    def quiet(f: Callable[[], _T]) -> tuple[_T, str]:
         """`f()` and what it prints."""
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -334,7 +603,7 @@ def selftest():
         env["GIT_CEILING_DIRECTORIES"] = tmp
         counter = iter(range(1000))
 
-        def repo(changelog=old):
+        def repo(changelog: str = old) -> pathlib.Path:
             root = pathlib.Path(tmp) / f"r{next(counter)}"
             (root / DIRECTORY).mkdir(parents=True)
             (root / DIRECTORY / "README.md").write_text("How to write a fragment.\n")
@@ -343,19 +612,21 @@ def selftest():
             commit(root, "2025-12-01", "base")
             return root
 
-        def commit(root, day, message, *paths):
+        def commit(root: pathlib.Path, day: str, message: str, *paths: str) -> int:
             git(root, ["add", *(paths or ["."])], env)
             dated = dict(env, GIT_AUTHOR_DATE=f"{day}T12:00:00Z", GIT_COMMITTER_DATE=f"{day}T12:00:00Z")
             return git(root, ["commit", "-q", "-m", message], dated).returncode
 
-        def fragment(root, name, text, day=None):
+        def fragment(
+            root: pathlib.Path, name: str, text: str | bytes, day: str | None = None
+        ) -> pathlib.Path:
             path = root / DIRECTORY / name
             path.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
             if day:
                 commit(root, day, name, str(path.relative_to(root)))
             return path
 
-        def state(root):
+        def state(root: pathlib.Path) -> list[tuple[str, bytes]]:
             return sorted(
                 (str(p.relative_to(root)), p.read_bytes())
                 for p in root.rglob("*")
@@ -364,7 +635,7 @@ def selftest():
 
         root = repo()
         before = state(root)
-        runs = [quiet(lambda: write(root, apply, env)) for apply in (False, True)]
+        runs = [quiet(lambda: write(root, apply=apply, env=env)) for apply in (False, True)]
         check_(
             plan(root, env) == ([], "") and runs == [(0, "no fragments\n")] * 2 and state(root) == before,
             f"with no fragment, the dry run and --apply print 'no fragments' and change nothing -> {runs}",
@@ -388,13 +659,13 @@ def selftest():
             f"the block: the uncommitted fragment first, then the newest, a final newline added -> {block!r}",
         )
         before = state(root)
-        dry = quiet(lambda: write(root, False, env))
+        dry = quiet(lambda: write(root, apply=False, env=env))
         check_(
             dry == (3, f"## Unreleased\n\n{block}") and state(root) == before,
             "the dry run prints the block under ## Unreleased, counts 3 and changes no file",
         )
         check_(
-            quiet(lambda: write(root, True, env))[0] == 3
+            quiet(lambda: write(root, apply=True, env=env))[0] == 3
             and not any(p.exists() for p in (fa, fb, fc))
             and (root / DIRECTORY / "README.md").is_file()
             and (root / DIRECTORY / "notes.txt").is_file()
@@ -419,7 +690,7 @@ def selftest():
             good = fragment(root, "a.md", "- **A.** a.\n", "2026-01-01")
             fragment(root, "bad.md", text)
             before = state(root)
-            messages = [raises(lambda: write(root, apply, env)) for apply in (False, True)]
+            messages = [raises(lambda: write(root, apply=apply, env=env)) for apply in (False, True)]
             check_(
                 all(m and m.startswith("changelog.d/bad.md: ") for m in messages)
                 and state(root) == before
@@ -431,7 +702,7 @@ def selftest():
         (root / "CHANGELOG.md").unlink()
         fragment(root, "a.md", "- **A.** a.\n")
         check_(
-            raises(lambda: write(root, True, env)) == "CHANGELOG.md: no such file"
+            raises(lambda: write(root, apply=True, env=env)) == "CHANGELOG.md: no such file"
             and (root / DIRECTORY / "a.md").exists(),
             "--apply without CHANGELOG.md stops and keeps the fragment",
         )
@@ -485,5 +756,311 @@ def selftest():
                 "git diff no-such-ref...HEAD: "
             ),
             "--check: a base that git cannot resolve stops",
+        )
+
+        # CLI flags: --root and --heading.
+        parser = argparse.ArgumentParser()
+        sub = parser.add_subparsers()
+        register(sub)
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                parsed = parser.parse_args(["changelog", "--root", str(root), "--heading", "## [Unreleased]"])
+        except SystemExit:
+            parsed = None
+        check_(
+            parsed is not None
+            and getattr(parsed, "root", None) == root
+            and getattr(parsed, "heading", None) == "## [Unreleased]",
+            f"register accepts --root and --heading -> {parsed}",
+        )
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                defaults = parser.parse_args(["changelog"])
+        except SystemExit:
+            defaults = None
+        check_(
+            defaults is not None
+            and getattr(defaults, "root", "MISSING") is None
+            and getattr(defaults, "heading", "MISSING") is None,
+            f"register defaults --root and --heading to None -> {defaults}",
+        )
+
+        # Package unreleased heading matching in insert() / write().
+        pkg_cl = (
+            "# Release Notes\n\n## [Unreleased] — targeting 0.2.0\n\n## [0.1.0] — 2026-01-01\n\n* First.\n"
+        )
+        want_pkg_cl = (
+            "# Release Notes\n\n## [Unreleased] — targeting 0.2.0\n\n"
+            "- **A.** a.\n\n## [0.1.0] — 2026-01-01\n\n* First.\n"
+        )
+        check_(
+            insert(pkg_cl, "- **A.** a.\n") == want_pkg_cl,
+            "insert matches ## [Unreleased] — targeting X.Y.Z without explicit --heading",
+        )
+        bracket_cl = "# Release Notes\n\n## [Unreleased]\n\n## [0.1.0]\n\n* First.\n"
+        check_(
+            insert(bracket_cl, "- **A.** a.\n")
+            == "# Release Notes\n\n## [Unreleased]\n\n- **A.** a.\n\n## [0.1.0]\n\n* First.\n",
+            "insert matches ## [Unreleased] without explicit --heading",
+        )
+
+        # --heading explicit override and invalid --root / --heading errors.
+        custom_root = repo("# Changelog\n\n## Unreleased\n\n## Next\n\n- Old.\n")
+        fragment(custom_root, "x.md", "- New.\n", "2026-02-01")
+        ns_custom = argparse.Namespace(check=None, apply=True, root=custom_root, heading="## Next")
+        try:
+            rc_custom, _ = quiet(lambda: cmd_changelog(ns_custom, repo(), env))
+        except HarnessError:
+            rc_custom = -1
+        check_(
+            rc_custom == 0
+            and (custom_root / "CHANGELOG.md").read_text()
+            == "# Changelog\n\n## Unreleased\n\n## Next\n\n- New.\n\n- Old.\n",
+            f"--root and --heading insert into the named repository and heading -> rc={rc_custom}",
+        )
+        check_(
+            raises(
+                lambda: cmd_changelog(
+                    argparse.Namespace(
+                        check=None, apply=False, root=pathlib.Path(tmp) / "missing", heading=None
+                    ),
+                    root,
+                    env,
+                )
+            )
+            is not None,
+            "--root with a missing directory raises HarnessError",
+        )
+        for bad_heading in ("", "Unreleased", "## "):
+            check_(
+                raises(
+                    lambda: cmd_changelog(
+                        argparse.Namespace(check=None, apply=False, root=custom_root, heading=bad_heading),
+                        root,
+                        env,
+                    )
+                )
+                is not None,
+                f"--heading {bad_heading!r} raises HarnessError",
+            )
+
+        # Sectioned fragment assembly: heading order (MU2), newest-first within sections, validation.
+        sec_root = repo(pkg_cl)
+        (sec_root / "Project.toml").write_text('name = "Fixture"\nversion = "0.1.0"\n')
+        commit(sec_root, "2026-01-01", "project", "Project.toml")
+        fragment(sec_root, "old-fix.fix.md", "* Old fix.\n", "2026-02-01")
+        fragment(sec_root, "new-fix.fix.md", "* New fix.\n", "2026-02-03")
+        fragment(sec_root, "break.breaking.md", "* Breaking change.\n", "2026-02-02")
+        fragment(sec_root, "feat.feature.md", "* New feature.\n", "2026-02-02")
+        fragment(sec_root, "chg.changed.md", "* Changed item.\n", "2026-02-02")
+        before_sec = state(sec_root)
+        rc_sec, dry_sec = quiet(
+            lambda: cmd_changelog(
+                argparse.Namespace(check=None, apply=False, root=sec_root, heading=None), root, env
+            )
+        )
+        expected_sec_body = (
+            "### Breaking Changes\n\n* Breaking change.\n\n"
+            "### New Features\n\n* New feature.\n\n"
+            "### Bug Fixes\n\n* New fix.\n\n* Old fix.\n\n"
+            "### Changed\n\n* Changed item.\n"
+        )
+        check_(
+            rc_sec == 1
+            and dry_sec == f"## [Unreleased] — targeting 0.2.0\n\n{expected_sec_body}"
+            and state(sec_root) == before_sec,
+            f"sectioned dry run orders Breaking Changes < New Features < Bug Fixes < Changed -> {dry_sec!r}",
+        )
+        rc_apply, _ = quiet(
+            lambda: cmd_changelog(
+                argparse.Namespace(check=None, apply=True, root=sec_root, heading=None), root, env
+            )
+        )
+        want_sec_cl = (
+            f"# Release Notes\n\n## [Unreleased] — targeting 0.2.0\n\n"
+            f"{expected_sec_body}\n## [0.1.0] — 2026-01-01\n\n* First.\n"
+        )
+        check_(
+            rc_apply == 0
+            and (sec_root / "CHANGELOG.md").read_text() == want_sec_cl
+            and fragments(sec_root) == [],
+            "sectioned --apply writes ordered subsections into ## [Unreleased] — targeting 0.2.0 and deletes",
+        )
+
+        # Normalisation to ### Fixes and merging into existing subsections without duplicates.
+        gi_cl = (
+            "# Release Notes\n\n## [Unreleased]\n\n"
+            "### Breaking Changes\n\n* Old breaking.\n\n"
+            "### Fixes\n\n* Old fix.\n\n"
+            "## [0.21.2]\n\n### Fixes\n\n* Earlier.\n"
+        )
+        gi_root = repo(gi_cl)
+        (gi_root / "Project.toml").write_text('name = "Fixture"\nversion = "0.21.2"\n')
+        commit(gi_root, "2026-01-01", "project", "Project.toml")
+        fragment(gi_root, "b.breaking.md", "* New breaking.\n", "2026-02-01")
+        fragment(gi_root, "f.feature.md", "* New feature.\n", "2026-02-01")
+        fragment(gi_root, "x.fix.md", "* New fix.\n", "2026-02-01")
+        quiet(
+            lambda: cmd_changelog(
+                argparse.Namespace(check=None, apply=True, root=gi_root, heading=None), root, env
+            )
+        )
+        got_gi = (gi_root / "CHANGELOG.md").read_text()
+        want_gi = (
+            "# Release Notes\n\n## [Unreleased]\n\n"
+            "### Breaking Changes\n\n* New breaking.\n\n* Old breaking.\n\n"
+            "### New Features\n\n* New feature.\n\n"
+            "### Fixes\n\n* New fix.\n\n* Old fix.\n\n"
+            "## [0.21.2]\n\n### Fixes\n\n* Earlier.\n"
+        )
+        check_(
+            got_gi == want_gi,
+            f"### Fixes normalised and merged into existing subsections without duplicates -> {got_gi!r}",
+        )
+
+        # Empty ## [Unreleased] still normalises .fix.md to ### Fixes when older releases use ### Fixes.
+        gi_empty_cl = "# Release Notes\n\n## [Unreleased]\n\n## [0.1.0]\n\n### Fixes\n\n* Earlier.\n"
+        gi_empty_root = repo(gi_empty_cl)
+        fragment(gi_empty_root, "x.fix.md", "* Fix.\n", "2026-02-01")
+        _, dry_gi_empty = quiet(
+            lambda: cmd_changelog(
+                argparse.Namespace(check=None, apply=False, root=gi_empty_root, heading=None), root, env
+            )
+        )
+        check_(
+            "### Fixes\n\n* Fix.\n" in dry_gi_empty and "### Bug Fixes" not in dry_gi_empty,
+            f"empty ## [Unreleased] inherits ### Fixes from existing CHANGELOG.md -> {dry_gi_empty!r}",
+        )
+
+        # Target section's ### Fixes takes precedence over ### Bug Fixes in an older release.
+        mixed_fix_cl = (
+            "# Release Notes\n\n## [Unreleased]\n\n### Fixes\n\n* Pending.\n\n"
+            "## [0.1.0]\n\n### Bug Fixes\n\n* Earlier.\n"
+        )
+        check_(
+            fix_heading_for(mixed_fix_cl) == "### Fixes",
+            "### Fixes in target section wins over ### Bug Fixes in an older release",
+        )
+
+        # Sectioned validation: empty, CR, non-UTF-8, malformed suffixes in package repos and mixed sets.
+        for label, bad_name, bad_text in [
+            ("empty sectioned fragment", "bad.fix.md", ""),
+            ("CR in sectioned fragment", "bad.feature.md", "* X.\r\n"),
+            ("non-UTF-8 sectioned fragment", "bad.breaking.md", b"* \xff\n"),
+        ]:
+            bad_root = repo(pkg_cl)
+            fragment(bad_root, "ok.fix.md", "* Ok.\n", "2026-02-01")
+            fragment(bad_root, bad_name, bad_text)
+            before_bad = state(bad_root)
+            msg = raises(
+                lambda: cmd_changelog(
+                    argparse.Namespace(check=None, apply=True, root=bad_root, heading=None), root, env
+                )
+            )
+            check_(
+                msg is not None and bad_name in msg and state(bad_root) == before_bad,
+                f"{label} stops with HarnessError and writes nothing -> {msg!r}",
+            )
+
+        for bad_name in ("topic.md", "topic.typo.md", ".fix.md"):
+            pkg_bad = repo(pkg_cl)
+            (pkg_bad / "Project.toml").write_text('name = "Fixture"\nversion = "0.1.0"\n')
+            commit(pkg_bad, "2026-01-01", "project", "Project.toml")
+            fragment(pkg_bad, bad_name, "* Entry.\n", "2026-02-01")
+            msg = raises(
+                lambda: cmd_changelog(
+                    argparse.Namespace(check=None, apply=False, root=pkg_bad, heading=None), root, env
+                )
+            )
+            check_(
+                msg is not None and bad_name in msg,
+                f"package repo rejects malformed fragment suffix {bad_name!r} -> {msg!r}",
+            )
+
+        mixed_root = repo(old)
+        fragment(mixed_root, "a.fix.md", "* Fix.\n", "2026-02-01")
+        fragment(mixed_root, "b.md", "* Flat.\n", "2026-02-01")
+        msg_mixed = raises(
+            lambda: cmd_changelog(
+                argparse.Namespace(check=None, apply=False, root=mixed_root, heading=None), root, env
+            )
+        )
+        check_(
+            msg_mixed is not None and "b.md" in msg_mixed,
+            f"mixed sectioned and unsectioned fragments raise HarnessError -> {msg_mixed!r}",
+        )
+
+        # Flat repo accepts versioned filenames with dots (like ci-ast-grep-0.51.2.md).
+        flat_dots = repo(old)
+        fragment(flat_dots, "ci-ast-grep-0.51.2.md", "- **Bump.** bump.\n", "2026-02-01")
+        _, dry_dots = quiet(
+            lambda: cmd_changelog(
+                argparse.Namespace(check=None, apply=False, root=flat_dots, heading=None), root, env
+            )
+        )
+        check_(
+            dry_dots == "## Unreleased\n\n- **Bump.** bump.\n",
+            f"flat repo accepts dotted fragment filename -> {dry_dots!r}",
+        )
+
+        # --check BASE: Changelog: none trailer support (MU1).
+        tr_root = repo()
+        git(tr_root, ["switch", "-q", "-c", "trailer-none"], env)
+        (tr_root / "lib").mkdir()
+        (tr_root / "lib" / "x.py").write_text("x = 1\n")
+        commit(tr_root, "2026-02-01", "Refactor x\n\nChangelog: none", "lib/x.py")
+        check_(
+            quiet(lambda: check(tr_root, "main", env))[0] == 0,
+            "--check: code change with Changelog: none trailer exits 0",
+        )
+        # Fallback repo has an unrecorded code change, so passing proves --root took effect.
+        failing_fallback = repo()
+        git(failing_fallback, ["switch", "-q", "-c", "fail"], env)
+        (failing_fallback / "lib").mkdir()
+        (failing_fallback / "lib" / "x.py").write_text("x = 1\n")
+        commit(failing_fallback, "2026-02-01", "code", "lib/x.py")
+        check_(
+            quiet(
+                lambda: cmd_changelog(
+                    argparse.Namespace(check="main", apply=False, root=tr_root, heading=None),
+                    failing_fallback,
+                    env,
+                )
+            )[0]
+            == 0,
+            "--root with --check BASE runs in the named repository",
+        )
+
+        git(tr_root, ["switch", "-q", "-c", "trailer-case", "main"], env)
+        (tr_root / "lib").mkdir(exist_ok=True)
+        (tr_root / "lib" / "y.py").write_text("y = 1\n")
+        commit(tr_root, "2026-02-02", "First\n\nChangelog: None", "lib/y.py")
+        (tr_root / "lib" / "y.py").write_text("y = 2\n")
+        commit(tr_root, "2026-02-03", "Second commit without trailer", "lib/y.py")
+        check_(
+            quiet(lambda: check(tr_root, "main", env))[0] == 0,
+            "--check: case-insensitive Changelog: None on any commit in BASE..HEAD exits 0",
+        )
+
+        git(tr_root, ["switch", "-q", "-c", "trailer-body", "main"], env)
+        (tr_root / "lib").mkdir(exist_ok=True)
+        (tr_root / "lib" / "z.py").write_text("z = 1\n")
+        commit(tr_root, "2026-02-04", "Refactor z\n\nChangelog: none needed\nMore text.", "lib/z.py")
+        check_(
+            quiet(lambda: check(tr_root, "main", env))[0] == 1,
+            "--check: non-trailer text 'Changelog: none needed' exits 1",
+        )
+
+        # A Changelog: none trailer on main (outside BASE..HEAD) does not pass the topic branch.
+        git(tr_root, ["switch", "-q", "main"], env)
+        (tr_root / "README.md").write_text("main commit\n")
+        commit(tr_root, "2026-02-05", "Main commit\n\nChangelog: none", "README.md")
+        git(tr_root, ["switch", "-q", "-c", "no-trailer-after-main", "main"], env)
+        (tr_root / "lib").mkdir(exist_ok=True)
+        (tr_root / "lib" / "w.py").write_text("w = 1\n")
+        commit(tr_root, "2026-02-06", "Code without trailer", "lib/w.py")
+        check_(
+            quiet(lambda: check(tr_root, "main", env))[0] == 1,
+            "--check: Changelog: none on BASE (outside BASE..HEAD) does not pass the branch",
         )
     return total, wrong

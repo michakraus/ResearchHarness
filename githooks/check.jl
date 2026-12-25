@@ -113,8 +113,64 @@ end
 "The directories whose change needs a CHANGELOG entry; `Project.toml` outside `[compat]` too."
 const CODE = ("src/", "ext/")
 
+"Recognised fragment section suffixes for package repositories."
+const SECTION_SUFFIXES = (".breaking.md", ".feature.md", ".fix.md", ".changed.md")
+
 "Whether `line` is the heading of a released section, such as `## [0.15.5] — 2026-11-17`."
 released(line) = occursin(r"^##\s+\[?v?\d+\.\d+", line)
+
+"Whether `path` is a top-level `changelog.d/*.md` fragment other than `README.md`."
+function is_fragment_path(path)
+    occursin(r"^changelog\.d/[^/]+\.md$", path) && path != "changelog.d/README.md"
+end
+
+"Whether `path` is a valid fragment name (`pkg` requires one of `SECTION_SUFFIXES`)."
+function valid_fragment_name(path, pkg::Bool)
+    is_fragment_path(path) || return false
+    pkg || return true
+    name = basename(path)
+    return any(s -> endswith(name, s) && length(name) > length(s), SECTION_SUFFIXES)
+end
+
+"Whether `text` is a valid `Project.toml` naming a package."
+function has_package_name(text)
+    text === nothing && return false
+    parsed = TOML.tryparse(text)
+    parsed isa TOML.ParserError && return false
+    name = get(parsed, "name", nothing)
+    return name isa AbstractString && !isempty(strip(name))
+end
+
+"Whether the repository of `d` has a `Project.toml` naming a package."
+function is_package(d::Diff)
+    has_package_name(show_new(d, "Project.toml")) ||
+        has_package_name(show_base(d, "Project.toml"))
+end
+
+"Whether the base commit of `d` contains any file under `changelog.d/`."
+function has_changelog_dir(d::Diff)
+    d.base === nothing && return false
+    out = git("ls-tree", "-r", "--name-only", d.base, "--", "changelog.d")
+    return out !== nothing && !isempty(strip(out))
+end
+
+"Whether `d` bumps `version` in `Project.toml` to a strictly higher `VersionNumber`."
+function version_bumped(d::Diff)
+    old, new = show_base(d, "Project.toml"), show_new(d, "Project.toml")
+    (old === nothing || new === nothing) && return false
+    a, b = TOML.tryparse(old), TOML.tryparse(new)
+    (a isa TOML.ParserError || b isa TOML.ParserError) && return false
+    va, vb = get(a, "version", nothing), get(b, "version", nothing)
+    (va isa AbstractString && vb isa AbstractString) || return false
+    na, nb = tryparse(VersionNumber, va), tryparse(VersionNumber, vb)
+    return na !== nothing && nb !== nothing && nb > na
+end
+
+"Whether `pairs` deletes at least one fragment under `changelog.d/`."
+deletes_fragments(pairs) = any(((s, p),) -> s == "D" && is_fragment_path(p), pairs)
+
+"Whether `pairs` touches any file under `CODE`."
+touches_code(pairs) = any(((_, p),) -> any(c -> startswith(p, c), CODE), pairs)
 
 """
 Whether `Project.toml` changes in the range `d` outside its `[compat]` table: a file added or
@@ -145,18 +201,19 @@ function needs_entry(d::Diff, pairs)
 end
 
 """
-Whether the range `d` records its change: it adds a fragment `changelog.d/<name>.md` other than
-`README.md`; it adds a line that is not blank to `CHANGELOG.md` in a section whose heading is no
-released heading of the base, such as `## [Unreleased]` or the heading that a release adds; or a
-commit of the range has the trailer `Changelog: none`. A line of the preamble above the first
-`## ` heading, and an edit of a released section, records nothing.
+Whether the range `d` records its change: it adds a valid fragment under `changelog.d/`; it adds a
+line that is not blank to `CHANGELOG.md` in a section whose heading is no released heading of the
+base (allowed only when the base has no `changelog.d/`, or on a release commit); or a commit of
+the range has the trailer `Changelog: none`. A line of the preamble above the first `## ` heading,
+and an edit of a released section, records nothing.
 """
 function recorded(d::Diff, pairs, added)
-    any(
-        ((s, p),) -> s == "A" && occursin(r"^changelog\.d/[^/]+\.md$", p) &&
-                     p != "changelog.d/README.md",
-        pairs) && return true
-    ranges = get(added, "CHANGELOG.md", UnitRange{Int}[])
+    pkg = is_package(d)
+    any(((s, p),) -> s == "A" && valid_fragment_name(p, pkg), pairs) && return true
+    allow_changelog = !has_changelog_dir(d) ||
+                      (version_bumped(d) && deletes_fragments(pairs))
+    ranges = allow_changelog ? get(added, "CHANGELOG.md", UnitRange{Int}[]) :
+             UnitRange{Int}[]
     if !isempty(ranges)
         text = show_new(d, "CHANGELOG.md")
         old = show_base(d, "CHANGELOG.md")
@@ -181,9 +238,13 @@ function recorded(d::Diff, pairs, added)
 end
 
 """
-Stage `changelog`, for a range. A change below `src/` or `ext/`, or of `Project.toml` outside
-`[compat]` (`project_changed`), needs a CHANGELOG entry in the same range (`recorded`). A change
-of the tests, the docs or the CI alone needs none. Returns whether the stage passes.
+Stage `changelog`, for a range. In a repository with `changelog.d/`, refuses direct edits to
+`CHANGELOG.md` except on release commits (version bump and deleted fragments) or rollup commits
+(deleted fragments with no `src/` or `ext/` change), and requires recognised section suffixes for
+added fragments when `Project.toml` names a package. A change below `src/` or `ext/`, or of
+`Project.toml` outside `[compat]` (`project_changed`), needs a CHANGELOG entry in the same range
+(`recorded`). A change of the tests, the docs or the CI alone needs none. Returns whether the
+stage passes.
 """
 function changelog(d::Diff)
     pairs = changed(d)
@@ -191,6 +252,33 @@ function changelog(d::Diff)
     if pairs === nothing || added === nothing
         println("$(RED)changelog: FAILED$(NC) — git cannot list the changes of $(only(d.args)).")
         return false
+    end
+    has_dir = has_changelog_dir(d)
+    if has_dir && any(((_, p),) -> p == "CHANGELOG.md", pairs)
+        is_release = version_bumped(d) && deletes_fragments(pairs)
+        is_rollup = deletes_fragments(pairs) && !touches_code(pairs)
+        if !(is_release || is_rollup)
+            println(
+                "$(RED)changelog: FAILED$(NC) — direct CHANGELOG.md edit in a repository with changelog.d/.",
+            )
+            println("    Add a fragment under changelog.d/ instead of editing CHANGELOG.md directly;")
+            println("    only release commits (version bump and deleted fragments) and rollup commits")
+            println("    (deleted fragments with no src/ or ext/ change) may edit CHANGELOG.md.")
+            return false
+        end
+    end
+    pkg = is_package(d)
+    if pkg
+        bad = [p
+               for (s, p) in pairs
+               if s == "A" && is_fragment_path(p) && !valid_fragment_name(p, true)]
+        if !isempty(bad)
+            println(
+                "$(RED)changelog: FAILED$(NC) — invalid fragment filename `$(first(bad))` in changelog.d/.",
+            )
+            println("    Package fragments must end with one of: $(join(SECTION_SUFFIXES, ", ")).")
+            return false
+        end
     end
     path = needs_entry(d, pairs)
     if path === nothing

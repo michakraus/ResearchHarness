@@ -4,10 +4,11 @@
 #
 #   julia --startup-file=no release-notes-test.jl
 #
-# Exits non-zero if any case fails. The cases that matter most are the two that must FAIL: a
-# breaking release whose CHANGELOG section has no breaking-changes heading, and a version that was
-# never closed out. Both must exit 1 with empty stdout, because the caller redirects stdout into
-# notes.json — a script that emitted a partial body on failure would post it.
+# Exits non-zero if any case fails. The cases that matter most are the ones that must FAIL: a
+# breaking release whose CHANGELOG section has no breaking-changes heading, a version that was
+# never closed out, and un-folded fragments left in `changelog.d/`. Each must exit 1 with empty
+# stdout, because the caller redirects stdout into notes.json — a script that emitted a partial
+# body on failure would post it.
 #
 # Fixtures are built in a temporary directory. The first testset carries one changelog per version
 # heading shape that package changelogs use: bare, v-prefixed, and bracketed with a date after a
@@ -17,11 +18,16 @@ using Test
 
 const SCRIPT = joinpath(@__DIR__, "release-notes.jl")
 
-"Run the script on a fixture with the given version and CHANGELOG text; return (code, stdout)."
-function run_on(version::AbstractString, changelog::AbstractString)
+"Run the script on a fixture with the given version, CHANGELOG text, and optional extra files; return (code, stdout)."
+function run_on(version::AbstractString, changelog::AbstractString; extra = Dict{String, String}())
     dir = mktempdir()
     write(joinpath(dir, "Project.toml"), "name = \"Fixture\"\nversion = \"$version\"\n")
     write(joinpath(dir, "CHANGELOG.md"), changelog)
+    for (rel, text) in extra
+        path = joinpath(dir, rel)
+        mkpath(dirname(path))
+        write(path, text)
+    end
     out = IOBuffer()
     code = run(pipeline(ignorestatus(`$(Base.julia_cmd()) --startup-file=no $SCRIPT $dir`);
                         stdout = out, stderr = devnull)).exitcode
@@ -218,5 +224,52 @@ end
         code, out = run_on("0.1.1", changelog)
         @test code == 0
         @test occursin("A \"quoted\" phrase and a backslash \\\\ in prose.", decode_body(out))
+    end
+
+    @testset "un-folded changelog.d/ fragments are refused" begin
+        changelog = "# Release Notes\n\n## 0.1.1\n\n### Fixes\n\n* A patch.\n"
+
+        # A remaining sectioned fragment refuses with exit 1 and empty stdout (MU4).
+        code, out = run_on(
+            "0.1.1",
+            changelog;
+            extra = Dict(
+                "changelog.d/README.md" => "Fragments.\n",
+                "changelog.d/topic.fix.md" => "* Unfolded fix.\n",
+            ),
+        )
+        @test code == 1
+        @test isempty(out)
+
+        # A remaining flat fragment is also refused.
+        code, out = run_on(
+            "0.1.1",
+            changelog;
+            extra = Dict("changelog.d/topic.md" => "* Unfolded entry.\n"),
+        )
+        @test code == 1
+        @test isempty(out)
+
+        # changelog.d/ containing only README.md is accepted.
+        code, out = run_on(
+            "0.1.1",
+            changelog;
+            extra = Dict("changelog.d/README.md" => "Fragments.\n"),
+        )
+        @test code == 0
+        @test !isempty(out)
+
+        # Non-.md files and subdirectories inside changelog.d/ do not count as fragments.
+        code, out = run_on(
+            "0.1.1",
+            changelog;
+            extra = Dict(
+                "changelog.d/README.md" => "Fragments.\n",
+                "changelog.d/notes.txt" => "Not a fragment.\n",
+                "changelog.d/dir.md/nested.md" => "Inside a directory named dir.md.\n",
+            ),
+        )
+        @test code == 0
+        @test !isempty(out)
     end
 end
