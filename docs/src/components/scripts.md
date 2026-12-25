@@ -744,23 +744,26 @@ python3 migrate-known-issues.py file --repo <owner/name> --manifest <json> [--al
   `### A/B/C/D<n> ·`, `### KI-<n> ·`, `## KI-<n> ·`, and bullet-less inline-kind
   `## KI-<n> · <kind> · <title>`) with CommonMark fence tracking so inline backtick spans never
   swallow later entries. It normalises annotated and compound `kind` fields into the `kind:*`
-  label taxonomy and exits 2 on skipped non-preamble text, unknown or missing kinds, duplicate
-  IDs, or unclosed fences.
+  label taxonomy and exits 2 on skipped non-preamble text (including text before the first heading,
+  bullets or fences inside an `# H1` preamble, or lone CR line endings), unknown or missing kinds,
+  duplicate IDs, or unclosed fences.
 - `sync-labels` defaults to dry-run and, with `--apply`, creates or updates the eight canonical
   labels (`kind:defect`, `kind:missing-test`, `kind:dead-code`, `kind:docs`, `kind:upstream`,
   `kind:not-verified`, `kind:found-late`, and `migrated-from-known-issues`) with
   `gh label create --force`.
-- `file` defaults to dry-run. It fetches open and closed issues via `gh issue list --state all
-  --limit 1000 --json number,title,body` (decoded through `harness.jsonio`), skips entries whose
-  legacy ID already appears as `[<ID>]` in a title or `Legacy ID: <ID>` in a body, and with
-  `--apply` creates each missing issue via `gh issue create --body-file` in a temporary directory.
-  Titles over 200 characters truncate cleanly on a word boundary with `…` while the full lead
-  sentence stays in the body. With `--map-out`, `--apply` writes `legacy_id -> #number` as JSON.
+- `file` defaults to dry-run. It validates each manifest entry ID against the legacy-ID pattern,
+  fetches open and closed issues via `gh issue list --state all --limit 1000 --json
+  number,title,body` (decoded through `harness.jsonio`, failing loudly if the 1,000-issue ceiling
+  is reached), skips entries whose legacy ID already appears as `[<ID>]` in a title or
+  `Legacy ID: <ID>` in a body (LF or CRLF), and with `--apply` creates each missing issue via
+  `gh issue create --body-file` in a temporary directory. Titles over 200 characters truncate
+  cleanly on a word boundary with `…` while the full lead sentence stays in the body. With
+  `--map-out`, `--apply` writes `legacy_id -> #number` as JSON.
 
 Both `sync-labels` and `file` validate `<owner>` against `--allowed-owners` (defaulting to
 `Profile.org` from the harness profile) before invoking `gh`, exiting 2 with one line on stderr on
-any refusal. The `migrate_known_issues` cases of `lib/harness/script_cases.py` test all three
-subcommands with fixture files and a stub `gh`. No skill or agent calls it.
+any refusal. The `migrate_known_issues_cases` function in `lib/harness/script_cases.py` tests all
+three subcommands with fixture files and a stub `gh`. No skill or agent calls it.
 
 ## `startup-tokens.py`
 

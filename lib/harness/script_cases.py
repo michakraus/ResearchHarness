@@ -64,12 +64,14 @@ runs them.
   the PATH: parses all five heading/entry formats (`### K<n> ·`, `### A/B/C/D<n> ·`,
   `### KI-<n> ·`, `## KI-<n> ·`, and bullet-less inline-kind `## KI-<n> · <kind> · <title>`),
   ignores inline 4-backtick spans under CommonMark fence tracking, fails loudly on skipped
-  non-preamble text, unknown kinds, duplicate IDs and unclosed fences, normalises annotated and
+  non-preamble text (including text before the first heading, preamble bullets/fences, and lone
+  CR line endings), unknown kinds, duplicate IDs and unclosed fences, normalises annotated and
   compound kinds, enforces `--allowed-owners` (defaulting to `Profile.org`) before invoking `gh`,
-  defaults to dry-run for `sync-labels` and `file`, skips already-migrated IDs idempotently via
-  `[<ID>]` and `Legacy ID: <ID>`, passes issue bodies via `--body-file` in a temp directory,
-  truncates titles above 200 characters on a word boundary while preserving the full lead sentence
-  in the body, and writes `legacy_id -> #number` to `--map-out`.
+  defaults to dry-run for `sync-labels` and `file`, validates manifest entry IDs and the 1,000-
+  issue list ceiling, skips already-migrated IDs idempotently via `[<ID>]` and `Legacy ID: <ID>`
+  (LF and CRLF), passes issue bodies via `--body-file` in a temp directory, truncates titles above
+  200 characters on a word boundary while preserving the full lead sentence in the body, and
+  writes `legacy_id -> #number` to `--map-out` on `--apply`.
 """
 
 import importlib.util
@@ -3786,30 +3788,116 @@ def migrate_parse_cases(check: Callable[[object, str], None], tmp: pathlib.Path)
         f"migrate parse --tree walks visible repos, skips .worktrees, and writes --out -> "
         f"exit {pt.returncode}, {[(r.get('repo'), r.get('id')) for r in tree_records]}",
     )
-    # Loud failures: skipped non-preamble text, unknown kind, duplicate ID, unclosed fence.
-    for label, bad_text in (
-        ("unrecognized level-3 heading", "# Known issues\n\n### Not an ID heading\n\n- kind: defect\n"),
-        ("stray text under group heading", "# Known issues\n\n## Upstream\n\nOrphan paragraph.\n"),
+    # CRLF files are accepted cleanly.
+    crlf_file = tmp / "crlf.md"
+    crlf_file.write_bytes(b"# Known issues\r\n\r\n### K1 \xc2\xb7 CRLF entry\r\n\r\n- kind: defect\r\n")
+    p_crlf = migrate_run(["parse", "--file", str(crlf_file)])
+    crlf_records = (
+        cast("list[dict[str, object]]", jsonio.loads(p_crlf.stdout, where="crlf stdout", top=list))
+        if p_crlf.returncode == 0
+        else []
+    )
+    check(
+        p_crlf.returncode == 0 and [r.get("id") for r in crlf_records] == ["K1"],
+        f"migrate parse accepts CRLF line endings -> exit {p_crlf.returncode}, err {p_crlf.stderr.strip()!r}",
+    )
+    # Loud failures: skipped non-preamble text, lone CR, preamble bullets/fences, unknown inline
+    # kind, unknown/missing kind, duplicate ID, unclosed fence.
+    for label, bad_bytes, expected_err in (
+        (
+            "unrecognized level-3 heading",
+            b"# Known issues\n\n### Not an ID heading\n\n- kind: defect\n",
+            "unrecognised heading",
+        ),
+        (
+            "headingless bullets",
+            b"- Unheaded bug 1\n- Unheaded bug 2\n",
+            "before first heading",
+        ),
+        (
+            "headingless prose",
+            b"Some known issue without heading.\n",
+            "before first heading",
+        ),
+        (
+            "text before H1 heading",
+            b"Orphan line.\n\n# Known issues\n\n### K1 \xc2\xb7 One\n\n- kind: defect\n",
+            "before first heading",
+        ),
+        (
+            "fenced block before first heading",
+            b"```py\nx = 1\n```\n",
+            "before first heading",
+        ),
+        (
+            "lone CR line ending",
+            b"# Known issues\r### K1 \xc2\xb7 One\r- kind: defect\r",
+            "CR",
+        ),
+        (
+            "bullet under H1 preamble",
+            b"# Known issues\n\n- **kind:** defect\n- something broken\n",
+            "preamble",
+        ),
+        (
+            "star bullet under H1 preamble",
+            b"# Known issues\n\n* unheaded item\n",
+            "preamble",
+        ),
+        (
+            "fenced block under H1 preamble",
+            b"# Known issues\n\n```text\ncode\n```\n",
+            "preamble",
+        ),
+        (
+            "unknown inline kind with bullet kind",
+            b"# Known issues\n\n## KI-1 \xc2\xb7 mystery \xc2\xb7 Bad kind title\n\n- kind: defect\n",
+            "unknown kind 'mystery'",
+        ),
+        (
+            "unknown inline kind without bullet",
+            b"# Known issues\n\n## KI-1 \xc2\xb7 mystery \xc2\xb7 Bad kind title\n\nEvidence prose.\n",
+            "unknown kind 'mystery'",
+        ),
+        (
+            "stray text under group heading",
+            b"# Known issues\n\n## Upstream\n\nOrphan paragraph.\n",
+            "skipped non-preamble text",
+        ),
         (
             "unheaded bullet under group heading",
-            "# Known issues\n\n## Upstream\n\n- unheaded bullet\n\n### K1 · After\n\n- kind: defect\n",
+            b"# Known issues\n\n## Upstream\n\n- unheaded bullet\n\n"
+            b"### K1 \xc2\xb7 After\n\n- kind: defect\n",
+            "unheaded bullet",
         ),
-        ("unknown kind", "# Known issues\n\n### K1 · Bad kind\n\n- kind: mystery\n"),
-        ("missing kind", "# Known issues\n\n### K1 · No kind\n\n- location: `a.py`\n"),
+        (
+            "unknown kind",
+            b"# Known issues\n\n### K1 \xc2\xb7 Bad kind\n\n- kind: mystery\n",
+            "unknown kind 'mystery'",
+        ),
+        (
+            "missing kind",
+            b"# Known issues\n\n### K1 \xc2\xb7 No kind\n\n- location: `a.py`\n",
+            "no `kind` field",
+        ),
         (
             "duplicate ID",
-            "# Known issues\n\n### K1 · First\n\n- kind: defect\n\n### K1 · Two\n\n- kind: docs\n",
+            b"# Known issues\n\n### K1 \xc2\xb7 First\n\n- kind: defect\n\n"
+            b"### K1 \xc2\xb7 Two\n\n- kind: docs\n",
+            "duplicate entry ID",
         ),
         (
             "unclosed fence",
-            "# Known issues\n\n### K1 · Unclosed\n\n- kind: defect\n- evidence:\n  ```python\n  x = 1\n",
+            b"# Known issues\n\n### K1 \xc2\xb7 Unclosed\n\n- kind: defect\n"
+            b"- evidence:\n  ```python\n  x = 1\n",
+            "unclosed fenced code block",
         ),
     ):
         bad_file = tmp / f"bad-{label.replace(' ', '-')}.md"
-        bad_file.write_text(bad_text, encoding="utf-8")
+        bad_file.write_bytes(bad_bytes)
         pb = migrate_run(["parse", "--file", str(bad_file)])
         check(
-            pb.returncode != 0 and bool(pb.stderr.strip()) and "Traceback" not in pb.stderr,
+            pb.returncode == 2 and expected_err in pb.stderr and "Traceback" not in pb.stderr,
             f"migrate parse refuses {label} loudly -> exit {pb.returncode}, {pb.stderr.strip()!r}",
         )
 
@@ -3843,22 +3931,38 @@ def migrate_guard_and_sync_cases(
         )
         calls = migrate_gh_calls(log)
         check(
-            p.returncode != 0 and not calls and "outsider-org" in p.stderr,
+            p.returncode == 2 and "Traceback" not in p.stderr and not calls and "outsider-org" in p.stderr,
             f"migrate {subcmd} refuses owner outside --allowed-owners with zero gh calls -> "
             f"exit {p.returncode}, calls {len(calls)}, err {p.stderr.strip()!r}",
         )
-    # Invalid --repo format is refused with zero gh calls.
+    # Invalid --repo formats (dot segments, trailing newline) are refused with zero gh calls.
+    for bad_repo in ("no-slash-repo", "example-org/..", "example-org/.", "example-org/repo\n"):
+        log.unlink(missing_ok=True)
+        p_bad_repo = migrate_run(
+            ["sync-labels", "--repo", bad_repo, "--allowed-owners", "example-org", "--apply"],
+            stub_dir=stub_dir,
+            extra_env=env,
+        )
+        check(
+            p_bad_repo.returncode == 2
+            and "invalid --repo" in p_bad_repo.stderr
+            and "Traceback" not in p_bad_repo.stderr
+            and not migrate_gh_calls(log),
+            f"migrate sync-labels refuses invalid --repo {bad_repo!r} -> "
+            f"exit {p_bad_repo.returncode}, err {p_bad_repo.stderr.strip()!r}",
+        )
+    # Valid dot-prefixed repository name (.github) is accepted.
     log.unlink(missing_ok=True)
-    p_bad_repo = migrate_run(
-        ["sync-labels", "--repo", "no-slash-repo", "--allowed-owners", "example-org", "--apply"],
+    p_dot_repo = migrate_run(
+        ["sync-labels", "--repo", "example-org/.github", "--allowed-owners", "example-org"],
         stub_dir=stub_dir,
         extra_env=env,
     )
     check(
-        p_bad_repo.returncode == 2 and "Traceback" not in p_bad_repo.stderr and not migrate_gh_calls(log),
-        f"migrate sync-labels refuses invalid --repo format -> exit {p_bad_repo.returncode}",
+        p_dot_repo.returncode == 0 and not migrate_gh_calls(log),
+        f"migrate sync-labels accepts example-org/.github in dry-run -> exit {p_dot_repo.returncode}",
     )
-    # Default --allowed-owners reads Profile.org from --profile.
+    # Default --allowed-owners reads Profile.org from --profile for both sync-labels and file.
     prof = tmp / "profile.toml"
     prof.write_text(
         'memory_project = "m"\n'
@@ -3868,18 +3972,25 @@ def migrate_guard_and_sync_cases(
         'leak = ["secret-token"]\n',
         encoding="utf-8",
     )
-    log.unlink(missing_ok=True)
-    p_prof_deny = migrate_run(
-        ["sync-labels", "--repo", "other-org/repo", "--profile", str(prof), "--apply"],
-        stub_dir=stub_dir,
-        extra_env=env,
-    )
-    check(
-        p_prof_deny.returncode != 0 and not migrate_gh_calls(log),
-        f"migrate sync-labels defaults allowlist to Profile.org and refuses other-org -> "
-        f"exit {p_prof_deny.returncode}, err {p_prof_deny.stderr.strip()!r}",
-    )
-    # Dry-run sync-labels with case-insensitive Profile.org match makes zero gh calls.
+    for subcmd, extra in (
+        ("sync-labels", ["--apply"]),
+        ("file", ["--manifest", str(manifest), "--apply"]),
+    ):
+        log.unlink(missing_ok=True)
+        p_prof_deny = migrate_run(
+            [subcmd, "--repo", "other-org/repo", "--profile", str(prof), *extra],
+            stub_dir=stub_dir,
+            extra_env=env,
+        )
+        check(
+            p_prof_deny.returncode == 2
+            and "other-org" in p_prof_deny.stderr
+            and "Traceback" not in p_prof_deny.stderr
+            and not migrate_gh_calls(log),
+            f"migrate {subcmd} defaults allowlist to Profile.org and refuses other-org -> "
+            f"exit {p_prof_deny.returncode}, err {p_prof_deny.stderr.strip()!r}",
+        )
+    # Dry-run sync-labels and file with case-insensitive Profile.org match succeed.
     log.unlink(missing_ok=True)
     p_dry = migrate_run(
         ["sync-labels", "--repo", "profile-org/repo", "--profile", str(prof)],
@@ -3892,6 +4003,20 @@ def migrate_guard_and_sync_cases(
         and all(name in p_dry.stdout for name in MIGRATE_EXPECTED_LABELS),
         f"migrate sync-labels dry-run matches Profile.org case-insensitively and makes zero gh calls -> "
         f"exit {p_dry.returncode}, calls {len(migrate_gh_calls(log))}",
+    )
+    log.unlink(missing_ok=True)
+    p_file_prof = migrate_run(
+        ["file", "--repo", "profile-org/repo", "--manifest", str(manifest), "--profile", str(prof)],
+        stub_dir=stub_dir,
+        extra_env=env,
+    )
+    file_prof_calls = migrate_gh_calls(log)
+    check(
+        p_file_prof.returncode == 0
+        and len(file_prof_calls) == 1
+        and cast("list[str]", file_prof_calls[0]["args"])[:2] == ["issue", "list"],
+        f"migrate file dry-run matches Profile.org case-insensitively -> "
+        f"exit {p_file_prof.returncode}, calls {len(file_prof_calls)}",
     )
     # --apply creates/updates all 8 canonical labels with --force.
     log.unlink(missing_ok=True)
@@ -3927,6 +4052,7 @@ def migrate_file_cases(
         {"number": 10, "title": "[K1] Already by title", "body": "no legacy line"},
         {"number": 11, "title": "Renamed title without prefix", "body": "Legacy ID: K2\n\nDetails."},
         {"number": 12, "title": "[K10] Different ID sharing prefix", "body": "Legacy ID: K10"},
+        {"number": 13, "title": "Renamed CRLF body issue", "body": "Legacy ID: K5\r\n\r\nDetails.\r\n"},
     ]
     issues.write_text(json.dumps(existing), encoding="utf-8")
     long_title = " ".join(f"word{i}" for i in range(45))
@@ -3946,6 +4072,14 @@ def migrate_file_cases(
             "evidence": "e2",
             "kind": "docs",
             "found": "2026-01-02",
+        },
+        {
+            "id": "K5",
+            "title": "Skip via CRLF body",
+            "location": "e.py",
+            "evidence": "e5",
+            "kind": "defect",
+            "found": "2026-01-05",
         },
         {
             "id": "K3",
@@ -4011,6 +4145,25 @@ def migrate_file_cases(
         extra_env=env,
     )
     calls = migrate_gh_calls(log)
+    list_calls = [c for c in calls if cast("list[str]", c["args"])[:2] == ["issue", "list"]]
+    list_args = cast("list[str]", list_calls[0]["args"]) if list_calls else []
+    check(
+        len(list_calls) == 1
+        and list_args
+        == [
+            "issue",
+            "list",
+            "--repo",
+            "example-org/repo",
+            "--state",
+            "all",
+            "--limit",
+            "1000",
+            "--json",
+            "number,title,body",
+        ],
+        f"migrate file calls gh issue list with --repo, --state all, --limit 1000 -> {list_args}",
+    )
     creates = [c for c in calls if cast("list[str]", c["args"])[:2] == ["issue", "create"]]
     k3_args = cast("list[str]", creates[0]["args"]) if len(creates) >= 1 else []
     k4_args = cast("list[str]", creates[1]["args"]) if len(creates) >= 2 else []
@@ -4023,12 +4176,16 @@ def migrate_file_cases(
         for c in creates
         if isinstance(c.get("body_file"), str) and pathlib.Path(str(c["body_file"])).exists()
     ]
+    body_file_names = [
+        pathlib.Path(str(c["body_file"])).name for c in creates if isinstance(c.get("body_file"), str)
+    ]
     mapping = jsonio.load(map_out) if map_out.exists() else {}
     check(
         p_apply.returncode == 0
         and len(creates) == 2
         and "--body" not in k3_args
         and "--body-file" in k3_args
+        and body_file_names == ["body.md", "body.md"]
         and not body_files_left
         and k3_labels == ["kind:defect", "kind:upstream", "migrated-from-known-issues"]
         and "Legacy ID: K3" in k3_body
@@ -4036,8 +4193,9 @@ def migrate_file_cases(
         and "2026-12-25 at abc1234" in k3_body
         and "`src/x.py`" in k3_body
         and "#42" in k3_body,
-        f"migrate file --apply skips K1/K2, creates K3 with compound labels and --body-file -> "
-        f"exit {p_apply.returncode}, creates {len(creates)}, labels {k3_labels}, left {body_files_left}",
+        f"migrate file --apply skips K1/K2/K5 (including CRLF body), creates K3 with compound labels "
+        f"and --body-file body.md -> exit {p_apply.returncode}, creates {len(creates)}, "
+        f"labels {k3_labels}, names {body_file_names}, left {body_files_left}",
     )
     full_k4 = f"[K4] {long_title}"
     check(
@@ -4047,7 +4205,7 @@ def migrate_file_cases(
         and full_k4.startswith(k4_title[:-1] + " ")
         and long_title in k4_body
         and "Legacy ID: K4" in k4_body
-        and mapping == {"K1": "#10", "K2": "#11", "K3": "#101", "K4": "#102"},
+        and mapping == {"K1": "#10", "K2": "#11", "K3": "#101", "K4": "#102", "K5": "#13"},
         f"migrate file truncates long title cleanly at word boundary <= 200, keeps full lead in body, "
         f"writes --map-out -> len {len(k4_title)}, title {k4_title[-25:]!r}, map {mapping}",
     )
@@ -4085,9 +4243,107 @@ def migrate_file_cases(
     check(
         p_retry.returncode == 0
         and not retry_creates
-        and jsonio.load(map_out) == {"K1": "#10", "K2": "#11", "K3": "#101", "K4": "#102"},
+        and jsonio.load(map_out) == {"K1": "#10", "K2": "#11", "K3": "#101", "K4": "#102", "K5": "#13"},
         f"migrate file retry creates zero duplicate issues and preserves --map-out -> "
         f"exit {p_retry.returncode}, creates {len(retry_creates)}",
+    )
+
+
+def migrate_file_boundary_cases(
+    check: Callable[[object, str], None], tmp: pathlib.Path, stub_dir: pathlib.Path
+) -> None:
+    """Manifest ID validation and the 1,000-issue `gh issue list` ceiling boundary."""
+    log = tmp / "bound-gh.log"
+    state = tmp / "bound-gh.state"
+    issues = tmp / "bound-issues.json"
+    env = {"MIGRATE_GH_LOG": str(log), "MIGRATE_GH_STATE": str(state), "MIGRATE_GH_ISSUES": str(issues)}
+    manifest = tmp / "bound-manifest.json"
+    manifest.write_text(
+        json.dumps([{"id": "K1", "title": "One", "kind": "defect"}]),
+        encoding="utf-8",
+    )
+    # Invalid manifest entry IDs (path traversal, prefix+suffix escape, newline) are refused before gh.
+    for bad_id in ("../escaped_marker", "K1/../escaped", "K1\n", "K1\nextra"):
+        bad_manifest = tmp / "bad-id-manifest.json"
+        bad_manifest.write_text(
+            json.dumps([{"id": bad_id, "title": "Bad", "kind": "defect"}]),
+            encoding="utf-8",
+        )
+        log.unlink(missing_ok=True)
+        p_bad_id = migrate_run(
+            [
+                "file",
+                "--repo",
+                "example-org/repo",
+                "--manifest",
+                str(bad_manifest),
+                "--allowed-owners",
+                "example-org",
+                "--apply",
+            ],
+            stub_dir=stub_dir,
+            extra_env=env,
+        )
+        check(
+            p_bad_id.returncode == 2
+            and "invalid entry id" in p_bad_id.stderr
+            and "Traceback" not in p_bad_id.stderr
+            and not migrate_gh_calls(log),
+            f"migrate file refuses invalid manifest id {bad_id!r} with zero gh calls -> "
+            f"exit {p_bad_id.returncode}, err {p_bad_id.stderr.strip()!r}",
+        )
+    # Issue-list ceiling: 999 existing issues pass; 1000 existing issues fail loudly with zero creates.
+    issues.write_text(
+        json.dumps([{"number": i, "title": f"Existing {i}", "body": ""} for i in range(1, 1000)]),
+        encoding="utf-8",
+    )
+    log.unlink(missing_ok=True)
+    p_999 = migrate_run(
+        [
+            "file",
+            "--repo",
+            "example-org/repo",
+            "--manifest",
+            str(manifest),
+            "--allowed-owners",
+            "example-org",
+        ],
+        stub_dir=stub_dir,
+        extra_env=env,
+    )
+    check(
+        p_999.returncode == 0,
+        f"migrate file accepts 999 existing issues below the 1000 limit -> exit {p_999.returncode}",
+    )
+    issues.write_text(
+        json.dumps([{"number": i, "title": f"Existing {i}", "body": ""} for i in range(1, 1001)]),
+        encoding="utf-8",
+    )
+    log.unlink(missing_ok=True)
+    p_1000 = migrate_run(
+        [
+            "file",
+            "--repo",
+            "example-org/repo",
+            "--manifest",
+            str(manifest),
+            "--allowed-owners",
+            "example-org",
+            "--apply",
+        ],
+        stub_dir=stub_dir,
+        extra_env=env,
+    )
+    creates_1000 = [
+        c for c in migrate_gh_calls(log) if cast("list[str]", c["args"])[:2] == ["issue", "create"]
+    ]
+    check(
+        p_1000.returncode == 2
+        and "1000" in p_1000.stderr
+        and "Traceback" not in p_1000.stderr
+        and not creates_1000,
+        f"migrate file refuses when gh issue list hits the 1000 limit with zero creates -> "
+        f"exit {p_1000.returncode}, creates {len(creates_1000)}, err {p_1000.stderr.strip()!r}",
     )
 
 
@@ -4106,6 +4362,7 @@ def migrate_known_issues_cases(check: Callable[[object, str], None]) -> None:
         migrate_parse_cases(check, tmp)
         migrate_guard_and_sync_cases(check, tmp, stub_dir)
         migrate_file_cases(check, tmp, stub_dir)
+        migrate_file_boundary_cases(check, tmp, stub_dir)
 
 
 def selftest() -> tuple[int, int]:

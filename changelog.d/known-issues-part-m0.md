@@ -4,4 +4,4 @@
   canonical `kind:*` labels, enforces `--allowed-owners` (defaulting to `Profile.org`) before
   invoking `gh`, defaults to dry-run without `--apply`, skips already-migrated IDs via `[<ID>]`
   and `Legacy ID: <ID>`, passes issue bodies via `--body-file`, and writes `legacy_id -> #number`
-  with `--map-out`.
+  to `--map-out` on `--apply`.

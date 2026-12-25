@@ -15,10 +15,11 @@ text, unknown or missing kinds, duplicate IDs, or unclosed fences.
 
 `sync-labels` and `file` default to dry-run and refuse any repository whose owner is outside
 `--allowed-owners` (defaulting to `Profile.org` from the harness profile) before invoking `gh`.
-`file` reads existing open and closed GitHub issues via `gh issue list --state all --limit 1000`,
-skips already-migrated IDs (`[<ID>]` or `Legacy ID: <ID>`), creates missing issues using
-`--body-file` in a temporary directory, truncates titles over 200 characters on a word boundary
-while keeping the full lead sentence in the body, and writes `legacy_id -> #number` to `--map-out`.
+`file` reads existing open and closed GitHub issues via `gh issue list --state all --limit 1000`
+(failing loudly if the 1,000-issue ceiling is reached), skips already-migrated IDs (`[<ID>]` or
+`Legacy ID: <ID>`), creates missing issues using `--body-file` in a temporary directory, truncates
+titles over 200 characters on a word boundary while keeping the full lead sentence in the body,
+and writes `legacy_id -> #number` to `--map-out` on `--apply`.
 
 Exit status 0 on success, 2 on a refusal or usage error with one line on stderr.
 """
@@ -48,6 +49,7 @@ else:
     profile = importlib.import_module("harness.profile")
 
 GH_TIMEOUT = 60  # seconds for each gh CLI invocation
+GH_ISSUE_LIST_LIMIT = 1000
 TITLE_MAX_LEN = 200
 MIGRATED_LABEL = "migrated-from-known-issues"
 H1_LEVEL = 1
@@ -59,10 +61,13 @@ BACKTICK_OPEN = re.compile(r"^[ \t]*(`{3,})([^`]*)$")
 TILDE_OPEN = re.compile(r"^[ \t]*(~{3,})(.*)$")
 
 # Entry heading patterns.
+LEGACY_ID_PATTERN = r"(?:KI-|[A-Z]+)\d+[a-z]?"
+LEGACY_ID = re.compile(LEGACY_ID_PATTERN)
 HEADING_ANY = re.compile(r"^(#{1,6})[ \t]+(.+?)\s*$")
+BULLET_LINE = re.compile(r"^[ \t]*[-*+][ \t]+")
 LINK_DEF = re.compile(r"^\[[^\]]+\]:[ \t]+\S+")
-ENTRY_H3 = re.compile(r"^###[ \t]+(?P<id>(?:KI-|[A-Z]+)\d+[a-z]?)[ \t]+·[ \t]+(?P<title>.+?)\s*$")
-ENTRY_H2 = re.compile(r"^##[ \t]+(?P<id>(?:KI-|[A-Z]+)\d+[a-z]?)[ \t]+·[ \t]+(?P<rest>.+?)\s*$")
+ENTRY_H3 = re.compile(rf"^###[ \t]+(?P<id>{LEGACY_ID_PATTERN})[ \t]+·[ \t]+(?P<title>.+?)\s*$")
+ENTRY_H2 = re.compile(rf"^##[ \t]+(?P<id>{LEGACY_ID_PATTERN})[ \t]+·[ \t]+(?P<rest>.+?)\s*$")
 FIELD_LINE = re.compile(
     r"^-[ \t]+(?:\*\*)?(?P<key>location|problem|evidence|kind|found|fix|verified)"
     r"(?::\*\*|\*\*:|:)(?:[ \t]+(?P<val>.*))?$",
@@ -70,10 +75,10 @@ FIELD_LINE = re.compile(
 )
 
 # Existing GitHub issue legacy-ID markers and created-issue URL number extraction.
-TITLE_LEGACY_ID = re.compile(r"\[((?:KI-|[A-Z]+)\d+[a-z]?)\]")
-BODY_LEGACY_ID = re.compile(r"(?m)^Legacy ID:[ \t]*((?:KI-|[A-Z]+)\d+[a-z]?)[ \t]*$")
+TITLE_LEGACY_ID = re.compile(rf"\[({LEGACY_ID_PATTERN})\]")
+BODY_LEGACY_ID = re.compile(rf"(?m)^Legacy ID:[ \t]*({LEGACY_ID_PATTERN})[ \t]*\r?$")
 ISSUE_URL_NUMBER = re.compile(r"/issues/(\d+)\s*$")
-REPO_SLUG = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+$")
+REPO_SLUG = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+")
 COMMA_OUTSIDE_PARENS = re.compile(r",(?![^(]*\))")
 TRAILING_PARENS = re.compile(r"\s*\([^)]*\)\s*$")
 
@@ -268,13 +273,13 @@ def classify_heading(line: str, lineno: int, where: str) -> HeadingInfo:
             rest = m2.group("rest").strip()
             if " · " in rest:
                 maybe_kind, _, maybe_title = rest.partition(" · ")
-                if try_normalize_kind(maybe_kind) is not None and maybe_title.strip():
-                    return HeadingInfo(
-                        kind="entry",
-                        entry_id=m2.group("id"),
-                        title=maybe_title.strip(),
-                        inline_kind=maybe_kind.strip(),
-                    )
+                normalize_kind(maybe_kind, f"{where}: line {lineno}")
+                return HeadingInfo(
+                    kind="entry",
+                    entry_id=m2.group("id"),
+                    title=maybe_title.strip(),
+                    inline_kind=maybe_kind.strip(),
+                )
             return HeadingInfo(kind="entry", entry_id=m2.group("id"), title=rest)
         return HeadingInfo(kind="group", title=m.group(2).strip())
     if level == H3_LEVEL:
@@ -384,6 +389,23 @@ def _parse_entry_body(
     )
 
 
+def _check_preamble(
+    start: int,
+    stop: int,
+    lines: Sequence[str],
+    mask: Sequence[bool],
+    where: str,
+) -> None:
+    """Refuse bullet items or fenced code blocks under an `# H1` preamble heading."""
+    for k in range(start + 1, stop):
+        if mask[k]:
+            raise harness.HarnessError(f"{where}: line {k + 1}: fenced block inside preamble is not allowed")
+        if BULLET_LINE.match(lines[k]) is not None:
+            raise harness.HarnessError(
+                f"{where}: line {k + 1}: unheaded bullet inside preamble: {lines[k]!r}"
+            )
+
+
 def _check_group_intro(
     non_blank: Sequence[tuple[int, str]],
     next_info: HeadingInfo | None,
@@ -400,7 +422,7 @@ def _check_group_intro(
             f"{where}: line {lineno}: skipped non-preamble text under group {group_title!r}: {text!r}"
         )
     for lineno, text in non_blank:
-        if text.lstrip().startswith(("- ", "* ")):
+        if BULLET_LINE.match(text) is not None:
             raise harness.HarnessError(
                 f"{where}: line {lineno}: unheaded bullet under group {group_title!r}: {text!r}"
             )
@@ -423,6 +445,8 @@ def parse_markdown(text: str, where: str, source: str = "", repo: str = "") -> l
     """Parse one `KNOWN_ISSUES.md` document into `IssueEntry` records."""
     if "\r\n" in text:
         text = text.replace("\r\n", "\n")
+    if "\r" in text:
+        raise harness.HarnessError(f"{where}: unsupported lone CR line ending")
     lines = text.split("\n")
     mask = fence_mask(lines, where)
     doc_end = _trim_trailing_link_defs(lines, mask)
@@ -434,6 +458,13 @@ def parse_markdown(text: str, where: str, source: str = "", repo: str = "") -> l
         if not mask[idx] and HEADING_ANY.match(lines[idx]) is not None
     ]
 
+    first_heading = headings[0][0] if headings else doc_end
+    for idx in range(first_heading):
+        if lines[idx].strip():
+            raise harness.HarnessError(
+                f"{where}: line {idx + 1}: skipped non-preamble text before first heading: {lines[idx]!r}"
+            )
+
     entries: list[IssueEntry] = []
     seen_ids: set[str] = set()
     section = ""
@@ -442,6 +473,7 @@ def parse_markdown(text: str, where: str, source: str = "", repo: str = "") -> l
         stop = headings[pos + 1][0] if pos + 1 < len(headings) else doc_end
         next_info = headings[pos + 1][1] if pos + 1 < len(headings) else None
         if info.kind == "preamble":
+            _check_preamble(start, stop, lines, mask, where)
             continue
         if info.kind == "group":
             section = info.title
@@ -492,6 +524,8 @@ def parse_repo(repo_arg: str) -> RepoTarget:
     if REPO_SLUG.fullmatch(repo_arg) is None:
         raise harness.HarnessError(f"invalid --repo {repo_arg!r}: expected OWNER/NAME")
     owner, name = repo_arg.split("/", 1)
+    if name in (".", ".."):
+        raise harness.HarnessError(f"invalid --repo {repo_arg!r}: repository name {name!r} is reserved")
     return RepoTarget(owner=owner, name=name)
 
 
@@ -549,12 +583,17 @@ def list_existing_issues(target: RepoTarget) -> list[ExistingIssue]:
             "--state",
             "all",
             "--limit",
-            "1000",
+            str(GH_ISSUE_LIST_LIMIT),
             "--json",
             "number,title,body",
         ]
     )
     items = jsonio.loads(raw, where=f"gh issue list ({target.full_name})", top=list)
+    if len(items) >= GH_ISSUE_LIST_LIMIT:
+        raise harness.HarnessError(
+            f"gh issue list ({target.full_name}) returned {len(items)} issues, reaching the "
+            f"--limit {GH_ISSUE_LIST_LIMIT} ceiling; deduplication may be incomplete"
+        )
     issues: list[ExistingIssue] = []
     for item in items:
         if not isinstance(item, dict):
@@ -654,9 +693,11 @@ def load_manifest(path: pathlib.Path) -> list[IssueEntry]:
         if not isinstance(item, dict):
             raise harness.HarnessError(f"{where}: expected JSON object")
         obj = cast("dict[str, object]", item)
-        entry_id = _str_field(obj, "id", where, required=True).strip()
-        if not entry_id:
-            raise harness.HarnessError(f"{where}: field 'id' is empty")
+        entry_id = _str_field(obj, "id", where, required=True)
+        if LEGACY_ID.fullmatch(entry_id) is None:
+            raise harness.HarnessError(
+                f"{where}: invalid entry id {entry_id!r}: expected legacy ID such as K1 or KI-1"
+            )
         if entry_id in seen:
             raise harness.HarnessError(f"{where}: duplicate entry id {entry_id!r} in manifest")
         seen.add(entry_id)
@@ -737,7 +778,7 @@ def create_github_issue(target: RepoTarget, entry: IssueEntry) -> int:
     body = format_body(entry)
     labels = [*entry.labels, MIGRATED_LABEL]
     with tempfile.TemporaryDirectory(prefix="migrate-known-issues-") as tmp:
-        body_path = pathlib.Path(tmp) / f"{entry.id}.md"
+        body_path = pathlib.Path(tmp) / "body.md"
         body_path.write_text(body, encoding="utf-8")
         cmd = [
             "issue",
