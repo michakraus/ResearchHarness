@@ -27,6 +27,7 @@ have the tags D1 to D10, and `using`, `seed`, `label`, `compat` and `ci-groups`.
 
 ```bash
 julia --startup-file=no test-layout.jl --check <repository> ...
+julia --startup-file=no test-layout.jl --check-order <repository> ...
 ```
 
 It prints one line per violation, `<repository>: [<rule>] <what>`, and exits 1 when it finds
@@ -36,6 +37,11 @@ the JET part of rule D4, `test/quality/jet.jl` where the package has a hot or ke
 ExplicitImports, rule D4 requires `test/quality/explicit_imports.jl` in every package, rejects
 ExplicitImports in `test/quality/aqua.jl`, and checks the group, `test/Project.toml` dependency,
 `test_explicit_imports` call, standalone `check_*` calls and public-check flags.
+
+`--check-order` is an opt-in advisory check that `--check` does not run. It verifies that
+entries within each group follow UTF-8 code point order (`<=`) by normalised forward-slash
+relative path. It prints `<repository>: [order] ...` lines and exits 1 when any group is
+unsorted. `--check` and `--check-order` can be combined.
 
 `harness githooks --apply` copies the script into `.githooks/` of each repository. The
 `pre-commit` hook (see [Git hooks and workflows](githooks.md)) runs that copy on a commit that

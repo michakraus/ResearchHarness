@@ -1,11 +1,17 @@
 # Parse the test layout of a Julia repository, and check it against the test convention.
 #
 #   julia --startup-file=no test-layout.jl --check <repository> ...
+#   julia --startup-file=no test-layout.jl --check-order <repository> ...
 #
 # `--check` prints one line per violation, `<repository>: [<rule>] <what>`, and exits 1 if there
 # is any; a repository in form prints nothing and exits 0. The rule tags are the decisions D1–D10
 # of the convention, and `using`, `seed`, `label`, `compat` and `ci-groups` for the rules that have
 # no number.
+#
+# `--check-order` is an opt-in advisory check (not included in `--check`) that verifies entries
+# within each group are sorted in standard UTF-8 code point order (`<=`) by normalised
+# forward-slash relative path, emitting `<repository>: [order] ...` lines and exiting 1 if any
+# group is unsorted. `--check` and `--check-order` may be combined.
 #
 # runtests.jl has one of two forms. The serial form is `using SafeTestsets`, GROUPS, and one
 # `if "<group>" in GROUPS` of `@safetestset` lines per group. The parallel form, `using
@@ -948,14 +954,91 @@ function violations(repo)
     return out
 end
 
+"Normalise path separators in a relative path to forward slashes (`a/b.jl`)."
+normrel(p) = replace(p, '\\' => '/')
+
+"""
+    order_violations(repo) -> Vector{String}
+
+Advisory alphabetical ordering check for `repo`. Within each group of `TESTS` (parallel form)
+and each `if "<group>" in GROUPS` block (serial form), entries must be sorted in standard UTF-8
+code point order (`<=`) by normalised forward-slash relative path (`a/b.jl`). Each group is
+checked independently; groups with 0 or 1 entries are always sorted, and duplicate paths are
+ignored here (they are already caught by D8). Returns one `"<repo>: [order] ..."` line per
+out-of-order entry.
+"""
+function order_violations(repo)
+    out = String[]
+    name = splitpath(normpath(repo))[end]
+    t = joinpath(repo, "test")
+    L = layout(repo)
+    seen_groups = String[]
+    by_group = Dict{String, Vector{String}}()
+    for e in L.entries
+        e.group === nothing && continue
+        if !haskey(by_group, e.group)
+            push!(seen_groups, e.group)
+            by_group[e.group] = String[]
+        end
+        push!(by_group[e.group], normrel(relpath(e.path, t)))
+    end
+    for g in seen_groups
+        paths = by_group[g]
+        for i in 2:length(paths)
+            if !(paths[i - 1] <= paths[i])
+                push!(out,
+                    "$name: [order] group \"$g\": $(paths[i]) is out of order after $(paths[i - 1])")
+            end
+        end
+    end
+    return out
+end
+
+"""
+    parse_cli(args) -> (; check::Bool, check_order::Bool, repos::Vector{String})
+
+Parse command-line options for `test-layout.jl`. Accepts `--check`, `--check-order`, and `--`,
+requiring at least one check flag and at least one repository path; unknown options raise
+`ArgumentError`.
+"""
+function parse_cli(args)
+    check = false
+    check_order = false
+    repos = String[]
+    after_dd = false
+    for a in args
+        if !after_dd && a == "--"
+            after_dd = true
+        elseif !after_dd && a == "--check"
+            check = true
+        elseif !after_dd && a == "--check-order"
+            check_order = true
+        elseif !after_dd && startswith(a, "-")
+            throw(ArgumentError("unknown option: $a"))
+        else
+            push!(repos, a)
+        end
+    end
+    (check || check_order) && !isempty(repos) ||
+        throw(ArgumentError("expected --check and/or --check-order followed by <repository> ..."))
+    return (; check, check_order, repos)
+end
+
 if abspath(PROGRAM_FILE) == @__FILE__
-    if length(ARGS) < 2 || ARGS[1] != "--check"
-        println(stderr, "usage: julia --startup-file=no test-layout.jl --check <repository> ...")
+    opts = try
+        parse_cli(ARGS)
+    catch e
+        e isa ArgumentError || rethrow()
+        println(stderr,
+            "usage: julia --startup-file=no test-layout.jl [--check] [--check-order] <repository> ...")
         exit(2)
     end
     # print each repository as it is checked
-    found = sum(ARGS[2:end]) do r
-        vs = violations(abspath(r))
+    found = sum(opts.repos) do r
+        path = abspath(r)
+        vs = String[]
+        opts.check && append!(vs, violations(path))
+        opts.check_order && append!(vs, order_violations(path))
         foreach(println, vs)
         length(vs)
     end
