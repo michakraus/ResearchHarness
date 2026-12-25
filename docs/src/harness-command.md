@@ -780,7 +780,7 @@ harness worktree sweep [--apply]
 ```
 
 Makes or removes a worktree through the worktree hook that `install` puts at
-`~/.claude/hooks/worktree.py`, for a frontend that has no worktree hook of its own, OpenCode and
+`~/.claude/hooks/worktree.py`, for a frontend that has no `WorktreeCreate` event, OpenCode and
 oh-my-pi, and for every frontend under `agentbox`, where a `git worktree` command runs inside srt
 and the guard refuses it. The subcommand sends the hook the payload of Claude Code's event on its
 standard input, so the hook decides where the worktree goes and runs the git; under `agentbox`
@@ -1817,9 +1817,10 @@ It checks, in this order:
   choose and whose layer is still on disk, one file or more that its plan installs, is a `WARN`
   line `<frontend> layer` that names `[setup]` and the frontend (`unchosen`). The check plans
   OpenCode, oh-my-pi and Antigravity alone, as the install does; the Claude Code layer's files are
-  the Claude Code adapter's `copies`, its `settings.json` and its stamp, found without a read of
-  `settings.json`. OpenCode without its directory has no layer on disk. A plan that refuses for
-  another cause is a `WARN` that names the frontend and the refusal. The check removes nothing.
+  the Claude Code adapter's `copies`, its `settings.json`, its claudex `settings.json` and its
+  stamp, found without a read of `settings.json`. OpenCode without its directory has no layer on
+  disk. A plan that refuses for another cause is a `WARN` that names the frontend and the refusal.
+  The check removes nothing.
 - the jobs: Kaimon, `~/.julia/bin/kaimon`; its server and the update job, with `systemctl --user`
   on Linux and `launchctl list` with the profile's `launchd_prefix` on macOS; lingering on Linux.
   When the autocommit job is enabled, `~/.claude` must be the top of its own git repository, with
