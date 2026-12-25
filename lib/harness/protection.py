@@ -20,29 +20,32 @@ is sealed in ~/.config/research-harness/sealed/github.age, `github_token` decryp
 
 Required checks. There are two static lists of required checks. The packages and experiments
 with a CI.yml and no test/ci-groups.toml require REQUIRED_CHECKS: the checks that CI.yml reports
-on every pull request, Ubuntu on `min` and `1`, macOS and Windows on `1`, and the doctests. CI.yml
-is byte-identical in every repository, its versions are `min` and `1` rather than version numbers,
-and its job names carry no event suffix. `min` resolves each package's own `[compat] julia` floor,
-so one matrix tests the right versions everywhere, and the check names never change. `min` on
-macOS and Windows runs only on the weekly schedule, a tag and a run by hand, so it is no required
-check. A required check that never reports leaves every pull request pending, unmergeable, with
-no error anywhere; so the list is correct only while the workflows are canonical, and the
-subcommand refuses to run unless `verify-workflows.jl` passes.
+on every pull request and merge group, Ubuntu on `min` and `1`, macOS and Windows on `1`, and the
+doctests. CI.yml is byte-identical in every repository, its versions are `min` and `1` rather than
+version numbers, and its job names carry no event suffix. `min` resolves each package's own
+`[compat] julia` floor, so one matrix tests the right versions everywhere, and the check names
+never change. `min` on macOS and Windows runs only on the weekly schedule, a tag, a run by hand
+and any other non-short event (not on a pull request, a merge group or a push to a branch), so it
+is no required check. A required check that never reports leaves every pull request or merge group
+pending, unmergeable, with no error anywhere; so the list is correct only while the workflows are
+canonical, and the subcommand refuses to run unless `verify-workflows.jl` passes.
 
 A repository with test/ci-groups.toml runs each test job once per group, and CI.yml then ends
 each job name with ` - <group>`. The file's `split = false` runs all groups of a matrix entry in
 one job with the name of a repository without groups, and its `once` names the groups that a pull
-request runs on Ubuntu with `1` alone. CI.yml's matrices are the rows that its `groups` job
-writes from the file at run time, which `workflow_checks` does not read, so `required_checks`
-reads the file of the working tree instead, judges `split` and `once` as that job does, and gives
-the contexts of the rows of a pull request. A case runs the job's script for a pull request,
-fills its rows into CI.yml and compares the contexts with `required_checks`. The pull request
-that adds or changes the file still runs against the old list, so merge it with the admin bypass
-and run this subcommand after the merge.
+request, a merge group and a push to a branch run on Ubuntu with `1` alone. CI.yml's matrices are
+the rows that its `groups` job writes from the file at run time, which `workflow_checks` does not
+read, so `required_checks` reads the file of the working tree instead, judges `split` and `once`
+as that job does, and gives the contexts of the rows of a pull request or a merge group. A case
+runs the job's script for a pull request and for a merge group, fills its rows into CI.yml and
+compares the contexts with `required_checks`. The pull request that adds or changes the file still
+runs against the old list, so merge it with the admin bypass and run this subcommand after the
+merge.
 
 `pre` and `nightly` are not required: their job, `prerelease`, continues on error, and requiring
 them would block merges whenever an unreleased Julia breaks upstream. Downgrade.yml is not
-required either: its path filter leaves most pull requests without its checks.
+required either: its path filter leaves most pull requests without its checks, and it does not run
+on merge groups.
 
 The Harness, the repository that runs the command, comes last and requires HARNESS_CHECKS: each
 job of its .github/workflows/test.yml that reports on every pull request and is not a warning.
@@ -108,12 +111,12 @@ from unittest import mock
 from . import REPO, HarnessError, changing, fmt, githooks, githooks_cases, jsonio, outcome
 
 # The required status checks of a repository without test/ci-groups.toml: the checks that the
-# canonical CI.yml reports on every pull request and that are not warnings. They are `test` on
-# Ubuntu with `min` and `1`, `test-other` on macOS and Windows with `1`, each with `arch: default`,
-# and the single pinned `doctest` entry. `min` on macOS and Windows runs on no pull request,
-# and `prerelease` is a warning, so neither is here. verify-workflows.jl prints the same set, and a
-# case derives it from the template. `required_checks` gives a repository with test groups its own
-# list.
+# canonical CI.yml reports on every pull request and merge group and that are not warnings. They
+# are `test` on Ubuntu with `min` and `1`, `test-other` on macOS and Windows with `1`, each with
+# `arch: default`, and the single pinned `doctest` entry. `min` on macOS and Windows runs on no
+# pull request or merge group, and `prerelease` is a warning, so neither is here.
+# verify-workflows.jl prints the same set, and a case derives it from the template.
+# `required_checks` gives a repository with test groups its own list.
 REQUIRED_CHECKS = [
     "Julia min - ubuntu-latest - default",
     "Julia 1 - ubuntu-latest - default",
@@ -476,8 +479,9 @@ WORKFLOW_NAME = re.compile(r"(?!(?i:CI|Documenter|TagBot)\.yml$)[A-Za-z0-9_-]+\.
 @dataclasses.dataclass(frozen=True)
 class GroupFile:
     """A repository's test/ci-groups.toml, as CI.yml's `groups` job reads it: its groups, whether
-    each group runs as a job of its own (`split`), the groups that a pull request runs on ONCE_ENTRY
-    alone (`once`), and the extra workflows that it names, as paths in .github/workflows/."""
+    each group runs as a job of its own (`split`), the groups that a pull request, a merge group
+    and a push to a branch run on ONCE_ENTRY alone (`once`), and the extra workflows that it names,
+    as paths in .github/workflows/."""
 
     groups: tuple[str, ...]
     split: bool
@@ -576,17 +580,18 @@ def ci_plan(path: pathlib.Path, data: dict[str, object], groups: list[str]) -> t
     return split, once
 
 
-# The required check of the one entry that runs the groups of `once` on a pull request.
+# The required check of the one entry that runs the groups of `once` on a pull request or merge
+# group.
 ONCE_ENTRY = "Julia 1 - ubuntu-latest - default"
 
 
 def required_checks(repo: pathlib.Path) -> list[str]:
     """The required checks of a package or an experiment: REQUIRED_CHECKS without a group file, and
     with one, the contexts of the rows of `test` and `test-other` that CI.yml's `groups` job writes
-    for a pull request, then the doctest check and the checks of each workflow that the file names
-    in `workflows`. With `split` true, each `Julia` check comes once per group that its entry runs,
-    ` - <group>` at its end, as CI.yml names its jobs: every group on ONCE_ENTRY, and the groups
-    outside `once` elsewhere. With `split = false`, each comes once, with no group."""
+    for a pull request or a merge group, then the doctest check and the checks of each workflow that
+    the file names in `workflows`. With `split` true, each `Julia` check comes once per group that
+    its entry runs, ` - <group>` at its end, as CI.yml names its jobs: every group on ONCE_ENTRY,
+    and the groups outside `once` elsewhere. With `split = false`, each comes once, with no group."""
     plan = group_file(repo)
     if plan is None:
         return REQUIRED_CHECKS
@@ -916,6 +921,12 @@ def ruleset_cases() -> tuple[int, int]:
             "merge queue parameters differ",
         ),
         (
+            broken(lambda r: r["rules"][4].update(parameters=[])),
+            REQUIRED_CHECKS,
+            True,
+            "merge queue parameters differ",
+        ),
+        (
             broken(lambda r: r["rules"][4]["parameters"].update(only_merge_non_invalidated_entries=True)),
             REQUIRED_CHECKS,
             True,
@@ -969,9 +980,14 @@ def ruleset_cases() -> tuple[int, int]:
             "min_entries_to_merge_wait_minutes": 0,
         },
     }
+    default_mq = ruleset_for(REQUIRED_CHECKS)["rules"]
     with_mq = ruleset_for(REQUIRED_CHECKS, merge_queue=True)["rules"]
     without_mq = ruleset_for(HARNESS_CHECKS, merge_queue=False)["rules"]
     shapes = [
+        (
+            "ruleset_for defaults to merge_queue=True",
+            len(default_mq) == 5 and default_mq[4] == want_mq,
+        ),
         (
             "ruleset_for(merge_queue=True) appends merge_queue at index 4",
             len(with_mq) == 5 and with_mq[4] == want_mq,
@@ -979,6 +995,12 @@ def ruleset_cases() -> tuple[int, int]:
         (
             "ruleset_for(merge_queue=False) omits merge_queue",
             len(without_mq) == 4 and all(r.get("type") != "merge_queue" for r in without_mq),
+        ),
+        (
+            "ruleset_problem defaults to merge_queue=True",
+            ruleset_problem(good, REQUIRED_CHECKS) is None
+            and ruleset_problem(as_read(REQUIRED_CHECKS, merge_queue=False), REQUIRED_CHECKS)
+            == "merge queue rule missing",
         ),
     ]
     for label, ok in shapes:
@@ -1449,8 +1471,26 @@ def _payload_rules(calls: list[tuple[str, ...]]) -> list[dict[str, Any]]:
     return cast("list[dict[str, Any]]", body["rules"])
 
 
+def _required_in(calls: list[tuple[str, ...]]) -> list[str]:
+    """The required status check contexts of the one ruleset that `calls` write, or []."""
+    rules = _payload_rules(calls)
+    return [c["context"] for c in rules[2]["parameters"]["required_status_checks"]] if rules else []
+
+
+def _has_merge_queue(calls: list[tuple[str, ...]]) -> bool:
+    """Whether the one ruleset that `calls` write carries any `merge_queue` rule."""
+    return any(r.get("type") == "merge_queue" for r in _payload_rules(calls))
+
+
+def _has_expected_merge_queue(calls: list[tuple[str, ...]]) -> bool:
+    """Whether the one ruleset that `calls` write carries the canonical `merge_queue` rule at index 4."""
+    rules = _payload_rules(calls)
+    return len(rules) == 5 and rules[4] == {"type": "merge_queue", "parameters": MERGE_QUEUE_PARAMETERS}
+
+
 def _fake_resolve(repo: pathlib.Path) -> tuple[str, str]:
-    """Fake `resolve` for `command_cases`: every target resolves to `o/<name>` on `main`."""
+    """Fake `resolve` for `command_cases` and `denied_message`: every target resolves to `o/<name>`
+    on `main`."""
     return f"o/{repo.name}", "main"
 
 
@@ -1468,6 +1508,28 @@ def _fake_ruleset_object(*argv: str) -> dict[str, Any]:
     return {"allow_auto_merge": True, "delete_branch_on_merge": True}
 
 
+def _default_merge_queue_ok(
+    written: list[tuple[str, ...]], fake_gh: Callable[..., str]
+) -> tuple[bool, object]:
+    """Verify `plan_ruleset`, `apply_ruleset` and `plan_classic` default to `merge_queue=True`."""
+    with mock.patch.multiple(sys.modules[__name__], gh=fake_gh, gh_object=_fake_ruleset_object):
+        written.clear()
+        plan_default = plan_ruleset("o/A", 3, REQUIRED_CHECKS)
+        apply_ruleset("o/A", 3, ["update ruleset 3"], REQUIRED_CHECKS)
+        apply_calls = list(written)
+        try:
+            plan_classic("o/A", "main", 3, REQUIRED_CHECKS)
+            classic_err = ""
+        except GhError as e:
+            classic_err = str(e)
+    ok = (
+        plan_default == ["update ruleset 3 (merge queue rule missing)"]
+        and _has_expected_merge_queue(apply_calls)
+        and "merge queue rule missing" in classic_err
+    )
+    return ok, (plan_default, apply_calls, classic_err)
+
+
 def command_cases() -> tuple[int, int]:
     """`cmd_ci_protection` on a scratch research root with `gh` replaced: each target is planned,
     written and read back with its own list of required checks and `merge_queue` flag."""
@@ -1480,15 +1542,8 @@ def command_cases() -> tuple[int, int]:
             raise GhError("Branch not protected")
         return ""
 
-    def required_in(calls: list[tuple[str, ...]]) -> list[str]:
-        rules = _payload_rules(calls)
-        return [c["context"] for c in rules[2]["parameters"]["required_status_checks"]] if rules else []
-
-    def has_merge_queue(calls: list[tuple[str, ...]]) -> bool:
-        return any(r.get("type") == "merge_queue" for r in _payload_rules(calls))
-
-    def posts_for(slug: str) -> list[tuple[str, ...]]:
-        return [w for w in written if "POST" in w and w[3] == f"repos/{slug}/rulesets"]
+    def writes_for(method: str, path: str) -> list[tuple[str, ...]]:
+        return [w for w in written if method in w and w[3] == path]
 
     def run(*, apply: bool, remove_classic: bool, rid: Callable[[str], int | None]) -> tuple[int, list[str]]:
         written.clear()
@@ -1546,8 +1601,9 @@ def command_cases() -> tuple[int, int]:
         (puts, lines),
         ok=status == 0
         and [w[3] for w in puts] == [f"repos/{harness_slug}/rulesets/1"]
-        and required_in(puts) == HARNESS_CHECKS
-        and not has_merge_queue(puts),
+        and _required_in(puts) == HARNESS_CHECKS
+        and len(_payload_rules(puts)) == 4
+        and not _has_merge_queue(puts),
     )
 
     status, lines = run(apply=False, remove_classic=False, rid=lambda _slug: None)
@@ -1558,14 +1614,18 @@ def command_cases() -> tuple[int, int]:
     )
 
     status, lines = run(apply=True, remove_classic=False, rid=lambda _slug: None)
-    posts_harness, posts_a, posts_c = posts_for(harness_slug), posts_for("o/A"), posts_for("o/C")
+    posts_harness = writes_for("POST", f"repos/{harness_slug}/rulesets")
+    posts_a, posts_c = writes_for("POST", "repos/o/A/rulesets"), writes_for("POST", "repos/o/C/rulesets")
     check(
         "--apply creates packages' rulesets with merge_queue and the Harness's without it",
         (posts_a, posts_c, posts_harness, lines),
         ok=status == 0
-        and required_in(posts_harness) == HARNESS_CHECKS
-        and not has_merge_queue(posts_harness)
-        and all(required_in(p) == REQUIRED_CHECKS and has_merge_queue(p) for p in (posts_a, posts_c)),
+        and _required_in(posts_harness) == HARNESS_CHECKS
+        and len(_payload_rules(posts_harness)) == 4
+        and not _has_merge_queue(posts_harness)
+        and all(
+            _required_in(p) == REQUIRED_CHECKS and _has_expected_merge_queue(p) for p in (posts_a, posts_c)
+        ),
     )
 
     status, lines = run(apply=False, remove_classic=False, rid=lambda slug: 4 if slug == harness_slug else 3)
@@ -1579,6 +1639,22 @@ def command_cases() -> tuple[int, int]:
             f"{'C':<28} main: would: update ruleset 3 (merge queue rule missing)",
             f"{REPO.name:<28} main: would: update ruleset 4 (unexpected merge queue rule)",
         ],
+    )
+
+    status, lines = run(apply=True, remove_classic=False, rid=lambda slug: 4 if slug == harness_slug else 3)
+    puts_harness = writes_for("PUT", f"repos/{harness_slug}/rulesets/4")
+    puts_a, puts_c = writes_for("PUT", "repos/o/A/rulesets/3"), writes_for("PUT", "repos/o/C/rulesets/3")
+    check(
+        "--apply updates drifted merge_queue rulesets on packages and Harness with exact parameters",
+        (puts_a, puts_c, puts_harness, lines),
+        ok=status == 0
+        and len([w for w in written if "PUT" in w]) == 3
+        and _required_in(puts_harness) == HARNESS_CHECKS
+        and len(_payload_rules(puts_harness)) == 4
+        and not _has_merge_queue(puts_harness)
+        and all(
+            _required_in(p) == REQUIRED_CHECKS and _has_expected_merge_queue(p) for p in (puts_a, puts_c)
+        ),
     )
 
     status, lines = run(apply=False, remove_classic=True, rid=lambda slug: 2 if slug == harness_slug else 1)
@@ -1602,6 +1678,9 @@ def command_cases() -> tuple[int, int]:
         and "merge queue rule missing" in lines[0]
         and "unexpected merge queue rule" in lines[2],
     )
+
+    ok, seen = _default_merge_queue_ok(written, fake_gh)
+    check("plan_ruleset, apply_ruleset and plan_classic default to merge_queue=True", seen, ok=ok)
     return total, wrong
 
 
@@ -1611,9 +1690,6 @@ def denied_message(env: dict[str, str] | None, errors: list[str]) -> str:
 
     def fail(slug: str, *_rest: object, **_kw: object) -> None:
         raise GhError(errors[int(slug.removeprefix("o/"))])
-
-    def fake_resolve(repo: pathlib.Path) -> tuple[str, str]:
-        return f"o/{repo.name}", "main"
 
     def no_ruleset(_slug: str) -> None:
         return None
@@ -1625,7 +1701,7 @@ def denied_message(env: dict[str, str] | None, errors: list[str]) -> str:
         mock.patch.multiple(
             sys.modules[__name__],
             targets=lambda: [(pathlib.Path(str(i)), REQUIRED_CHECKS) for i in range(len(errors))],
-            resolve=fake_resolve,
+            resolve=_fake_resolve,
             ruleset_id=no_ruleset,
             plan_ruleset=plan,
             apply_ruleset=fail,

@@ -27,12 +27,12 @@
 # after every entry of `test` has passed, so a red Ubuntu job starts no macOS or Windows runner.
 # On a pull request, a merge group and a push to a branch it runs `1` alone; on the weekly
 # schedule, a tag, a run by hand and any other event it runs `min` and `1`. The `groups` job writes
-# the matrix rows
-# of both jobs from the event, each with its `version`, `os`, `arch`, `group` and test arguments
-# `args`, and both jobs read them as the `include` of their matrix. The two jobs share one name,
-# so their checks keep the names of a matrix over all three systems. When `min` resolves to the
-# same Julia release as `1`, `test` and `test-other` skip the cache, build and test steps and exit
-# cleanly with a notice, keeping the required check names without running the suite twice.
+# the matrix rows of both jobs from the event, each with its `version`, `os`, `arch`, `group` and
+# test arguments `args`, and both jobs read them as the `include` of their matrix. The two jobs
+# share one name, so their checks keep the names of a matrix over all three systems. When `min`
+# resolves to the same Julia release as `1`, `test` and `test-other` skip the cache, build and test
+# steps and exit cleanly with a notice, keeping the required check names without running the suite
+# twice.
 #
 # `test` and `test-other` share one depot cache per platform, architecture, Julia alias and
 # coverage mode (`include-matrix: false`), because `Pkg.test` precompiles the full test environment
@@ -61,11 +61,10 @@
 # names its groups, joined by a space, as its test arguments, so an empty ARGS never adds a device
 # group of `runtests.jl`. `once = [...]` names groups other than `core` that a pull request, a
 # merge group and a push to a branch run on Ubuntu with `1` alone; the other entries of such an
-# event run the
-# remaining groups. Every other event runs every group on every entry. harness ci-protection reads
-# the same file for the required checks of a pull request, and verify-workflows.jl checks it
-# against `runtests.jl`. The downgrade job runs every group, and `prerelease` runs the whole suite
-# in one job either way.
+# event run the remaining groups. Every other event runs every group on every entry.
+# harness ci-protection reads the same file for the required checks of a pull request and a merge
+# group, and verify-workflows.jl checks it against `runtests.jl`. The downgrade job runs every
+# group, and `prerelease` runs the whole suite in one job either way.
 
 name: CI
 
