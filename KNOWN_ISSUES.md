@@ -794,25 +794,6 @@
 - found: 2026-11-10, the review of the srt files for Claude Code's Anthropic login and `agy`'s
   token file
 
-### K154 · With `GIT_GLOB_PATHSPECS=1`, `GIT_LITERAL_PATHSPECS=1` or `GIT_NOGLOB_PATHSPECS=1`, the Julia packages' pre-commit hook lists no staged `.jl` file below the repository's root.
-
-- location: `githooks/pre-commit.jl` `jl = staged("--diff-filter=ACMRT", "--", "*.jl")`
-- evidence: `main` takes the staged files from `staged("--diff-filter=ACMRT", "--", "*.jl")`.
-  Under `GIT_GLOB_PATHSPECS=1`, git reads `*.jl` as a glob in which `*` matches no `/`: with
-  `src/Fixture.jl` and `top.jl` staged, `git diff --cached --name-only --diff-filter=ACMRT --
-  '*.jl'` prints both by default and only `top.jl` with the variable. Under
-  `GIT_LITERAL_PATHSPECS=1`, git reads `*.jl` as a literal path: with `src/Fixture.jl` staged,
-  the listing is empty. So no stage checks a file below `src/`, and a commit that adds an `@show`
-  to `src/Fixture.jl` passes with exit 0 and no `ast-grep` line, under either variable. Under
-  `GIT_NOGLOB_PATHSPECS=1`, git reads `*.jl` as a literal path too: with `src/Fixture.jl` and
-  `top.jl` staged, the listing is empty. The launcher lists the files with the same pathspec,
-  at `githooks/pre-commit` `--diff-filter=ACDMRT -- '*.jl'`. A fix runs both listings without
-  `GIT_GLOB_PATHSPECS`, `GIT_LITERAL_PATHSPECS` and `GIT_NOGLOB_PATHSPECS`, as `added_lines` runs
-  its diff without the variables that change its hunks.
-- kind: defect
-- found: 2026-11-11, the arbitrator's diagnosis of the second critic round of the pre-commit
-  ast-grep stage
-
 ### K155 · The docstring of `git_writes.py` and *Guard hooks* say that the settings template holds no rule for the lease push, but the template allows one form and denies three.
 
 - location: `hooks/guard/git_writes.py` `does not lift a matching`
@@ -950,17 +931,6 @@
 - kind: found late
 - found: #328
 
-### K168 · Three comments of `test-layout.jl` say "the groups that an empty `ARGS` runs", which is incomplete for the parallel form.
-
-- location: `scripts/test-layout.jl` `# the groups that an empty ARGS runs`
-- evidence: the comment `scripts/test-layout.jl` `# the groups that an empty ARGS runs`, the
-  docstring of `ci_groups` (`scripts/test-layout.jl` `function ci_groups(`) and the docstring of
-  `default_groups` (`scripts/test-layout.jl` `default_groups(repo) = something(`) say "an empty
-  `ARGS`". In the parallel form an `ARGS` of only `--` arguments, such as `["--jobs=3"]`, gives an
-  empty `SELECTED` and runs the same default groups. The rest of the file says "an empty selection".
-- kind: docs
-- found: #328
-
 ### K169 · On a case-insensitive file system, the launcher check refuses a `CLAUDE_CONFIG_DIR` that names `~/.config/claudex` with another case.
 
 - location: `hooks/guard/launcher.py` `if config != Path(home, ".config", "claudex").resolve():`
@@ -979,20 +949,6 @@
   list does not hold, so a home in which only that file of the layer exists gives no WARN.
 - kind: defect
 - found: 2026-11-15, the spec of part G4b of the sandbox plan
-
-### K171 · `ci_groups`, `ci_workflows`, `ci_once` and `ci_options` of `test-layout.jl` infer `Any` for a list that is a `Vector{String}` at run time.
-
-- location: `scripts/test-layout.jl` `gs = Vector{String}(gs)`
-- evidence: `Vector{String}(x)` on a value read from the parsed TOML, which is `Any`, does not
-  narrow for inference (`scripts/test-layout.jl` `gs = Vector{String}(gs)`,
-  `scripts/test-layout.jl` `return (Vector{String}(ws), problems)` and `scripts/test-layout.jl`
-  `return (Vector{String}(once), problems)`). `Base.return_types` gives
-  `Tuple{Any, Vector{String}}` for `ci_groups`, `ci_workflows` and `ci_once`, and
-  `Tuple{Bool, Any}` for `ci_options`. At run time the lists are `Vector{String}`: `ci_options` on
-  a file with `once = []` returns a `Tuple{Bool, Vector{String}}`. A `::Vector{String}` assertion
-  on each conversion fixes the inferred types.
-- kind: defect
-- found: 2026-11-17, the branch verifier of part E2a of the test-speed plan
 
 ### K172 · The worktree hook prints a traceback for a `WorktreeRemove` whose `worktree_path` holds a NUL byte.
 
@@ -1073,30 +1029,6 @@
   stages that read an index snapshot, would close it. Not reproduced: it needs a save during a
   commit.
 - kind: not verified
-- found: 2026-11-21, CodeRabbit on a pull request of the learning package
-
-### K182 · The `ci-groups` rule of `test-layout.jl` accepts a group name of `test/ci-groups.toml` that ends in a newline.
-
-- location: `scripts/test-layout.jl` `const CI_GROUP_NAME =`
-- evidence: `CI_GROUP_NAME = r"^[a-z][a-z0-9]*$"`, and PCRE's `$` also matches before a final
-  newline: `julia --startup-file=no -e 'println(occursin(r"^[a-z][a-z0-9]*$", "training\n"))'`
-  prints `true`; with `\z` in place of `$` it prints `false`, and `"training"` still matches. A
-  TOML string `"training\n"` therefore passes the rule at `scripts/test-layout.jl`
-  `occursin(CI_GROUP_NAME, g)`, and the `groups` jobs of the
-  workflows refuse it with `re.fullmatch`, so the failure shows in CI and not in the hook.
-- kind: defect
-- found: 2026-11-21, CodeRabbit on a pull request of the learning package
-
-### K183 · `tests_lines` of `test-layout.jl` takes the first child of a pair as its label, which is the operator for a pair in prefix form.
-
-- location: `scripts/test-layout.jl` `function tests_lines(`
-- evidence: `tests_lines` returns `JS.source_line(first(kids(f)))` for each pair `f` of `TESTS`.
-  `tests_table` accepts `(=>)(label, path)` as well as `label => path`. For the prefix form, the
-  first child is the operator, so a call that starts on the line before its label makes the rule
-  D10 read the wrong line. `tests_lines` of a file that holds
-  `const TESTS = ["broken" => ["a" => "a.jl", (=>)(` and, on the next line, `"b", "b.jl")]]`
-  returns `[1, 1]`; the label `"b"` is on line 2. No repository writes a pair in prefix form.
-- kind: defect
 - found: 2026-11-21, CodeRabbit on a pull request of the learning package
 
 ### K189 · The `--help` description of `harness worktree` says that the frontend has no worktree hook, and then runs the installed worktree hook.

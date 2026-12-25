@@ -7,7 +7,6 @@
   inference and stale wording (K168, K171, K182, K183).** `CI_GROUP_NAME` now anchors the end of
   a group name with `\z` instead of `$` so names ending in a newline are rejected (K182);
   `tests_lines` selects the label child for prefix `(=>)(label, path)` pairs so D10 checks the
-  label's line (K183); `ci_groups`, `ci_workflows`, `ci_once` and `ci_options` assert
-  `::Vector{String}` on TOML list conversions so their return types infer concretely (K171); and
-  three comments and docstrings now refer to "an empty selection" instead of "an empty `ARGS`"
-  (K168).
+  label's line (K183); `ci_groups`, `ci_workflows` and `ci_once` assert `::Vector{String}` on TOML
+  list conversions so their return types and `ci_options`'s infer concretely (K171); and three
+  comments and docstrings now refer to "an empty selection" instead of "an empty `ARGS`" (K168).
