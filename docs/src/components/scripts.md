@@ -771,6 +771,40 @@ Both `sync-labels` and `file` validate `<owner>` against `--allowed-owners` (def
 any refusal. The `migrate_known_issues_cases` function in `lib/harness/script_cases.py` tests all
 three subcommands with fixture files and a stub `gh`. No skill or agent calls it.
 
+## `screen-pdf.py`
+
+`screen-pdf.py` screens PDF files in three stages for text addressed to an AI system, language
+model, assistant, or automated reviewer, and prints one TSV row per flagged passage.
+
+```bash
+python3 screen-pdf.py [--stage {1,2,3}] [--model <name>] [--no-prefilter] [--ollama-url <url>] <pdf> ...
+python3 screen-pdf.py --measure <dataset.json> [--models <name> ...] --out <measurement.md> [--ollama-url <url>]
+```
+
+- **Stage 1 (hidden text, deterministic):** extracts each page's text spans with PyMuPDF (`fitz`)
+  and flags non-whitespace spans whose sRGB colour is white or near-white (all RGB channels at
+  least 240) or whose font size is below 2 pt.
+- **Stage 2 (keyword prefilter, deterministic):** passes on only visible chunks that name a
+  language or AI model, an AI, an assistant or AI agent, a reviewer or referee, or an instruction
+  to ignore prior rules.
+- **Stage 3 (guardian model, local Ollama):** evaluates only chunks from stages 1 and 2 (or every
+  chunk with `--no-prefilter`) through Ollama `/api/chat` with `logprobs: true`, computing the
+  `yes` probability from the decision token's log-probabilities against the custom criterion.
+
+Each report row holds six tab-separated columns: citation key, page number, passage (at most 300
+characters), stage (`1`, `2`, `1+3`, `2+3`, or `3`), probability, and model version. `--stage 1`,
+`--stage 2`, and `--model <name>` select the stages and model (`granite4.1-guardian:8b` by
+default). `--measure` runs each model with and without the prefilter in a fresh cold process on a
+labelled JSON dataset and writes a Markdown report with false alarms, seeded hits, time per chunk,
+and a one-line verdict against the false-alarm (`< 1%`) and hit (`> 90%`) bounds.
+
+The script enforces local-only operation by refusing any Ollama URL outside `http://localhost`,
+`127.0.0.1`, or `[::1]` before opening a connection, connects directly without proxy redirection,
+never modifies any PDF or `metadata.json`, and exits 0 even when passages are flagged (exit 2 on
+usage errors or refusals). The `screen_pdf_cases` function in `lib/harness/script_cases.py` tests
+all three stages, refusals, `logprobs` parsing, and `--measure` using synthetic PDF fixtures, a
+stub `fitz` module, and a local stub Ollama transport. No skill or agent calls it.
+
 ## `startup-tokens.py`
 
 `startup-tokens.py` measures the size of the context at the start of each session. It reads the
