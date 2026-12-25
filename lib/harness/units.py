@@ -18,7 +18,9 @@ templates of the profile. JOBS pairs them. `harness test` renders each with
   puts it first on its `PATH`: macOS only, and checked as a `PATH` element is below; and after
   the pair OFFLINE, `JULIA_PKG_OFFLINE=true`, in such a plist alone: its Seatbelt profile can
   close the network, and the Linux unit keeps it. Any other value of the variable, and the
-  variable in another plist, is a difference;
+  variable in another plist, is a difference. `kaimon.service` alone sets the pair CUDA_LIMIT,
+  `JULIA_CUDA_HARD_MEMORY_LIMIT=80GiB`: any other value, and the variable in another unit or in a
+  plist, is a difference;
 - the timer's triggers are exactly those the plist implies: `OnCalendar` for
   `StartCalendarInterval`, `OnUnitActiveSec` for `StartInterval`, and `OnActiveSec=0` for
   `RunAtLoad`; a job with no schedule has no timer, and starts at login
@@ -73,6 +75,8 @@ SEATBELT = ["/usr/bin/sandbox-exec", "-f"]
 # Kaimon's Seatbelt profile allows no package server, so Pkg starts offline there, and the Linux
 # unit keeps the network.
 OFFLINE = ("JULIA_PKG_OFFLINE", "true")
+# The one pair of Environment that Kaimon's unit sets and its plist does not: macOS has no CUDA.
+CUDA_LIMIT = ("JULIA_CUDA_HARD_MEMORY_LIMIT", "80GiB")
 # The program in ~/.local/bin that the unit of a job runs as its `ExecStopPost`, outside `jobbox`:
 # the server phase of julia-update on Linux, which its plist has no part for.
 SERVER_PHASES = {"julia-update": "julia-update-server"}
@@ -265,6 +269,15 @@ def without_offline(program: list[str], variables: dict[str, str]) -> dict[str, 
     return {k: v for k, v in variables.items() if k != name}
 
 
+def without_cuda_limit(job: str, variables: dict[str, str]) -> dict[str, str]:
+    """The Environment `variables` of a unit without the pair CUDA_LIMIT, where `job` is Kaimon's
+    and the variable has that value; else `variables`."""
+    name, value = CUDA_LIMIT
+    if job != "kaimon" or variables.get(name) != value:
+        return variables
+    return {k: v for k, v in variables.items() if k != name}
+
+
 def program_problems(start: str, post: str | None, program: list[str], job: str, home: str) -> list[str]:
     """What differs between the `ExecStart` line `start` and the `ExecStopPost` line `post` of the
     unit of `job` and the `ProgramArguments` `program` of its plist: the unit starts its program
@@ -302,11 +315,12 @@ def job_problems(service, timer, plist, filesystem, home):
         return problems
     program = cast("list[str]", plist["ProgramArguments"])
     unit = cast("dict[str, list[tuple[str, str]]]", service)
+    job = cast("str", plist["Label"]).rsplit(".", 1)[-1]
     started = program_problems(
         cast("str | None", one(unit, "Service", "ExecStart")) or "",
         cast("str | None", one(unit, "Service", "ExecStopPost")),
         program,
-        cast("str", plist["Label"]).rsplit(".", 1)[-1],
+        job,
         cast("str", home),
     )
     if one(service, "Service", "WorkingDirectory") != plist.get("WorkingDirectory"):
@@ -314,9 +328,10 @@ def job_problems(service, timer, plist, filesystem, home):
             f"WorkingDirectory {one(service, 'Service', 'WorkingDirectory')} is not "
             f"{plist.get('WorkingDirectory')}"
         )
-    env, penv = environment(service), plist.get("EnvironmentVariables", {})
+    env = without_cuda_limit(job, cast("dict[str, str]", environment(unit)))
+    variables = cast("dict[str, dict[str, str]]", plist).get("EnvironmentVariables", {})
     penv, shim_problems = without_shims(
-        program, cast("dict[str, str]", penv), cast("dict[str, list[str]]", filesystem), cast("str", home)
+        program, variables, cast("dict[str, list[str]]", filesystem), cast("str", home)
     )
     penv = without_offline(program, penv)
     if env != penv:
@@ -496,6 +511,7 @@ def selftest():
     offline = "<key>JULIA_PKG_OFFLINE</key>\n        <string>true</string>"
     offline_false = offline.replace("<string>true</string>", "<string>false</string>")
     git_prompt = "<key>GIT_TERMINAL_PROMPT</key>"
+    cuda_limit = f"Environment={CUDA_LIMIT[0]}={CUDA_LIMIT[1]}\n"
     mutants = [
         ("kaimon.service without Restart=always", [("systemd/kaimon.service", "Restart=always\n", "")]),
         (
@@ -709,6 +725,24 @@ def selftest():
                     "systemd/kaimon.service",
                     "Environment=KAIMON_QDRANT_MANAGED=off\n",
                     "Environment=KAIMON_QDRANT_MANAGED=off\nEnvironment=JULIA_PKG_OFFLINE=true\n",
+                )
+            ],
+        ),
+        (
+            "another CUDA memory limit in kaimon.service",
+            [("systemd/kaimon.service", cuda_limit, "Environment=JULIA_CUDA_HARD_MEMORY_LIMIT=100%\n")],
+        ),
+        (
+            "the CUDA memory limit in claude-autocommit.service",
+            [("systemd/claude-autocommit.service", "Environment=PATH=", f"{cuda_limit}Environment=PATH=")],
+        ),
+        (
+            "the CUDA memory limit in kaimon.plist too",
+            [
+                (
+                    "launchagents/kaimon.plist",
+                    offline,
+                    f"<key>{CUDA_LIMIT[0]}</key>\n<string>{CUDA_LIMIT[1]}</string>\n{offline}",
                 )
             ],
         ),

@@ -31,10 +31,11 @@ RestartSec=60
 # own, apart from PoCL's default ~/.cache/pocl, which a sandboxed command may write; `harness setup`
 # creates the directory before it starts the job. The same values as the plist, whose PATH starts with the directory of a `ps`
 # shim for its Seatbelt profile on macOS.
-# JULIA_CUDA_HARD_MEMORY_LIMIT is in this unit only. It caps the GPU memory that CUDA.jl allocates
-# in each Julia session. Where the GPU shares the system's memory, a job with no cap can use all of
-# it, and the kernel then kills other programs, the desktop session among them. The cap holds for
-# one process: two large sessions together can still fill the memory.
+# JULIA_CUDA_HARD_MEMORY_LIMIT is in this unit only. It caps the device memory that CUDA.jl
+# allocates in each Julia session, and not unified or host memory. Where the GPU shares the
+# system's memory, a job with no cap can use all of it, and the kernel then kills other programs,
+# the desktop session among them. The cap holds for one process: two large sessions together can
+# still fill the memory.
 Environment=JULIA_APPS_JULIA_CMD={home}/.juliaup/bin/julia
 Environment=PATH={home}/.juliaup/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
 Environment=KAIMON_QDRANT_MANAGED=off

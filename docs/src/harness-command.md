@@ -1850,7 +1850,8 @@ each unit and its plist in `launchagents/` with `examples/profile.toml`. Then it
 describe one job: the program and its arguments, after the `sandbox-exec -f <profile>` that the
 plist starts with on macOS, the working directory, the environment and its `PATH`, after the
 shim directory `~/.config/research-harness/sandbox/shims` that such a plist may put first on its
-`PATH` and after the pair `JULIA_PKG_OFFLINE=true`, which such a plist alone may set,
+`PATH`, after the pair `JULIA_PKG_OFFLINE=true`, which such a plist alone may set, and after the
+pair `JULIA_CUDA_HARD_MEMORY_LIMIT=80GiB`, which `kaimon.service` alone may set,
 the timer's triggers, the start at login, and `Restart=always` where the plist has
 `KeepAlive`. A section, a key or a repeated key that the check does not read is a problem. A
 continued line is a problem too. Every element of the `PATH` must be an absolute directory that
