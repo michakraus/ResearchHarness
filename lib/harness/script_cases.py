@@ -4126,7 +4126,7 @@ def migrate_file_cases(
         f"migrate file dry-run creates zero issues and writes no --map-out -> "
         f"exit {p_dry.returncode}, creates {len(dry_creates)}, map exists {map_out.exists()}",
     )
-    # --apply: skips K1 and K2, creates only K3 and K4 via --body-file, writes --map-out.
+    # --apply: skips K1, K2 and K5, creates only K3 and K4 via --body-file, writes --map-out.
     log.unlink(missing_ok=True)
     p_apply = migrate_run(
         [
