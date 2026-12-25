@@ -439,15 +439,6 @@
 - kind: defect
 - found: 2026-10-29, the critics of the guard core
 
-### K119 · The `gh api` check answers the first part that does not pass, so an `ask` before a `deny` is `ask`.
-
-- location: `hooks/guard/gh_api_writes.py` `def verdict_of(`
-- evidence: `verdict_of` returns at the first part that asks, so
-  `gh api -X POST repos/example-org/X/issues && gh api -X DELETE repos/example-org/X` is `ask`, not
-  `deny`.
-- kind: defect
-- found: 2026-10-29, the critics of the guard core
-
 ### K151 · The `gh api` check reads a cluster of short flags such as `-if` or `-iq` as no option, so it can read another endpoint than `gh` sends to.
 
 - location: `hooks/guard/gh_api_writes.py` `def option(`
@@ -608,15 +599,6 @@
   No probe has been run for these.
 - kind: not verified
 - found: 2026-11-02, a review of the hook rollout's pull requests
-
-### K137 · `srt_settings` raises a bare `KeyError` for a frontend that the policy does not name.
-
-- location: `lib/harness/sandbox.py` `mine = policy.frontends[frontend]`
-- evidence: `policy.frontends[frontend]` has no guard, so `srt_settings("codex", …)` ends with
-  `KeyError: 'codex'`, not with a `HarnessError`. Every caller passes a name of `FRONTENDS`, and
-  `load_policy` requires a table for each of them, so no command reaches it.
-- kind: defect
-- found: 2026-11-08, the review of the srt settings' pull request
 
 ### K138 · The shell checks of the guard do not read a word that an expansion makes, a script on standard input, or a script nested more than three levels deep.
 
@@ -994,17 +976,6 @@
 - kind: defect
 - found: 2026-11-17, the branch verifier of part E2a of the test-speed plan
 
-### K172 · The worktree hook prints a traceback for a `WorktreeRemove` whose `worktree_path` holds a NUL byte.
-
-- location: `hooks/worktree.py` `path = Path(where).resolve()`
-- evidence: `remove` calls `Path(where).resolve()` on the payload's `worktree_path`, which raises
-  `ValueError: lstat: embedded null character in path`, and `handle` does not catch it:
-  `printf '%s' '{"hook_event_name":"WorktreeRemove","worktree_path":"/a\u0000b"}' | python3.14
-  hooks/worktree.py` ends in that traceback, with exit 1. The payload gives the same traceback on
-  `f3a56a15`. Through the worktree broker, the traceback comes back as the reply's `stderr`.
-- kind: defect
-- found: 2026-11-17, the fix round of part G3a of the sandbox plan
-
 ### K175 · The worktree hook's `git fetch` reads a legacy `.git/remotes/<name>` or `.git/branches/<name>` file, whose URL the config check does not see.
 
 - location: `hooks/worktree.py` `proc = run_git("fetch", "--quiet", "origin"`
@@ -1126,18 +1097,6 @@
 - kind: defect
 - found: 2026-11-22, the advisor's ruling on part G3d of the sandbox plan; the signal path, a
   critic of the same part
-
-### K191 · The worktree hook's `parse_version` raises `ValueError` on a version part of digits that are not ASCII, so a create ends in a traceback after it has made the worktree.
-
-- location: `hooks/worktree.py` `not all(p.isdigit() for p in parts)`
-- evidence: `parse_version` tests each part with `p.isdigit()`, which holds for `"²"`, and then
-  `int(p)` raises: `parse_version("1.²")` raises `ValueError: invalid literal for int() with
-  base 10: '²'`. `copy_manifest` calls `manifest_fits`, which calls `parse_version` on each
-  version of the main checkout's `Manifest.toml`, outside its `try`, and `create` calls
-  `copy_manifest` after `git worktree add`. A test of `p.isascii() and p.isdigit()` returns None
-  instead.
-- kind: defect
-- found: 2026-11-22, a critic of part G3d of the sandbox plan
 
 ### K192 · Under `agentbox`, the GPU shell check of oh-my-pi and OpenCode passes a shell `Pkg.test`, or a `test/runtests.jl` run, of a package whose `[deps]` hold a GPU package.
 
@@ -1451,38 +1410,6 @@
   the same way.
 - kind: missing test
 - found: 2026-12-07, the critic of the branch `dispatcher-route/part-b`
-
-### K271 · No case of `harness test sandbox` bounds the wait of `agentbox` for the worktree broker at 5 seconds.
-
-- location: `sandbox/agentbox` `set -- "$3" 50`
-- evidence: `broker` counts 50 steps of `sleep 0.1` (`set -- "$3" 50`). With `50` changed to
-  `100`, a wait of 10 seconds, `harness test sandbox` gives `358 cases, 0 wrong`: no stub writes
-  its address file after more than 5 seconds. The launcher of `4708d5c8` has the same loop
-  (`set -- "$3" 50`, `sleep 0.1`) for its socket, with no case either.
-- kind: missing test
-- found: 2026-12-07, the critics of the branch `agentbox/broker-tcp`
-
-### K272 · `agentbox` accepts a broker address with port 0 or a port above 65535.
-
-- location: `sandbox/agentbox` `127.0.0.1: | 127.0.0.1:*[!0-9]*) return 0 ;;`
-- evidence: `address` takes `127.0.0.1:` and any digits as the address, so a line
-  `127.0.0.1:0 <token>` or `127.0.0.1:99999999 <token>` is exported as `AGENTBOX_BROKER`. The
-  client of `hooks/worktree.py` `if not 1 <= port <= PORTS:` then refuses a port outside 1 to
-  `PORTS` (65535), and the worktree hook fails closed there instead of at the launcher. The broker
-  binds `127.0.0.1:0` and writes the port that the system gives, so it writes no such line.
-- kind: defect
-- found: 2026-12-07, the critic of the branch `agentbox/broker-tcp`; the form
-  `127.0.0.1:<digits>` of the launcher's fail-closed requirement of that branch's spec
-
-### K273 · The form check of the broker's address line in `agentbox` has not run under the `/bin/sh` of macOS.
-
-- location: `sandbox/agentbox` `*[!0-9a-fA-F]*) return 0 ;;`
-- evidence: `address` refuses a token with `*[!0-9a-fA-F]*` and a port with `*[!0-9]*`. The
-  probes of the branch ran these patterns under bash 5 `--posix` and dash, with
-  `LC_ALL=en_US.UTF-8`. Not run: bash 3.2, the `/bin/sh` of macOS, where a bracket range can
-  follow the collation of the locale.
-- kind: not verified
-- found: 2026-12-07, the critic of the branch `agentbox/broker-tcp`
 
 ### K274 · The read split of the worktree broker matches a glob deny with Python's grammar, which differs from srt's for `[!x]` and for a `**` inside a name.
 

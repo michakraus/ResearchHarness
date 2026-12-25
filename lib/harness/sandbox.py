@@ -4678,12 +4678,13 @@ def broker_cases(check: Check, root: pathlib.Path) -> None:
     `--settings <home>/BROKER_DIR/<pid>-box.json` first, and its environment holds the variables of
     `Box.broker`; no argument of srt or of the interpreter holds the token; the directory has mode
     700, also where it had another; broker.log is in the run directory; stderr is empty. Then
-    `broker_edge_cases`. With no interpreter, an interpreter that is not executable, no hook file, a
-    file where the directory belongs, an interpreter that writes no address file, or an address
-    file whose line is not `127.0.0.1:<digits> <64 hex digits>`: srt runs with the settings file of
-    the policy name, with no AGENTBOX_BROKER and no AGENTBOX_BROKER_TOKEN and with AGENTBOX_SETTINGS
-    that file, also where the caller set all three, and stderr holds one line that names the cause.
-    So does an address file whose line has no newline."""
+    `broker_edge_cases` and `broker_address_cases`. With no interpreter, an interpreter that is not
+    executable, no hook file, a file where the directory belongs, an interpreter that writes no
+    address file, or an address file whose line is not `127.0.0.1:<port> <64 hex digits>` with a
+    port from 1 to 65535: srt runs with the settings file of the policy name, with no
+    AGENTBOX_BROKER and no AGENTBOX_BROKER_TOKEN and with AGENTBOX_SETTINGS that file, also where
+    the caller set all three, and stderr holds one line that names the cause. So does an address
+    file whose line has no newline."""
     policies = {"claude": "claude", "opencode": "opencode", "omp": "omp", "agy": "antigravity"}
     for name, policy in policies.items():
         box = Box.fresh(root / "started", name)

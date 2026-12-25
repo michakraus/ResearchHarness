@@ -4473,7 +4473,8 @@ def worktree_git_cases() -> tuple[int, int]:
         and "NUL byte" in proc.stderr
         and proc.stderr.count("\n") == 1
         and not started,
-        f"a worktree_path that holds a NUL byte: exits 1 with one line of the hook and starts no git: {said(proc)}",
+        f"a worktree_path that holds a NUL byte: exits 1 with one line of the hook and starts no git: "
+        f"{said(proc)}",
     )
     broker_unit_cases(hook, report)
 
