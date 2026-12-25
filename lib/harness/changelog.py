@@ -117,7 +117,7 @@ def validate_heading(heading: str | None) -> str | None:
     """Verify an explicit `--heading` value is a single-line non-empty level-2 Markdown heading."""
     if heading is None:
         return None
-    if not heading.startswith("## ") or heading != heading.strip() or "\n" in heading or "\r" in heading:
+    if not heading.startswith("## ") or heading != heading.strip() or len(heading.splitlines()) != 1:
         raise HarnessError(
             f"--heading {heading!r} must be a single-line non-empty '## ' heading"
             " without leading or trailing whitespace"
@@ -893,6 +893,22 @@ def selftest() -> tuple[int, int]:
             "## Next\rInjected",
             "##\tNext",
             " ## Next",
+            "## Next\vInjected",
+            "## Next\v",
+            "## Next\fInjected",
+            "## Next\f",
+            "## Next\x1cInjected",
+            "## Next\x1c",
+            "## Next\x1dInjected",
+            "## Next\x1d",
+            "## Next\x1eInjected",
+            "## Next\x1e",
+            "## Next\x85Injected",
+            "## Next\x85",
+            "## Next\u2028Injected",
+            "## Next\u2028",
+            "## Next\u2029Injected",
+            "## Next\u2029",
         ):
             check_(
                 raises(
@@ -1094,6 +1110,45 @@ def selftest() -> tuple[int, int]:
             f"CRLF in CHANGELOG.md raises HarnessError and writes nothing -> {msg_crlf!r}",
         )
 
+        # Unreadable CHANGELOG.md fails closed with HarnessError and leaves files intact.
+        def unreadable_error(path: pathlib.Path, fn: Callable[[], object]) -> str | None:
+            path.chmod(0o000)  # not private: test fixture
+            try:
+                return raises(fn)
+            finally:
+                path.chmod(0o644)
+
+        unreadable_cl_root = repo(pkg_cl)
+        cl_unreadable = unreadable_cl_root / "CHANGELOG.md"
+        orig_cl_bytes = cl_unreadable.read_bytes()
+        unreadable_frag = fragment(unreadable_cl_root, "a.fix.md", "* Fix.\n")
+        msg_unreadable_dry = unreadable_error(
+            cl_unreadable,
+            lambda: cmd_changelog(
+                argparse.Namespace(check=None, apply=False, root=unreadable_cl_root, heading=None),
+                root,
+                env,
+            ),
+        )
+        msg_unreadable_cl = unreadable_error(
+            cl_unreadable,
+            lambda: cmd_changelog(
+                argparse.Namespace(check=None, apply=True, root=unreadable_cl_root, heading=None),
+                root,
+                env,
+            ),
+        )
+        check_(
+            msg_unreadable_dry is not None
+            and msg_unreadable_dry.startswith("CHANGELOG.md: ")
+            and msg_unreadable_cl is not None
+            and msg_unreadable_cl.startswith("CHANGELOG.md: ")
+            and msg_unreadable_cl != "CHANGELOG.md: no such file"
+            and cl_unreadable.read_bytes() == orig_cl_bytes
+            and unreadable_frag.is_file(),
+            f"unreadable CHANGELOG.md raises HarnessError and writes nothing -> {msg_unreadable_cl!r}",
+        )
+
         # Sectioned validation: empty, CR, non-UTF-8, malformed suffixes in package repos and mixed sets.
         for label, bad_name, bad_text in [
             ("empty sectioned fragment", "bad.fix.md", ""),
@@ -1266,14 +1321,27 @@ def selftest() -> tuple[int, int]:
         (tr_root / "lib").mkdir(exist_ok=True)
         (tr_root / "lib" / "z3.py").write_text("z3 = 1\n")
         git(tr_root, ["add", "lib/z3.py"], env)
-        bad_msg = tr_root / ".git" / "nonutf8-msg"
-        bad_msg.write_bytes(b"Refactor z3\n\nChangelog: \xffnone\n")
-        dated_tr = dict(
-            env,
-            GIT_AUTHOR_DATE="2026-02-04T12:00:00Z",
-            GIT_COMMITTER_DATE="2026-02-04T12:00:00Z",
+        nonutf8_tree = git(tr_root, ["write-tree"], env).stdout.strip()
+        nonutf8_parent = git(tr_root, ["rev-parse", "HEAD"], env).stdout.strip()
+        nonutf8_raw = (
+            f"tree {nonutf8_tree}\nparent {nonutf8_parent}\n"
+            "author changelog <changelog@example.org> 1770206400 +0000\n"
+            "committer changelog <changelog@example.org> 1770206400 +0000\n\n"
+        ).encode("ascii") + b"Refactor z3\n\nChangelog: \xffnone\n"
+        nonutf8_sha = (
+            subprocess.run(
+                [shutil.which("git") or "git", "hash-object", "-t", "commit", "-w", "--stdin"],
+                cwd=tr_root,
+                env=env,
+                input=nonutf8_raw,
+                capture_output=True,
+                check=True,
+                timeout=60,
+            )
+            .stdout.decode("ascii")
+            .strip()
         )
-        git(tr_root, ["commit", "-q", "-F", str(bad_msg)], dated_tr)
+        git(tr_root, ["reset", "-q", "--hard", nonutf8_sha], env)
         check_(
             quiet(lambda: check(tr_root, "main", env))[0] == 1,
             "--check: non-UTF-8 trailer value exits 1 without crashing",

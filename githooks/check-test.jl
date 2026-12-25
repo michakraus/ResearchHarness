@@ -426,6 +426,41 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
             code, _ = range_check([Dict(CODE) => "Refactor f\n\nChangelog: none needed"])
             @test code == 1
         end
+        @testset "log.showSignature=true does not spoof a Changelog: none trailer" begin
+            repo, env = fixture([]; base = FRAGMENT_BASE)
+            dir = dirname(repo)
+            fake_gpg = joinpath(dir, "fakegpg")
+            write(fake_gpg, "#!/bin/sh\necho none >&2\nexit 0\n")
+            chmod(fake_gpg, 0o755)
+            write_files(repo, Dict(CODE))
+            run(pipeline(setenv(`git -C $repo add -A`, env); stdout = devnull))
+            tree_sha = strip(read(setenv(`git -C $repo write-tree`, env), String))
+            parent_sha = strip(read(setenv(`git -C $repo rev-parse HEAD`, env), String))
+            raw_file = joinpath(dir, "signed-commit")
+            write(
+                raw_file,
+                "tree $tree_sha\nparent $parent_sha\n" *
+                "author Fixture <fixture@example.invalid> 1700000000 +0000\n" *
+                "committer Fixture <fixture@example.invalid> 1700000000 +0000\n" *
+                "gpgsig -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----\n\n" *
+                "Signed commit without changelog trailer\n",
+            )
+            signed_sha = strip(
+                read(
+                    pipeline(
+                        setenv(`git -C $repo hash-object -t commit -w --stdin`, env);
+                        stdin = raw_file,
+                    ),
+                    String,
+                ),
+            )
+            run(pipeline(setenv(`git -C $repo reset -q --hard $signed_sha`, env); stdout = devnull))
+            run(pipeline(setenv(`git -C $repo config log.showSignature true`, env); stdout = devnull))
+            run(pipeline(setenv(`git -C $repo config gpg.openpgp.program $fake_gpg`, env); stdout = devnull))
+            code, out = check(repo, env, "range", "main", "topic")
+            @test code == 1
+            @test occursin("changelog: FAILED", out)
+        end
         @testset "an entry on main after the fork point is not the topic's" begin
             code, _ = range_check([Dict(CODE) => "f"];
                 base = Dict("CHANGELOG.md" => unreleased("* Something of main.")))
