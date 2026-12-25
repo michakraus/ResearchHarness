@@ -974,7 +974,6 @@ end
         @test !occursin("not staged", out * err)
     end
 
-    # Under the variable, `*.jl` lists the staged files of the root only, so the file is there.
     @testset "GIT_GLOB_PATHSPECS does not stop the refusal of a partly staged file" begin
         repo, env = fixture(FORMATTED; extra = ["top.jl" => "t(x) = x\n"])
         write(joinpath(repo, "top.jl"), "t(x) = 2x\n")
@@ -982,6 +981,15 @@ end
         code, out, err = capture(`bash $HOOK`, repo, env)
         @test code == 1
         @test occursin("pre-commit: top.jl has changes that are not staged", out * err)
+    end
+
+    @testset "GIT_GLOB_PATHSPECS, GIT_LITERAL_PATHSPECS and GIT_NOGLOB_PATHSPECS do not hide staged files below the root" begin
+        for var in ("GIT_GLOB_PATHSPECS", "GIT_LITERAL_PATHSPECS", "GIT_NOGLOB_PATHSPECS")
+            code, out = run_hook(PROBE; extra = [SGCONFIG], vars = Dict(var => "1"))
+            @test code == 1
+            @test occursin("ast-grep: FAILED", out)
+            @test occursin("    src/Fixture.jl:4: debug-probe: ", out)
+        end
     end
 
     @testset "an indented, single-quoted name runs the load test" begin
@@ -1394,8 +1402,16 @@ end
         @test occursin("ast-grep: skipped — ast-grep applied no rule to the staged files", out)
     end
 
-    # Under this variable the hook's list of staged `*.jl` files holds no file below src/, so
-    # only a direct call reaches `added_lines` with it.
+    @testset "staged ignores GIT_GLOB_PATHSPECS, GIT_LITERAL_PATHSPECS and GIT_NOGLOB_PATHSPECS" begin
+        repo, env = fixture(FORMATTED; extra = ["top.jl" => "t(x) = x\n"])
+        for var in ("GIT_GLOB_PATHSPECS", "GIT_LITERAL_PATHSPECS", "GIT_NOGLOB_PATHSPECS")
+            files = withenv(env..., var => "1") do
+                cd(() -> Base.invokelatest(hook.staged, "--diff-filter=ACMRT", "--", "*.jl"), repo)
+            end
+            @test sort(files) == ["src/Fixture.jl", "top.jl"]
+        end
+    end
+
     @testset "added_lines ignores GIT_GLOB_PATHSPECS" begin
         repo, env = two_hunks()
         lines = withenv(env..., "GIT_GLOB_PATHSPECS" => "1") do
@@ -1404,7 +1420,6 @@ end
         @test lines == [4:4, 8:8]
     end
 
-    # As for `added_lines`, only a direct call reaches a file below src/ with the variable set.
     @testset "unstaged ignores GIT_GLOB_PATHSPECS" begin
         repo, env = fixture(FORMATTED)
         write(joinpath(repo, "src", "Fixture.jl"), MISFORMATTED)

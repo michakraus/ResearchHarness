@@ -169,19 +169,20 @@ function tests_lines(file)
         is_def(Expr(s), :TESTS) || continue
         table = kids(kids(s)[1])[2]
         # the line of the label: a pair's own range starts at the line break before it
-        return [JS.source_line(first(kids(f))) for g in kids(table)
+        return [JS.source_line(JS.is_infix_op_call(f) ? first(kids(f)) : kids(f)[2])
+                for g in kids(table)
                 for f in kids(last(kids(g)))]
     end
     return Int[]
 end
 
 const GROUP_NAMES = ("core", "slow", "doctests", "metal", "cuda", "broken")
-# the groups that an empty ARGS runs where test/ci-groups.toml does not list them
+# the groups that an empty selection runs where test/ci-groups.toml does not list them
 const DEFAULT_GROUPS = ["core", "slow"]
 # the groups that run outside the CI test jobs, so a group file names none of them
 const OWN_JOB_GROUPS = ("doctests", "metal", "cuda", "broken")
 # a group of test/ci-groups.toml, as it ends a job name
-const CI_GROUP_NAME = r"^[a-z][a-z0-9]*$"
+const CI_GROUP_NAME = r"^[a-z][a-z0-9]*\z"
 # an extra workflow of test/ci-groups.toml, and the installed ones it may not name, in lower case
 # because APFS finds `ci.yml` as CI.yml
 const CI_WORKFLOW_NAME = r"^[A-Za-z0-9_-]+\.yml$"
@@ -319,7 +320,7 @@ end
 The groups of `test/ci-groups.toml`, which CI runs as one job each, and the reasons the file is not
 in form. `groups` is `nothing` where the file is absent, or where it gives no list of names.
 
-The file is `groups = [...]`, the groups that an empty `ARGS` runs: `core`, `slow` and the
+The file is `groups = [...]`, the groups that an empty selection runs: `core`, `slow` and the
 repository's own groups, each a name of lower-case letters and digits, and none of the groups that
 run outside the CI test jobs. An optional `workflows = [...]` names extra workflow files of
 `.github/workflows/`, such as `Metal.yml`, whose jobs are required checks too (`ci_workflows`).
@@ -341,7 +342,7 @@ function ci_groups(repo)
     gs = get(toml, "groups", nothing)
     gs isa Vector && !isempty(gs) && all(g -> g isa String, gs) ||
         return (nothing, ["test/ci-groups.toml has no `groups` list of names"])
-    gs = Vector{String}(gs)
+    gs = Vector{String}(gs)::Vector{String}
     problems = String[]
     for k in sort!(collect(setdiff(keys(toml), ["groups", "workflows", "split", "once"])))
         push!(problems,
@@ -387,7 +388,7 @@ function ci_workflows(repo, toml)
         isfile(joinpath(repo, ".github", "workflows", w)) ||
             push!(problems, "workflow \"$w\" of test/ci-groups.toml is not in .github/workflows/")
     end
-    return (Vector{String}(ws), problems)
+    return (Vector{String}(ws)::Vector{String}, problems)
 end
 
 """
@@ -413,7 +414,7 @@ function ci_once(toml, groups)
         count(==(g), once) > 1 &&
             push!(problems, "group \"$g\" is in `once` of test/ci-groups.toml more than once")
     end
-    return (Vector{String}(once), problems)
+    return (Vector{String}(once)::Vector{String}, problems)
 end
 
 """
@@ -435,7 +436,7 @@ function ci_options(repo)
     return (split, isempty(problems) ? once : String[])
 end
 
-"The groups that an empty `ARGS` runs in `repo`, outside the platform groups."
+"The groups that an empty selection runs in `repo`, outside the platform groups."
 default_groups(repo) = something(first(ci_groups(repo)), DEFAULT_GROUPS)
 
 "The group names that `repo` may use: the convention's, and those of its `test/ci-groups.toml`."
