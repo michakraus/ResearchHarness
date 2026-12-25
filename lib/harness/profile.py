@@ -37,7 +37,8 @@ is no value (`values`). The render-only `providers` is no key of the profile: `h
 fills it from providers.toml, and `render` and `leaks` give it as {}, so that the template renders
 no provider (`context`). `autocommit_branch` is never missing: without it, `load` gives `main` on
 the machine whose short host name is `template_host` or without `template_host`, and
-`memory/<short host name>` on every other (`branch_default`).
+`memory/<short host name>` on every other (`branch_default`). Nor is `cuda_memory_limit`: it is
+"0" without the key.
 The optional table `[setup]` holds the choices of this machine (`setup_table`): `frontends`, the
 frontends whose layers `harness install` installs, and `components`, of which `julia` makes
 `harness install` install the Julia environment; both are required in the table, each a list of
@@ -439,8 +440,8 @@ def expand_home(
 
 def values(profile: Profile) -> dict[str, str | list[str]]:
     """The values of `profile` by name, as a template reads them, and `harness get` for each key but
-    `develop`: each field but `setup`, a tuple as a list, and no optional string that the profile
-    leaves unset, so that a placeholder of one is an error, as for a key that the profile lacks."""
+    `develop`: each field but `setup`, a tuple as a list, and no optional string that is "" without
+    its key, so that a placeholder of one that the profile leaves unset is an error."""
     out: dict[str, str | list[str]] = {
         "home": profile.home,
         "harness": profile.harness,
@@ -3125,8 +3126,8 @@ def branch_cases():
 
 def selftest():
     """The render's cases, the tree-name cases, the cases of `home` and `~`, of `autocommit_branch`,
-    of the schema of the profile and of the model tables, the cases of `--commits`, and the
-    `origin` case, the kit case, the case with no environment, the cases of an
+    of `cuda_memory_limit`, of the schema of the profile and of the model tables, the cases of
+    `--commits`, and the `origin` case, the kit case, the case with no environment, the cases of an
     environment without the tools of the strict profile, the cases of a check of the strict profile
     that fails, the branch cases and the cases of a push to main of the pre-push hook:
     (number of cases, number wrong)."""

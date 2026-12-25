@@ -1324,7 +1324,7 @@ the profile does not have, the subcommand exits with status 2. Every subcommand 
 every machine when `template_host` is not set, and `memory/<short host name>` on every other
 machine. The template
 host is the machine whose Claude Code memory is the template for the other machines; the profile
-key `template_host` names it by its short host name.
+key `template_host` names it by its short host name. `cuda_memory_limit` is `0` without its key.
 `get` prints one value, one line for each item of a list; on a key that the profile does not
 have, it exits with status 2. `render` of the settings template also adds its network rules
 (`network.py`). Each subcommand loads the profile into a frozen dataclass, `Profile`, and exits
@@ -1861,8 +1861,9 @@ too. An empty element,
 which means the working directory, is a problem. The cases also apply a mutant to the rendered
 templates and expect a problem: for example a removed restart, an extra trigger or a
 session-writable directory on the `PATH`. Last, they check that `render` gives
-`autocommit_branch` its default when the profile has no such key: `main`, and
-`memory/<short host name>` on a host that is not the template host. One case checks that the
+`cuda_memory_limit` and `autocommit_branch` their defaults when the profile has no such key: `0`
+for the first; for the second `main`, and `memory/<short host name>` on a host that is not the
+template host. One case checks that the
 plist and the unit of `claude-autocommit` start the interpreter that `bin/harness` names by
 default for the profile's home, with the installed copy of the script as its argument; another,
 that those of `worktree-sweep` start the same interpreter on the installed worktree hook with

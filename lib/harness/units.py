@@ -39,6 +39,7 @@ The module has no subcommand; its cases run in `harness test`.
 """
 
 import contextlib
+import dataclasses
 import fnmatch
 import io
 import os
@@ -422,8 +423,8 @@ def render_default(template, text):
 
 
 def selftest():
-    """The units against the plists, the mutants of the cases, and the default of
-    `autocommit_branch`: (number of cases, number wrong)."""
+    """The units against the plists, the mutants of the cases, and the values and defaults of
+    `cuda_memory_limit` and `autocommit_branch`: (number of cases, number wrong)."""
     wrong = n = 0
 
     def check(ok, label):
@@ -809,7 +810,11 @@ def selftest():
             f"PATH {element} below the real path of a symlinked TMPDIR -> session-writable {got}",
         )
 
-    # The CUDA memory limit of kaimon.service: the profile's `cuda_memory_limit`, else 0, no limit.
+    # The CUDA memory limit of kaimon.service: the profile's `cuda_memory_limit`, else 0, no limit. A
+    # unit rendered with a limit describes the job of its plist too.
+    limited = dataclasses.replace(dummy, cuda_memory_limit="64GiB")
+    problems = check_jobs(limited)["systemd/kaimon.service"]
+    check(not problems, f"kaimon.service with a limit describes the job of its plist -> {problems}")
     for text, want in [("", "0"), ('cuda_memory_limit = "64GiB"\n', "64GiB")]:
         got = render_default("systemd/kaimon.service", profile.profile_text(home='"/h"') + text)
         lines = [line for line in (got or "").splitlines() if line.startswith(f"Environment={CUDA_LIMIT}=")]
