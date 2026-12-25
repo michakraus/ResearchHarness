@@ -46,9 +46,9 @@ with each set of manifests, and checks the pair that each gets.
 Known issues. An entry of `KNOWN_ISSUES.md` cites a place in a file of the repository by the
 file's path in one code span and, after a space or a line break, an anchor in the next: a text
 that occurs exactly once in that file, as in "`hooks/guard/shell.py` `def readings(`".
-`harness test` checks that the file of each such citation is tracked and that its anchor occurs
-exactly once in it, and that no `path:line` citation names a tracked file. Since `docs` runs in
-every selection, a change of a cited file runs the check too.
+When `KNOWN_ISSUES.md` exists, `harness test` checks that the file of each such citation is
+tracked and that its anchor occurs exactly once in it, and that no `path:line` citation names a
+tracked file. Since `docs` runs in every selection, a change of a cited file runs the check too.
 
 Site build. `harness test` runs the two steps of the docs workflow, `npm run docs:build` into
 `docs/build/` and `npm run docs:check` on it, and checks that both pass: the Vue compiler of the
@@ -64,6 +64,7 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
+from unittest import mock
 
 from . import REPO, HarnessError
 from .frontmatter import parse_file
@@ -481,6 +482,69 @@ def walkthrough_problems(data, sources, lines, calls=()):
     return problems
 
 
+def checkout_known_issues_cases(paths: Sequence[str], check: Callable[[bool, str], None]) -> None:
+    """The anchor citation cases of `KNOWN_ISSUES` of this checkout, when it exists, against
+    tracked files `paths`. When `KNOWN_ISSUES` is absent, no checkout case runs."""
+    if KNOWN_ISSUES.is_file():
+        tracked_paths = set(paths)
+        cited, problems = citation_problems(
+            KNOWN_ISSUES.read_text(),
+            lambda p: (REPO / p).read_text(errors="replace") if p in tracked_paths else None,
+        )
+        for problem in problems:
+            check(not problem, f"KNOWN_ISSUES.md: {problem}")
+        check(cited > 0, f"KNOWN_ISSUES.md cites {cited} places by an anchor")
+
+
+def _known_issues_selftest(check: Callable[[bool, str], None]) -> None:
+    """Unit cases for `checkout_known_issues_cases` when `KNOWN_ISSUES` is absent or present."""
+    with tempfile.TemporaryDirectory(prefix="harness-docs-ki-") as tmp:
+        root = pathlib.Path(tmp)
+        (root / "a").mkdir()
+        (root / "a" / "b.py").write_text("def f():\n    pass\n")
+        (root / "a" / "untracked.py").write_text("def u():\n    pass\n")
+        ki = root / "KNOWN_ISSUES.md"
+
+        def run(tracked_paths: Sequence[str]) -> list[tuple[bool, str]]:
+            results: list[tuple[bool, str]] = []
+            with mock.patch(f"{__name__}.KNOWN_ISSUES", ki), mock.patch(f"{__name__}.REPO", root):
+                checkout_known_issues_cases(tracked_paths, lambda ok, label: results.append((ok, label)))
+            return results
+
+        # Absent KNOWN_ISSUES.md: skips the checkout read cleanly with no checks and no error.
+        got = run(["a/b.py"])
+        check(got == [], f"checkout_known_issues_cases skips when KNOWN_ISSUES.md is absent: {got}")
+
+        # Present KNOWN_ISSUES.md with one valid anchor citation: passes and reports 1 citation.
+        ki.write_text("- location: `a/b.py` `def f(`\n")
+        got = run(["a/b.py"])
+        check(
+            got == [(True, "KNOWN_ISSUES.md cites 1 places by an anchor")],
+            f"checkout_known_issues_cases checks a present KNOWN_ISSUES.md: {got}",
+        )
+
+        # Present KNOWN_ISSUES.md citing a stale anchor and an untracked file on disk: reports both.
+        ki.write_text("- location: `a/b.py` `def missing(`\n- location: `a/untracked.py` `def u(`\n")
+        got = run(["a/b.py"])
+        check(
+            len(got) == 3
+            and not got[0][0]
+            and "occurs 0 times" in got[0][1]
+            and not got[1][0]
+            and "is no file of the repository" in got[1][1]
+            and got[2] == (True, "KNOWN_ISSUES.md cites 2 places by an anchor"),
+            f"checkout_known_issues_cases flags stale and untracked citations: {got}",
+        )
+
+        # Present KNOWN_ISSUES.md with zero citations: fails the cited > 0 check.
+        ki.write_text("# Known issues\n")
+        got = run(["a/b.py"])
+        check(
+            got == [(False, "KNOWN_ISSUES.md cites 0 places by an anchor")],
+            f"checkout_known_issues_cases fails when a present KNOWN_ISSUES.md has 0 citations: {got}",
+        )
+
+
 def checkout_call_cases(paths: list[str], check: Callable[[bool, str], None]) -> list[Any]:
     """The cases of calls.toml of this checkout, whose tracked files are `paths`; its [[call]]
     entries. A source that parse_file refuses is one wrong case that names the refusal, and the
@@ -579,7 +643,7 @@ def selftest():
         + (f": not {', '.join(found)}" if found else ""),
     )
 
-    # The citations of the known-issues file on fixed inputs, then the file of this checkout.
+    # The citations of the known-issues file on fixed inputs, then the file of this checkout if present.
     fixture = {"a/b.py": "def f():\n    return g()\n\n\ndef g():\n    pass\n"}
     citations: list[tuple[str, str, tuple[int, list[str]]]] = [
         ("an anchor that occurs once", "- location: `a/b.py` `def f(`", (1, [])),
@@ -626,13 +690,8 @@ def selftest():
     for label, text, expected in citations:
         found = citation_problems(text, fixture.get)
         check(found == expected, f"citation_problems: {label}: {found}")
-    paths = set(tracked())
-    cited, problems = citation_problems(
-        KNOWN_ISSUES.read_text(), lambda p: (REPO / p).read_text(errors="replace") if p in paths else None
-    )
-    for problem in problems:
-        check(False, f"KNOWN_ISSUES.md: {problem}")
-    check(cited > 0, f"KNOWN_ISSUES.md cites {cited} places by an anchor")
+    _known_issues_selftest(check)
+    checkout_known_issues_cases(tracked(), check)
 
     # The rules of the dependencies page on fixed inputs, then the page of this checkout.
     def dependencies_page(
@@ -761,7 +820,6 @@ def selftest():
     # `harness test`.
     paths = tracked()
     calls = checkout_call_cases(paths, check)
-    from unittest import mock
 
     results = []
     with mock.patch(
