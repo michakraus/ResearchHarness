@@ -729,6 +729,39 @@ when Ollama fails, the model is missing, or a `--pair` needle does not match exa
 it then writes nothing.
 No skill or agent calls it.
 
+## `migrate-known-issues.py`
+
+`migrate-known-issues.py` parses `KNOWN_ISSUES.md` files into JSON, syncs the canonical GitHub
+labels onto a repository, and files missing entries as GitHub issues without duplicates.
+
+```bash
+python3 migrate-known-issues.py parse (--file <path> | --tree <root>) [--out <json>]
+python3 migrate-known-issues.py sync-labels --repo <owner/name> [--allowed-owners <owner> ...] [--profile <path>] [--apply]
+python3 migrate-known-issues.py file --repo <owner/name> --manifest <json> [--allowed-owners <owner> ...] [--profile <path>] [--apply] [--map-out <json>]
+```
+
+- `parse` reads every entry format used in `KNOWN_ISSUES.md` files (`### K<n> ·`,
+  `### A/B/C/D<n> ·`, `### KI-<n> ·`, `## KI-<n> ·`, and bullet-less inline-kind
+  `## KI-<n> · <kind> · <title>`) with CommonMark fence tracking so inline backtick spans never
+  swallow later entries. It normalises annotated and compound `kind` fields into the `kind:*`
+  label taxonomy and exits 2 on skipped non-preamble text, unknown or missing kinds, duplicate
+  IDs, or unclosed fences.
+- `sync-labels` defaults to dry-run and, with `--apply`, creates or updates the eight canonical
+  labels (`kind:defect`, `kind:missing-test`, `kind:dead-code`, `kind:docs`, `kind:upstream`,
+  `kind:not-verified`, `kind:found-late`, and `migrated-from-known-issues`) with
+  `gh label create --force`.
+- `file` defaults to dry-run. It fetches open and closed issues via `gh issue list --state all
+  --limit 1000 --json number,title,body` (decoded through `harness.jsonio`), skips entries whose
+  legacy ID already appears as `[<ID>]` in a title or `Legacy ID: <ID>` in a body, and with
+  `--apply` creates each missing issue via `gh issue create --body-file` in a temporary directory.
+  Titles over 200 characters truncate cleanly on a word boundary with `…` while the full lead
+  sentence stays in the body. With `--map-out`, `--apply` writes `legacy_id -> #number` as JSON.
+
+Both `sync-labels` and `file` validate `<owner>` against `--allowed-owners` (defaulting to
+`Profile.org` from the harness profile) before invoking `gh`, exiting 2 with one line on stderr on
+any refusal. The `migrate_known_issues` cases of `lib/harness/script_cases.py` test all three
+subcommands with fixture files and a stub `gh`. No skill or agent calls it.
+
 ## `startup-tokens.py`
 
 `startup-tokens.py` measures the size of the context at the start of each session. It reads the
