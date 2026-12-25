@@ -414,10 +414,13 @@ def expand_home(
     if given:
         home = strings["home"]
     elif home is None:
-        try:
-            home = str(pathlib.Path.home())
-        except RuntimeError:
-            home = None
+        if os.environ.get("HOME") == "":
+            home = ""
+        else:
+            try:
+                home = str(pathlib.Path.home())
+            except RuntimeError:
+                home = None
     if not (home is not None and "~" not in home and pathlib.PurePath(home).is_absolute()):
         if given:
             raise HarnessError(f"{path}: `home` is {home!r}, not an absolute path without `~`")
@@ -2854,6 +2857,8 @@ def home_cases():
             check(refused(got), f"{label} is refused, naming the key -> {got}")
         got = loaded('harness = "~"\n', home_env="relative")
         check(refused(got), f"no `home` and a relative $HOME: refused, naming the key -> {got}")
+        got = loaded('harness = "~"\n', home_env="")
+        check(refused(got), f"no `home` and an empty $HOME: refused, naming the key -> {got}")
         with mock.patch.object(pathlib.Path, "home", mock.Mock(side_effect=RuntimeError("no home"))):
             got = loaded('harness = "~"\n')
         check(refused(got), f"no `home` and no home directory: refused, naming the key -> {got}")

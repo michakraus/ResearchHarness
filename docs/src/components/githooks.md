@@ -170,12 +170,17 @@ julia --startup-file=no .githooks/check.jl range BASE HEAD    # the diff of BASE
 
 The `changelog` stage runs on a range only, because a pull request can add its entry in a later
 commit. `Project.toml` changes when its tables differ once `[compat]` is dropped, or when it does
-not parse; a bump of a bound alone, as Dependabot opens it, needs no entry. The range records its
-change when it adds a fragment `changelog.d/<name>.md` other than `README.md`, when it adds a line
-that is not blank to `CHANGELOG.md` below a heading that is no released heading of the merge base,
-such as `## [Unreleased]` or the heading of a release that the range adds, or when a commit of the
-range has the trailer `Changelog: none`. A line of the preamble and an edit of a released section
-record nothing. A change of the tests, the docs or the CI alone needs no entry.
+not parse; a bump of a bound alone, as Dependabot opens it, needs no entry. When the base commit
+holds `changelog.d/`, a pull request may not edit `CHANGELOG.md` directly unless it is a release
+commit (bumps `version` in `Project.toml` and deletes fragments) or a rollup commit (deletes
+fragments with no `src/` or `ext/` change), and added fragments in a package repository (where
+`Project.toml` defines `name`, or fails to parse as UTF-8 TOML) must have a non-empty stem ending
+with `.breaking.md`, `.feature.md`, `.fix.md`, or `.changed.md`. The range records its change when
+it adds a valid fragment under `changelog.d/` other than `README.md`, when it adds a line that is
+not blank to `CHANGELOG.md` below a heading that is no released heading of the merge base (when no
+`changelog.d/` exists in the base, or on a release commit), or when a commit of the range has the
+trailer `Changelog: none`. A line of the preamble and an edit of a released section record
+nothing. A change of the tests, the docs or the CI alone needs no entry.
 
 The `tense` stage reads the lines that the diff adds, from the hunks of `git diff -U0 -M`: the
 comments and the triple-quoted strings of a `.jl` file below `src/` or `ext/`, and `README.md`,
@@ -329,12 +334,13 @@ gh api repos/<owner>/<repo>/commits/<SHA>/comments --input notes.json
 
 The version comes from `Project.toml`. The notes are the `CHANGELOG.md` section of that version.
 The JSON goes to stdout. On a failure, the script writes the reason to stderr, nothing to stdout,
-and exits 1. It fails when the section is missing or empty, or when a breaking release has no
-heading that contains "breaking". The first version of a package is never breaking. The skill
-`julia-release` runs it.
+and exits 1. It fails when any un-folded `changelog.d/*.md` fragment other than `README.md`
+remains in the package directory, when the section is missing or empty, or when a breaking release
+has no heading that contains "breaking". The first version of a package is never breaking. The
+skill `julia-release` runs it.
 
-`release-notes-test.jl` checks the script on fixtures, among them the two cases that must fail
-with an empty stdout.
+`release-notes-test.jl` checks the script on fixtures, including the failure cases that must exit
+1 with an empty stdout.
 
 ```bash
 julia --startup-file=no release-notes-test.jl
@@ -344,19 +350,20 @@ julia --startup-file=no release-notes-test.jl
 
 `workflows/CI.yml` is the CI workflow. `harness workflows` copies it to
 `.github/workflows/CI.yml` of each repository. It runs on a push to `main` or `master`, on a tag,
-on a pull request, by hand, and weekly on Monday at 03:17 UTC. It reads the package name from
-`Project.toml` at run time, so one file fits every repository.
+on a pull request, on a merge group, by hand, and weekly on Monday at 03:17 UTC. It reads the
+package name from `Project.toml` at run time, so one file fits every repository.
 
 | job | what it runs |
 |:--|:--|
-| `groups` | reads `test/ci-groups.toml` and writes the matrix rows of `test` and `test-other` for the event, each with its Julia version, system, architecture, group and test arguments; one row per entry with an empty group where the file does not exist. `test-other` gets `1` on a pull request and a push to a branch, `min` and `1` on the weekly run, a tag, a run by hand and every other event. It also gives the test groups of the downgrade job |
+| `groups` | reads `test/ci-groups.toml` and writes the matrix rows of `test` and `test-other` for the event, each with its Julia version, system, architecture, group and test arguments; one row per entry with an empty group where the file does not exist. `test-other` gets `1` on a pull request, a merge group and a push to a branch, `min` and `1` on the weekly run, a tag, a run by hand and every other event. It also gives the test groups of the downgrade job |
 | `test` | the tests on Julia `min` and `1` on Ubuntu, one job per row of `groups` |
 | `test-other` | the tests on macOS and Windows, one job per row of `groups`; it starts only after every job of `test` passes |
 | `prerelease` | the tests on Julia `pre` and `nightly` on Ubuntu, the whole suite, on every event; information only |
 | `doctest` | `doctest` of the package on Julia `1` on Ubuntu, where `docs/Project.toml` exists, followed by a per-file reachability check of every `jldoctest` block written in `src/` |
 | `static` | `check.jl range` on the base and the head of a pull request, on Julia `1` on Ubuntu, after it installs JuliaFormatter; a pull request only. Its check is `Static checks` |
 
-So a pull request runs Ubuntu on `min` and `1`, and macOS and Windows on `1` once Ubuntu is green.
+So a pull request or merge group runs Ubuntu on `min` and `1`, and macOS and Windows on `1` once
+Ubuntu is green.
 The weekly run and a tag run the full matrix. One concurrency group holds one ref and one event, so
 the weekly run and a push to `main` do not replace each other's pending run.
 
@@ -404,13 +411,15 @@ The file lists `core`, `slow` and the repository's own groups, and `GROUPS` in `
 runs exactly these groups for empty `ARGS`, so `Pkg.test()` and the `pre-push` hook still run
 every group. The rule `julia-tests`, `scripts/test-layout.jl` and `verify-workflows.jl` check
 this. `harness ci-protection` reads the file and requires the check of each job of a pull
-request: one per group for each required Julia check, unless the keys below change the jobs.
+request or merge group: one per group for each required Julia check, unless the keys below change
+the jobs.
 
 Two optional keys of the file plan the jobs. `split = false` runs all groups of a matrix entry
 in one job, with no group in its name, so the required checks are the five of a repository
-without groups. `once` names groups, never `core` and never every group, that a pull request and
-a push to a branch run on Julia `1` on Ubuntu alone; the other entries of such an event run the
-remaining groups. The weekly run, a tag and a run by hand run every group on every entry:
+without groups. `once` names groups, never `core` and never every group, that a pull request, a
+merge group and a push to a branch run on Julia `1` on Ubuntu alone; the other entries of such an
+event run the remaining groups. The weekly run, a tag and a run by hand run every group on every
+entry:
 
 ```toml
 groups = ["core", "slow", "quality", "verification"]
@@ -418,12 +427,12 @@ split = false
 once = ["quality", "verification"]
 ```
 
-| key | a job of an entry | its test arguments | required checks of a pull request |
+| key | a job of an entry | its test arguments | required checks of a pull request or merge group |
 |:--|:--|:--|:--|
 | neither | one per group | the group | each Julia check once per group |
 | `split = false` | one | every group, joined by a space | the five of a repository without groups |
 | `once` | one per group that the entry runs | the group | each Julia check once per group, a group of `once` on Julia `1` on Ubuntu alone |
-| both | one | every group on Julia `1` on Ubuntu, and on every entry of the weekly run, a tag and a run by hand; the remaining groups on the other entries of a pull request and a push to a branch; each joined by a space | the five of a repository without groups |
+| both | one | every group on Julia `1` on Ubuntu, and on every entry of the weekly run, a tag and a run by hand; the remaining groups on the other entries of a pull request, a merge group and a push to a branch; each joined by a space | the five of a repository without groups |
 
 The `groups` job refuses a `split` that is not `true` or `false` and a `once` that is not such a
 list; it then writes nothing, and every test job is skipped. `harness ci-protection` refuses the
@@ -434,7 +443,8 @@ Each job of `test` and `test-other` names the groups that it runs, also with `sp
 device group such as `metal`, which the file does not list, does not run in the required macOS
 jobs, where empty `ARGS` runs it without a group file. The file names the repository's own
 device workflow instead, and `harness ci-protection` requires every job of that workflow that is
-not a warning:
+not a warning (the workflow must run on every pull request and every merge group, with no job
+gated on `if: github.event_name == 'pull_request'`):
 
 ```toml
 groups = ["core", "backends", "optimizers", "slow"]
@@ -542,7 +552,7 @@ of each repository that has a tracked `docs/make.jl`.
 It does not go into a repository that the profile key `docs_exceptions` or `docs_additions`
 names. Such a repository keeps its own file: its documentation is a pipeline of several jobs, or
 it needs an extra step. The doctests do not run here; the `doctest` job of `CI.yml` runs them. It
-runs on the events of `CI.yml` but the weekly one, on Ubuntu with Julia `1`. The checkout does
+runs on the events of `CI.yml` except `merge_group` and the weekly one, on Ubuntu with Julia `1`. The checkout does
 not keep the token: the deploy pushes from a new repository of its own, with `DOCUMENTER_KEY` or
 `GITHUB_TOKEN`. A private repository names `devbranch` in its `deploydocs` call: without it,
 Documenter reads the default branch with `git remote show origin`, which needs the token there,
@@ -596,8 +606,8 @@ It checks these points:
    `dependents_bases`, which also has `.github/dependents.toml`, and absent from every other
    repository. The content of `dependents.toml` is the check of `harness dependents`.
 2. The same files on the default branch, for a repository that is on another branch.
-3. The names of the jobs `test`, `test-other` and `doctest` of `CI.yml` are the names of the
-   required checks.
+3. `CI.yml` declares `merge_group` under `on:`, and the names of the jobs `test`, `test-other` and
+   `doctest` of `CI.yml` are the names of the required checks.
 4. No `Register.yml`, `Documentation.yml`, `CompatHelper.yml` or other forbidden file exists.
 5. Each `uses:` names the expected major version of its action.
 6. A `test/ci-groups.toml` lists distinct group names, each group has an `if` in
@@ -608,7 +618,7 @@ It checks these points:
 
 Without `--quiet`, it prints the required checks of a repository without test groups, and those of
 each repository whose `test/ci-groups.toml` passes point 6, with its `split` and `once`: the
-checks of the jobs of a pull request, as `harness ci-protection` requires them. It prints none for
+checks of the jobs of a pull request or merge group, as `harness ci-protection` requires them. It prints none for
 a repository whose file fails point 6. It also checks that a repository of
 `docs_additions` keeps the body of `Documenter.yml`. It reports the repositories whose `doctest`
 job skips itself. It exits with status 1 when a repository deviates. It reads the profile for

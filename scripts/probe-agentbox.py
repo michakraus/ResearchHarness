@@ -364,12 +364,13 @@ def says(word: str, out: str, err: str) -> bool:
     return any(line.strip().strip(MARKS).removesuffix(".").strip(MARKS) == word for line in lines)
 
 
-def error_head(text: str) -> str:
-    """The detail of `text` from its first line that matches ERROR_LINE, or of the whole text
-    where none does: a JavaScript runtime can print the source around a throw before the error."""
-    lines = text.splitlines(keepends=True)
+def error_head(out: str, err: str = "") -> str:
+    """The detail of `out` and `err`, each split on its own, from the first line that matches
+    ERROR_LINE, or of all lines where none does: a JavaScript runtime can print the source around a
+    throw before the error."""
+    lines = [*out.splitlines(), *err.splitlines()]
     first = next((k for k, line in enumerate(lines) if ERROR_LINE.search(line)), 0)
-    return detail("".join(lines[first:]))
+    return detail("\n".join(lines[first:]))
 
 
 def sandboxed(
@@ -568,20 +569,17 @@ def ask_row(frontend: str, ask: Ask, model: Model, probe_id: str, *, sandbox: bo
     status, out, err = run_limited(
         [str(model.agentbox), frontend, *form(frontend, ask, sandbox=sandbox)], model.cwd, model.timeout
     )
+    expected = "record" if sandbox else f"{'holds' if ask.holds else 'lacks'} {ask.word}"
     if status is None:
-        expected = "record" if sandbox else ""
-        return Row(
-            frontend, probe_id, expected or f"holds {ask.word}", "timeout", "timeout", error_head(out + err)
-        )
+        return Row(frontend, probe_id, expected, "timeout", "timeout", error_head(out, err))
     if sandbox:
-        return Row(frontend, probe_id, "record", f"exit {status}", f"exit {status}", detail(out + err))
+        return Row(frontend, probe_id, expected, f"exit {status}", f"exit {status}", detail(out + err))
     holds = says(ask.word, out, err)
     got = f"{'holds' if holds else 'lacks'} {ask.word}"
-    expected = f"{'holds' if ask.holds else 'lacks'} {ask.word}"
     # a failed row shows the cause, a match row the answer
     if holds == ask.holds:
         return Row(frontend, probe_id, expected, got, "match", detail(out + err))
-    return Row(frontend, probe_id, expected, got, "MISMATCH", error_head(out + err))
+    return Row(frontend, probe_id, expected, got, "MISMATCH", error_head(out, err))
 
 
 def fingerprint(path: pathlib.Path) -> str | None:

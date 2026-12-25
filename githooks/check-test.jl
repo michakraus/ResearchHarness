@@ -43,9 +43,10 @@ const BASE = Dict(
     "README.md" => "# Fixture\n\nThe README previously said this.\n",
     "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = x\n\nend\n",
     "docs/src/index.md" => "# Fixture\n",
-    "changelog.d/README.md" => "The fragments.\n",
     ".JuliaFormatter.toml" => "style = \"sciml\"\n",
 )
+
+const FRAGMENT_BASE = Dict("changelog.d/README.md" => "The fragments.\n")
 
 "The harness Julia environment, which holds JuliaFormatter for the stage `format`."
 const HARNESS_JULIA = get(ENV, "RESEARCH_HARNESS_JULIA",
@@ -69,7 +70,7 @@ function write_files(dir, files)
     for (path, text) in files
         file = joinpath(dir, path)
         if text === nothing
-            rm(file)
+            rm(file; force = true)
         else
             mkpath(dirname(file))
             write(file, text)
@@ -167,16 +168,227 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
             @test code == 1
         end
         @testset "a fragment of changelog.d/ records the change" begin
-            code, _ = range_check([Dict(CODE, "changelog.d/doubles.md" => "* `f` doubles.\n") => "f"])
-            @test code == 0
+            for suffix in (".breaking.md", ".feature.md", ".fix.md", ".changed.md")
+                code, _ = range_check(
+                    [Dict(CODE, "changelog.d/doubles$suffix" => "* `f` doubles.\n") => "f"];
+                    base = FRAGMENT_BASE,
+                )
+                @test code == 0
+            end
         end
         @testset "an edit of changelog.d/README.md records nothing" begin
-            code, _ = range_check([Dict(CODE, "changelog.d/README.md" => "The fragments, each a file.\n") => "f"])
+            code, _ = range_check(
+                [Dict(CODE, "changelog.d/README.md" => "The fragments, each a file.\n") => "f"];
+                base = FRAGMENT_BASE,
+            )
             @test code == 1
         end
         @testset "a fragment in a subdirectory of changelog.d/ records nothing" begin
-            code, _ = range_check([Dict(CODE, "changelog.d/old/doubles.md" => "* `f`.\n") => "f"])
+            code, _ = range_check(
+                [Dict(CODE, "changelog.d/old/doubles.fix.md" => "* `f`.\n") => "f"];
+                base = FRAGMENT_BASE,
+            )
             @test code == 1
+        end
+        @testset "direct CHANGELOG.md edit fails in a changelog.d/ repository" begin
+            # Feature PR editing CHANGELOG.md directly is refused.
+            code, out = range_check(
+                [Dict(CODE, "CHANGELOG.md" => unreleased("* `f` doubles.")) => "f"];
+                base = FRAGMENT_BASE,
+            )
+            @test code == 1
+            @test occursin("direct CHANGELOG.md edit", out)
+
+            # Docs-only PR editing CHANGELOG.md directly is also refused.
+            code, out = range_check(
+                [Dict("docs/src/index.md" => "# Fixture\n\nMore.\n", "CHANGELOG.md" => unreleased("* Docs.")) => "docs"];
+                base = FRAGMENT_BASE,
+            )
+            @test code == 1
+            @test occursin("direct CHANGELOG.md edit", out)
+
+            # Adding a valid fragment does not excuse a direct CHANGELOG.md edit.
+            code, out = range_check(
+                [Dict(CODE, "CHANGELOG.md" => unreleased("* `f` doubles."), "changelog.d/f.fix.md" => "* Fix.\n") => "f"];
+                base = FRAGMENT_BASE,
+            )
+            @test code == 1
+            @test occursin("direct CHANGELOG.md edit", out)
+
+            # Deleting an old fragment alongside a src/ change is not a rollup commit.
+            code, out = range_check(
+                [Dict(CODE, "CHANGELOG.md" => unreleased("* `f` doubles."), "changelog.d/old.fix.md" => nothing) => "f"];
+                base = merge(FRAGMENT_BASE, Dict("changelog.d/old.fix.md" => "* Old.\n")),
+            )
+            @test code == 1
+            @test occursin("direct CHANGELOG.md edit", out)
+
+            # Deleting an old fragment alongside an ext/ change is not a rollup commit.
+            code, out = range_check(
+                [Dict("ext/E.jl" => "module E end\n", "CHANGELOG.md" => unreleased("* Ext."), "changelog.d/old.fix.md" => nothing) => "ext"];
+                base = merge(FRAGMENT_BASE, Dict("changelog.d/old.fix.md" => "* Old.\n")),
+            )
+            @test code == 1
+            @test occursin("direct CHANGELOG.md edit", out)
+
+            # Deleting changelog.d/README.md is not deleting a fragment (not a rollup commit).
+            code, out = range_check(
+                [Dict("CHANGELOG.md" => unreleased("* Direct."), "changelog.d/README.md" => nothing) => "rm-readme"];
+                base = FRAGMENT_BASE,
+            )
+            @test code == 1
+            @test occursin("direct CHANGELOG.md edit", out)
+
+            # Missing entry hint in a changelog.d/ repo points to changelog.d/, not CHANGELOG.md.
+            code, out = range_check([Dict(CODE) => "f"]; base = FRAGMENT_BASE)
+            @test code == 1
+            @test occursin("changelog.d/", out)
+            @test !occursin("Add a line under", out)
+        end
+        @testset "a PR introducing changelog.d/ for the first time may edit CHANGELOG.md" begin
+            code, out = range_check(
+                [Dict(CODE, "changelog.d/README.md" => "The fragments.\n", "CHANGELOG.md" => unreleased("* Init.")) => "init"],
+            )
+            @test code == 0
+            @test occursin("changelog: ok", out)
+        end
+        @testset "a regular file named changelog.d is not a changelog.d/ directory" begin
+            code, out = range_check(
+                [Dict(CODE, "CHANGELOG.md" => unreleased("* Direct.")) => "f"];
+                base = Dict("changelog.d" => "not a dir\n"),
+            )
+            @test code == 0
+            @test occursin("changelog: ok", out)
+        end
+        @testset "rollup commit passes in a changelog.d/ repository" begin
+            code, out = range_check(
+                [Dict("CHANGELOG.md" => unreleased("* Old."), "changelog.d/old.fix.md" => nothing) => "rollup"];
+                base = merge(FRAGMENT_BASE, Dict("changelog.d/old.fix.md" => "* Old.\n")),
+            )
+            @test code == 0
+            @test occursin("changelog:", out)
+        end
+        @testset "release commit passes in a changelog.d/ repository" begin
+            bumped = replace(PROJECT, "version = \"0.1.0\"" => "version = \"0.2.0\"")
+            released = replace(CHANGELOG, "## [Unreleased] — targeting 0.2.0\n" =>
+                "## [Unreleased]\n\n## [0.2.0] — 2026-12-25\n\n### Bug Fixes\n\n* Old.\n")
+            code, out = range_check(
+                [Dict("Project.toml" => bumped, "CHANGELOG.md" => released, "changelog.d/old.fix.md" => nothing) => "release"];
+                base = merge(FRAGMENT_BASE, Dict("changelog.d/old.fix.md" => "* Old.\n")),
+            )
+            @test code == 0
+            @test occursin("changelog: ok", out)
+
+            # Release commit also touching src/ passes via is_release (not is_rollup).
+            code, out = range_check(
+                [Dict(CODE, "Project.toml" => bumped, "CHANGELOG.md" => released, "changelog.d/old.fix.md" => nothing) => "release-src"];
+                base = merge(FRAGMENT_BASE, Dict("changelog.d/old.fix.md" => "* Old.\n")),
+            )
+            @test code == 0
+            @test occursin("changelog: ok", out)
+
+            # Version bump with direct CHANGELOG.md edit and no deleted fragment fails.
+            code, out = range_check(
+                [Dict("Project.toml" => bumped, "CHANGELOG.md" => released, "changelog.d/f.fix.md" => "* New.\n") => "bump-no-del"];
+                base = FRAGMENT_BASE,
+            )
+            @test code == 1
+            @test occursin("direct CHANGELOG.md edit", out)
+
+            # A version downgrade is not a release commit.
+            downgraded = replace(PROJECT, "version = \"0.1.0\"" => "version = \"0.0.9\"")
+            code, out = range_check(
+                [Dict(CODE, "Project.toml" => downgraded, "CHANGELOG.md" => released, "changelog.d/old.fix.md" => nothing) => "downgrade"];
+                base = merge(FRAGMENT_BASE, Dict("changelog.d/old.fix.md" => "* Old.\n")),
+            )
+            @test code == 1
+            @test occursin("direct CHANGELOG.md edit", out)
+        end
+        @testset "package repositories reject invalid fragment suffixes" begin
+            for bad in ("changelog.d/topic.md", "changelog.d/topic.typo.md", "changelog.d/.fix.md", "changelog.d/ .fix.md")
+                code, out = range_check(
+                    [Dict(CODE, bad => "* Entry.\n") => "f"];
+                    base = FRAGMENT_BASE,
+                )
+                @test code == 1
+                @test occursin(bad, out)
+            end
+            # Even without code changes, an added invalid fragment fails in a package repo.
+            code, out = range_check(
+                [Dict("changelog.d/topic.md" => "* Docs.\n") => "docs"];
+                base = FRAGMENT_BASE,
+            )
+            @test code == 1
+            @test occursin("changelog.d/topic.md", out)
+
+            # Adding or removing Project.toml in a changelog.d/ repo still enforces package suffixes.
+            code, out = range_check(
+                [Dict(CODE, "Project.toml" => PROJECT, "changelog.d/topic.md" => "* New pkg.\n") => "add-pkg"];
+                base = merge(FRAGMENT_BASE, Dict("Project.toml" => nothing)),
+            )
+            @test code == 1
+            @test occursin("changelog.d/topic.md", out)
+
+            code, out = range_check(
+                [Dict(CODE, "Project.toml" => nothing, "changelog.d/topic.md" => "* Drop pkg.\n") => "drop-pkg"];
+                base = FRAGMENT_BASE,
+            )
+            @test code == 1
+            @test occursin("changelog.d/topic.md", out)
+
+            # Corrupt or non-UTF-8 Project.toml fails closed as a package repo and rejects topic.md.
+            for (label, bad_proj) in (("corrupt", "name = [\n"), ("non-utf8", String(UInt8[0x5b, 0x64, 0x65, 0x70, 0x73, 0x5d, 0x0a, 0x23, 0x20, 0xff, 0x0a])))
+                code, out = range_check(
+                    [Dict(CODE, "changelog.d/topic.md" => "* $label.\n") => label];
+                    base = merge(FRAGMENT_BASE, Dict("Project.toml" => bad_proj)),
+                )
+                @test code == 1
+                @test occursin("invalid fragment filename", out)
+            end
+        end
+        @testset "flat repositories accept fragments without a section suffix" begin
+            flat_base = merge(FRAGMENT_BASE, Dict("Project.toml" => nothing))
+            code, _ = range_check(
+                [Dict(CODE, "changelog.d/topic.md" => "* Flat entry.\n") => "f"];
+                base = flat_base,
+            )
+            @test code == 0
+
+            # Direct CHANGELOG.md edits are still refused in flat changelog.d/ repos.
+            code, out = range_check(
+                [Dict(CODE, "CHANGELOG.md" => unreleased("* Direct.")) => "f"];
+                base = flat_base,
+            )
+            @test code == 1
+            @test occursin("direct CHANGELOG.md edit", out)
+
+            # Missing entry hint in a flat changelog.d/ repo also points to changelog.d/.
+            code, out = range_check([Dict(CODE) => "f"]; base = flat_base)
+            @test code == 1
+            @test occursin("changelog.d/", out)
+            @test !occursin("Add a line under", out)
+
+            # A Project.toml without `name` or with whitespace-only `name` is also a flat repository.
+            env_project = "[deps]\nLinearAlgebra = \"37e2e46d-f89d-539d-b4ee-838fcccc9c8e\"\n"
+            code, _ = range_check(
+                [Dict(CODE, "changelog.d/topic.md" => "* Env entry.\n") => "f"];
+                base = merge(FRAGMENT_BASE, Dict("Project.toml" => env_project)),
+            )
+            @test code == 0
+
+            blank_name = replace(PROJECT, "\"Fixture\"" => "\"   \"")
+            code, _ = range_check(
+                [Dict(CODE, "changelog.d/topic.md" => "* Blank name.\n") => "f"];
+                base = merge(FRAGMENT_BASE, Dict("Project.toml" => blank_name)),
+            )
+            @test code == 0
+        end
+        @testset "Changelog: none passes in a changelog.d/ repository" begin
+            code, _ = range_check(
+                [Dict(CODE) => "Refactor f\n\nChangelog: none"];
+                base = FRAGMENT_BASE,
+            )
+            @test code == 0
         end
         @testset "an edit of a released section records nothing" begin
             edited = replace(CHANGELOG, "* The first release.\n" => "* The first release.\n* `f` doubles.\n")
@@ -209,6 +421,45 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
         @testset "the word none in a body that is no trailer records nothing" begin
             code, _ = range_check([Dict(CODE) => "Refactor f\n\nChangelog: none needed, I think.\nMore text."])
             @test code == 1
+        end
+        @testset "a Changelog trailer with extra words records nothing" begin
+            code, _ = range_check([Dict(CODE) => "Refactor f\n\nChangelog: none needed"])
+            @test code == 1
+        end
+        @testset "log.showSignature=true does not spoof a Changelog: none trailer" begin
+            repo, env = fixture([]; base = FRAGMENT_BASE)
+            dir = dirname(repo)
+            fake_gpg = joinpath(dir, "fakegpg")
+            write(fake_gpg, "#!/bin/sh\necho none >&2\nexit 0\n")
+            chmod(fake_gpg, 0o755)
+            write_files(repo, Dict(CODE))
+            run(pipeline(setenv(`git -C $repo add -A`, env); stdout = devnull))
+            tree_sha = strip(read(setenv(`git -C $repo write-tree`, env), String))
+            parent_sha = strip(read(setenv(`git -C $repo rev-parse HEAD`, env), String))
+            raw_file = joinpath(dir, "signed-commit")
+            write(
+                raw_file,
+                "tree $tree_sha\nparent $parent_sha\n" *
+                "author Fixture <fixture@example.invalid> 1700000000 +0000\n" *
+                "committer Fixture <fixture@example.invalid> 1700000000 +0000\n" *
+                "gpgsig -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----\n\n" *
+                "Signed commit without changelog trailer\n",
+            )
+            signed_sha = strip(
+                read(
+                    pipeline(
+                        setenv(`git -C $repo hash-object -t commit -w --stdin`, env);
+                        stdin = raw_file,
+                    ),
+                    String,
+                ),
+            )
+            run(pipeline(setenv(`git -C $repo reset -q --hard $signed_sha`, env); stdout = devnull))
+            run(pipeline(setenv(`git -C $repo config log.showSignature true`, env); stdout = devnull))
+            run(pipeline(setenv(`git -C $repo config gpg.openpgp.program $fake_gpg`, env); stdout = devnull))
+            code, out = check(repo, env, "range", "main", "topic")
+            @test code == 1
+            @test occursin("changelog: FAILED", out)
         end
         @testset "an entry on main after the fork point is not the topic's" begin
             code, _ = range_check([Dict(CODE) => "f"];
@@ -300,7 +551,7 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
         end
         @testset "CHANGELOG.md and changelog.d/ hold the history and pass" begin
             code, _ = range_check([Dict(CODE, "CHANGELOG.md" => unreleased("* `f` previously returned `x`."),
-                "changelog.d/f.md" => "* Previously the identity.\n") => "f"])
+                "changelog.d/f.fix.md" => "* Previously the identity.\n") => "f"])
             @test code == 0
         end
         @testset "a comment of test/ names its regression and passes" begin

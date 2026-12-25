@@ -714,20 +714,23 @@ harness ci-protection [--apply] [--remove-classic]
 ```
 
 Protects the default branch of each repository that has a `CI.yml` with a GitHub ruleset named
-`main`, which requires the status checks that the canonical `CI.yml` reports on every pull
-request: Julia `min` and `1` on Ubuntu, Julia `1` on macOS and Windows, and the doctests. A
+`main`, which requires the status checks that the canonical `CI.yml` reports on every pull request
+and merge group: Julia `min` and `1` on Ubuntu, Julia `1` on macOS and Windows, and the doctests. A
 repository with a `test/ci-groups.toml` requires each of these Julia checks once per test group,
 as `CI.yml` names its jobs there, and the jobs of each workflow that the file names in
-`workflows`, such as `Metal.yml`. With `split = false` in the file, it requires each Julia check
-once, with no group; with `once`, it requires a group of `once` on Julia `1` on Ubuntu alone, as
-a pull request runs it. It refuses a file whose `split` or `once` the `groups` job of `CI.yml`
-refuses, with the same text. Then it protects the Harness itself, the checkout that runs the
-command, with the same ruleset; there the required checks are the jobs of
+`workflows`, such as `Metal.yml` (each named workflow must run on every pull request and every
+merge group, with no job gated on `if: github.event_name == 'pull_request'`). With `split = false`
+in the file, it requires each Julia check once, with no group; with `once`, it requires a group of
+`once` on Julia `1` on Ubuntu alone, as a pull request or merge group runs it. It refuses a file
+whose `split` or `once` the `groups` job of `CI.yml` refuses, with the same text. Each package and
+experiment ruleset also includes a `merge_queue` rule (`MERGE`, `ALLGREEN`, 250-minute check
+response timeout). Then it protects the Harness itself, the checkout that runs the command, with
+the same ruleset without `merge_queue`; there the required checks are the jobs of
 `.github/workflows/test.yml` that report on every pull request and are not warnings. In every
 repository the ruleset also blocks a merge while a review thread is unresolved, and requires no
 approving review. It also turns on auto-merge and the deletion of merged branches. It reads the
-current state first and writes only what differs. It refuses to run unless `verify-workflows.jl` passes: a required check that
-never reports leaves every pull request pending.
+current state first and writes only what differs. It refuses to run unless `verify-workflows.jl`
+passes: a required check that never reports leaves every pull request or merge group pending.
 
 | option | meaning |
 |:--|:--|
@@ -780,7 +783,7 @@ harness worktree sweep [--apply]
 ```
 
 Makes or removes a worktree through the worktree hook that `install` puts at
-`~/.claude/hooks/worktree.py`, for a frontend that has no worktree hook of its own, OpenCode and
+`~/.claude/hooks/worktree.py`, for a frontend that has no `WorktreeCreate` event, OpenCode and
 oh-my-pi, and for every frontend under `agentbox`, where a `git worktree` command runs inside srt
 and the guard refuses it. The subcommand sends the hook the payload of Claude Code's event on its
 standard input, so the hook decides where the worktree goes and runs the git; under `agentbox`
@@ -987,31 +990,41 @@ parts that it names, once for the unmutated copy and once per valid mutant.
 ### `changelog`
 
 ```text
-harness changelog [--apply | --check BASE]
+harness changelog [--root DIR] [--heading TEXT] [--apply | --check BASE]
 ```
 
-Joins the changelog fragments of the harness checkout into its `CHANGELOG.md`. A fragment is a
-file `changelog.d/*.md` other than `README.md`, and holds the entry of one branch;
-`changelog.d/README.md` gives its name and its form. The dry run prints the `## Unreleased` block
-that the fragments make: each fragment's text, with a final newline added where it lacks one,
-separated by one blank line. The newest fragment comes first, by the committer date of the commit
-that added it; a fragment that no commit holds comes before them, and fragments of the same date
-go by file name.
+Joins the changelog fragments of a repository (by default the harness checkout) into its
+`CHANGELOG.md`. A fragment is a file `changelog.d/*.md` other than `README.md`, and holds the
+entry of one branch; `changelog.d/README.md` gives its name and its form. The dry run prints the
+unreleased block that the fragments make: each fragment's text, with a final newline added where
+it lacks one, separated by one blank line. The newest fragment comes first, by the committer date
+of the commit that added it; a fragment that no commit holds comes before them, and fragments of
+the same date go by file name. When fragments carry section suffixes (`.breaking.md`,
+`.feature.md`, `.fix.md`, `.changed.md`), they are grouped under `### Breaking Changes`,
+`### New Features`, `### Bug Fixes` (or `### Fixes` where the target `CHANGELOG.md` uses that
+heading) and `### Changed`, merging into existing subsections without duplicates.
 
 | option | meaning |
 |:--|:--|
-| `--apply` | put the block at the top of the `## Unreleased` section of `CHANGELOG.md`, above its entries, and delete the fragments. Without that heading, it inserts `## Unreleased` above the first `## ` heading, or at the end |
-| `--check BASE` | read `git diff --name-status BASE...HEAD`, and fail when the branch changes a path below `lib/`, `hooks/`, `adapters/`, `bin/`, `scripts/`, `githooks/`, `agents/`, `skills/` or `rules/` and adds no fragment |
+| `--root DIR` | non-empty repository root directory to inspect or update (default: the harness checkout) |
+| `--heading TEXT` | single-line non-empty level-2 section heading in `CHANGELOG.md` without leading or trailing whitespace (default: `## Unreleased`, also matching an existing `## [Unreleased]` or `## [Unreleased] — ...` heading) |
+| `--apply` | put the block at the top of the matched section of `CHANGELOG.md`, above its entries, and delete the fragments. Without that heading, it inserts the heading above the first `## ` heading, or at the end |
+| `--check BASE` | read `git diff --name-status BASE...HEAD`, and fail when the branch changes a path below `lib/`, `hooks/`, `adapters/`, `bin/`, `scripts/`, `githooks/`, `agents/`, `skills/` or `rules/`, adds no fragment, and carries no `Changelog: none` commit trailer in `BASE..HEAD` |
 
-A fragment that is empty, holds only whitespace, holds a carriage return or is not UTF-8 stops the
-dry run and `--apply`; the message names it, and no file changes.
+A fragment that is empty, holds only whitespace, holds a carriage return, is not UTF-8, or carries
+an unrecognised section suffix (or an empty/whitespace-only stem) in a package or sectioned
+repository stops the dry run and `--apply`; a `CHANGELOG.md` that cannot be read, is not UTF-8, or
+holds a carriage return, or a `Project.toml` that cannot be read or parsed, stops both as well.
+The message names the file, and no file changes.
 
 **Exit status:** without `--check`, 0 when there is no fragment, or after `--apply`; 1 when the
-dry run prints a block; 2 on a bad fragment or a failure. With `--check`, 0 when a fragment is
-added or no code changes; 1 when code changes without a fragment, and the output names the first
-such path; 2 when `BASE` is empty or git cannot resolve it.
+dry run prints a block; 2 on a bad fragment, an invalid `--root` or `--heading`, or a failure.
+With `--check`, 0 when a fragment is added, a `Changelog: none` trailer is present in
+`BASE..HEAD`, or no code changes; 1 when code changes without a fragment or trailer, and the
+output names the first such path; 2 when `BASE` is empty or git cannot resolve it.
 
-**Where to run it:** in the harness checkout. CI runs `--check` on each pull request.
+**Where to run it:** in the harness checkout, or against another repository with `--root`. CI runs
+`--check` on each pull request.
 
 ### `skill-triggers`
 
@@ -1600,11 +1613,14 @@ an empty fixture directory.
 The subcommand `harness ci-protection [--remove-classic] [--apply]`. It protects the default
 branch of each repository with a `CI.yml` with a GitHub ruleset named `main`: no deletion, no
 force push, no merge while a review thread is unresolved (the rule `pull_request`, with no
-approving review), and the required status checks of the canonical `CI.yml`: `REQUIRED_CHECKS`,
+approving review), a `merge_queue` rule (`MERGE`, `ALLGREEN`, 250-minute check response timeout),
+and the required status checks of the canonical `CI.yml`: `REQUIRED_CHECKS`,
 or with a `test/ci-groups.toml` the list of `required_checks`: the checks of the jobs that the
-`groups` job of `CI.yml` writes for a pull request, each `Julia` check once per test group that
-its entry runs, or once with `split = false`. Last it protects the Harness itself, the checkout that runs
-the command, with the same ruleset and its own list, `HARNESS_CHECKS`: the jobs of
+`groups` job of `CI.yml` writes for a pull request or merge group, each `Julia` check once per test
+group that its entry runs, or once with `split = false`, plus the jobs of each extra workflow in
+`workflows` (which must run on every pull request and every merge group, with no job gated on
+`if: github.event_name == 'pull_request'`). Last it protects the Harness itself, the checkout that
+runs the command, with the same ruleset without `merge_queue` and its own list, `HARNESS_CHECKS`: the jobs of
 `.github/workflows/test.yml` that report on every pull request and are not warnings. `julia.yml`
 and `docs.yml` have path filters, so a check of theirs would not report on every pull request,
 and they are not in the list. It also turns on auto-merge and the deletion of merged branches.
@@ -1626,7 +1642,7 @@ of each check, and with the ruleset of each list judged against the other list. 
 repositories with a scratch research root, with and without a group file, check
 `required_checks` with `split` and `once`, that it parses the group file once and that it
 refuses each malformed group file, fill the rows that the script of the `groups` job writes for a
-pull request into `CI.yml` and compare its contexts with `required_checks`, and run the
+pull request and for a merge group into `CI.yml` and compare its contexts with `required_checks`, and run the
 subcommand there with `gh` replaced. Cases of `github_token`, in a scratch home with `decrypt`
 and `program` replaced and a stub of `gh` that prints its environment, check that no sealed
 secret leaves `gh` as it is, that a sealed secret is decrypted once for every call of the block,
@@ -1680,21 +1696,25 @@ payload group.
 
 ### `changelog.py`
 
-The subcommand `harness changelog [--apply | --check BASE]`, the changelog fragments of the
-harness checkout. Each branch writes its entry into a file of `changelog.d/`, so two pull requests
-never change the same lines of `CHANGELOG.md`. `fragments` lists the fragments, every
-`changelog.d/*.md` but `README.md`, and the dry run and `--apply` read that list. The dry run
-prints the `## Unreleased` block that they make, newest first by the committer date of the commit
-that added each; `--apply` writes the block at the top of the `## Unreleased` section of
-`CHANGELOG.md` and deletes the fragments. `--check BASE` reads
-`git diff --name-status -z BASE...HEAD`; `unrecorded`, a function of the changed paths and their
-status alone, names the first path below a code directory when no added path is a fragment. CI
-runs `--check` on each pull request.
+The subcommand `harness changelog [--root DIR] [--heading TEXT] [--apply | --check BASE]`, the
+changelog fragments of a repository (by default the harness checkout). Each branch writes its entry
+into a file of `changelog.d/`, so two pull requests never change the same lines of `CHANGELOG.md`.
+`fragments` lists the fragments, every `changelog.d/*.md` but `README.md`, and the dry run and
+`--apply` read that list. The dry run prints the unreleased block that they make, newest first by
+the committer date of the commit that added each, grouped into canonical subsections when section
+suffixes (`.breaking.md`, `.feature.md`, `.fix.md`, `.changed.md`) are used (normalising `.fix.md`
+under `### Fixes` where the target `CHANGELOG.md` uses that spelling); `--apply` writes the block
+into the matched section of `CHANGELOG.md` (matching `## Unreleased`, `## [Unreleased]`, or
+`## [Unreleased] — ...` when `--heading` is omitted, and merging subsections without duplicates)
+and deletes the fragments. `--check BASE` reads `git diff --name-status -z BASE...HEAD`;
+`unrecorded`, a function of the changed paths and their status alone, names the first path below a
+code directory when no added path is a fragment, and `has_none_trailer` checks `BASE..HEAD` for a
+case-insensitive `Changelog: none` trailer. CI runs `--check` on each pull request.
 
-Its cases check the join, the insertion into `CHANGELOG.md`, the order and the path
-classification without git, and the dry run, `--apply` and `--check` on scratch repositories with
-fixed commit dates. The sweep does not run it, because it reads the harness checkout and its
-history, not the fixture.
+Its cases check the join, the insertion and sectioned subsection merging into `CHANGELOG.md`, the
+order, the path classification without git, and the dry run, `--apply`, `--root`, `--heading`, and
+`--check` (including `Changelog: none` trailers) on scratch repositories with fixed commit dates.
+The sweep does not run it, because it reads the harness checkout and its history, not the fixture.
 
 ### `mutate.py`
 
@@ -1817,9 +1837,10 @@ It checks, in this order:
   choose and whose layer is still on disk, one file or more that its plan installs, is a `WARN`
   line `<frontend> layer` that names `[setup]` and the frontend (`unchosen`). The check plans
   OpenCode, oh-my-pi and Antigravity alone, as the install does; the Claude Code layer's files are
-  the Claude Code adapter's `copies`, its `settings.json` and its stamp, found without a read of
-  `settings.json`. OpenCode without its directory has no layer on disk. A plan that refuses for
-  another cause is a `WARN` that names the frontend and the refusal. The check removes nothing.
+  the Claude Code adapter's `copies`, its `settings.json`, its claudex `settings.json` and its
+  stamp, found without a read of `settings.json`. OpenCode without its directory has no layer on
+  disk. A plan that refuses for another cause is a `WARN` that names the frontend and the refusal.
+  The check removes nothing.
 - the jobs: Kaimon, `~/.julia/bin/kaimon`; its server and the update job, with `systemctl --user`
   on Linux and `launchctl list` with the profile's `launchd_prefix` on macOS; lingering on Linux.
   When the autocommit job is enabled, `~/.claude` must be the top of its own git repository, with

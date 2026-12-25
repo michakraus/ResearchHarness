@@ -1,7 +1,8 @@
 #!/usr/bin/env julia
 #
 # Build the `@JuliaRegistrator` comment body from a package's CHANGELOG, and refuse to build one
-# for a breaking release whose notes have no breaking-changes section.
+# when un-folded `changelog.d/` fragments remain or for a breaking release whose notes have no
+# breaking-changes section.
 #
 #   julia --startup-file=no release-notes.jl [package-dir] > notes.json
 #   gh api repos/<owner>/<repo>/commits/<SHA>/comments --input notes.json
@@ -30,6 +31,20 @@ const VERSION_HEADING = r"^##[ \t]+\[?v?(\d+)\.(\d+)\.(\d+)\]?[ \t]*(?:[-–—]
 const BREAKING_HEADING = r"^#{2,6}[ \t].*breaking"im
 
 fail(msg::AbstractString) = (println(stderr, "release-notes: ", msg); exit(1))
+
+"Refuse if any un-folded `changelog.d/*.md` fragment other than `README.md` remains in `dir`."
+function check_unfolded_fragments(dir::AbstractString)
+    fragdir = joinpath(dir, "changelog.d")
+    isdir(fragdir) || return
+    left = sort([
+        name for name in readdir(fragdir)
+        if endswith(name, ".md") && name != "README.md" && isfile(joinpath(fragdir, name))
+    ])
+    isempty(left) && return
+    fail("""
+        un-folded fragments remain in changelog.d/: $(join(left, ", ")).
+        Fold them into CHANGELOG.md before registering a release.""")
+end
 
 "Version from Project.toml, as (major, minor, patch) and the string it was written as."
 function project_version(dir::AbstractString)
@@ -138,6 +153,7 @@ function main(args)
     length(args) <= 1 || fail("usage: release-notes.jl [package-dir]")
     dir = isempty(args) ? pwd() : args[1]
     isdir(dir) || fail("not a directory: $dir")
+    check_unfolded_fragments(dir)
 
     version, written = project_version(dir)
     body, previous = changelog_section(dir, written)

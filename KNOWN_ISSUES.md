@@ -144,17 +144,6 @@
 - kind: defect
 - found: 2026-10-16, the critic of publish part P5
 
-### K73 · A public file cites a task file that the repository does not hold.
-
-- location: `adapters/opencode/opencode.jsonc` `See Tasks/Migrate the Claude Code project memory.md.`
-- evidence: `adapters/opencode/opencode.jsonc`
-  `See Tasks/Migrate the Claude Code project memory.md.` cites `Tasks/Migrate the Claude Code
-  project memory.md`; `git ls-files` lists no `Tasks/` file. A reader of the public repository
-  cannot open it. The harness's own `Tasks/` convention (`Tasks/CLAUDE.md`,
-  `Board.base`, the test fixtures) is not such a citation.
-- kind: docs
-- found: 2026-10-16, the builder of publish part P6
-
 ### K74 · `mutate.jl --warm` is unsound for a mutant that changes a method signature.
 
 - location: `scripts/mutate-worker.jl` `BASELINE FAIL $bad fails after the mutant`
@@ -240,16 +229,6 @@
 - kind: defect
 - found: 2026-10-19
 
-### K80 · A profile with no `home` key, loaded with `HOME` set to the empty string, gets `home = "/"`.
-
-- location: `lib/harness/profile.py` `def expand_home(`
-- evidence: `expand_home` takes the default of `home` from `pathlib.Path.home()`, which gives
-  `/` for an empty `HOME`, and `/` is an absolute path, so the profile loads and a `~/…` value
-  loses its home directory. A profile of the required keys with `tree_agents = "~/a"`, loaded
-  with `HOME=""`, gives `home` `/` and `tree_agents` `/a`, with no error.
-- kind: defect
-- found: 2026-10-20
-
 ### K81 · The `home-path` rule of `.gitleaks.toml` finds a macOS home path but no Linux home path.
 
 - location: `.gitleaks.toml` `regex = '''(?:/Users|/home)/`
@@ -329,15 +308,6 @@
   "Under oh-my-pi" section. The same test is at `adapters/omp/adapter.py`
   `or "isolation" in fm.body` and `adapters/opencode/adapter.py` `or "isolation" in body),`.
 - kind: defect
-- found: #78
-
-### K97 · The OpenCode skill rule says "Claude Code loads them for you" for a single skill.
-
-- location: `adapters/opencode/UNDER-OPENCODE.md` `Claude Code loads them for you`
-- evidence: the rule writes "Claude Code loads them for you" whatever the number of skills.
-  `adapters/opencode/fixtures/expected/judge.md` `Claude Code loads them for you` shows it for the
-  one skill `which-model`.
-- kind: docs
 - found: #78
 
 ### K98 · `gh pr review` from an Antigravity subagent may need a permission prompt.
@@ -436,15 +406,6 @@
 - evidence: `cut_heredocs` removes each body before the command is read, and the shell runs a
   `$( … )` in an unquoted heredoc body, so `cat <<EOF` with the body line `$(echo x > f.txt)`
   passes.
-- kind: defect
-- found: 2026-10-29, the critics of the guard core
-
-### K119 · The `gh api` check answers the first part that does not pass, so an `ask` before a `deny` is `ask`.
-
-- location: `hooks/guard/gh_api_writes.py` `def verdict_of(`
-- evidence: `verdict_of` returns at the first part that asks, so
-  `gh api -X POST repos/example-org/X/issues && gh api -X DELETE repos/example-org/X` is `ask`, not
-  `deny`.
 - kind: defect
 - found: 2026-10-29, the critics of the guard core
 
@@ -609,15 +570,6 @@
 - kind: not verified
 - found: 2026-11-02, a review of the hook rollout's pull requests
 
-### K137 · `srt_settings` raises a bare `KeyError` for a frontend that the policy does not name.
-
-- location: `lib/harness/sandbox.py` `mine = policy.frontends[frontend]`
-- evidence: `policy.frontends[frontend]` has no guard, so `srt_settings("codex", …)` ends with
-  `KeyError: 'codex'`, not with a `HarnessError`. Every caller passes a name of `FRONTENDS`, and
-  `load_policy` requires a table for each of them, so no command reaches it.
-- kind: defect
-- found: 2026-11-08, the review of the srt settings' pull request
-
 ### K138 · The shell checks of the guard do not read a word that an expansion makes, a script on standard input, or a script nested more than three levels deep.
 
 - location: `hooks/guard/shell.py` `def scripts(`
@@ -683,18 +635,6 @@
 - kind: defect
 - found: 2026-11-08, the fourth pre-PR verification of `guard/bypass-gaps`
 
-### K142 · `install_tree` fails after it has linked the new tree when a file or a link is in `<command>/`.
-
-- location: `lib/harness/setup.py` `if other.name != release.version:`
-- evidence: after `part.replace(link)`, the loop calls `shutil.rmtree` on each entry of
-  `<command>/` but the new version. A file there, such as the `.DS_Store` that Finder writes, makes
-  it raise `Not a directory`, and a link makes it raise too. The step
-  then reports `cannot install the tree of …`, while `~/.local/bin` already links into the new
-  version, and the old version stays. Read from the code, not probed. The srt step removes only
-  the links and the directories (`remove_others`).
-- kind: defect
-- found: 2026-11-08, the review of the srt pin's pull request
-
 ### K143 · `harness setup` counts a pre-release as its release.
 
 - location: `lib/harness/setup.py` `def installed_version(`
@@ -729,16 +669,6 @@
 - kind: found late
 - found: 2026-11-09, the review of the cmux and caches pull request of `agentbox`
 
-### K146 · A frontend probe past its time limit expects `holds <word>`, also where it expects the word to be missing.
-
-- location: `scripts/probe-agentbox.py` `expected or f"holds {ask.word}"`
-- evidence: `ask_row` writes the expectation of a timeout as `expected or f"holds {ask.word}"`
-  and does not read `ask.holds`. So an F3 that passes `--timeout` has the expectation
-  `holds READABLE` in its row, where F3 expects `lacks READABLE`. The verdict `timeout` is right;
-  only the `expected` cell is false. Read from the code, not probed.
-- kind: defect
-- found: 2026-11-09, the build of the probe battery's fixes
-
 ### K147 · A line of `## Listeners` can name a frontend for a port where that frontend got another status.
 
 - location: `scripts/probe-agentbox.py` `def listener_lines(`
@@ -750,17 +680,6 @@
   omp``. `report.tsv` holds the exact rows.
 - kind: defect
 - found: 2026-11-09, the review of the probe battery's fixes
-
-### K152 · The detail of a failed frontend probe misses an `error:` line at the start of stderr when stdout has no final newline.
-
-- location: `scripts/probe-agentbox.py` `def error_head(`
-- evidence: `error_head` splits the joined `out + err` into lines, so stderr's first line joins the
-  last line of stdout. `error_head("a\nb\nabc" + "error: bun failed\n")` gives
-  `'a b abcerror: bun failed'`, the whole text: the anchored `^\s*error:` of `ERROR_LINE` does not
-  match `abcerror:`. With a final newline on stdout it gives `'error: bun failed'`. `says` splits
-  each stream on its own; `error_head` does not.
-- kind: defect
-- found: 2026-11-10, the review of the probe battery's word rule and error head
 
 ### K148 · The same-file checks of the network lists and the deduplication of `merged` compare hosts as exact strings, while `denies` folds case.
 
@@ -940,27 +859,6 @@
 - kind: found late
 - found: 2026-11-16, the critic of part G4a of the sandbox plan
 
-### K170 · `harness doctor` does not count `~/.config/claudex/settings.json` as a file of an unchosen Claude Code layer.
-
-- location: `lib/harness/doctor.py` `destinations = [root / "settings.json", root / install.STAMP]`
-- evidence: `unchosen` lists the destinations of the Claude Code layer by hand, as
-  `root / "settings.json"`, `root / install.STAMP` and the files of `copies`, with `root` the
-  home's `.claude`. The adapter's `plan` also writes `~/.config/claudex/settings.json`, which that
-  list does not hold, so a home in which only that file of the layer exists gives no WARN.
-- kind: defect
-- found: 2026-11-15, the spec of part G4b of the sandbox plan
-
-### K172 · The worktree hook prints a traceback for a `WorktreeRemove` whose `worktree_path` holds a NUL byte.
-
-- location: `hooks/worktree.py` `path = Path(where).resolve()`
-- evidence: `remove` calls `Path(where).resolve()` on the payload's `worktree_path`, which raises
-  `ValueError: lstat: embedded null character in path`, and `handle` does not catch it:
-  `printf '%s' '{"hook_event_name":"WorktreeRemove","worktree_path":"/a\u0000b"}' | python3.14
-  hooks/worktree.py` ends in that traceback, with exit 1. The payload gives the same traceback on
-  `f3a56a15`. Through the worktree broker, the traceback comes back as the reply's `stderr`.
-- kind: defect
-- found: 2026-11-17, the fix round of part G3a of the sandbox plan
-
 ### K175 · The worktree hook's `git fetch` reads a legacy `.git/remotes/<name>` or `.git/branches/<name>` file, whose URL the config check does not see.
 
 - location: `hooks/worktree.py` `proc = run_git("fetch", "--quiet", "origin"`
@@ -1031,16 +929,6 @@
 - kind: not verified
 - found: 2026-11-21, CodeRabbit on a pull request of the learning package
 
-### K189 · The `--help` description of `harness worktree` says that the frontend has no worktree hook, and then runs the installed worktree hook.
-
-- location: `lib/harness/worktree.py` `description="Run the installed worktree hook`
-- evidence: `register` describes the subcommand as "Run the installed worktree hook,
-  ~/.claude/hooks/worktree.py, with the payload of a WorktreeCreate or WorktreeRemove event, for
-  a frontend that has no worktree hook." The OpenCode and oh-my-pi deltas say "This frontend has
-  no `WorktreeCreate` event" for the same fact. Commit `8b78c846` has the same text.
-- kind: docs
-- found: 2026-11-22, a builder of the branch `sandbox/part-g3e`
-
 ### K190 · The worktree broker stops a boxed child that runs longer than `WORK`, or that runs when the broker gets SIGTERM or SIGHUP, with a `SIGKILL` to the child alone, so the child's running `git` goes on.
 
 - location: `hooks/worktree.py` `def respond(`
@@ -1058,18 +946,6 @@
 - kind: defect
 - found: 2026-11-22, the advisor's ruling on part G3d of the sandbox plan; the signal path, a
   critic of the same part
-
-### K191 · The worktree hook's `parse_version` raises `ValueError` on a version part of digits that are not ASCII, so a create ends in a traceback after it has made the worktree.
-
-- location: `hooks/worktree.py` `not all(p.isdigit() for p in parts)`
-- evidence: `parse_version` tests each part with `p.isdigit()`, which holds for `"²"`, and then
-  `int(p)` raises: `parse_version("1.²")` raises `ValueError: invalid literal for int() with
-  base 10: '²'`. `copy_manifest` calls `manifest_fits`, which calls `parse_version` on each
-  version of the main checkout's `Manifest.toml`, outside its `try`, and `create` calls
-  `copy_manifest` after `git worktree add`. A test of `p.isascii() and p.isdigit()` returns None
-  instead.
-- kind: defect
-- found: 2026-11-22, a critic of part G3d of the sandbox plan
 
 ### K192 · Under `agentbox`, the GPU shell check of oh-my-pi and OpenCode passes a shell `Pkg.test`, or a `test/runtests.jl` run, of a package whose `[deps]` hold a GPU package.
 
@@ -1383,38 +1259,6 @@
   the same way.
 - kind: missing test
 - found: 2026-12-07, the critic of the branch `dispatcher-route/part-b`
-
-### K271 · No case of `harness test sandbox` bounds the wait of `agentbox` for the worktree broker at 5 seconds.
-
-- location: `sandbox/agentbox` `set -- "$3" 50`
-- evidence: `broker` counts 50 steps of `sleep 0.1` (`set -- "$3" 50`). With `50` changed to
-  `100`, a wait of 10 seconds, `harness test sandbox` gives `358 cases, 0 wrong`: no stub writes
-  its address file after more than 5 seconds. The launcher of `4708d5c8` has the same loop
-  (`set -- "$3" 50`, `sleep 0.1`) for its socket, with no case either.
-- kind: missing test
-- found: 2026-12-07, the critics of the branch `agentbox/broker-tcp`
-
-### K272 · `agentbox` accepts a broker address with port 0 or a port above 65535.
-
-- location: `sandbox/agentbox` `127.0.0.1: | 127.0.0.1:*[!0-9]*) return 0 ;;`
-- evidence: `address` takes `127.0.0.1:` and any digits as the address, so a line
-  `127.0.0.1:0 <token>` or `127.0.0.1:99999999 <token>` is exported as `AGENTBOX_BROKER`. The
-  client of `hooks/worktree.py` `if not 1 <= port <= PORTS:` then refuses a port outside 1 to
-  `PORTS` (65535), and the worktree hook fails closed there instead of at the launcher. The broker
-  binds `127.0.0.1:0` and writes the port that the system gives, so it writes no such line.
-- kind: defect
-- found: 2026-12-07, the critic of the branch `agentbox/broker-tcp`; the form
-  `127.0.0.1:<digits>` of the launcher's fail-closed requirement of that branch's spec
-
-### K273 · The form check of the broker's address line in `agentbox` has not run under the `/bin/sh` of macOS.
-
-- location: `sandbox/agentbox` `*[!0-9a-fA-F]*) return 0 ;;`
-- evidence: `address` refuses a token with `*[!0-9a-fA-F]*` and a port with `*[!0-9]*`. The
-  probes of the branch ran these patterns under bash 5 `--posix` and dash, with
-  `LC_ALL=en_US.UTF-8`. Not run: bash 3.2, the `/bin/sh` of macOS, where a bracket range can
-  follow the collation of the locale.
-- kind: not verified
-- found: 2026-12-07, the critic of the branch `agentbox/broker-tcp`
 
 ### K274 · The read split of the worktree broker matches a glob deny with Python's grammar, which differs from srt's for `[!x]` and for a `**` inside a name.
 

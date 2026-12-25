@@ -37,17 +37,17 @@ a temporary directory. No subcommand of its own; `githooks.selftest` runs them.
   triggers with the weekly cron, and the concurrency group with the event. The script of its
   `groups` job, run for each event
   without a group file and with groups, `split` and `once`: the groups of the downgrade job, and the
-  rows of `test` and `test-other`, with macOS and Windows on `1` for a pull request and a push to a
-  branch and on `min` and `1` for a tag, the schedule, a run by hand and `merge_group`; one row per
-  entry with `split = false`, and the groups of `once` on Ubuntu with `1` alone on a pull request
-  and a push to a branch. A group twice, and each value of `split` and `once` that it refuses, writes
-  nothing and is refused with the text that names the key. Where `julia` is on the PATH, the Julia
-  script of its `doctest` job, run against fixture packages with a stub `Documenter`, passes on a
-  package with top-level, submodule, multi-binding, `@eval`-generated, admonition, blockquote,
-  tilde-fenced, same-line-closed and manual `jldoctest` blocks beside a nested 4-backtick block, a
-  commented-out fence and an empty submodule, passes on an empty package and on one with
-  `docs/doctestsetup.jl`, and fails naming the file on an un-included `src/` file and on a docstring
-  detached by a comment.
+  rows of `test` and `test-other`, with macOS and Windows on `1` for a pull request, a merge group
+  and a push to a branch and on `min` and `1` for a tag, the schedule and a run by hand; one row per
+  entry with `split = false`, and the groups of `once` on Ubuntu with `1` alone on a pull request,
+  a merge group and a push to a branch. A group twice, and each value of `split` and `once` that
+  it refuses, writes nothing and is refused with the text that names the key. Where `julia` is on
+  the PATH, the Julia script of its `doctest` job, run against fixture packages with a stub
+  `Documenter`, passes on a package with top-level, submodule, multi-binding, `@eval`-generated,
+  admonition, blockquote, tilde-fenced, same-line-closed and manual `jldoctest` blocks beside a
+  nested 4-backtick block, a commented-out fence and an empty submodule, passes on an empty package
+  and on one with `docs/doctestsetup.jl`, and fails naming the file on an un-included `src/` file
+  and on a docstring detached by a comment.
 - githooks/workflows/Downgrade.yml: its name, its triggers with their paths, the tags and the cron,
   the concurrency group of CI.yml, the `groups` job of CI.yml, and its downgrade job; `actionlint`
   passes on both CI.yml and Downgrade.yml, where it is on the PATH.
@@ -76,7 +76,8 @@ a temporary directory. No subcommand of its own; `githooks.selftest` runs them.
   `protection.REQUIRED_CHECKS`, and for a repository with the groups `core` and `slow`, alone, with
   `split = false`, with `once`, and with both, those of `protection.required_checks`; a group file
   with `once = ["core"]` fails check 6 and prints no list; a drifted Downgrade.yml, a CI.yml whose
-  test-other job has another name, a CI.yml without a test-other job, a drifted Dependents.yml, a
+  test-other job has another name, a CI.yml without a test-other job, a CI.yml without a
+  merge_group trigger, a drifted Dependents.yml, a
   missing dependents.jl, a Dependents.yml in an unlisted repository and a listed base without
   dependents.toml each fail with a line that names the repository; an experiment that
   `dependents_bases` names is no base; without `dependents_bases`, the fixture of the other
@@ -1099,12 +1100,14 @@ def ci_cases(check: Check) -> None:
         == {
             "push": {"branches": ["main", "master"], "tags": ["*"]},
             "pull_request": None,
+            "merge_group": None,
             "workflow_dispatch": None,
             "schedule": WEEKLY,
         }
-        and concurrency.get("group") == CONCURRENCY,
-        f"CI.yml runs on a push to main or master, a tag, a pull request, by hand and weekly, in one "
-        f"concurrency group per ref and event -> {on}, {concurrency.get('group')}",
+        and concurrency.get("group") == CONCURRENCY
+        and concurrency.get("cancel-in-progress") == "${{ startsWith(github.ref, 'refs/pull/') }}",
+        f"CI.yml runs on a push to main or master, a tag, a pull request, a merge group, by hand and "
+        f"weekly, in one concurrency group per ref and event -> {on}, {concurrency}",
     )
 
 
@@ -1205,10 +1208,11 @@ REFUSED_PLANS = [
 
 def groups_cases(check: Check, tmp: pathlib.Path) -> None:
     """The `groups` job of CI.yml for each event: the groups of the downgrade job, and the rows of
-    `test` and `test-other`. A pull request and a push to a branch run macOS and Windows on `1`, and
-    every other event on `min` and `1`; `split = false` runs all groups of an entry in one job; on a
-    pull request and a push to a branch, the groups of `once` run on Ubuntu with `1` alone. A group
-    file that it refuses writes nothing, and its error names the key."""
+    `test` and `test-other`. A pull request, a merge group and a push to a branch run macOS and
+    Windows on `1`, and every other event on `min` and `1`; `split = false` runs all groups of an
+    entry in one job; on a pull request, a merge group and a push to a branch, the groups of `once`
+    run on Ubuntu with `1` alone. A group file that it refuses writes nothing, and its error names
+    the key."""
     pr, main, tag = (
         ("pull_request", "refs/pull/1/merge"),
         ("push", "refs/heads/main"),
@@ -1229,7 +1233,7 @@ def groups_cases(check: Check, tmp: pathlib.Path) -> None:
     def want(listed: list[str], test: list[Row], other: list[Row]) -> dict[str, object]:
         return {"list": listed, "test": sorted(test, key=str), "other": sorted(other, key=str)}
 
-    # the rows of a pull request, which a push to a branch writes too
+    # the rows of a pull request, which a merge group and a push to a branch write too
     short = (
         (
             "with the groups core and long",
@@ -1248,7 +1252,7 @@ def groups_cases(check: Check, tmp: pathlib.Path) -> None:
     )
     for label, (event, ref), text, expected in (
         ("without a group file", pr, None, want([""], one_job(ubuntu), one_job(OTHER_1))),
-        *((label, on, text, expected) for on in (pr, main) for label, text, expected in short),
+        *((label, on, text, expected) for on in (pr, main, merge) for label, text, expected in short),
         (
             "without a group file",
             ("push", "refs/heads/master"),
@@ -1263,7 +1267,7 @@ def groups_cases(check: Check, tmp: pathlib.Path) -> None:
             want(two, per_group(ubuntu, two), per_group(full, two)),
         ),
         ("without a group file", hand, None, want([""], one_job(ubuntu), one_job(full))),
-        ("without a group file", merge, None, want([""], one_job(ubuntu), one_job(full))),
+        ("without a group file", merge, None, want([""], one_job(ubuntu), one_job(OTHER_1))),
         ('with once = ["long"]', tag, once, want(three, per_group(ubuntu, three), per_group(full, three))),
         ('with once = ["long"]', weekly, once, want(three, per_group(ubuntu, three), per_group(full, three))),
         (
@@ -1283,6 +1287,12 @@ def groups_cases(check: Check, tmp: pathlib.Path) -> None:
         (
             'with split = false and once = ["slow", "long"]',
             pr,
+            both,
+            want([""], one_job([UBUNTU_MIN], "core") + one_job([UBUNTU_1], all3), one_job(OTHER_1, "core")),
+        ),
+        (
+            'with split = false and once = ["slow", "long"]',
+            merge,
             both,
             want([""], one_job([UBUNTU_MIN], "core") + one_job([UBUNTU_1], all3), one_job(OTHER_1, "core")),
         ),
@@ -1984,6 +1994,13 @@ def verify_cases(check: Check, tmp: pathlib.Path, julia: str) -> None:
             CI_YML.read_text().replace("\n    test-other:\n", "\n    test-others:\n"),
             "Other",
             "CI.yml has no `test-other` job",
+        ),
+        (
+            "a CI.yml without a merge_group trigger",
+            repos["Other"] / ".github" / "workflows" / "CI.yml",
+            CI_YML.read_text().replace("\n    merge_group:\n", "\n"),
+            "Other",
+            "CI.yml `on:` block has no `merge_group` trigger",
         ),
         (
             "a drifted Dependents.yml",

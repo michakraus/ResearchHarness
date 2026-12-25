@@ -356,6 +356,8 @@ def srt_settings(
         return [expand(p, home) for p in entries]
 
     linux = machine.platform == "linux"
+    if frontend not in policy.frontends:
+        raise HarnessError(f"unknown frontend {frontend!r}; the policy names {', '.join(policy.frontends)}")
     mine = policy.frontends[frontend]
     store = pathlib.PurePosixPath(home, forge_module.STORE)
     # On Linux srt masks the forge tokens, so no frontend reads the store there.
@@ -1370,32 +1372,36 @@ def settings_cases(check: Check, root: pathlib.Path) -> None:
         },
         "a home directory with a space replaces each ~ alike",
     )
-    edits: list[tuple[str, Callable[[dict[str, Any]], object], str]] = [
-        ("a ~user path", lambda s: s["filesystem"]["denyWrite"].append("~user/x"), "~user/x"),
-        ("no denyRead", lambda s: s["filesystem"].pop("denyRead"), "filesystem.denyRead"),
+    edits: list[tuple[str, str, Callable[[dict[str, Any]], object], str]] = [
+        ("an unknown frontend", "codex", lambda _: None, "'codex'"),
+        ("a ~user path", "claude", lambda s: s["filesystem"]["denyWrite"].append("~user/x"), "~user/x"),
+        ("no denyRead", "claude", lambda s: s["filesystem"].pop("denyRead"), "filesystem.denyRead"),
         (
             "an allowWrite that is a string",
+            "claude",
             lambda s: s["filesystem"].__setitem__("allowWrite", "/scratch"),
             "filesystem.allowWrite",
         ),
         (
             "no allowLocalBinding",
+            "claude",
             lambda s: s["network"].pop("allowLocalBinding"),
             "network.allowLocalBinding",
         ),
-        ("no credentials object", lambda s: s.pop("credentials"), "no credentials object"),
+        ("no credentials object", "claude", lambda s: s.pop("credentials"), "no credentials object"),
         (
             "a credential with no path",
+            "claude",
             lambda s: s["credentials"]["files"].append({"mode": "deny"}),
             "credentials.files",
         ),
     ]
-    for label, edit, word in edits:
+    for label, frontend, edit, word in edits:
         broken = fixture_sandbox()
         edit(broken)
         message = refused(
-            lambda broken=broken: srt_settings(
-                "claude", broken, policy, Machine(home, "/t", "darwin", ()), ()
+            lambda broken=broken, frontend=frontend: srt_settings(
+                frontend, broken, policy, Machine(home, "/t", "darwin", ()), ()
             )
         )
         check(
@@ -4566,6 +4572,105 @@ def broker_edge_cases(check: Check, root: pathlib.Path) -> None:
     )
 
 
+def broker_address_cases(check: Check, root: pathlib.Path) -> None:
+    """Boundary port accepts (1 and 65535), the 50-iteration / 5 s wait loop counted via a stub
+    `sleep` on PATH, and the address and token validation under LC_ALL=en_US.UTF-8 across `/bin/sh`
+    and any `bash` or `dash` on PATH."""
+    for port in ("1", "65535"):
+        box = Box.fresh(root / "ports", f"accept-{port}")
+        (box.home / BOX_PYTHON).write_text(stub_broker(f"127.0.0.1:{port} {BROKER_TOKEN}"))
+        p = box.run("omp")
+        seen = box.broker_seen()
+        want = {**box.broker(), "AGENTBOX_BROKER": f"127.0.0.1:{port}"}
+        check(
+            p.returncode == 0 and p.stderr == "" and seen == want,
+            f"agentbox omp with broker port {port}: srt gets it: {p.returncode}, {p.stderr!r}, {seen}",
+        )
+
+    box = Box.fresh(root / "wait", "fifty")
+    (box.home / BOX_PYTHON).write_text(STUB_IDLE)
+    sleeper = box.home / "path" / "sleep"
+    sleeper.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/sleep-calls"\n')
+    sleeper.chmod(0o755)
+    p = box.run("omp")
+    calls_file = box.home / "sleep-calls"
+    calls = calls_file.read_text().splitlines() if calls_file.exists() else []
+    fixed = f"{box.home}/{DIRECTORY}/omp.json"
+    seen = box.broker_seen()
+    check(
+        p.returncode == 0
+        and calls == ["0.1"] * 50
+        and seen["AGENTBOX_BROKER"] is None
+        and seen["AGENTBOX_BROKER_TOKEN"] is None
+        and seen["AGENTBOX_SETTINGS"] == fixed
+        and p.stderr.count("\n") == 1
+        and "5 seconds" in p.stderr,
+        f"agentbox omp with an idle broker sleeps 0.1 s exactly 50 times before giving up: "
+        f"{p.returncode}, {len(calls)} sleeps ({calls[:3]}), {seen}, {p.stderr!r}",
+    )
+
+    locale_cmd = shutil.which("locale")
+    locale_run = (
+        subprocess.run([locale_cmd, "-a"], capture_output=True, text=True, timeout=30, check=False)
+        if locale_cmd
+        else None
+    )
+    listed_locales = locale_run.stdout if locale_run is not None else ""
+    if "en_us.utf8" not in {x.lower().replace("-", "") for x in listed_locales.split()}:
+        print("skip  sandbox: the broker address check under LC_ALL=en_US.UTF-8: no such locale")
+        return
+    mixed = "0123456789abcdefABCDEF" + BROKER_TOKEN[:42]
+    shells = ["/bin/sh", *(found for name in ("bash", "dash") if (found := shutil.which(name)))]
+    for k, shell in enumerate(shells):
+        box = Box.fresh(root / "locale" / str(k), "valid")
+        (box.home / BOX_PYTHON).write_text(stub_broker(f"{BROKER_ADDRESS} {mixed}"))
+        p = subprocess.run(
+            [shell, str(REPO / "sandbox" / "agentbox"), "omp"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=box.env(LC_ALL="en_US.UTF-8"),
+            timeout=60,
+            check=False,
+        )
+        seen = box.broker_seen()
+        want = {**box.broker(), "AGENTBOX_BROKER_TOKEN": mixed}
+        env_seen = box.environment() if box.argv() is not None else {}
+        check(
+            p.returncode == 0 and p.stderr == "" and seen == want and env_seen.get("LC_ALL") == "en_US.UTF-8",
+            f"agentbox omp run by {shell} with LC_ALL=en_US.UTF-8 accepts a mixed-case hex token "
+            f"and keeps LC_ALL: {p.returncode}, {p.stderr!r}, {seen}, {env_seen.get('LC_ALL')!r}",
+        )
+        for tag, bad_line in [
+            ("accented-64-chars", f"{BROKER_ADDRESS} {BROKER_TOKEN[:63]}\u00e9"),
+            ("accented-64-bytes", f"{BROKER_ADDRESS} {BROKER_TOKEN[:62]}\u00e9"),
+            ("non-ascii-port", f"127.0.0.1:42\u00b2 {BROKER_TOKEN}"),
+        ]:
+            box = Box.fresh(root / "locale" / str(k), tag)
+            (box.home / BOX_PYTHON).write_text(stub_broker(bad_line))
+            p = subprocess.run(
+                [shell, str(REPO / "sandbox" / "agentbox"), "omp"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                env=box.env(LC_ALL="en_US.UTF-8"),
+                timeout=60,
+                check=False,
+            )
+            seen = box.broker_seen()
+            fixed = f"{box.home}/{DIRECTORY}/omp.json"
+            check(
+                p.returncode == 0
+                and seen["AGENTBOX_BROKER"] is None
+                and seen["AGENTBOX_BROKER_TOKEN"] is None
+                and seen["AGENTBOX_SETTINGS"] == fixed
+                and p.stderr.count("\n") == 1
+                and f"{box.base()}.addr" in p.stderr,
+                f"agentbox omp run by {shell} with LC_ALL=en_US.UTF-8 refuses {tag}: "
+                f"{p.returncode}, {seen}, {p.stderr!r}",
+            )
+
+
 def broker_cases(check: Check, root: pathlib.Path) -> None:
     """The worktree broker of a run. For each frontend: the stub interpreter gets `<hook> --listen
     <home>/BROKER_DIR/<pid> --parent <pid> --settings <home>/DIRECTORY/<policy name>.json`, `<pid>`
@@ -4573,12 +4678,13 @@ def broker_cases(check: Check, root: pathlib.Path) -> None:
     `--settings <home>/BROKER_DIR/<pid>-box.json` first, and its environment holds the variables of
     `Box.broker`; no argument of srt or of the interpreter holds the token; the directory has mode
     700, also where it had another; broker.log is in the run directory; stderr is empty. Then
-    `broker_edge_cases`. With no interpreter, an interpreter that is not executable, no hook file, a
-    file where the directory belongs, an interpreter that writes no address file, or an address
-    file whose line is not `127.0.0.1:<digits> <64 hex digits>`: srt runs with the settings file of
-    the policy name, with no AGENTBOX_BROKER and no AGENTBOX_BROKER_TOKEN and with AGENTBOX_SETTINGS
-    that file, also where the caller set all three, and stderr holds one line that names the cause.
-    So does an address file whose line has no newline."""
+    `broker_edge_cases` and `broker_address_cases`. With no interpreter, an interpreter that is not
+    executable, no hook file, a file where the directory belongs, an interpreter that writes no
+    address file, or an address file whose line is not `127.0.0.1:<port> <64 hex digits>` with a
+    port from 1 to 65535: srt runs with the settings file of the policy name, with no
+    AGENTBOX_BROKER and no AGENTBOX_BROKER_TOKEN and with AGENTBOX_SETTINGS that file, also where
+    the caller set all three, and stderr holds one line that names the cause. So does an address
+    file whose line has no newline."""
     policies = {"claude": "claude", "opencode": "opencode", "omp": "omp", "agy": "antigravity"}
     for name, policy in policies.items():
         box = Box.fresh(root / "started", name)
@@ -4623,6 +4729,7 @@ def broker_cases(check: Check, root: pathlib.Path) -> None:
         return change
 
     broker_edge_cases(check, root)
+    broker_address_cases(check, root)
 
     def line(text: str, *, newline: bool = True) -> Callable[[pathlib.Path], None]:
         return write(BOX_PYTHON, stub_broker(text, newline=newline))
@@ -4645,6 +4752,10 @@ def broker_cases(check: Check, root: pathlib.Path) -> None:
         ("the address localhost:4242", line(f"localhost:4242 {BROKER_TOKEN}"), address),
         ("the address 127.0.0.10:4242", line(f"127.0.0.10:4242 {BROKER_TOKEN}"), address),
         ("an address with no port", line(f"127.0.0.1: {BROKER_TOKEN}"), address),
+        ("port 0", line(f"127.0.0.1:0 {BROKER_TOKEN}"), address),
+        ("a port with a leading 0", line(f"127.0.0.1:01 {BROKER_TOKEN}"), address),
+        ("port 65536", line(f"127.0.0.1:65536 {BROKER_TOKEN}"), address),
+        ("port 99999999", line(f"127.0.0.1:99999999 {BROKER_TOKEN}"), address),
         ("a port that holds a letter", line(f"127.0.0.1:42a2 {BROKER_TOKEN}"), address),
         ("the address 127.0.0.1:4242 with no token", line(BROKER_ADDRESS), address),
         ("the token xyz", line(f"{BROKER_ADDRESS} xyz"), address),

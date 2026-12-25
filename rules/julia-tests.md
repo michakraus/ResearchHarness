@@ -74,8 +74,9 @@ tagged with its rule, and exits 1 if there is any.
 - **Two optional keys of `test/ci-groups.toml` plan the CI jobs of its groups.** `split = false`
   runs all groups of a matrix entry in one job that names them in `ARGS`, for a suite in the
   parallel form; the default, `split = true`, runs one job per group. `once = ["quality",
-  "verification"]` names the groups that a pull request and a push run on Ubuntu × `1` only; the
-  default is an empty list. Each group of `once` is a group of `groups`, at most once, and never
+  "verification"]` names the groups that a pull request, a merge group and a push run on
+  Ubuntu × `1` only; the default is an empty list. Each group of `once` is a group of `groups`,
+  at most once, and never
   `core`, and `once` leaves at least one group out. With `split = false`, the required checks are
   those of a repository without groups; with `once`, a group of `once` is a required check on
   Ubuntu × `1` alone. The weekly run, a tag and a run by hand run every group on every entry.
@@ -83,7 +84,9 @@ tagged with its rule, and exits 1 if there is any.
   judge both keys.
 - **A job of `test` and `test-other` runs only the groups that it names, so a device group
   leaves the required macOS jobs.** The file then names the repository's device workflow,
-  `workflows = ["Metal.yml"]`, and `harness ci-protection` requires its jobs.
+  `workflows = ["Metal.yml"]` (which runs on every pull request and every merge group, with no job
+  gated on `if: github.event_name == 'pull_request'`), and `harness ci-protection` requires its
+  jobs.
   `run-tests.jl <repo> affected` selects from every group of the file except `slow`, so a file
   moved out of `core` keeps its quick check.
 - **A repository with a `metal` group has the platform line, and only such a repository has it:**

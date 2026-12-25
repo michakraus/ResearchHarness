@@ -353,11 +353,12 @@ def decide(call: Request, cwd: str | None, others: tuple[str, ...], *, tool: str
 
 
 def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
-    """The verdict of the first `gh api` or `glab api` part that does not pass; a relative path
+    """The strongest verdict across the `gh api` and `glab api` parts of `tokens`; a relative path
     resolves against `cwd` unless a part moves the working directory."""
     found_parts = commands(tokens)
     if any(program(words[0]) in MOVES for words in found_parts):
         cwd = None
+    best = PASS
     for index, words in enumerate(found_parts):
         tool = program(words[0])
         if tool not in TOOLS or words[1:2] != ["api"]:
@@ -368,16 +369,21 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
         if found == "ask" and own_git_write(api.method, api.endpoint, hosted=api.hosted):
             found = None
         if found == "deny":
-            return Verdict("deny", DELETE_MESSAGE.format(tool=tool, endpoint=api.endpoint))
-        if found == "ask" and api.endpoint == "graphql":
-            return Verdict("ask", GRAPHQL_MESSAGE)
-        if found == "foreign":
-            return Verdict("ask", FOREIGN_MESSAGE.format(method=api.method, endpoint=api.endpoint))
-        if found == "ask":
-            return Verdict(
+            verdict = Verdict("deny", DELETE_MESSAGE.format(tool=tool, endpoint=api.endpoint))
+        elif found == "ask" and api.endpoint == "graphql":
+            verdict = Verdict("ask", GRAPHQL_MESSAGE)
+        elif found == "foreign":
+            verdict = Verdict("ask", FOREIGN_MESSAGE.format(method=api.method, endpoint=api.endpoint))
+        elif found == "ask":
+            verdict = Verdict(
                 "ask", f"gh api {api.method} {api.endpoint} writes outside the review and comment endpoints."
             )
-    return PASS
+        else:
+            verdict = PASS
+        best = strongest((best, verdict))
+        if best.decision == "deny":
+            return best
+    return best
 
 
 def check(call: Call) -> Verdict:

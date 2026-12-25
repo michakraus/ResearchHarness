@@ -28,7 +28,7 @@
   // read. The delta's budget is 5.5 KB, 5,632 bytes. Anything longer belongs in a lazily-loaded file
   // that it points at.
   // This is also why the project-memory entries are NOT listed here: they are ~120,000 tokens
-  // before the first message. See Tasks/Migrate the Claude Code project memory.md.
+  // before the first message.
   "instructions": [
     "~/.claude/RTK.md",
     "~/.claude/instructions/core.md",

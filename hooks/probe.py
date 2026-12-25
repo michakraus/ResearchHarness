@@ -405,6 +405,7 @@ MANIFEST_CASES = [
     ({"A": "0.4.1"}, ["A", "C"], {"A": "0.4"}, False),
     ({"A": "0.4.1"}, ["A"], {"A": "<= 1"}, False),
     ({"A": "0.4.1"}, ["A"], {"julia": "1.11"}, True),
+    ({"A": "1.\u00b2"}, ["A"], {"A": "1"}, False),
 ]
 
 
@@ -445,6 +446,10 @@ def manifest_cases():
         print(
             f"{'ok ' if got == expected else 'BAD'} exp {expected} got {got}  [worktree ]  {version} in [compat] {entry!r}"
         )
+    for bad in ("1.\u00b2", "\u0661.0"):
+        v = hook.parse_version(bad)
+        total, wrong = total + 1, wrong + (v is not None)
+        print(f"{'ok ' if v is None else 'BAD'} exp None got {v}  [worktree ]  parse_version({bad!r})")
     for k, (deps, names, compat, expected) in enumerate(MANIFEST_CASES):
         repo, wt = (
             os.path.join(FIXTURE.name, f"manifest-{k}", "repo"),
@@ -4460,6 +4465,17 @@ def worktree_git_cases() -> tuple[int, int]:
         and proc.stderr == "worktree hook: the hook input's worktree_path 1 is not a string\n",
         f"a remove whose worktree_path is no string: exits 1 with one line that says so: {said(proc)}",
     )
+    proc, started = worktree_run({"hook_event_name": "WorktreeRemove", "worktree_path": "/a\0b"}, WT_ENV)
+    report(
+        proc is not None
+        and proc.returncode == 1
+        and proc.stderr.startswith("worktree hook: ")
+        and "NUL byte" in proc.stderr
+        and proc.stderr.count("\n") == 1
+        and not started,
+        f"a worktree_path that holds a NUL byte: exits 1 with one line of the hook and starts no git: "
+        f"{said(proc)}",
+    )
     broker_unit_cases(hook, report)
 
     def client_refused(label: str, extra: dict[str, str], word: str) -> None:
@@ -8206,6 +8222,20 @@ def command_cases():
         report(
             ok=ok,
             line=f"exp deny got {got}  [guard    ]  the reason of the winner on {command!r}: {output[:80]!r}",
+        )
+    # Within the `gh api` check itself, an `ask` or `foreign` part before a `DELETE` does not hide
+    # the refusal: `verdict_of` keeps the strongest verdict across all parts.
+    for command in (
+        "gh api -X POST repos/example-org/X/issues && gh api -X DELETE repos/example-org/X",
+        "gh api -X POST repos/example-org/X/releases && gh api -X DELETE repos/example-org/X",
+        "gh api -X POST repos/example-org/X/issues && glab api -X DELETE projects/1",
+    ):
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": CWD}
+        got, output = guard_run(json.dumps(payload).encode("utf-8"))
+        ok = got == "deny" and "DELETE" in output and "own organisation" not in output
+        report(
+            ok=ok,
+            line=f"exp deny got {got}  [guard    ]  ask before DELETE on {command!r}: {output[:80]!r}",
         )
     token_cases(report)
     # The Kaimon check's refusal of a missing key, like that of a dead key, names the live sessions
