@@ -1182,3 +1182,297 @@ end
         @test count(l -> occursin("[D4] test/quality/explicit_imports.jl disables `$kw = false`", l), lines) == 1
     end
 end
+
+"Run `test-layout.jl` with `args`; return (exit code, stdout lines)."
+function run_cli(args...)
+    out = IOBuffer()
+    code = run(pipeline(
+        ignorestatus(`$(Base.julia_cmd()) --startup-file=no $SCRIPT $args`);
+        stdout = out, stderr = devnull)).exitcode
+    return code, filter(!isempty, split(String(take!(out)), '\n'))
+end
+
+"Run `test-layout.jl --check-order` on a directory; return (exit code, stdout lines)."
+check_order(dir) = run_cli("--check-order", dir)
+
+"Replace each `from => to` in `text`, throwing if any `from` does not occur."
+function must_replace(text, pairs...)
+    for p in pairs
+        occursin(first(p), text) || error("not in text: $(repr(first(p)))")
+    end
+    return replace(text, pairs...)
+end
+
+const SORTED_RUNTESTS = """
+using SafeTestsets
+
+const GROUPS = isempty(ARGS) ? ["core", "slow"] : ARGS
+
+if "core" in GROUPS
+    @safetestset "Options" include("base/options.jl")
+    @safetestset "Whole package" include("integration/solve.jl")
+    @safetestset "Aqua" include("quality/aqua.jl")
+    @safetestset "ExplicitImports" include("quality/explicit_imports.jl")
+end
+if "doctests" in GROUPS
+    @safetestset "Doctests" include("quality/doctests.jl")
+end
+if "broken" in GROUPS
+    @safetestset "Old API" include("base/old_api.jl")   # issue #12
+end
+"""
+
+const SORTED_PARALLEL = must_replace(PARALLEL,
+    "        \"Aqua\" => \"quality/aqua.jl\",\n" *
+    "        \"ExplicitImports\" => \"quality/explicit_imports.jl\",\n" *
+    "        \"Options\" => \"base/options.jl\",\n" *
+    "        \"Whole package\" => \"integration/solve.jl\"," =>
+    "        \"Options\" => \"base/options.jl\",\n" *
+    "        \"Whole package\" => \"integration/solve.jl\",\n" *
+    "        \"Aqua\" => \"quality/aqua.jl\",\n" *
+    "        \"ExplicitImports\" => \"quality/explicit_imports.jl\",")
+
+@testset "order: plain --check stays non-blocking on unsorted fixtures" begin
+    # base RUNTESTS and PARALLEL both have an unsorted `core` group
+    for dir in (fixture(), fixture(prt()))
+        code, lines = check(dir)
+        @test code == 0
+        @test isempty(lines)
+        vs = L.violations(dir)
+        @test vs isa Vector{String}
+        @test isempty(vs)
+        @test L.layout(dir) isa NamedTuple
+        @test L.ci_groups(dir) isa Tuple{Union{Nothing, Vector{String}}, Vector{String}}
+        @test L.ci_options(dir) isa Tuple{Bool, Vector{String}}
+    end
+    @test L.tests_table(Meta.parseall(PARALLEL)) isa
+          Vector{Pair{String, Vector{Pair{Any, String}}}}
+end
+
+@testset "order: sorted groups pass --check-order (serial and parallel)" begin
+    for text in (SORTED_RUNTESTS, SORTED_PARALLEL)
+        dir = fixture(Changes("test/runtests.jl" => text))
+        code, lines = check_order(dir)
+        @test code == 0
+        @test isempty(lines)
+        code2, lines2 = run_cli("--check", "--check-order", dir)
+        @test code2 == 0
+        @test isempty(lines2)
+    end
+end
+
+@testset "order: unsorted groups fail --check-order (serial and parallel)" begin
+    for (_, change) in (("serial", Changes()), ("parallel", prt()))
+        dir = fixture(change)
+        expected = "$(basename(dir)): [order] group \"core\": base/options.jl is out of order after quality/explicit_imports.jl"
+        code, lines = check_order(dir)
+        @test code == 1
+        @test lines == [expected]
+        # trailing slash keeps repository name
+        code_slash, lines_slash = check_order(dir * "/")
+        @test code_slash == 1
+        @test lines_slash == [expected]
+    end
+    # multiple inversions in one group report each out-of-order pair
+    rev = must_replace(SORTED_RUNTESTS,
+        "    @safetestset \"Options\" include(\"base/options.jl\")\n" *
+        "    @safetestset \"Whole package\" include(\"integration/solve.jl\")\n" *
+        "    @safetestset \"Aqua\" include(\"quality/aqua.jl\")" =>
+        "    @safetestset \"Aqua\" include(\"quality/aqua.jl\")\n" *
+        "    @safetestset \"Whole package\" include(\"integration/solve.jl\")\n" *
+        "    @safetestset \"Options\" include(\"base/options.jl\")")
+    # quality/aqua.jl > integration/solve.jl > base/options.jl -> two inversions
+    vs = L.order_violations(fixture(Changes("test/runtests.jl" => rev)))
+    @test length(vs) == 2
+    @test endswith(vs[1],
+        ": [order] group \"core\": integration/solve.jl is out of order after quality/aqua.jl")
+    @test endswith(vs[2],
+        ": [order] group \"core\": base/options.jl is out of order after integration/solve.jl")
+end
+
+@testset "order: multi-group files check each group independently" begin
+    # `core` ends with quality/* while `slow` starts with base/* — sorted independently
+    multi_serial_ok = """
+using SafeTestsets
+
+const GROUPS = isempty(ARGS) ? ["core", "slow"] : ARGS
+
+if "core" in GROUPS
+    @safetestset "Aqua" include("quality/aqua.jl")
+    @safetestset "ExplicitImports" include("quality/explicit_imports.jl")
+end
+if "slow" in GROUPS
+    @safetestset "Options" include("base/options.jl")
+    @safetestset "Whole package" include("integration/solve.jl")
+end
+if "doctests" in GROUPS
+    @safetestset "Doctests" include("quality/doctests.jl")
+end
+if "broken" in GROUPS
+    @safetestset "Old API" include("base/old_api.jl")   # issue #12
+end
+"""
+    multi_parallel_ok = must_replace(PARALLEL,
+        "    \"core\" => [\n" *
+        "        \"Aqua\" => \"quality/aqua.jl\",\n" *
+        "        \"ExplicitImports\" => \"quality/explicit_imports.jl\",\n" *
+        "        \"Options\" => \"base/options.jl\",\n" *
+        "        \"Whole package\" => \"integration/solve.jl\",\n" *
+        "    ]," =>
+        "    \"core\" => [\n" *
+        "        \"Aqua\" => \"quality/aqua.jl\",\n" *
+        "        \"ExplicitImports\" => \"quality/explicit_imports.jl\",\n" *
+        "    ],\n" *
+        "    \"slow\" => [\n" *
+        "        \"Options\" => \"base/options.jl\",\n" *
+        "        \"Whole package\" => \"integration/solve.jl\",\n" *
+        "    ],")
+    for text in (multi_serial_ok, multi_parallel_ok)
+        dir = fixture(Changes("test/runtests.jl" => text))
+        code, lines = check_order(dir)
+        @test code == 0
+        @test isempty(lines)
+    end
+
+    # `core` sorted, `slow` unsorted -> reports `slow` only
+    multi_serial_bad = must_replace(multi_serial_ok,
+        "    @safetestset \"Options\" include(\"base/options.jl\")\n" *
+        "    @safetestset \"Whole package\" include(\"integration/solve.jl\")" =>
+        "    @safetestset \"Whole package\" include(\"integration/solve.jl\")\n" *
+        "    @safetestset \"Options\" include(\"base/options.jl\")")
+    multi_parallel_bad = must_replace(multi_parallel_ok,
+        "        \"Options\" => \"base/options.jl\",\n" *
+        "        \"Whole package\" => \"integration/solve.jl\"," =>
+        "        \"Whole package\" => \"integration/solve.jl\",\n" *
+        "        \"Options\" => \"base/options.jl\",")
+    for text in (multi_serial_bad, multi_parallel_bad)
+        dir = fixture(Changes("test/runtests.jl" => text))
+        code, lines = check_order(dir)
+        @test code == 1
+        @test lines == [
+            "$(basename(dir)): [order] group \"slow\": base/options.jl is out of order after integration/solve.jl",
+        ]
+    end
+
+    # both `core` and `slow` unsorted -> reports both groups
+    both_bad = must_replace(multi_serial_bad,
+        "    @safetestset \"Aqua\" include(\"quality/aqua.jl\")\n" *
+        "    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")" =>
+        "    @safetestset \"ExplicitImports\" include(\"quality/explicit_imports.jl\")\n" *
+        "    @safetestset \"Aqua\" include(\"quality/aqua.jl\")")
+    vs = L.order_violations(fixture(Changes("test/runtests.jl" => both_bad)))
+    @test length(vs) == 2
+    @test any(l -> occursin("[order] group \"core\": quality/aqua.jl", l), vs)
+    @test any(l -> occursin("[order] group \"slow\": base/options.jl", l), vs)
+end
+
+@testset "order: edges — 0/1 entries, duplicates, UTF-8 order, normalisation, malformed" begin
+    # 0-entry serial group and 1-entry groups are always sorted
+    with_empty = must_replace(SORTED_RUNTESTS,
+        "if \"doctests\" in GROUPS" => "if \"slow\" in GROUPS\nend\nif \"doctests\" in GROUPS")
+    @test isempty(L.order_violations(fixture(Changes("test/runtests.jl" => with_empty))))
+
+    # duplicate paths in the same group do not crash or trigger a false [order] when sorted
+    dup_serial = must_replace(SORTED_RUNTESTS,
+        "    @safetestset \"Options\" include(\"base/options.jl\")\n" =>
+        "    @safetestset \"Options\" include(\"base/options.jl\")\n    @safetestset \"Options 2\" include(\"base/options.jl\")\n")
+    dup_parallel = must_replace(SORTED_PARALLEL,
+        "        \"Options\" => \"base/options.jl\",\n" =>
+        "        \"Options\" => \"base/options.jl\",\n        \"Options 2\" => \"base/options.jl\",\n")
+    for text in (dup_serial, dup_parallel)
+        dir = fixture(Changes("test/runtests.jl" => text))
+        code, lines = check_order(dir)
+        @test code == 0
+        @test isempty(lines)
+        # combined --check --check-order reports D8 duplicate and no [order]
+        code2, lines2 = run_cli("--check", "--check-order", dir)
+        @test code2 == 1
+        @test any(l -> occursin("[D8] base/options.jl is listed more than once", l), lines2)
+        @test !any(l -> occursin("[order]", l), lines2)
+    end
+    # duplicate paths after an out-of-order entry still report [order] without crashing
+    dup_unsorted = must_replace(RUNTESTS,
+        "    @safetestset \"Options\" include(\"base/options.jl\")\n" =>
+        "    @safetestset \"Options\" include(\"base/options.jl\")\n    @safetestset \"Options 2\" include(\"base/options.jl\")\n")
+    vs_dup = L.order_violations(fixture(Changes("test/runtests.jl" => dup_unsorted)))
+    @test length(vs_dup) == 1
+    @test occursin("[order] group \"core\": base/options.jl is out of order after quality/explicit_imports.jl",
+        only(vs_dup))
+
+    # standard UTF-8 code point order (`<=`): uppercase precedes lowercase ('Z' < 'o')
+    upper_ok = must_replace(SORTED_RUNTESTS,
+        "    @safetestset \"Options\" include(\"base/options.jl\")\n" =>
+        "    @safetestset \"Zebra\" include(\"base/Zebra.jl\")\n    @safetestset \"Options\" include(\"base/options.jl\")\n")
+    upper_bad = must_replace(SORTED_RUNTESTS,
+        "    @safetestset \"Options\" include(\"base/options.jl\")\n" =>
+        "    @safetestset \"Options\" include(\"base/options.jl\")\n    @safetestset \"Zebra\" include(\"base/Zebra.jl\")\n")
+    extra_zebra = Changes("test/base/Zebra.jl" => "using Test, Fixture\n@test Fixture.f() == 1\n")
+    @test isempty(L.order_violations(fixture(merge(extra_zebra, Changes("test/runtests.jl" => upper_ok)))))
+    vs_case = L.order_violations(fixture(merge(extra_zebra, Changes("test/runtests.jl" => upper_bad))))
+    @test length(vs_case) == 1
+    @test occursin("[order] group \"core\": base/Zebra.jl is out of order after base/options.jl",
+        only(vs_case))
+
+    # path normalisation: leading ./ normalises to forward-slash relative path; backslash converts to /
+    dot_path = must_replace(SORTED_RUNTESTS,
+        "include(\"base/options.jl\")" => "include(\"./base/options.jl\")")
+    @test isempty(L.order_violations(fixture(Changes("test/runtests.jl" => dot_path))))
+    @test L.normrel("a\\b\\c.jl") == "a/b/c.jl"
+
+    # bare include outside any group (`group === nothing`) is skipped without crashing
+    ungrouped = must_replace(SORTED_RUNTESTS,
+        "if \"core\" in GROUPS\n" => "include(\"quality/aqua.jl\")\nif \"core\" in GROUPS\n")
+    @test isempty(L.order_violations(fixture(Changes("test/runtests.jl" => ungrouped))))
+
+    # missing or unparseable runtests.jl returns empty without crashing
+    @test isempty(L.order_violations(fixture(Changes("test/runtests.jl" => nothing))))
+    @test isempty(L.order_violations(fixture(Changes("test/runtests.jl" => "if \"core\" in GROUPS\n"))))
+end
+
+@testset "order: CLI flags and multi-repository runs" begin
+    sorted_dir = fixture(Changes("test/runtests.jl" => SORTED_RUNTESTS))
+    unsorted_dir = fixture()
+    both_dir = fixture(Changes("test/Project.toml" => nothing))
+
+    # combined --check and --check-order in either flag order reports both layout and [order]
+    for flags in (("--check", "--check-order"), ("--check-order", "--check"))
+        code, lines = run_cli(flags..., both_dir)
+        @test code == 1
+        @test any(l -> occursin("[D1] test/Project.toml does not exist", l), lines)
+        @test any(l -> occursin("[order] group \"core\": base/options.jl", l), lines)
+    end
+
+    # multi-repository --check-order checks every repo and exits 1 if any is unsorted
+    code, lines = run_cli("--check-order", sorted_dir, unsorted_dir)
+    @test code == 1
+    @test length(lines) == 1
+    @test startswith(only(lines), "$(basename(unsorted_dir)): [order]")
+    code_ok, lines_ok = run_cli("--check-order", sorted_dir, sorted_dir)
+    @test code_ok == 0
+    @test isempty(lines_ok)
+
+    # invalid CLI arguments exit 2
+    for bad_args in ((), ("--check",), ("--check-order",), (sorted_dir,),
+        ("--bogus", sorted_dir), ("--check", "--bogus", sorted_dir))
+        code, _ = run_cli(bad_args...)
+        @test code == 2
+    end
+
+    # parse_cli unit tests
+    @test L.parse_cli(["--check", "r"]) == (check = true, check_order = false, repos = ["r"])
+    @test L.parse_cli(["--check-order", "r"]) == (check = false, check_order = true, repos = ["r"])
+    @test L.parse_cli(["--check", "--check-order", "r1", "r2"]) ==
+          (check = true, check_order = true, repos = ["r1", "r2"])
+    @test L.parse_cli(["--check-order", "--check", "r"]) ==
+          (check = true, check_order = true, repos = ["r"])
+    @test L.parse_cli(["--check", "r", "--check-order"]) ==
+          (check = true, check_order = true, repos = ["r"])
+    @test L.parse_cli(["--check", "--", "-weird"]) ==
+          (check = true, check_order = false, repos = ["-weird"])
+    @test_throws r"^ArgumentError: unknown option: --bogus$" L.parse_cli(["--bogus", "r"])
+    @test_throws r"^ArgumentError: unknown option: --bogus$" L.parse_cli(["--check", "--bogus", "r"])
+    @test_throws r"^ArgumentError: expected --check and/or --check-order" L.parse_cli(String[])
+    @test_throws r"^ArgumentError: expected --check and/or --check-order" L.parse_cli(["r"])
+    @test_throws r"^ArgumentError: expected --check and/or --check-order" L.parse_cli(["--check"])
+    @test_throws r"^ArgumentError: expected --check and/or --check-order" L.parse_cli(["--check-order"])
+end
