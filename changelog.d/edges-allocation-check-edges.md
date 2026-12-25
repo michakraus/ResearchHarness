@@ -1,1 +1,0 @@
-- **Record three allocation-check edge classes in `skills/build-part/edges.md`.** Adds entries for macOS `libmalloc`'s 2 MiB large-block reuse threshold, final-reading and keyword coverage in `min_allocated` unit tests, and compiler-elidable `SubArray` view controls that drop to `0` B on Julia 1.14+.

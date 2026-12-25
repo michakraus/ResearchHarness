@@ -1,5 +1,3870 @@
 # Changelog
 
+## 2026-12
+
+- **Core Python, OpenCode adapter, and agentbox probe fixes (K73, K80, K97, K142, K146, K152, K170, K189).**
+  `adapters/opencode/opencode.jsonc` drops the stale citation to a private task file (K73).
+  `adapters/opencode/UNDER-OPENCODE.md` and its expected fixtures now use the number-neutral
+  phrasing "Claude Code preloads an agent's skills; OpenCode does not." so single-skill agents read
+  naturally (K97). `expand_home` in `lib/harness/profile.py` refuses an empty `HOME` with a
+  `HarnessError` instead of resolving to `/` through `Path.home()` (K80). `install_tree` in
+  `lib/harness/setup.py` cleans old versions with `remove_others` so stray files (such as
+  `.DS_Store`) and symlinks do not fail the install after linking (K142). `unchosen` in
+  `lib/harness/doctor.py` includes `~/.config/claudex/settings.json` in the Claude Code layer check
+  so a leftover claudex settings file emits a WARN (K170). `harness worktree --help` in
+  `lib/harness/worktree.py` now says "no WorktreeCreate event" to match the module docstring and
+  frontend deltas (K189). In `scripts/probe-agentbox.py`, `ask_row` computes `expected` from
+  `ask.holds` before handling timeouts so `holds=False` timeouts report `lacks <word>` (K146), and
+  `error_head(out, err="")` splits stdout and stderr separately so a leading `error:` line on stderr
+  is not glued onto stdout when stdout lacks a trailing newline (K152).
+
+- **The `gh api` guard check keeps the strongest verdict across compound commands (K119).**
+  `verdict_of` in `hooks/guard/gh_api_writes.py` now accumulates verdicts with `strongest` across
+  every `gh api` and `glab api` part instead of returning on the first `ask` or `foreign`, so a
+  compound command such as a `POST` followed by a `DELETE` is refused instead of asking.
+- **The worktree hook refuses NUL bytes in `WorktreeRemove` paths and non-ASCII digits in manifest
+  versions cleanly (K172, K191).** `remove` in `hooks/worktree.py` rejects a `worktree_path`
+  containing a NUL byte with `Refusal` before `Path.resolve()`, avoiding an unhandled `ValueError`
+  traceback, and `parse_version` requires ASCII digits (`p.isascii() and p.isdigit()`) so
+  non-ASCII digit characters such as `"1.²"` return `None` instead of crashing `copy_manifest`.
+- **`srt_settings` raises `HarnessError` for an unknown frontend (K137).** `lib/harness/sandbox.py`
+  now checks `frontend not in policy.frontends` before indexing `policy.frontends`, reporting a
+  one-line refusal instead of a bare `KeyError`.
+- **`agentbox` validates the worktree broker's port range in the C locale, with regression coverage
+  for the 5-second wait loop and locale collation (K271, K272, K273).** `address()` in
+  `sandbox/agentbox` sets `LC_ALL=C` so its bracket patterns stay locale-independent and rejects
+  empty, leading-zero, non-digit, over-5-digit, zero, and above-65535 ports. `broker_cases` in
+  `lib/harness/sandbox.py` adds port boundary cases (`0`, `1`, `65535`, `65536`, `99999999`), a
+  counting `sleep` stub verifying 50 iterations of `sleep 0.1`, and `LC_ALL=en_US.UTF-8` checks.
+
+- **Sectioned `changelog.d/` fragments, `Changelog: none` parity, and direct `CHANGELOG.md` edit
+  enforcement.** `harness changelog` accepts `--root` and `--heading`, matches package unreleased
+  headings (`## [Unreleased]` and `## [Unreleased] — targeting X.Y.Z`), groups `.breaking.md`,
+  `.feature.md`, `.fix.md`, and `.changed.md` fragments into canonical Keep-a-Changelog subsections
+  (normalising `.fix.md` under `### Fixes` when `CHANGELOG.md` already uses that heading and
+  merging without duplicate subsections), and honours `Changelog: none` commit trailers in
+  `--check BASE`. `githooks/check.jl` refuses direct `CHANGELOG.md` edits in repositories that hold
+  `changelog.d/` except on release commits (version bump and deleted fragments) or rollup commits
+  (deleted fragments with no `src/` or `ext/` change), and requires recognised section suffixes for
+  fragments when `Project.toml` names a package. `githooks/release-notes.jl` refuses to build
+  release notes when any `changelog.d/*.md` fragment other than `README.md` remains un-folded.
+
+- **Add `scripts/migrate-known-issues.py` to parse `KNOWN_ISSUES.md` files, sync GitHub labels,
+  and migrate issues idempotently.** The script parses all five `KNOWN_ISSUES.md` heading formats
+  with CommonMark fence tracking, normalises compound and annotated `kind` fields into the
+  canonical `kind:*` labels, enforces `--allowed-owners` (defaulting to `Profile.org`) before
+  invoking `gh`, defaults to dry-run without `--apply`, skips already-migrated IDs via `[<ID>]`
+  and `Legacy ID: <ID>`, passes issue bodies via `--body-file`, and writes `legacy_id -> #number`
+  to `--map-out` on `--apply`.
+
+- **GitHub Merge Queue support in the canonical CI workflow, workflow verifier, and branch-protection
+  rulesets.** The canonical `CI.yml` now triggers on `merge_group` and computes the same short test
+  matrix for `merge_group` as for `pull_request` (matching `Downgrade.yml`'s `groups` job while
+  keeping `Static checks` on `pull_request` only), so queued pull requests report every required
+  status check without hanging. `verify-workflows.jl` verifies that `CI.yml` declares `merge_group`
+  under `on:`, preventing `harness ci-protection --apply` from enabling a merge queue on a
+  repository with an older workflow. `harness ci-protection` now appends GitHub's `merge_queue`
+  rule (`MERGE`, `ALLGREEN`, 250-minute check response timeout) to `Packages/` and `Experiments/`
+  rulesets while omitting it from the Harness repository itself, whose `changelog fragment` check
+  runs on `pull_request` only. For extra workflows listed in `test/ci-groups.toml`'s `workflows`,
+  `harness ci-protection` also fails closed when a workflow lacks an unconditional `merge_group`
+  trigger or gates a job on `if: github.event_name == 'pull_request'`.
+
+- **`test-layout.jl` has an advisory `--check-order` flag that checks alphabetical test ordering
+  per group.** Within each group of `TESTS` (parallel form) and each `if "<group>" in GROUPS` block
+  (serial form), `--check-order` verifies that normalised forward-slash relative paths are sorted in
+  standard UTF-8 code point order (`<=`), emitting `<repo>: [order] ...` lines and exiting 1 when a
+  group is unsorted. Groups are checked independently, 0- and 1-entry groups pass, duplicate paths
+  do not crash the check, and plain `--check` stays non-blocking on entry order so existing unsorted
+  repositories do not break.
+
+- **`skills/build-part/edges.md` names two more edge classes that the loops found.** A loss
+  reported as a share of a sum that overflows, which reads as 0; and a field that a step resets
+  before its rollback begins, so a throw in the first substep loses the old value.
+  The count of the section in `docs/src/agentic/edges.md` is 115.
+- **`KNOWN_ISSUES.md` records two gaps of `gate.jl` with mutant lists.** K285: a list runs only
+  against the mirror test files, also where the spec names another file for a mutant. K286: a list
+  that gets many test files passes the 600 s of a cold run and ends as UNKNOWN.
+
+- **The new optional profile key `cuda_memory_limit` limits the CUDA device memory of each Julia
+  session of Kaimon on Linux.** `kaimon.service` sets `JULIA_CUDA_HARD_MEMORY_LIMIT` to it, such as
+  `80GiB`, and to `0`, no limit, without the key. On a machine with 121 GiB of memory that the GPU
+  shares, one CUDA job used all of it three times in an evening, and each time the kernel's
+  out-of-memory killer ended the desktop session. The limit does not count unified or host memory.
+  It holds for each process, so two large sessions together can still fill the memory.
+  `kaimon.plist` does not set it. Add the key after the update: an earlier harness refuses a
+  profile that holds it.
+
+- **Require `test/quality/explicit_imports.jl` in every Julia package under rule D4.** `scripts/test-layout.jl` reports a D4 violation when `test/quality/explicit_imports.jl` is absent, matching `test/quality/aqua.jl`, so pre-commit and layout checks keep ExplicitImports uniform across packages; `rules/julia-tests.md` also documents merging extension ignore tuples into the root `test_explicit_imports` call for reused `ParallelTestRunner` workers.
+
+- **The edge catalogue of `build-part` holds four more classes of allocation-check migrations.**
+  The additions cover stateful solvers and integrators measured across repeated warm calls without
+  resetting mutable state, unescaped probe or mutant allocations that Julia 1.13 escape analysis or
+  dead-code elimination removes, minimum-of-`n` helper unit tests that never make the final reading
+  the sole clean call, and census-based test migrations whose counts drift after concurrent merges
+  on `origin/main`. The count of the section in `docs/src/agentic/edges.md` is 98.
+
+- **`harness wiki-lint` checks the paths into `Formal/` and `Reports/`.** A backticked path that
+  starts with one of them was no path to the lint, so a note could name a missing file there without
+  a finding. A missing one is now a `path` WARN, and a line citation past the end of its file an
+  ERROR. A Lean library keeps its sources in a directory of its own name, so a path that is
+  relative to the repository resolves too: `Formal/A.lean` can name `Formal/Formal/A.lean`. A case
+  of `repos.py` fails when a group or a fixed repository of `harness repos` is missing from the
+  lint's list.
+
+- **`private-data.md` says what `harness repos sync` covers.** The page said that it pulls and
+  pushes every repository of the tree; without a selection it takes the packages and the
+  experiments.
+
+- **The queries of five skills carry their object in the triggering test.** `math-verify`,
+  `julia-surgical-fix`, `julia-package-audit`, `julia-performance` and `plan-parts` had queries such
+  as "check this identity". On the ten `load` queries of `math-verify`, every session asked for the
+  missing object and loaded no skill, so its 0 of 10 measured the queries, not the description. Each
+  query now holds a formula, a line of code, a finding or a path. A rate of these five skills does
+  not compare with an earlier one.
+- **`harness skill-triggers --apply` starts its sessions with `agentbox claude`.** The guard refuses
+  the tool calls of a `claude` outside `agentbox`, so a session that read a file first was stopped.
+  A timeout or a Ctrl-C stops the whole session, also the `claude` behind `agentbox`.
+- **`harness skill-triggers --apply` stops when a session cannot log in or `agentbox` refuses to
+  start it.** It prints the message and exits 2. Before, a run without a login sent every query
+  twice and reported UNKNOWN without the cause.
+
+- **`harness clone` and `harness repos` cover `Latex/`, `Formal/` and the repositories of
+  `Reports/`.** The repository table refused these keys, so a second machine needed a `git clone` by
+  hand for each, and a paper does not build without the shared preamble in `Latex/`. `latex` and
+  `formal` are fixed repositories and `reports` is a group: add them to `repositories.toml`. Without
+  a selection, `clone`, `repos status` and `repos pull` take them too; `repos push` and `repos sync`
+  still take `packages` and `experiments`. The fixed repositories are a list of their own in
+  `repos.py`, so `harness wiki-lint-hook` installs its hook into the same four repositories as
+  before.
+
+- **The edge catalogue of `build-part` holds three more classes of a numerical method that rounding
+  breaks.** The first is an invariance test on a state cut to a rank between two nearly equal
+  weights. The second is an invariant bounded by a multiple of `eps(T)` after steps of an iterative
+  implicit solve. Both passed locally and failed on some x86 runners of CI. The third is one
+  round-off bound for several components, taken from the largest of them, which hides a variation of
+  order 1 in another. The count of the section in `docs/src/agentic/edges.md` is 113.
+
+- **Record four numerical edge classes in `skills/build-part/edges.md`.** Adds entries for `LinearAlgebra.norm` on `Float16`/subnormal-square ranges and empty `Iterators.map` views, `ForwardDiff` lexicographic `Dual(0, 1) > 0` positivity guards, `ForwardDiff.Tag` registration and `Dual{Nothing, Bool, 1}` setup probes, and graded non-uniform mesh overflow guards.
+
+- **Cap macOS `ParallelTestRunner` workers at two in `CI.yml`.** `test-other` sets `PTR_NUM_JOBS` to `2` on `macOS-latest` and `4` on `windows-latest`, while `test` and `prerelease` keep `4` on `ubuntu-latest`, so concurrent Julia workers stay within the 7 GB RAM limit of hosted macOS runners and avoid swap and GC thrashing.
+
+- **The guard answers `allow` on a pass for Antigravity's `finish`, as for its other agent tools.**
+  A subagent with a structured output ends with this call, which carries only `result` and has no
+  "Always Allow" grant in the app. The guard's `ask` prompted on every such end, as `tool:finish`,
+  and a prompt that nobody answered timed out, so the subagent returned its result as plain text. A
+  denial or ask from any check still wins.
+
+- **Record three allocation-check edge classes in `skills/build-part/edges.md`.** Adds entries for macOS `libmalloc`'s 2 MiB large-block reuse threshold, final-reading and keyword coverage in `min_allocated` unit tests, and compiler-elidable `SubArray` view controls that drop to `0` B on Julia 1.14+.
+
+- **Add periodic wrapping-discontinuity fixture edge to `skills/build-part/edges.md`.** Records
+  the 1-ulp Brillouin zone boundary sign flip in linear moments found by Julia nightly CI and
+  prescribes a divergence-free offset plus `±eps(T)` perturbation guard.
+
+- **The docs build passes the site check again after the `julia-structure` skill left the
+  harness.** The table of structural questions in `docs/src/components/scripts.md` links the
+  renamed heading of `julia-callers.jl`, and `docs/figures/calls.toml` lists the `plan-parts` and
+  `editor` spawns first, so that the figure of every spawn has no crossing edges. The header of
+  `calls.toml` says that the order of its entries sets the rows of a downward figure.
+
+- **Standardise `test/quality/explicit_imports.jl` in `rules/julia-tests.md` and `scripts/test-layout.jl`.** Adds the uniform ExplicitImports rule and file template to `rules/julia-tests.md`, rejects ExplicitImports inside `test/quality/aqua.jl`, and checks the group, `test/Project.toml` dependency, `test_explicit_imports` call, standalone `check_*` calls, and public-check flags whenever `test/quality/explicit_imports.jl` exists.
+
+- **`julia-callers.jl` finds a call made inside a closure** — a comprehension, a generator, a `do`
+  block or an anonymous function. Such a call is in a method of the closure's type, and the module
+  binding of a closure type holds the type and no instance, so the walk, which kept only values
+  that are a `Function`, never scanned it: `callers` missed the caller, and `dead` reported a
+  function called only inside a closure as dead. The script takes the methods of each closure type
+  of the target modules from the method table by signature, and reports the call under the name of
+  the outermost method that constructs the closure. The call method of a callable struct that
+  subtypes `Function` is found too, under the struct's name. `julia-callers-test.jl` checks every
+  kind of closure, a module-qualified method of a `Base` function, a callable struct, `dead`, and a
+  local variable that shares the function's name; CI and the pre-push hook run it.
+
+- **The skill `julia-structure` is gone; its content is a reference section of the docs.** Two
+  controlled trials, 44 sub-agent runs over four question classes (definition counts, dispatch,
+  callers, methods that `@eval` builds), measured no effect of the skill on accuracy, and it
+  changed the route of one run in 24: a session loads the package or reads the text without it.
+  A skill costs context in every session's listing, so it goes. The section "Structural questions
+  about Julia code" of the page Scripts keeps what a reader needs: which tool answers which
+  question, what each tool is blind to, and why an empty result is unknown. `julia-builder` and
+  `julia-pr-reviewer` no longer preload the skill, `rules/julia-code.md` points at the section,
+  and the install, the settings proposal, the OpenCode permissions and the skill-trigger queries
+  drop it. `harness install` reports each installed copy as `EXTRA` and leaves it; remove those
+  by hand.
+
+- **The edge catalogue has a section for ports of formal proofs.** It names three defect classes
+  that critics found late in Lean ports: unused imports kept from a prototype, a docstring that
+  states more than its theorem, and a findings check whose required list comes from prose.
+
+- **Verify doctest reachability in the canonical `CI.yml` `doctest` job.** After `doctest(m)`, the
+  job compares the `jldoctest` blocks reached by Documenter's module walk against the `jldoctest`
+  fences written in `src/` per file, prints the `src/` and `docs/src/` counts, and fails on any
+  mismatch so an un-included file or a detached docstring cannot pass silently behind
+  `Pass 1 | Total 1`.
+
+- **Require minimum-of-warm-readings allocation checks and block bare `@allocated` in `@test`.** `rules/julia-tests.md` states the function-barrier convention (`min_allocated` in `test/helpers/allocations.jl`, default 5 warm readings after warm-up, with stateful-call handling and a positive control), and the new `error`-severity ast-grep rule `test-bare-allocated` blocks bare `@allocated` or `@allocations` inside `@test` or `@test_broken` on added lines under `test/`.
+
+- **`skills/build-part/edges.md` adds a numerical edge for a precision wider than `Float64`.**
+  A part that moves a path from a local copy to a dependency's routine that only LAPACK types
+  reach can break a `BigFloat` caller that the base accepted. A spec that decides only `Float32`
+  and `Float16` leaves that type open, so the part now decides every element type the base
+  accepts. The docs page on edges counts 105 entries for a numerical method.
+
+- **The edge catalogue of `build-part` lists two new classes under *A type or an interface*.** One
+  covers an allocation ratio test against a fresh-buffer step after moving an allocation into the
+  buffer constructor, where a mutant counts the moved allocation twice in the denominator; the
+  other covers `merge` of a `NamedTuple` with a small-`Union` value widening to abstract
+  `NamedTuple`.
+- **The docs page on edges counts 54 entries for a type or an interface**, matching the two new
+  entries.
+
+- **Shared Julia depot caches across test groups and events in `CI.yml` and `Downgrade.yml`.** Setting `include-matrix: false` with an explicit `cache-name` per platform, architecture, Julia alias and coverage mode prevents split test groups from duplicating 600 MB–1 GB depots and evicting each other at GitHub's 10 GB repository cache cap.
+- **Full-core `ParallelTestRunner` workers with single-threaded OpenBLAS in `CI.yml` and `Downgrade.yml`.** Setting `PTR_NUM_JOBS` to the runner's core count (`4` on Ubuntu and Windows, `3` on macOS) and `OPENBLAS_NUM_THREADS: 1` lets parallel test suites use every core without BLAS oversubscription while keeping `JULIA_NUM_THREADS: 2` for threading tests.
+- **Automatic skip of duplicate `min == 1` runs in `CI.yml`.** When `min` resolves to the same Julia release as `1`, `test` and `test-other` emit a notice and skip caching, building and running the suite while keeping the required status check names.
+
+- **Lean runs under `agentbox`.** The srt read allowlist of `sandbox/policy.toml` names `~/.elan`,
+  elan's home with the Lean toolchains. Without it, every frontend under `agentbox` failed with
+  `error: could not create home directory: '~/.elan'` on each `lean` and `lake`, and the `lean-lsp`
+  MCP server, which runs inside srt there, could not start `lake serve`. The read is enough:
+  `lake` and `lean` run with a read-only elan home. `settings/network.toml` adds the Lean hosts to
+  `infrastructure`: Lake's Reservoir index (`reservoir.lean-lang.org`), Mathlib's build cache
+  (`cache.mathlib.org`) and the four search services of `lean-lsp-mcp` (`leansearch.net`,
+  `loogle.lean-lang.org`, `lean-lsp-proxy.leanfinder.workers.dev`, `leanpremise.net`), so that a
+  sandboxed command and every `agentbox` frontend reach them. elan's release host is not listed:
+  elan installs no toolchain inside the sandbox, where its home is read-only. Antigravity's own
+  terminal sandbox, which mounts only the workspace, still hides `~/.elan`; this change does not
+  reach it.
+
+- **The edge catalogue of `build-part` names two classes that a claims registry met.** A
+  printed snapshot that pins names the compiler generates, and a formal statement that shows its
+  source's statement in another setting; a spec now decides both before the build.
+
+- **The sandbox allows writes to the cache and the data directory of Quarto**,
+  `~/Library/Caches/quarto` and `~/Library/Application Support/quarto`. Quarto (1.11.9) runs on
+  Deno, which creates the cache directory with `mkdir` at start. The sandbox refused the write, so
+  every Quarto command that starts Deno, even `quarto --help`, failed in a session with
+  `PermissionDenied: Operation not permitted (os error 1)`. Only `quarto --version` and
+  `quarto --paths` passed, because the shell launcher answers them without Deno. The data
+  directory holds the tools that `quarto install` adds, such as a headless Chromium and veraPDF,
+  and the records of `quarto publish`. Both entries are in the `allowWrite` list of the settings
+  template, the source for Claude Code, claudex, and the srt settings of every agentbox frontend
+  (opencode, omp, antigravity); the srt read allowlist of `sandbox/policy.toml` names the data
+  directory too, so the fix reaches all of them. `harness update --apply` picks it up.
+
+- **The guard answers `allow` on a pass for Antigravity's `search_web`.** The app has no "Always
+  Allow" grant for the web search, so the guard's `ask` prompted on every search, and Claude Code's
+  template already allows `WebSearch`. The web check still reads the query and refuses one that
+  carries an identity or a token. `read_url_content` keeps `ask`, so the app's `read_url(<host>)`
+  grants still decide which hosts a fetch reaches.
+
+- **`skills/build-part/edges.md` lists a continued run held to the tolerance of a single run.**
+  A run split at a step and continued differs from one run by a few ulp at the restart, and a
+  projection that carries its last correction doubles that difference at each step, so a fixed
+  `8 eps` failed after 10 steps. The edge asks for a bound derived from the growth per step, with
+  the guarded defect still far outside it.
+- **`skills/build-part/edges.md` lists a regular expression passed to `awk` through `-v`.** `awk`
+  processes the escapes of a `-v` value, so gawk turns `\(` into `(`, a group, and a check for a literal
+  `(` fails on a correct tree. The edge asks for the expression through the environment, read as
+  `ENVIRON["re"]`, and one run of the check on a tree that must pass.
+- **The docs page on edges counts 104 entries for a numerical method and 79 for a tool that reads
+  files**, with the two new entries.
+
+- **`spec-validate.py --repo`, and so `spec-gate.py`, runs the premises of a Lake project without
+  a fetch.** The base that `git archive` exports had no `.lake/packages`, so the first
+  `lake env lean` premise made Lake fetch every package; the sandbox refused it, and the gate on a
+  Mathlib project's plan hung past 300 s. The validator links the main checkout's packages directory into the
+  export when the base's `lean-toolchain` and the revisions of its `lake-manifest.json` match it,
+  and runs `lake build` there before the premises, because `lake env lean` builds no module of the
+  base; on a Mathlib project of 35 modules the build takes 22 s, and the gate on four parts 82 s. Where they do not match, no premise runs and the part is
+  `UNMEASURED lake`, with a `lake:` line that names the reason. A failed build is a rule-9 error;
+  a build past 300 s is unmeasured, and its whole process group is killed, so no `lean` worker
+  goes on writing through the link into the main checkout's packages.
+
+- **`run-tests.jl` leaves no test process behind when a caller ends it.** Each julia that it
+  starts leads a process group of its own, beside a watchdog that sends SIGKILL to the group
+  10 s after `run-tests.jl` ends. Before, a timeout that ended `run-tests.jl` left its test
+  process running: a julia that gets SIGTERM inside a test run can hang in its exit, and one that
+  gets no signal runs on. Such processes were re-parented to `launchd` and stayed for hours, about
+  70 of them on one machine in one day. A cold run of `mutate.jl` that passes its time limit now
+  ends its test process through this watchdog, up to 11 s after the kill.
+
+- **`skills/build-part/edges.md` lists a call that clears state and then validates a later
+  argument.** A review found a run that reset its carried caches before the step's constructor
+  rejected a forwarded keyword, so a caller that caught the error and continued the run started
+  from cleared state. The edge asks for every check before the first write, and a refused call
+  followed by a continuation compared with one run.
+
+- **`edges.md` names an occupied check that tests only some of what the writer creates.** A
+  builder and a critic test a target that holds only the writer's marker, such as an attribute,
+  so a write no longer fails after the rest of the layout exists. The docs page on edges counts 51
+  entries for a type or an interface.
+
+- **`skills/build-part/edges.md` lists a view that shares a mutable cache, run more than once.**
+  A critic found an ensemble whose members after the first ended `Success` 7.6 % off their own
+  runs, because each member's view shared the integrator's cache and a step read the previous
+  run's last state. The edge asks for a second run of one object and two identical members.
+
+- **The copy of a package is Julia's own `readdir` and `cp`, not rsync, so it no longer stops at
+  its destination in a sandbox that refuses rsync's `change_dir` (K254).** In such a sandbox,
+  rsync, Homebrew's and the system's alike, cannot enter a new directory under
+  `~/Research/.scratch`, even after a `cd` into it, while a Julia `cp` writes there; `mutate.jl`,
+  `pins.jl`, `run-tests.jl` and `dispatch-delta.jl` stopped at their copy, and the critics copied
+  by hand. The new `scripts/copy-tree.jl` holds the copy, `copy_tree`, and its patterns,
+  `LEFT_OUT`: `.git`, `.claude`, `.githooks` and each name whose read the sandbox denies, at any
+  depth and in any case of its letters, matched before any `stat`. The four scripts call it in
+  place of `copy_command`, and the critic's copy in *A warm session for probes* of
+  `skills/build-part/evidence.md` is `julia --startup-file=no ~/Research/Harness/scripts/copy-tree.jl <worktree> <round directory>/tree`.
+  rsync is no longer a dependency: `harness setup` and `harness doctor` no longer name it. The
+  cases of `harness test script_cases` read `LEFT_OUT` and check it against the fixture and each
+  `Read(**/…)` entry of the settings; `run-tests-test.jl` runs the copy.
+
+- **`gate.jl` runs a named list of a file with no test mirror on the test files that name the
+  function its mutants change.** It took the test files that name a name that the file alone
+  defines, and a mutant that changes one method of a function with methods in several files
+  changes no such name. In one package, 6 mutants of one-line methods of a tolerance default ran
+  on 7 test files that name the method types, and all 6 survived; the tests that pin the defaults
+  call the options function that calls the changed one, and lie in the `slow` group. In another,
+  12 mutants of such methods ran on 8 large test files, and 9 reached the time limit of 600 s. Now
+  a file with no mirror gets the test files, of any group, that name a function that holds a
+  mutant's edit; where none does, those that name a function of `src/` or `ext/` that calls one;
+  and only then the earlier rules. The detail line in `gate.md` names the rule and the functions.
+  In the first package the units become the one test file that calls the options function, and
+  `mutate.jl --warm` on it gives 6 of 6 CAUGHT. In the second the units become 3 test files
+  instead of 8, and the run ends in 35 minutes with no UNKNOWN: the 6 mutants of the mirrored file
+  are CAUGHT, and the 6 of the file with no mirror survive. The test that pins those reaches the
+  changed functions only through another package's constructor and names none of them, so no rule
+  by name finds it; `--units` names it.
+  `mutate.jl` finds the changed functions with the same function as its smoke mutant.
+  `gate-test.jl` checks a changed method of a function with methods in two files, a qualified
+  method, a caller, a test in the `slow` group, and the fallback for an edit outside a function;
+  each check but the fallback fails before the fix.
+
+- **The edge catalogue names the placement of a whole-source test check.** A check of all of
+  `src/` in one source file's mirror runs under `affected` only when that file's directory
+  changes; `test/quality/` runs on any `.jl` change. `mutate.jl --warm` leaves those files out
+  of its coverage and warm runs, so a quality check's mutants run with `--list`.
+
+- **`edges.md` names a guarantee stated for a method that another package's entry point wraps.**
+  A builder and a critic then call each forwarding entry point with its own defaults before the
+  text states a guarantee for it. The docs page on edges counts 49 entries for a type or an
+  interface.
+
+- **`harness doctor`'s `OpenCode` line gives the version in a session's sandbox.** It runs
+  `opencode --version` in the same kind of temporary directory as the `OpenCode config` and
+  `OpenCode agents` checks; with the default one the sandbox refused OpenCode's log, and the line
+  was always a `SKIP` there.
+
+- **`harness doctor` checks OpenCode's own resolution of the installed configuration.** Two lines
+  after `OpenCode directory`, `OpenCode config` and `OpenCode agents`, run
+  `opencode debug config --standalone` and `opencode debug agents --standalone`: the first fails
+  where `opencode.jsonc` holds no permission rule of effect `deny`, the second where a file of the
+  agents directory has no agent, or where an agent allows `shell` or `*` after its first `shell`
+  deny, which OpenCode's last-match rule lets mask the deny. Both run with OpenCode's data, state
+  and cache in a temporary directory that `doctor` removes, so they also run in a session's
+  sandbox.
+
+- **OpenCode's `AGENTS.md` says what a refusal returns on OpenCode 2.4.6.** A command that a
+  permission rule blocks returns the one line `Permission denied: shell`, which names no rule; the
+  section *A refusal is expensive*, now *A refusal names no rule*, said it returned the whole
+  matching rule list, about 6,000 tokens. A probe on 2.4.6 under `agentbox` gave the one line for
+  a plain deny, a deny behind `cd . &&` and a deny under `--auto`.
+- **K76 is narrowed.** In the source of OpenCode 2.4.6 a whole-tool deny keeps the tool out of
+  the `execute` inventory too, so such a deny binds inside `execute`; what stays unmeasured is a
+  rule with a narrower resource, or an `ask`, for a tool that `execute` calls.
+
+- **K277 leaves `KNOWN_ISSUES.md`: `agentbox omp` starts on Linux with oh-my-pi 19.6.0.** Its
+  session lock no longer opens a Unix socket, which srt's seccomp filter refuses. On the Spark,
+  `agentbox omp -p "Reply OK" --model gwdg/glm-5.3` answers `OK`, and so does the same command on
+  macOS. No harness code changes.
+
+- **The guard's docs name a `fetch` in OpenCode's `execute` code as beyond the web check, and
+  K284 records it.** Code mode gives that code `fetch` as an extension, not as a tool, so no
+  `execute.before` event fires and no check reads the request. The user accepts the gap.
+
+- **`KNOWN_ISSUES.md` records three defects that task files held: K281, K282 and K283.** K281: the
+  install's "behind origin/main" warning tells a pinned checkout to `git pull`. K282:
+  `harness install --apply` leaves the update job's copy of `julia-update.jl` stale. K283: the
+  registry hook's remedy does not end its warning while an older Julia writes `General.tar.gz`.
+- **`core.md` reads "not a build's" and "a run's" in its sentence on pipes.** The sentence stands
+  after a paragraph about zsh, so "the build" and "the run" named nothing.
+
+- **Six branches of the pre-push hook and the worktree hook's `GIT_DIR` pin have a case that
+  fails when they change.** A branch push whose remote SHA holds a commit that no remote branch
+  holds, and a push to `main` that finds a leak, that fails the suite, that sends no commit, that
+  sends one commit on an old `main`, or that changes `Project.toml`, each have a case of the
+  `profile` part. The `probe:payloads` case of the worktree hook sets a `GIT_DIR` in the caller's
+  environment. Each mutant of K112 and K179 is killed, and so is the mutant of K84, which the kit
+  case already killed. The three entries leave `KNOWN_ISSUES.md`.
+
+- **The guard answers `allow` on a pass for Antigravity's `invoke_subagent`, as for its other agent
+  tools.** The call carries only `Prompt`, `Role` and `TypeName` and has no "Always Allow" grant in
+  the app, so the guard's `ask` prompted on every subagent start. Each tool call of the subagent
+  passes the guard on its own, and the path list still refuses a call that names a denied path.
+
+- **The guard's refusal messages, four agent definitions and the docs name the measured failure of
+  a sandboxed `gh`: it cannot read its token and stops with `gh auth login`.** With the trust
+  service allowed in Claude Code's sandbox, a nested `gh` under `claudex` no longer reaches a TLS
+  check: the sandbox hides `~/.config/gh/hosts.yml` and the token store, and `gh` exits 4. The
+  texts named `x509: OSStatus -26276` or a network failure, which no longer occur there.
+
+- **The guard answers `allow` on a pass for Antigravity's agent tools `send_message`, `schedule`,
+  `manage_task` and `manage_subagents`, as for its progress-display tools.** These tools carry no
+  path, command or network request and have no "Always Allow" grant in the app, so the guard's
+  `ask` prompted on every call, such as `Allow running send_message?`. A denial or ask from any
+  check still wins.
+
+- **Claude Code's own sandbox allows the macOS trust service `com.apple.trustd.agent`, through
+  `network.allowMachLookup` of the settings template.** Under `claudex`, Julia's `libcurl` and Go
+  programs such as `gh` check a TLS certificate through this service on macOS, so without it `Pkg`
+  could not update a registry or a dependency (`unable to get local issuer certificate`), and a
+  nested `gh` failed with `x509: OSStatus -26276`. The `agentbox` files already allowed it.
+
+- **`harness trust` checks and writes claudex's `~/.config/claudex/.claude.json` as well as
+  `~/.claude.json`.** claudex runs Claude Code with `CLAUDE_CONFIG_DIR=~/.config/claudex`, where
+  Claude Code keeps workspace trust, so `harness trust` printed `0 untrusted` while every
+  repository raised a trust dialog in claudex. Each untrusted line names its file; a missing
+  claudex file is skipped.
+
+- **`build-part`'s `edges.md` lists two more input classes of a type or an interface.** An index
+  guard `i isa Integer && i ≥ 1` accepts `Bool`, and a guard on a collection of index pairs that
+  skips the container type and each pair's length throws a `BoundsError` or a `MethodError` in place
+  of the promised `ArgumentError`; a plan now decides both at the edges.
+
+- **`skills/build-part/edges.md` adds two edge classes from part MT1 of a metriplectic MHD plan.**
+  One covers a power-of-two `ldexp` rescaling of an input that carries a dual-number tangent, which
+  overflows the dual intermediates near `floatmin`. The other covers a no-mutation test that
+  snapshots an uninitialised output buffer, whose `NaN` bit patterns make `NaN == NaN` fail
+  intermittently.
+
+- **The edge catalogue names three classes of a smooth numerical formula, two of them under
+  automatic differentiation.** A multiplicative selector at a point a model produces exactly, an
+  intermediate that overflows on the way to a finite result, and a relative bound that fails where
+  an intermediate is subnormal: a plan now decides each at plan time instead of a critic finding it
+  one round at a time.
+
+- **`run-tests.jl <package> affected` and `select` refuse a base that starts with `-`.** The second
+  word went to `git diff` as the base, so `affected --list` failed with git's own usage text, and
+  another flag could change what `git diff` reports. Now such a word stops the run with exit 2 and
+  one line that names it and says that `select` lists what `affected` would run.
+  `run-tests-test.jl` checks both modes with `--list` and `-p`, and fails before the fix.
+
+- **`build-part`'s edges list names four classes that a coadjoint-orbit plan found late.** The
+  numerical section adds the error path of the second of two symmetric substeps, a conservation
+  bound whose drift grows with the step count, and an invariant on a branch that caps the state;
+  the interface section adds a garbage collection inside the measured call of an `@allocated`
+  bound. A spec writer and a critic now see each class before the loop finds it again.
+
+- **Antigravity's guard answers `allow` for `update_focus` and `update_steps` when every check
+  passes.** Both tools only update the live progress display and have no "Always Allow" grant in the
+  app, so answering `ask` prompted the user on every call even in Auto mode. A denial or ask from
+  any check still wins, and every tool outside the guard's allow list keeps `ask` so Antigravity's
+  own permission policy decides.
+
+- **OpenCode and oh-my-pi are told which sandbox holds them.** Their deltas said "There is no
+  sandbox" and that the network lists apply to Claude Code only, which is false under `agentbox`:
+  an OpenCode session under it refused a harmless probe because "this environment has no sandbox".
+  `OPENCODE-DELTA.md` and `OMP-DELTA.md` now say that under `agentbox` (`AGENTBOX=1`) srt holds the
+  frontend and reaches only the hosts of `network.toml`, and on Linux hides the credential files and
+  masks the keys and tokens, and that without `agentbox` there is no sandbox. The line of each
+  sub-agent with a shell says that Claude Code's sandbox does not hold the session, and points to
+  the global `AGENTS.md`.
+
+- **`skills/build-part/edges.md` lists four found-late classes of a renderer that turns provider
+  keys into masked variables and read allows.** Under *A part that predicts what another tool
+  reads or does*: a reserved prefix written with its separator, which misses the bare name; a read
+  allow derived from a path that the user names for one file, which opens a directory's tree; and
+  a probe whose expectation stays fixed while the part makes its premise conditional. Under *A
+  tool that reads files or a tree*: a last path component computed two ways, which disagree on
+  `/.` and `~/.`.
+
+- **On Linux, OpenCode and oh-my-pi read a `{file:PATH}` provider key from the masked variable that `agentbox` exports, and no frontend reads a key file.** `harness install` writes such a key as `{env:AGENTBOX_KEY_<NAME>}` into OpenCode's `options.apiKey` and as `AGENTBOX_KEY_<NAME>` into oh-my-pi's `apiKey` on Linux, so a command in the box sees only `srt`'s sentinel; a frontend started outside `agentbox` on Linux has no key from a file. `sandbox/policy.toml` gives no frontend a `read_files` entry: on macOS each frontend's `srt` settings let it read the key files that its own providers name, and no other, in place of the three fixed tokens `gwdg-token`, `opendesign-token` and `tokenharbor-token` that both lists held. `agentbox` takes the rest of a key-list line after its first space as the path, so a home directory with a space works. `install` also refuses an `{env:VAR}` key of a variable that the box needs (`PATH`, `HOME`, a `GIT_CONFIG_` variable, a variable that `agentbox` sets or removes, such as `AGENTBOX`, or one that `srt` sets, such as `HTTPS_PROXY`), a `{file:PATH}` whose last component is empty, `.` or `~`, such as `{file:/}` and `{file:/.}`, and a `{file:PATH}` of a chosen frontend that is a directory or a symbolic link to one. K278 names the provider keys too.
+
+- **`check.jl range` gains a blocking `format` stage, and the `static` job of `CI.yml` installs
+  JuliaFormatter for it.** Each `.jl` file that a pull request adds or changes must be formatted
+  to the repository's `.JuliaFormatter.toml`, so CI enforces what the `pre-commit` hook checks on
+  the staged files, also for a commit made without the hooks installed.
+
+- **`skills/build-part/edges.md` adds six numerical edge classes from a metriplectic MHD plan.**
+  The new entries cover cancelling squared scales between mobilities and affinities, keeping
+  `(mantissa, exponent)` dual intermediates out of plain floats, exponent-balanced `ldexp` splits
+  for scaled products, validating computed committed arrays before buffer writes, centring
+  high-contrast congruent PCG scaling around `1`, and scaling multi-term inner-product invariant
+  checks per pair. `plan-parts` and round-1 critics read this catalogue, so future numerical parts
+  decide these edges before the build.
+
+- **`gate.jl` runs each named list on the test files that mirror the files its mutants edit.** The
+  step ran `mutate.jl --warm` with no units, so `mutate.jl` took every test file that the diff
+  against `origin/main` reaches. In a large package that is dozens of test files, the cold smoke
+  mutant passed its time limit, and every named mutant became UNKNOWN: the gate exited 3 with no
+  verdict. Now the units are `<path>.jl` for each `src/<path>.jl` of the list where
+  `test/<path>.jl` exists. A file with no mirror gets the test files that name a name that the
+  file alone defines, through their helpers too; where no test file names one, the test files
+  that `run-tests.jl affected` selects for that file alone. A detail line in `gate.md` names the
+  file and the rule. Only where neither rule gives a test file does the list keep the default
+  units. A new option `--units <unit>`, repeatable, gives the units of every named list. The
+  step's numbers in `gate.md` name its units. `gate-test.jl` checks the defined names, the
+  mirrored units, both rules for a file with no mirror, the fallback, the override and the
+  refusal of a bad `--units`.
+- **A cold run of a mutant in `mutate.jl` stops at its first failing test.** It ran every unit
+  after the first failure, so a mutant or a smoke mutant that one early test file caught still
+  ran into the time limit of 600 s on the files after it and became UNKNOWN. Now the cold runs
+  set `JULIA_TEST_FAILFAST`. The verdicts are the same: one failure is CAUGHT, and a SURVIVED
+  runs every unit. `pins.jl` still runs every unit, so its output lists every failing test.
+  `run-tests-test.jl` checks both.
+
+- **`skills/build-part/edges.md` lists three found-late classes of a launcher that exports keys
+  from a list.** Under *A part that predicts what another tool reads or does*: a refusal list of
+  reserved variable names narrower than the variables that the launcher and the sandbox set.
+  Under *A tool that reads files or a tree*: a list line split at white space whose path holds
+  the home directory, and a name derived from an empty last path component. Both critics of a
+  sandbox part that masks provider keys found each.
+
+- **On Linux, `agentbox` exports each provider key file as a variable, and srt masks it.**
+  `harness install` writes a key list `~/.config/research-harness/sandbox/<frontend>.keys` for
+  each chosen frontend, one line `AGENTBOX_KEY_<NAME> <path>` per `{file:}` key of its providers,
+  and `agentbox` exports the first line of each listed file in its variable, refusing a path that
+  is no regular file, an empty line, white space, a control character and a NUL byte with one
+  line on stderr that holds no key. Each frontend's srt file masks these variables and those of
+  its `{env:}` keys after the forge tokens, for the hosts of the key's `https://` providers that
+  `allowedDomains` covers, else of mode `deny`, and terminates TLS at those hosts. The frontends
+  still read their key files, so no provider changes yet. The key list is a snapshot of the
+  install: a key file named later reaches no box until the next install. `providers.toml` now
+  refuses a `{file:}` path that starts with neither `~/` nor `/` or holds a `..` segment, two
+  key files of one frontend whose names give one variable, and an `{env:}` key whose variable
+  starts with `AGENTBOX_` or is a forge variable. On macOS the files and the launcher are
+  unchanged.
+
+- **`skills/build-part/edges.md` lists four found-late classes of a renderer that masks
+  credentials.** Under *A part that predicts what another tool reads or does*: a setting rendered
+  from a store at install time for a launcher that reads the live store, and one list of inject
+  hosts shared by several credential variables. Under *A tool that reads files or a tree*: a path
+  in a one-line message written without `!r`, and a directory path that holds a regular file. The
+  critics and the branch verifier of a sandbox masking part found each.
+
+- **On Linux, srt masks the forge tokens that `agentbox` exports, and no frontend reads the token
+  store.** Each frontend's srt file leaves `~/.config/research-harness/forge` out of its `own`, so
+  it denies the store's reads, and gains `credentials.envVars`: `AGENTBOX_GITHUB_TOKENS` masked for
+  `github.com`, `api.github.com` and `uploads.github.com`, `GITLAB_TOKEN` for the store's other
+  hosts, and `GIT_CONFIG_VALUE_0` to `_15` for `github.com` and those hosts, each kept only where
+  `allowedDomains` covers it, else of mode `deny`; and `network.tlsTerminate`, whose
+  `excludeDomains` holds every other allowed host without a port. Inside the box each variable
+  holds a sentinel, which srt's proxy swaps for the token only in a request to the variable's
+  hosts. `harness install` reads the store's host names from its directories and exits with
+  status 2 on a store that it cannot list or a directory name that is no host name in lower case.
+  srt also swaps a sentinel in a request body (K278), and Julia's `LibGit2` gets no token in the
+  box (K279). On macOS the files are unchanged.
+
+- **`skills/build-part/edges.md` lists three found-late classes of a launcher that reads a store,
+  under *A tool that reads files or a tree*.** Shell globs that skip hidden entries under a text
+  that claims every entry, a lookup without case that shadows a reserved exact name, and a NUL
+  byte that a shell command substitution drops. A critic found each after the first design of a
+  sandbox launcher part; the hidden-entry class took two rounds and an arbitrator ruling to close.
+
+- **`agentbox` passes the forge tokens to git and gh as variables.** It exports one entry of
+  git's configuration per store file, at most 16: `http.https://<host>/<owner>/.extraHeader`, or
+  the host alone for `default.store`, with `Authorization: Basic` and the base64 of the file's
+  `<user>:<token>`, each owner's entry before its host's, so git sends an owner's token only to
+  that owner's repositories. It exports the `github.com` tokens as `AGENTBOX_GITHUB_TOKENS`,
+  `<owner>=<token>` items, and the gh wrapper takes its token from there in place of the store.
+  It reads these entries of the store, and no others: each entry at the top of the store, hidden
+  ones included, that is a directory or a link to one, and in each such directory whose name is a
+  host name in lower case, each entry whose name ends in `.store`, hidden ones included: the
+  store files.
+  A file, a FIFO or a dangling link at the top of the store, an entry of a host directory whose
+  name does not end in `.store`, and the entries of a directory in a host directory are not read
+  and get no line. It skips a directory at the top whose name is no host name in lower case, and
+  a store file that is no regular file, whose name or first line has another form, or whose token
+  holds a character outside `[A-Za-z0-9_.-]`, with one line on stderr that names it. It exports
+  these variables before it starts the worktree broker, so the git that the broker runs inherits
+  them. On macOS the token store stays readable inside the box.
+
+- **The citation check of `KNOWN_ISSUES.md` skips fenced blocks.** Tool output quoted in an
+  entry's evidence stays as the tool printed it, `path:line` included; `rules/known-issues.md`
+  says so.
+
+- **A known-issues entry cites a place in the code by its file and an anchor, not by a line.**
+  The anchor is a text that occurs exactly once in the file, such as
+  `` `hooks/guard/shell.py` `def readings(` ``, so a citation no longer goes stale when lines are
+  added above it. The rule `known-issues` defines the form, every citation of the harness's own
+  `KNOWN_ISSUES.md` takes it, and the `docs` part of `harness test` fails on an anchor that occurs
+  zero times or more than once, on a cited file that git does not track, and on a remaining
+  `file:line` citation of a tracked file.
+
+- **`harness install` warns about a key of `[model_overrides]`, `[variants]` or
+  `[reasoning_effort]` in `models.toml` that names neither an agent nor a council seat.** OpenCode
+  and oh-my-pi each print the warning for their own merged tables. Such a key, for example one
+  left behind when a council seat is renamed, was ignored without a word.
+
+- **The deny list that the guards of OpenCode, oh-my-pi and Antigravity share moves from
+  `adapters/opencode/plugins/guard-paths.json` to `settings/guard-paths.json`.** It sits beside
+  the settings template that `harness permissions` derives it from, and no longer inside one
+  adapter that the other two read. Each reader takes the new path: the three adapters, the sandbox
+  cases, the hook probe and `harness permissions`. The installed lists keep their paths, and their
+  contents do not change: `plugins/guard-paths.json` in OpenCode's configuration directory,
+  `extensions/guard-paths.json` in oh-my-pi's agent directory and `config/guard-paths.json` in
+  Antigravity's. OpenCode's permission block gets the edit ask
+  `{harness}/settings/guard-paths.json`, so OpenCode still asks before an edit of the list, as
+  `{harness}/adapters/opencode/**` made it ask at the old path. A change of the list selects the
+  three adapters' parts, their probe groups and `sandbox` in `harness test --changed`.
+
+- **`KNOWN_ISSUES.md`: the locations of K83, K95, K103, K104 and K106 point at the code they
+  describe.** Each had drifted from its line before the adapter alignment.
+
+- **OpenCode writes one effort per agent, in oh-my-pi's order.** The level is the agent's
+  `[variants]` entry, else its `[reasoning_effort]` entry, else its model's `[model_variants]`
+  entry; OpenCode writes a level from `[reasoning_effort]` as `reasoningEffort:` and any other as
+  `variant:`. Before, an agent with a `[reasoning_effort]` entry on a model with a
+  `[model_variants]` entry got both keys, at two levels, and the `[variants]` entry did not win
+  over `[reasoning_effort]`. Move a seat whose model has a variant for its level from
+  `[reasoning_effort]` to `[variants]`.
+
+- **OpenCode's agent section comes from `adapters/opencode/UNDER-OPENCODE.md`, assembled by the rule that oh-my-pi and Antigravity use.** `frontends.under` writes the "Under OpenCode", "Under oh-my-pi" and "Under Antigravity" sections from each frontend's file, and `frontends.council_rule` gives OpenCode and oh-my-pi the same council rule. The "no sandbox" line now goes to an agent with a shell only, under both frontends: an OpenCode agent without a shell and without another mechanism, such as `changelog-scribe`, gets no section. The Antigravity section parser that repeated oh-my-pi's is gone (K99).
+- **oh-my-pi's agents name a Kaimon tool as oh-my-pi does, `mcp__kaimon_<tool>`, in the body.** OpenCode's adapter already wrote `kaimon_<tool>`. The `## mcp` explanation of `UNDER-OMP.md` is gone, and `julia-test-runner`'s body now names `mcp__kaimon_ex`.
+- **`harness install` reports an unmanaged OpenCode rule and an unmanaged oh-my-pi extension as EXTRA.** OpenCode's check covered agents, plugins and skills, not `rules/`; oh-my-pi's covered rules, agents and skills, not a `.ts` or `.js` file below `extensions/`, which oh-my-pi loads.
+- **oh-my-pi's install warns when the Kaimon token file is missing, as OpenCode's does, and `harness doctor` checks oh-my-pi's overlay.** The warning names the file whose Kaimon entry reads the token, `opencode.jsonc` or `mcp.json`. The doctor line `oh-my-pi overlay` fails when `PI_CONFIG_FILES` does not name `harness.yml`, as `OpenCode directory` fails without OpenCode's directory; it is a SKIP without `omp` and, for an unreadable `.env`, in a session's sandbox.
+- **OpenCode's `plugins/env.ts` gets its variables from the settings template at install.** The source names none: `harness install` writes the template's `env`, less `CLAUDE_CODE_*`, into its `const ENV = {};` line, the list that oh-my-pi's `.env` warning uses (`frontends.template_env`). A change of the template no longer needs a matching edit of the plugin.
+- **The deltas of OpenCode and oh-my-pi state the same shared topics.** `OPENCODE-DELTA.md` has a Skills section; `OMP-DELTA.md` sends a long run to `julia-test-runner` and forbids an `AGENTS.md` in a directory of the tree, which OpenCode would read in place of its `CLAUDE.md`. OpenCode reads a directory's `CLAUDE.md` itself when an agent reads a file below it, so its delta gets no rule to read one.
+- **OpenCode's Kaimon entry has a request timeout of 300 s, as oh-my-pi's `mcp.json` has.** OpenCode's default is 5 s, below Kaimon's move of a slow eval to the background after 150 s.
+
+- **oh-my-pi's guard refuses an in-place shell edit such as `sed -i` or `perl -pi`, as OpenCode's
+  does.** `OMP-DELTA.md` tells the model never to use `sed -i`, but only the `bash.patterns` glob
+  `sed -i *` and the write check stood in its way, and the write check passes a target in a scratch
+  directory, and one outside a git working tree with no source suffix.
+- **Under `agentbox`, OpenCode's guard runs the GPU shell check too.** Its shell there has no GPU
+  either, so a shell `julia` run that names a GPU package is refused. The reason names the Kaimon
+  route in the frontend's own tool form: `kaimon_start_session` and `kaimon_ex` for OpenCode,
+  `mcp__kaimon_start_session` and `mcp__kaimon_ex` for oh-my-pi. Claude Code and Antigravity do not
+  run the check.
+- **oh-my-pi asks for `kill *` and `pkill *`, and for an edit of the harness's `adapters/omp/**`,
+  as OpenCode asks for those commands and for `adapters/opencode/**`.** The two commands are
+  `prompt` patterns of `harness.yml` after the template's asks, from one list in
+  `lib/harness/frontends.py` that both adapters read; the edit is in the `ask` list of
+  `guard-paths.json`, which the guard extension turns into a refusal that tells the model to ask
+  the user.
+- **oh-my-pi's guard reads an optional local path list, `guard-paths.json` in its agent
+  directory, as OpenCode's reads the one in `$OPENCODE_CONFIG_DIR`.** The agent directory is
+  `$PI_CODING_AGENT_DIR`, else `~/.omp/agent`. The list adds a `deny` and an `allow`; one that is
+  present and cannot be used refuses every call.
+
+- **`run-tests.jl select` lists the test files that a diff reaches also where a `Project.toml`
+  changed.** It printed only `full suite, Pkg.test()` there, so `mutate.jl` and `pins.jl`, which
+  take their default units from the listing, answered "No unit to run.", and the named mutants of
+  every part that changes `Project.toml` ran by hand with units typed in. `affected` still runs
+  the full suite on such a diff; `select` prints that line and, below it, the files that the
+  `src/`, `ext/` and `test/` paths of the diff reach. The new check in `run-tests-test.jl` takes
+  the default units of `mutate.jl` on a repository whose diff changes `Project.toml` and a source
+  file, and fails before the fix.
+
+- **`harness install` skips an empty settings file in its scan for permission rules outside
+  `~/.claude/settings.json`.** On Linux, Claude Code's sandbox puts an empty read-only file at a
+  missing `.claude/settings.json` or `.claude/settings.local.json` that it protects while a
+  sandboxed command runs, so an install beside a running session warned that each placeholder
+  "cannot be read as a settings file". An empty file holds no rule; a file that is not empty and
+  not JSON is still a warning.
+
+- **`agentbox omp` reads the three provider tokens below `~/.config/api-keys` that OpenCode reads.** oh-my-pi reads a `{file:PATH}` key of `providers.toml` with `cat` inside the box, so a GWDG, OpenDesign or TokenHarbor model could not authenticate there; `sandbox/policy.toml` now gives `[frontend.omp]` the same `read_files` as `[frontend.opencode]`.
+
+- **OpenCode's `model` and `small_model` come from `models.toml`: the `medium` and the `small`
+  model, with `[opencode.models]` over `[models]`.** Before, both were fixed in
+  `adapters/opencode/opencode.jsonc` (`opencode-go/deepseek-v4.1-flash` and a local MLX model),
+  so an installation without those providers had to edit a file of the repository. oh-my-pi
+  already takes its default model from the `medium` tier; both frontends now follow one rule. A
+  `models.toml` that maps no `medium` or no `small` model stops `harness install` with exit
+  status 2.
+
+- **`agentbox opencode` puts `--standalone` after a subcommand.** OpenCode 2.0.16 refuses the flag
+  before a subcommand (`Unrecognized flag: --standalone in command opencode run`), so every
+  `agentbox opencode run …` failed, and with it F1 and F4 of `scripts/probe-agentbox.py`. The
+  launcher now puts the flag after the first argument where that argument does not start with
+  `-`: a subcommand or a directory, which both take it there. With no argument, or a first one
+  that starts with `-`, it stays first. A subcommand without the flag, such as `mcp`, fails with
+  OpenCode's own error and so does not reach the background service outside srt.
+
+- **On Linux, the broker's session file splits each read path off the write paths below it.**
+  srt on Linux binds each `allowRead` path read-only after the `allowWrite` paths, so `~/.local`,
+  `~/.cache` and `~/.config` left the frontend's own state below them read-only, and
+  `agentbox opencode` stopped with `EROFS` on its log (K230). `worktree.py --listen` now writes
+  `<pid>-box.json` with each read path above an existing write path replaced by the entries of
+  its directory, split again down to each write path (`box_reads`, `off_writes`); `off_stage`, the
+  split of the broker's own profile, is its case of one path. Both leave out each entry that a
+  `denyRead` entry inside the split read path covers, such as `~/.claude/backups`, because srt
+  binds a read path at or below a denied path back over the deny; a `denyRead` that is no list of
+  strings, or a directory of the split that cannot be listed, refuses the broker's start. macOS
+  keeps the read list as it is.
+  A run where the broker gives no address still uses the frontend's own file, so K230 stays for
+  that case.
+- **`scripts/probe-agentbox.py` runs on Linux.** There it runs only the frontend probes F1 and
+  F4 of each frontend through `agentbox`, the start and the call of Kaimon's `ping`, and refuses
+  `--no-model`, which would leave no probe (K229).
+
+- **`edges.md` names two new defect classes for a part that predicts what another tool does.** A
+  sandbox profile checked against the rules of one platform only: srt makes a write path below a
+  denied read readable on Linux, but on macOS only where a read path lists it, so a split of the
+  read paths that held on Linux left a write path unreadable on macOS. And a no-op case whose
+  input already holds what the change adds, so a mutant that adds the item wherever it is missing
+  passes. The docs page on edges counts 57 entries for a part that predicts what another tool
+  reads or does.
+
+- **The worktree broker's profile lists its staging directory among its read paths.** srt on
+  macOS reads below a denied path only on the read paths, and gives a write path write but not
+  read, so after the split of `~/.local` the boxed `git worktree add` of a create under `agentbox`
+  on macOS wrote the worktree's `.git` file and failed with `fatal: not a git repository`. The
+  split of each read path above the staging directory now lists the staging directory itself in
+  its sorted place. srt on Linux skips a read path at or below a write path, so the entry binds
+  nothing read-only there.
+
+- **The worktree broker's profile reads no path above its staging directory.** srt on Linux binds
+  each read path read-only over the write paths below it (K230), so `~/.local` in the frontend's
+  `filesystem.allowRead` made the staging directory below it read-only, and the boxed `git
+  worktree add` of a create under `agentbox` on Linux failed with `Read-only file system`. The broker
+  now replaces each such read path, in its place, by the entries of its directory off the staging
+  path, sorted by name, down to the staging directory's parent, and refuses an `allowRead` that is
+  no list of strings. K230 stays open for the frontends' own write paths below `~/.local`,
+  `~/.cache` and `~/.config`.
+
+- **`edges.md` names a new defect class for a removal of one of two routes to one server.** A
+  case of the removed route can look covered by a case of the kept route that runs only in-process,
+  so the check through a real server goes with the route. The line tells a writer to name, for each
+  removed case, the kept case that runs the same request through a real server, and to port the
+  case where none does. The docs page on edges counts 90 entries for a migration of tests or of
+  text.
+
+- **The worktree broker drops its Unix-socket route; the hook reaches it over TCP alone.**
+  `agentbox` starts the broker with `--listen`, so `worktree.py --serve` and the hook's socket
+  client served nobody, and every frontend's srt settings let the box connect to the broker's
+  directory, where no broker listened. `worktree.py --serve` now exits 1 with the usage line, an
+  `AGENTBOX_BROKER` that is a path exits 1 with one line that names the variable and opens no
+  connection, and the rendered srt settings hold no `network.allowUnixSockets`. The check that no
+  frontend's `allowWrite` reaches the broker's directory, and the template's none reaches
+  `~/.local/state`, stays, as `broker_directory_cases`. With the socket route gone, the hook needs
+  no Unix socket inside the box, and K228 leaves `KNOWN_ISSUES.md`. The broker's cases in
+  `harness test probe:payloads` run over TCP, so a create and a remove through a real broker now
+  run in a session's sandbox on Linux too, where the socket cases were skipped.
+
+- **New rule `rules/lean-code.md`, loaded on any `.lean` file.** It points review at statements
+  and definitions, which no kernel checks; requires Mathlib's definitions or a proved bridge to
+  them; limits finished work to the axioms `propext`, `Classical.choice` and `Quot.sound`; asks for
+  a witness that a theorem is not vacuous and a counterexample for a hypothesis the source omits;
+  cites manuscripts by label, not line number; and states the `pp` options and lax whitespace that
+  keep a `#guard_msgs` snapshot stable. The OpenCode and Antigravity deltas list it.
+
+- **`harness setup` and the setup docs state the Lean 4 steps the user does by hand.** When the
+  `lean` component is chosen and `lean_project` is unset or lacks a `lakefile.toml` or
+  `lakefile.lean`, `harness setup` emits a *By hand* line naming project creation or cloning,
+  `lake exe cache get && lake build`, `lean_project`, and `harness install --apply`.
+  `docs/src/setup-reference.md` adds a `Lean and its tools` section (covering `elan`, `lean-cli`
+  conflict removal on macOS, `lean-lsp-mcp`, and manual Lake project initialization), and
+  `docs/src/setup-macos.md` and `docs/src/setup-linux.md` document the manual Lean steps under
+  *By hand*.
+
+- **`dotfiles-merge` checks Touch ID availability before merging when `sk_provider` is
+  `/usr/lib/ssh-keychain.dylib`.** On macOS, `/usr/lib/ssh-keychain.dylib` ignores a `NULL` return
+  from `SecKeyCreateSignature` and writes an empty `(r=0, s=0)` signature with exit status `0`
+  when Touch ID is unavailable (such as in closed clamshell mode) or cancelled. `dotfiles-merge`
+  now queries `LocalAuthentication` before fetching or reviewing and stops with the refusal reason
+  when Touch ID is unavailable; if `dotfiles_check` still rejects a merge signed through
+  `/usr/lib/ssh-keychain.dylib`, it explains the silent empty-signature cause.
+
+- **`julia-critic` gains Kaimon's `ping` (K270).** *A warm session for probes* tells a Julia loop
+  agent to call `ping` first and to end the session's use for the round when it times out; the
+  critic's tool list lacked the tool, so it could not follow that step.
+
+- **`agentbox` starts the worktree broker in its TCP mode and runs srt with the broker's settings
+  file.** srt's seccomp filter on Linux refuses a new Unix socket inside the box, so the hook
+  could not reach the broker's socket (K228). `agentbox` now starts `worktree.py --listen
+  <dir>/<pid>` in place of `--serve`, waits at most 5 seconds for the address file `<pid>.addr`,
+  checks its line `127.0.0.1:<port> <token>`, and exports `AGENTBOX_BROKER` as the address,
+  `AGENTBOX_BROKER_TOKEN` as the token and `AGENTBOX_SETTINGS` as `<pid>-box.json`, the
+  frontend's settings with the broker's port in its network list. srt runs with
+  `AGENTBOX_SETTINGS`, so its proxy lets the box reach the broker. Where the broker gives no such
+  line, `agentbox` exports neither broker variable, not even the caller's, runs srt with the
+  frontend's own settings file, writes one line on stderr, and starts the frontend all the same.
+  The launcher's cases in `harness test sandbox` no longer bind a socket, so they all run in a
+  session's sandbox on Linux too, where they were skipped; with the skip, `lib/harness/sandbox.py`
+  drops its copy of `unix_bind` and `bind_verdict`, which `hooks/probe.py` keeps (K174).
+
+- **A loop agent starts at most one Kaimon session per round, and probes in fresh processes after
+  the first failure answer.** A `ping` or a `start_session` that times out, a call that answers
+  "stalled", "disconnected", "No session matched" or `CONNECT_TIMEOUT`, or Kaimon not connected
+  ends the session's use for the round, with no second start and no restart. Two critics that
+  waited for a second timeout of `start_session` ran for 471 and 91 minutes before they probed in
+  fresh processes.
+- **Code that loads `PythonCall`, `SymPyPythonCall` or `CondaPkg` stays out of the Kaimon
+  session**, because it ends the shared process; such a probe runs in a fresh process.
+- **The reports of `julia-builder` and `julia-critic` hold a `Kaimon:` line** after
+  `Spec bundle:`: `warm`, `cold` with the answer that ended the session, or `not used`.
+- **The guard's refusal of a dead Kaimon key gives both rules**: one start per round for a loop
+  agent, from `skills/build-part/evidence.md`, and the rule of two start timeouts for any other
+  session, from `instructions/core.md`.
+
+- **`main` passes `harness test` and `ruff check` again.** Two cases of the `setup` part still
+  expected the component list without `lean`: the interactive case picks `rtk` as the third
+  component, and the Linux PATH line holds `.elan/bin`. The spec-gate and spec-bundle cases of
+  `script_cases.py` move into a function of their own, so `selftest` is below the statement limit
+  of `PLR0915` after the cases of two branches met in it.
+
+- **Optional `lean` component and `lean-lsp` MCP integration across all four frontends.** Add `lean` to `[setup].components` and optional `lean_project` to the profile (`examples/profile.toml`). `harness setup` installs `elan` (`elan-init` via Homebrew on macOS, upstream installer on Linux) and `lean-lsp-mcp` via `uv tool install`, and `harness doctor` checks both when `lean` is chosen. When `lean` is chosen and `lean_project` is set, `harness install` registers the `lean-lsp` MCP server in Claude Code, `claudex`, Antigravity, OpenCode and oh-my-pi, and `settings/settings.proposal.json` allows the 22 `mcp__lean-lsp__*` tools (rendered as `mcp(lean-lsp/*)` in Antigravity).
+
+- **A run that one Bash call does not end goes to the dispatcher, from the builders and the
+  critics.** Each loop agent's call-limit paragraph sends a test file, a mutant list, a selftest
+  or a listing that one call under `timeout -k 10 160` does not end to *Left for the dispatcher*,
+  whole, with its exact command, and runs it no second time in the round; a longer run splits at
+  most by test file. The builders' template line names both cases: a run longer than 5 minutes in
+  all and a run that one call does not end. `julia-critic`, `python-critic` and `part-critic` gain
+  a block `### Left for the dispatcher`, one row per run with the clause or mutant it decides and
+  the result that the verdict assumes; a PASS with rows holds on the condition of its rows.
+  `build-part` runs each critic's rows after the critics return, in a context with no call limit:
+  a result other than the expected one is a blocking defect of the round, and a row with no
+  verdict is never a pass, as a gate exit of 3 is not. `build-reviewed` does the same for the
+  `part-critic`'s rows, and `evidence.md` says that the critic runs its mutant list once. A case of
+  `harness test script_cases` checks the route in the six agents and the two skills, and the
+  agents page of the docs names it for `julia-builder` and `julia-critic`. The case's gaps are
+  K268 and K269.
+
+- **A builder writes its scratch files below `$TMPDIR/builder/<worktree name>/`, and edits
+  `CHANGELOG.md` itself.** The Write tool of a worktree-isolated agent refuses a path below
+  `~/Research/.scratch/` outside its worktree and accepts `$TMPDIR`, so the first builder of a part
+  could not write its mutant lists or its pull-request body to `~/Research/.scratch/builder/`.
+  `julia-builder`, `python-builder`, `part-builder`, `build-part` and `evidence.md` name the new
+  directory; `evidence.md` tells the builder to read `$TMPDIR` once with `printf`, write absolute
+  paths, and stop when `$TMPDIR` is empty. The critic's directory stays
+  `~/Research/.scratch/critic/`. `julia-surgical-fix` no longer forbids an edit of `CHANGELOG.md`,
+  which `julia-builder` asks for, and both branch verifiers and `julia-pr-shepherd` name
+  `changelog-scribe` as the agent that drafts an entry, not as the owner of the file. A case of
+  `harness test script_cases` reports each file below `agents/`, `skills/` and `instructions/`
+  that names `.scratch/builder/` or calls `changelog-scribe` the owner of `CHANGELOG.md` with a
+  "which owns" clause.
+
+- **The copies of a tree leave out every name that the sandbox denies to read.** `copy_command`
+  of `scripts/run-tests.jl`, through which `mutate.jl` and `pins.jl` copy, and the critic's copy in
+  *A warm session for probes* of `skills/build-part/evidence.md` exclude `.env`, `.env.*`,
+  `secrets`, `*.pem`, `*.key`, `id_rsa*` and `id_ed25519*` at any depth and in any case of their
+  letters. A worktree that holds such a file, such as a `.pem` certificate below
+  `docs/.CondaPkg/`, no longer stops the copy with rsync's exit 23. A new case of
+  `harness test script_cases` maps each `Read(**/…)` entry of `settings/settings.proposal.json` to
+  its name and fails when either copy holds a file of that name in lower or upper case.
+
+- **`skills/build-part/edges.md` names three classes that the critics of a solver port found
+  late.** Under *A numerical method*: a measurement that reads a solver's state after a driver such
+  as `integrate` returns, which sees a state the driver has advanced; record it inside the solve
+  through a callback. Under *A migration of tests or of text*: a floor raise that makes a
+  `KNOWN_ISSUES.md` entry of kind `upstream` false, and a docstring edit that moves every
+  `file:line` citation below it. The docs page on edges counts 87 entries for a numerical method
+  and 89 for a migration of tests or of text.
+
+- **The ruleset `main` of `harness ci-protection` blocks a merge while a review thread is
+  unresolved.** It gains the rule `pull_request` with `required_review_thread_resolution` and no
+  approving review, in every package, experiment and the Harness. The rule that each CodeRabbit
+  comment has an answer before the merge held for 25 of the 39 loop pull requests that CodeRabbit
+  reviewed in two weeks: all 14 others merged on GitHub, where no agent check runs. `build-part`
+  step 7 and `julia-pr-shepherd` resolve each thread that they answer, with `resolveReviewThread`,
+  which the guard passes. Run `harness ci-protection --apply` to write the rule. Your admin bypass
+  stays.
+
+- **`edges.md` names an outcome class outside the decided set that no record names.** A builder
+  counts every outcome class of a run against the classes that the spec decides and records each
+  class outside them before round 1, so an unrecorded failure class cannot pass the critic.
+- **`edges.md` names a branch verifier that rewrites wording the spec decides verbatim.** Its
+  caller passes the decided phrases to the verifier as fixed text and runs the clause's grep
+  again after the verifier, so a *Done when* clause does not fail at the finish.
+
+- **The guard refuses a `git commit` that skips its hooks, on every frontend.** `--no-verify`,
+  its prefixes from `--no-veri`, `-n` in a cluster such as `-an`, and a `-c core.hooksPath` before
+  the subcommand all count. A `git push --no-verify` passes only when every commit that it adds
+  to a destination branch, counted against the remote-tracking ref of that branch, changes
+  `.githooks/`, `.github/` and `codecov.yml` alone, so the suite that the pre-push hook skips
+  cannot miss a source change. A push to a branch with no remote-tracking ref is denied, and so is
+  one whose destination a `-c`, `GIT_DIR` or the push configuration can move, and the refspec `:`.
+- **The `gh pr create` check reads the body of the pull request.** It denies a body, from
+  `--body` or the file of `--body-file`, that holds a local path or a closing keyword before an
+  issue, unless a marker line of the body allows that kind; a body file that it cannot read is
+  denied too.
+- **Two ast-grep rules of severity error: `test-wall-clock` and `abstract-field`.** The first
+  finds a `@test` that reads the clock, the second a field of a `struct` in `src/` or `ext/` whose
+  type is abstract, such as `Any`, `Vector` or `AbstractArray{<:Real}`; `Union{Nothing, X}` passes.
+- **`githooks/check.jl` holds the checks that read a diff, and a new CI job `static` runs it on
+  each pull request.** Its stage `changelog` requires a CHANGELOG entry, a fragment or the trailer
+  `Changelog: none` for a change of `src/`, `ext/` or `Project.toml` outside `[compat]`; its stage
+  `tense` finds an added line of a comment, a docstring or a docs page that dates the text. The
+  pre-commit hook runs the tense stage on the staged diff, as a warning. `harness githooks --apply`
+  and `harness workflows --apply` install the file and the job.
+
+- **The code-quality rules that only Claude Code's memory held reach every frontend.**
+  `rules/julia-tests.md` states that no test passes or fails on wall-clock time, that a training
+  outcome is a script and not a test, and that no check pins an exact floating-point value.
+  `rules/julia-code.md` states that a seeded draw, in `src/` and in a test, is untyped and rounds
+  on assignment, and that every struct field is concretely typed through a type parameter, with
+  `concrete-fields.jl` as the check and the `eltype(ST)` trap. `julia-critic`
+  and `julia-pr-reviewer` judge these as defects, and the three critics treat a removed exact pin
+  as no defect.
+- **Contradictions between instruction layers are settled.** `instructions/core.md` fixes a small
+  pre-existing bug next to the diff in the same change, and sends a larger one to
+  `KNOWN_ISSUES.md` or its own PR; an agent whose definition sets a narrower scope keeps it, so a
+  loop builder records each pre-existing defect and a branch verifier reports it. The
+  `julia-surgical-fix` skill, its docs page and
+  `julia-pr-reviewer` state the same exception. `rules/instruction-files.md` asks for precise, professional
+  English with the discipline of ASD-STE100. `rules/generated-hooks-and-workflows.md` sends a hook
+  or workflow change through a `changelog.d/` fragment and a pull request.
+- **The Antigravity budget case counts what Antigravity loads always**: the global file and the
+  always-on rules, as the install's own check does. It counted the glob rules too, which load only
+  for a matching file, so the rules of this change took its sum past the budget while the
+  always-on set stays far below it.
+
+- **`skills/build-part/edges.md` adds six numerical edge classes from a spline-MHD plan.** Three
+  cover precision and forwarding: unpromoted coordinate or derivative-order wrappers, `Float32` SPD
+  sums cast for CHOLMOD, and `float(V)` integer inputs into `BigFloat` outputs. Three cover
+  discretisation and test design: zero-mean gauge ratios on cancellation noise, square or
+  one-coordinate affine-map tests, and Gibbs undershoot in `L²` B-spline projections. `plan-parts`
+  and round-1 critics read this catalogue, so future numerical parts decide these edges before the
+  build.
+
+- **The dispatcher of `build-part` runs `gate.jl --named <list> --no-sweep` beside each critic
+  round of a Julia part.** The gate's exit status is the verdict on the named mutants, in place of
+  the builder's *Mutants* table, and a failed step goes to the fix builder as a blocking defect.
+  The builder writes its named mutants to `named.toml` in its scratch directory, where the gate
+  finds them.
+- **The verifier of the repository runs before the round-1 critics of a `build` part, not only
+  at the finish.** The dispatcher commits its fixes and sends the builder each finding that it
+  leaves. A quarter of the `build` input of 2026-11-22 to 2026-12-06 went into rounds after a
+  PASS, and several of their defects dated from the first design.
+- **A fix-round builder re-runs the reproducers of every earlier critic round and runs the
+  mutants of its fix diff before it returns.** `julia-builder`, `python-builder` and
+  `part-builder` list both, in *Mutants* and in a new *Reproducers* table, and the dispatcher
+  passes the reproducer directories of every earlier round. A fix that brings back an earlier
+  defect fails in the builder's round, not in the next critic's.
+- **A ruling of the arbitrator or a decision of the advisor that prescribes a formula or a
+  scaling names a probe that runs it at the extremes of its domain.** It extends the rule that a
+  ruling which adds a branch names the test that catches the branch's removal. Three of the ten
+  fix regressions of the audit of 2026-12-06 came from fixes that an arbitrator prescribed.
+- **`edges.md` opens with two classes that every part whose code takes numbers decides at plan
+  time.** They are element types that are not concrete (an abstract `T`, `Integer`, `Bool`), and
+  non-finite, empty or extreme-scale inputs, with overflow in products and norms. `plan-parts`
+  names them for *Decided at the edges*. Six loops of the audit came from edges decided late, most
+  of them in these two classes.
+
+- **The `julia-update` job and the Kaimon server read `forge.gitconfig` on macOS.** `~/.gitconfig`
+  includes it, and git and LibGit2 stop when they cannot read an included file, so every Pkg step
+  of the nightly that used git failed under the job's Seatbelt profile with `could not open ...
+  forge.gitconfig: Operation not permitted`; a Kaimon app installed from a git branch then got no
+  update at all. A git call in a Kaimon session met the same profile rule. Both profiles now allow
+  that one file; the token store `~/.config/research-harness/forge` stays closed.
+
+- **Kaimon makes a slow `ex` call a background job after 150 s, below Antigravity's MCP deadline.**
+  Antigravity ends an MCP tool call after 180 s with no result and no job id. With a promote time
+  of 240 s, every `ex` call that ran between 180 s and 240 s failed in Antigravity: 704 of its 723
+  Kaimon timeouts from 2026-11-07 to 2026-12-05. `KAIMON_GATE_PROMOTE_AFTER` is now 150 in
+  `kaimon.plist` and `kaimon.service`; the docs, `ANTIGRAVITY-DELTA.md` and the `build-part`
+  evidence page state the new value, and a case of the Antigravity adapter keeps it below 180 s.
+
+- **Each instruction file of more than 100 lines opens with a contents list.** The global
+  `CLAUDE.md`, the rules `instruction-files.md` and `julia-code.md`, 15 agents and three skill
+  pages gain a `**Contents**` block of links to their `##` headings, in the form of
+  `julia-release` and `build-part`, so a reader jumps to a section instead of scrolling. The line
+  references of `docs/figures/` and `KNOWN_ISSUES.md` into those files follow the shift. The three
+  frontend deltas stay without one, because a block takes each over the 5,632-byte budget of a
+  delta, and so does `instructions/core.md`, because a block takes the instruction files and rules
+  that Antigravity installs over their 80,000-byte budget. `rules/julia-tests.md` and
+  `KNOWN_ISSUES.md` have no `##` headings to list.
+
+- **A new known-issues ID follows the highest ID that `KNOWN_ISSUES.md` has ever held.** The rule
+  said "the highest `K<n>` in the file", so the ID of a removed last entry went to the next new
+  entry, and two CHANGELOG lines then named one ID for two issues. The rule gives the
+  `git log -p` command that finds the highest ID in the file's history.
+
+- **A chain of `cd` or `pushd` into distinct names costs the guard a time linear in its length
+  (K259).** The rm check compared two directories of the same depth by the full text of each
+  path, and the git checks built the text of the directory again after each move, so a chain of
+  `cd d0; cd d1; …` took a time quadratic in its length: 5,000 `cd`s took 2.5 s in the rm check
+  alone, and 1 MiB of `pushd d0; pushd d1; …` gave no answer in 45 s. `Place.same` now reads the
+  names of two paths from the last one up, and the git checks join the moves since the last
+  `git` call in one step. The full guard takes about 2 s for 1 MiB of such a chain. A chain with
+  a `git` call or a file write after each `cd` still takes a time quadratic in its length (K266,
+  K267).
+
+- **Removed the stale `parse-error` paragraph from `githooks/pre-commit.jl`'s `lint` docstring.**
+  `fatou 0.28.0` no longer reports false `parse-error` findings on `(@allocated for ... end)` or
+  multiline `const` assignments; Stage 2 stays advisory for the remaining `unused-import` and
+  `docstring-argument-mismatch` false positives and the 60 s time-box.
+
+- **The git checks and the sandbox check read the leading assignments of a part once (K264).**
+  The git checks found the command word of the part again for each `git` call whose repository
+  they cannot know, and the sandbox check copied the rest of the part for each leading
+  assignment, so a part of many assignments `X=1` and many `git -C $x` calls took a time
+  quadratic in its size: 9.4 s for 128 KiB in each git check alone, past the 5 s timeout of the
+  guard hook, and 1 MiB gave no answer in 45 s. The full guard now takes about 1 s for 1 MiB.
+
+- **`edges.md` names a source change whose old meaning a docs test asserts.** Where a diff changes
+  a function that a docs generator or a test under `docs/` calls, a builder runs the docs build,
+  its tests included, on the head before the critic, so a green suite cannot hide a red docs run.
+
+- **The worktree broker has a TCP mode, which the hook reaches through srt's proxy.** On Linux,
+  srt's seccomp filter refuses a new Unix socket inside the box, so the worktree hook could not
+  reach the broker's socket under `agentbox` (K228). `worktree.py --listen <base> --parent <pid>
+  --settings <file>` binds `127.0.0.1` at a port that the system picks, makes a token of 32 random
+  bytes, and writes `<base>-box.json`, the srt settings with `127.0.0.1:<port>` added to
+  `network.allowedDomains`, and `<base>.addr`, the line `127.0.0.1:<port> <token>`, both with mode
+  600. It answers only a request whose `broker_token` is its token. Where `AGENTBOX_BROKER` is
+  `127.0.0.1:<port>`, the hook opens a `CONNECT` tunnel through the proxy of `HTTP_PROXY`, else
+  `http_proxy`, with the URL's credential, and sends the token of `AGENTBOX_BROKER_TOKEN`; a proxy
+  that refuses the tunnel fails the hook with a line that quotes its status. The socket route
+  stays, and `agentbox` does not start the TCP mode yet.
+
+- **The push-delete check reads the refspecs of all the `git` calls of one part in one pass
+  (K263).** It read the rest of the part again for each `git` call whose subcommand it cannot
+  know, so `"git $x a: "` repeated to 64 KiB took 12.6 s in the check alone, past the 5 s timeout
+  of the guard hook, and 1 MiB did not finish in 60 s. It now takes 0.05 s for 64 KiB, and the
+  full guard takes about 1.3 s for 1 MiB.
+- **The probe's cases of 1 MiB commands are the group `mib`, the part `probe:mib` of
+  `harness test`.** They were part of `probe:commands`, which on a slow CI runner then ran past
+  the 300 s limit of a part.
+
+- **`harness wiki-lint` skips a prose tree that is not cloned.** Without a tree named, the lint
+  stopped with `no such vault: Library` on a machine without `~/Research/Library`, so the wiki-lint
+  pre-commit hook refused every commit in `Knowledge`, `Environment` and `Tasks` there. It now lints
+  the trees of the four that are cloned and names the others in a line before the totals,
+  `not cloned, so not linted: Library.`. A tree that is named must still exist, and a root with none
+  of the four is an error.
+
+- **The keyword pre-filter of every check decodes an ANSI-C quote that up to three levels of
+  quotes or backslashes hide in the command text (K262).**
+  `bash -c "bash -c \"\\\$'\\\\x72m' -rf ~/Research\""`, `eval "eval \"…\""`, `sh -c 'eval "…"'`
+  and `trap "bash -c \"…\"" EXIT` passed the rm check of every frontend, because the pre-filter
+  removed only one level of quotes before it decoded `$'…'`. It now reads the words as the shell
+  reads them again at each level, as each shell that runs a script inside a script does; these
+  commands are now refused.
+
+- **The Kaimon check accepts a live session in another PID namespace.** Under `agentbox` on Linux
+  the guard runs in srt's PID namespace, and `os.kill` on a gate's `pid` found no process, so the
+  check refused the key of every live session. When the gate file's `machine` names a PID namespace
+  that is not the guard's own, the check now takes the session as live while its file changed within
+  the last 60 seconds; Kaimon writes the file again at each pong, every 5 seconds. A gate in the
+  guard's own namespace keeps the `pid` test.
+
+- **`latex-revision` describes authored change markings.** `\chg`, `\added`, `\cmt`, `\chgdisplay`, `\chgmath` and `chgblock` take their author as the first argument: a human's initials, or for an agent an emoji of its own, 🦀 for Claude and 🤖 for an agent without one. The skill drops the pass colours, `\fixed`, `\rev`, `\chgnote`, `\chgmathtag` and the numbered `\chgtag`, and the preamble blocks that defined them; a document that needs numbers fills the hook `\chgmarkhook`. Only a human accepts a change, so an agent strips a marking only on that human's explicit instruction.
+
+- **The keyword pre-filter of every check decodes an ANSI-C quote that one level of quotes or
+  backslashes hides in the command text (K260).** `bash -c "\$'\\x72m' -rf ~/Research"`,
+  `bash -c '$'"'"'\x72m'"'"' -rf ~/Research'` and `eval "\$'\\162m' -rf ~/Research"` passed the
+  rm check of every frontend, because the pre-filter decoded only the `$'…'` of the text as
+  written, where the `$'` is escaped or quoted. It now also decodes the words as the shell reads
+  them, which hold the script that `bash -c` or `eval` runs; these commands are now refused.
+
+- **`dispatch-delta.jl --api` no longer counts a constructor on a type variable of an internal
+  type as API (K255).** For `(::Type{<:A})(x)` or `(::Type{T})(x) where T<:A`, `generic_module`
+  now gives the module of the bound `A`, not `Core`, and `public_generic` reads the bound too: the
+  method is API where `A` is a public name, and a change to it on an internal type no longer gives
+  a `FAIL: removed method`. A type variable bounded by `Any` or by a union still names `Core`.
+
+- **`dispatch-delta.jl --api` no longer counts the field constructor of an internal parametric
+  struct as API.** The signature of such a constructor, `Tuple{Type{P{T, …}} where {T, …}, …}`,
+  gives its generic a `UnionAll` function type, which `generic_module` did not unwrap: the method
+  read as one of an external generic, which is always API, and a new field gave a
+  `FAIL: removed method`. The constructor of an exported or `public` parametric struct stays API.
+  The rsync failure of `mutate.jl`, `pins.jl` and `run-tests.jl` under `~/Research/.scratch` does
+  not reproduce and is recorded as K254.
+
+- **The rm check reads a command substitution inside double quotes, in an expanded heredoc and in
+  the script of `sh -c`, `eval` or `trap` (K252, K256).** `echo "$(rm -rf ~/Research)"`,
+  ``x="`rm -rf ~/Research`"``, `sh -c 'echo "$(rm -rf ~/Research)"'` and a heredoc whose
+  delimiter holds no quote with `$(rm -rf ~/Research)` in its body passed the guard of every
+  frontend; they are now refused. The check reads the body of each substitution, quoted or not, in
+  every directory that a part of the command reaches, so `echo "$(rm -rf build)"; cd ~` and
+  `echo $(rm -rf build); cd ~` are refused too. It reads such bodies up to 256 KiB for a call, and
+  asks past that.
+- **The keyword pre-filter of every check decodes nested ANSI-C quotes, up to three levels
+  (K257).** `bash -c $'echo "$($\'\\x72m\' -rf ~/Research)"'` passed the rm check of every
+  frontend, because the pre-filter decoded only the outer `$'…'` and found no `rm`. It is now
+  refused.
+- **The path list reads an entry of the directory stack, `~N`, `~+N` or `~-N`, as a directory that
+  it cannot know (K253).** In Antigravity, oh-my-pi and OpenCode, `cd <dir>; cat ~0/serv*` passed
+  beside a `server.key` in `<dir>`; such a glob now gets the full test.
+
+- **The guard reads the script of a `trap` as a script in all its checks, and the path list reads
+  a leading `~+` as `$PWD` and `~-` as `$OLDPWD` (K246, K251).** The guard of Claude Code passed
+  `trap 'rm -rf ~/Research' EXIT`, which removes `~/Research` when the shell exits; the rm check
+  and the other checks now read the script of a `trap`, after its options, as they read the script
+  of `sh -c` and `eval`, so it is refused. `trap - EXIT` and `trap EXIT` hold no script. In
+  Antigravity, oh-my-pi and OpenCode, `cd <dir>; cat ~+/serv*` and `cd <dir>; cd /; cat ~-/serv*`
+  passed beside a `server.key` in `<dir>`; such a glob now gets the full test.
+
+- **The path list now gives the full test to a variable in a glob name, reads the patterns of
+  `tree -P` and `find -regex`, follows a `HOME` that the command sets, and resolves no variable in
+  a loop or a function with an opaque part (K244, K247, K249, K250).** In Antigravity, oh-my-pi and
+  OpenCode, `cat serv*$x`, `tree -P 'serv*' <dir>`, `find <dir> -regex '.*serv.*'`,
+  `HOME=<dir>; cat ~/serv*` and `for i in 1 2; do rg -g 'serv*' x $D; eval "$X"; done` passed
+  beside a `server.key`. A `$NAME` in a glob part now gets the full test, unless it stands only
+  inside single quotes in a command with no other quoting, as in
+  `sed -n '/\[compat\]/,$p' Project.toml`, which still passes. Each
+  alternative of a `tree -P` is matched against the names below its directories, and a `-regex`
+  or `-iregex` of `find` as a pattern that matches every path. In a command that can set `HOME`,
+  by an assignment, `read` or `export` of `HOME`, or by a part that can set a variable that the
+  check does not read, such as `eval`, `source` or `.`, a leading `~` or `$HOME` of a glob
+  takes the value that the command assigns, else the full test, and a `cd` to the home is a move
+  that the check cannot place; after such a move, a glob with a literal character keeps the
+  anchored test, as after `cd "$X"` (K248, K249). In a command with an opaque part and a loop or a
+  function, no variable is resolved in any part.
+
+- **`mutate.jl` compiles each copy of the package into a depot of its own, so parallel runs no
+  longer invent kills.** With `--warm --jobs <n>`, the cold runs, the workers and the coverage runs
+  of copies of one package compiled into one cache directory of the shared depot, where Julia keeps
+  10 files per package and evicts the oldest at each compile. Julia's search of that directory
+  lists the files, then opens each one without the precompile lock, so a file that another run had
+  just evicted ended the run in `TestEnv.activate` with a `SystemError`. `run-tests.jl` exited 1,
+  and `mutate.jl` called the mutant CAUGHT: the intermittent failure of "the warm mode gives the
+  cold verdicts, in one process" in CI, where a survivor read as CAUGHT with two workers. Each
+  process that loads a copy now has the copy's own depot first in `JULIA_DEPOT_PATH`, removed with
+  the copy; the dependencies still load from the shared depot, and a sweep no longer evicts the
+  user's own cache files of the package.
+- **The Claude Code instructions say to end both strings of an `Edit` on a character that is not
+  a space.** An edit whose strings end in a space can write the text without that space.
+- **`changelog.d/README.md` says a fragment holds one bullet or more**, as `harness changelog
+  --check` accepts.
+
+- **`edges.md` names a measurement column that reads a field the code under test never fills.**
+  A builder runs each column on a case where the value is known to be nonzero before it goes into
+  a table, so a column that reads zero everywhere cannot carry a finding.
+
+- **The path list now lists what `find`, `rg`, `grep` and `fd` match themselves, gives the full
+  test to a glob below a directory that it cannot place or list, bounds the textual test of a call,
+  reads the files that a startup file sources and the script of a `trap` (K236, K241, K242,
+  K243).** In Antigravity, oh-my-pi and OpenCode, `find <dir> -name 'serv*'`,
+  `rg -g 'serv*' x <dir>`, `grep -r --include='serv*' x <dir>`, `fd serv <dir>` and `cat $D/serv*`
+  passed beside a `server.key`. The pattern of `find` (`-name`, `-iname`, `-path`, `-wholename`),
+  `rg` (`-g`, `--glob`, `--iglob`), `grep` (`--include`) and `fd` is now matched as that program
+  matches it against the paths below its start directories, links followed and hidden names
+  included, at most 50000 entries for one pattern and 200000 for all the patterns of a call, so
+  that `rg x <tree> -g q0.py … -g q499.py` over 48000 files takes 0.2 s, not 15 s; a glob word's variable is resolved from a literal assignment
+  earlier in the command, as in `D=hooks; ls $D/*.py`, or, for a name that the command does not
+  assign, from the guard's environment, but none after a part that runs `eval`, `source` or `.`;
+  and a glob whose directory holds a `$` that is left, or
+  passes the cap of its listing, gets the full test.
+  A directory that does not exist gives no path, so `ls src/*.jl` still passes there, and a glob of
+  wildcards alone below it gets the full test, as after an earlier part that can write.
+  `find . -name '*'` now passes in a directory with no denied name. The full test also refuses
+  `cat $UNSET/*.py` and `find ~/Research -name '*.py'` (K245). A glob word whose glob part is
+  longer than 16 KiB, or past 64 KiB of glob parts in the call, is now refused: `cat */a/a/…`
+  took 1.6 s at 32 KiB and 55 s at 1 MiB, and is now refused in 0.02 s and 0.36 s, `cat [/[/…`
+  took 1.6 s and 51 s and is refused in 0.01 s and 0.26 s, and the textual test reads each pair
+  of character tests once, so a glob part of 16 KiB takes 0.2 s in place of 0.8 s. A `source` or
+  `.` of `$BASH_ENV`, `~/.zshenv` or `$ZDOTDIR/.zshenv` is followed to a depth of four files, a
+  path that the check cannot place counts as a dot option, and rustup's `. "$HOME/.cargo/env"` is
+  read. The script of
+  a `trap` is read as a command: `trap "cat ~/.netrc" EXIT` and `trap "cat *" EXIT; cp -r <dir>/. .`
+  are refused, Antigravity's Bash rules read it too, and a `trap` whose script cannot write no
+  longer counts as a part that can write. `diff -r`, `diff --recursive` and `git diff --no-index`
+  now read below their paths. A variable in the glob name (K244), the other checks of the guard
+  (K246), the patterns of other programs, such as `tree -P` (K247), and a glob with a literal
+  character after an earlier part that can write (K248) remain open.
+
+- **The path list now refuses a glob of wildcards alone whose expansion it cannot list, and reads
+  zsh's `^` negation, the dot options that the shell gets before the command, and a long glob word
+  within the hook's time limit (K237, K238, K239, and part of K236).** In Antigravity, oh-my-pi and
+  OpenCode, `cd "$X" && cat *`, `cat *` in a missing directory, `$(printf c)d <dir> && cat *`,
+  `source x.sh && cat *` and `cp -r <dir>/. . && cat *` passed, though the shell can read a
+  `server.key` in each. Where the listing does not settle the expansion of a glob of wildcards
+  alone, as `*` or `[a-z]*`, after a variable, an unplaced `cd`, a part whose command word is a
+  substitution or a variable or that sources a file, an earlier part that can write, including a
+  part with a command substitution in double quotes, one that sets `GIT_EXTERNAL_DIFF` or a
+  `GIT_CONFIG` variable, and a part later in the same loop, or in a quoted glob that a program
+  matches itself, the glob is now refused when it and a rule can match one name at all; `ls *`,
+  `cat *.py`, `find . -name '*.py'`, `rg -g '*.md' x`, `cd sub && ls *` and
+  `for f in *; do cp "$f" ../out/; done` still pass. This also refuses
+  `npm run build && ls dist/*`, `git add x && ls *`, `echo "$(date)"; ls *`, `rm -rf build/*`
+  where `build` does not exist, and `echo '*'`, beside a rule such as `**/*.key`; `cat $D/serv*`
+  and `find <dir> -name 'serv*'` still pass (K236). `setopt extendedglob; cat ^a.py` and
+  `cat s^x` passed beside a `server.key`; a name with a `^` outside quotes and outside a bracket
+  expression is now also checked cut at that `^` and ended with a `*`, so `HEAD^` and `a^b` are
+  checked as `HEAD*` and `a*`, while `grep '^foo'` stays literal. `cat *v` passed beside a
+  `.env` when the frontend's shell let a wildcard match a leading dot before the command; both
+  tests now also read `GLOBIGNORE` in the guard's environment, the files `$BASH_ENV`,
+  `/etc/zshenv`, `~/.zshenv` and `$ZDOTDIR/.zshenv`, where a file that the guard cannot read counts
+  as one that sets the option, zsh's `set -4`, and `GLOB_DOTS` in any case and with any
+  underscores, quotes or backslashes, as `setopt 'glob'dots`, so `shopt -s dotglob; cat *v` is refused in a missing directory too. A glob word of
+  `$[` again and again took 2.4 s at 32 KiB and more than 170 s at 1 MiB; both tests now read a
+  run of `*` as one, a glob name whose shortest match is longer than 255 characters needs no test,
+  and a glob name that can match a name and is longer than 4096 characters refuses its word, so
+  the path list refuses that word in 0.42 s at 1 MiB.
+
+- **`harness test docs` runs the docs workflow's build and check.** A line of `adapters.md` that
+  started with `<hook>` inside a code span, and a first use of "worktree" on `setup-reference.md`
+  with no link to the glossary, passed every Markdown check of `harness test`, and the docs
+  workflow failed on `main`: the Vue compiler of VitePress reads the line as an open tag, and
+  `docs:check` requires the link. Both are fixed, and the docs part now runs `npm run docs:build`
+  and `npm run docs:check` and fails with their message. Where npm or `docs/node_modules/` is
+  missing, the case prints a `skip` line that names `npm ci --prefix docs`.
+
+- **The path list now refuses a denied path that a brace expansion, a zsh pattern, a quoted command
+  substitution, a parameter expansion or a glob reaches (K231, K232, K233, K234, K235).** In
+  Antigravity, oh-my-pi and OpenCode, `cat {x,.env}`, `cat .e{n,}v`, `cat .env~x`, `cat .en(v|)`,
+  `echo "$(cat .env)"`, ``rsync --exclude=`cat .env` a b``, `cat ${x:-.env}`, `cat .e*` and
+  `cat .en?` passed, though the shell reads `.env` in each, and so did `cat *` and `cat serv*` beside
+  a `server.key`. A word is now checked with each item of its brace expansion, nested braces and
+  sequences included, and of its zsh and `extglob` groups, with a `*` for an `extglob` group that
+  repeats or negates and for zsh's `a#`, so that `cat .e!(x)v` and `cat .e#nv` are refused too,
+  each also cut at a `~` after its first character, and with each parameter expansion
+  `${x<op>word}` of the operators `:-`, `-`, `:=`, `=`, `:+`, `+`, `:?` and `?` replaced by its
+  word; the text of each `$(…)` and backquote, also inside double quotes, in a here-string and in a
+  heredoc whose delimiter holds no quote, and the script of each `sh -c` and `eval`, is read as a
+  command of its own, and a `<<` inside `((…))`, `$((…))` or `$[…]` opens no heredoc. A glob is
+  refused when it can match a denied name with one of its literal characters at a literal
+  character of the rule, in any directory, so also when a program matches it itself, as in
+  `find <dir> -name '.e*'`. It is also expanded against the file system, in the working directory
+  and in each directory that a `cd` of the command names, by listing directories only, and each
+  path that it gives meets the list, so `cat *` is refused beside a `server.key`; the listing adds
+  refusals and removes none (K236 names what it cannot list). A word whose
+  expansion is too large is checked as a path that the call reads below, and as globs that match
+  each of its items, so `cat {.env,{1..300}}` is refused beside a `.env`. `ls *`, `cat *.py`,
+  `rm -rf build/*`, `echo {a,b}`, `echo '$(cat .env)'`, `rsync --exclude={.git,.env}`,
+  `for i in {1..1000}` and `echo {a..z}{a..z}` still pass the path list. A line of 200
+  glob words takes under 50 ms, as the textual test of a glob is cached per rule and directory
+  (K239 names a long glob word).
+
+- **`skills/build-part/edges.md` names a keyword guard written with `==` as an edge class.** For
+  `missing`, `x == DEFAULT || throw(…)` raises a `TypeError` in place of the guard's
+  `ArgumentError`; the remedy compares with `isequal` and tests `missing` and `nothing`. The docs
+  page on edges counts 45 entries for a type or an interface.
+
+- **The path list no longer refuses an exclusion pattern such as `.env` or an awk pattern in Antigravity.**
+  It read every word of a command as a path, so `rsync … --exclude=.env …` matched `**/.env` and was
+  refused, 17 times in two days of critic runs; a word `--exclude=<pattern>` or
+  `--exclude-dir=<pattern>` before a `--`, in a part that `rsync`, `tar`, `grep` or `du` runs, is
+  now checked with each item of its expansion, each also cut at its first `#`, where a pattern of
+  zsh's `extendedglob` ends, as the file `./--exclude=<pattern>` that an option before it could
+  open, and not by its parts, in every frontend. The bare form `--exclude <pattern>` stays
+  a word, since a bare `--exclude` can be the argument of the option before it.
+  Antigravity's table cut a glob word such as awk's `/^## \[Unreleased\]/` to `/` and refused it as a
+  read below `/`; it now reads a glob as oh-my-pi's table does, by the names that its glob segment
+  matches.
+
+- **Antigravity makes a worktree and merges in one with no prompt.** The guard lifted the worktree
+  hook line `/usr/bin/env -i [-C <repo>] … worktree.py add|remove <word>` out of the sandbox, but
+  no grant matched it, so the app asked the user for each worktree; the adapter now renders one
+  `command(regex:…)` allow rule for exactly that line, and a probe case holds the rule to the
+  lines that the guard lifts. The rm check read `git -C <worktree> merge …`, the only form in which
+  Antigravity lifts a git in another directory, as a merge aimed at another repository and asked; it now reads each `-C` as a
+  `cd`, so a merge or a `git rm` in a worktree passes in either form, in every frontend.
+
+- **`agentbox omp` starts on Linux where oh-my-pi has no settings file yet.** srt mounts
+  `/dev/null` on the missing `~/.omp/agent/config.yml`, which its settings deny to writes, and
+  oh-my-pi stopped with `EACCES` on it. With `omp` chosen, `harness setup` on Linux creates the
+  file as `{}`, which holds no setting, and `harness doctor` reports a missing one (K226).
+- **`agentbox` finds OpenCode's program in `~/.opencode/bin`.** The read limit of the srt settings
+  hid the directory where OpenCode's installer puts it on Linux, so srt found no program. K230
+  records that srt still mounts `~/.local` read-only over OpenCode's data directory on Linux, so
+  `agentbox opencode` stops there, and that the caches of Claude Code and RTK are read-only.
+
+- **On Linux, every frontend under `agentbox` reaches Kaimon (K227).** srt runs the frontend in a
+  network namespace of its own, where nothing listened on `127.0.0.1:2828`. On Linux `agentbox`
+  now starts a `socat` relay on that address inside the namespace, which reaches Kaimon through
+  srt's proxy with the token of `HTTP_PROXY`, and every frontend's network list holds
+  `127.0.0.1:2828`. The frontends keep the address `http://127.0.0.1:2828/` and their bearer.
+  K228 records that the worktree hook cannot reach the broker under `agentbox` on Linux, as srt's
+  seccomp filter refuses a new Unix socket, and K229 that no probe checks the reach of Kaimon on
+  Linux.
+
+- **`edges.md` names the `[compat]` bump of a dependency whose docstrings the manual renders.**
+  The new version's docstrings can carry `@ref` links that the manual cannot resolve, which fails
+  the docs build while the suite stays green. A builder runs the docs build on such a head and
+  links to the owner's manual through `InterLinks` and an explicit `ExternalFallbacks` entry.
+
+- **`harness setup` installs ripgrep on Linux, and `harness doctor` checks `rg`.** `srt`, the
+  sandbox that `agentbox` starts, stops with `Sandbox dependencies not available: ripgrep (rg) not
+  found` without an `rg` program on the `PATH`. The shell function `rg` that Claude Code defines
+  is no such program, so a host with Claude Code alone had none.
+- **`harness setup` creates RTK's trust store on Linux when it is missing.** The settings template
+  denies writes to `~/.local/share/rtk/trusted_filters.json`. Without that file, `srt` puts a
+  mount point there that `bwrap` cannot create, and `agentbox` stops with `Can't create file at
+  …/trusted_filters.json: Read-only file system`. The new store trusts no filter, as a missing one
+  does, and RTK reads it without a warning, which it prints for an empty file. `harness doctor`
+  reports a missing store, so a host that was set up before can see it.
+
+- **The `pre-push` hook runs itself on the interpreter of the Python environment when the `python3`
+  of the PATH is older than 3.14.** Before, it refused every push on such a `python3`, such as the
+  3.12 of Ubuntu 24.04, although `harness` itself runs there. `bin/harness` of the hook's own
+  checkout names the interpreter, and the hook still refuses the push where the environment has
+  none.
+
+- **`edges.md` names three edges of a numerical method: a truncation that depends on the units of the rows, an equilibration scale that is indefinite or overflows, and a row view of a sparse matrix.** A spec writer and a critic of a solver part read them before round 1, where each one cost a fix round or a stop after a PASS.
+
+- **`edges.md` names two classes that the MSI1 loop found late.** A test cap on a measuring
+  tool's floor set from one machine's largest value, and a dependency's constructor that builds a
+  type parameter from a runtime value; each says what to run before the critic.
+
+- **`edges.md` names a Julia floor raise past the registered range of a test-only floor.** A part
+  that raises `[compat] julia` reads every floor of its environments against the registry, so the
+  Downgrade job does not fail after the critics pass.
+
+- **`edges.md` names a test of a clamp or a guard that starts where both paths agree.** A builder
+  starts such a test where one step changes the result, so a one-step mutant cannot survive it.
+
+- **`edges.md` names two classes of a guard that checks the wrong thing.** A guard on the values of
+  an array argument that leaves its shape unchecked, so a shape that broadcasts passes, and a guard
+  on a scalar parameter that runs before its conversion to the element type, so an overflow to
+  `Inf` or a positive value that rounds to 0 passes.
+
+- **The Kaimon server and its sessions read the harness's Julia environment,
+  `~/.local/share/research-harness/julia`.** Under the Seatbelt profile of `sandbox/daemon.toml`,
+  every harness script that a session ran, such as `run-tests.jl` in a premise of
+  `spec-validate.py --devices metal`, failed at its first `using` with `Operation not permitted`,
+  because Julia's code loading reads the `Project.toml` of each environment in `LOAD_PATH`. The
+  job reads the environment and does not write it. Run `harness setup` with the component `jobs`
+  to render the profile again and reload the server; the reload ends every running session.
+
+- **`latex-revision` documents numbered strike-through change markings.** `skills/latex-revision/SKILL.md` adds `\chg[comment]{old}{new}`, `\chgdisplay[comment]{old math}`, `\chgmath`, `\chgmathtag`, `\chgnote{comment}` and `chgblock` in `chgcolor`, and records the rule that replaced manuscript text stays visible as strike-through instead of being deleted, along with the `ulem` `\mbox{…}` rules for fragile commands in the struck argument.
+
+- **Antigravity's main agent makes a worktree in the repository that it names.** Its
+  `run_command` has no `Cwd`, so the lifted worktree hook line ran in the workspace root, and the
+  hook refused it there as no repository. The line takes `-C <repo>` right after `env -i`, which
+  the guard still lifts, and `ANTIGRAVITY-DELTA.md` gives that form.
+
+- **`skills/build-part/edges.md` names an inference query whose signature is wider than the
+  argument type of a call as an edge class.** From Julia 1.14 a call passes `Float64` with the
+  argument type `Core.TypeEgal{Float64}`, so `Base.return_types` with `Type{T}` can give `Any`
+  while `@inferred` passes; the remedy queries with `Core.Typeof(T)`. The docs page on edges counts
+  42 entries for a type or an interface.
+
+- **`skills/build-part/edges.md` names three more edge classes that the loops found late.** An
+  element type predicted for an element type that is not concrete, which threw for `Any` in one
+  round and for `Integer` in the next; a precision test that compares a function with itself at a
+  higher precision, which cannot fail on a step that rounds through a fixed precision; and a
+  docstring in a test helper after `import SymPyPythonCall`, which cost 48 s of load per file. The
+  docs page on edges counts 71 entries for a numerical method, 41 for a type or an interface and
+  84 for a migration of tests or of text.
+
+- **`run-tests.jl` fails a test run that a signal ends, and a cold run of `mutate.jl` calls such
+  a mutant CAUGHT.** A Julia `Process` that a signal ends has exit code 0 and a nonzero
+  `termsignal`, and both scripts read the exit code alone. So a test process that segfaulted,
+  aborted or was killed printed PASS, and a mutant that crashed the tests read as SURVIVED.
+  `run-tests.jl` now reads `success` for the one process and for each `--jobs` worker, and its
+  log names each worker's signal. `mutate.jl` reads `success` for a coverage run, and a cold run
+  returns 128 + the signal, as a shell reports it; so does `gate.jl` for each step it runs, so a
+  step whose run a signal ends after a `Verdict: PASS` line is UNKNOWN, no longer PASS. The new
+  checks in `run-tests-test.jl` end a test process with SIGKILL, in one process, in workers and
+  under a mutant, and fail before the fix.
+
+- **`edges.md` names two classes of a test that checks quoted numbers against a committed table.**
+  A value matched anywhere on its page, not in its own row, and a table cell that no checked entry
+  names: both let a wrong number on a page pass.
+
+- **A critic writes its probes under `.scratch/critic/<worktree name>/`, and a spec gate under `$TMPDIR/gate-<worktree name>-…`, the name of the worktree's directory.** Two task files with a part of the same letter in one repository no longer share a probe or gate directory; `part-critic`, which can run in a main checkout, keys its directory by the directory and the part and keeps one subdirectory per round. The edge page counts about 350 entries.
+
+- **`build-part`'s edges add a relative stop against an inflated start residual.** A solve that
+  stops on `f_reltol` relative to a predictor residual can return `SUCCESS` far from the solution
+  at a large state scale, so a numerical part's spec now decides which stop a `SUCCESS` must meet,
+  and the part tests a scale where only the relative stop holds. The docs page on edges counts 70
+  entries for a numerical method.
+
+- **The edge catalogue names three more found-late classes.** A computed property stated without
+  the problem class, the variables or the interval endpoints that its derivation assumes; a cell
+  formatter that writes a high-precision infinite value through a `printf` format; and a README
+  summary of the area a part extends, outside the part's files, that the part makes stale.
+
+- **`harness install` sets the Kaimon server in Claude Code's `~/.claude.json` and in
+  `~/.config/claudex/.claude.json`.** Before, no step of the harness gave Claude Code its Kaimon
+  entry, so a new machine had no Kaimon tools until someone ran `claude mcp add` by hand, once for
+  each configuration directory. The entry carries the token of `~/.config/kaimon/auth-token` as its
+  bearer, as the Antigravity entry does, so it also connects under `agentbox` on macOS; after a
+  new token, run the install again. A missing `.claude.json` or token file is a warning, and a
+  `.claude.json` that cannot be merged is a `REFUSED` line. K225 records the macOS directory
+  `/opt/homebrew/bin` in the PATH of the systemd units, and K227 that on Linux no frontend under
+  `agentbox` reaches Kaimon, as srt gives it a network namespace of its own.
+
+- **The edge catalogue names two more found-late classes of a numerical method.** A test that pins
+  whether a dense solve on an exactly rank-deficient matrix passes or throws depends on the CPU and
+  the BLAS kernel, and a fixed-string count of a function name also counts every longer name that
+  contains it.
+
+- **`edges.md` names two more edge classes: a relative test whose residual and bound overflow together, and a keyword forwarded to a sub-call that a test reads only at its default.** A spec for a numerical method or an interface now decides both before its build.
+
+- **`skills/build-part/edges.md` lists four classes from a part on particle-remapping examples,
+  under *A numerical method*.** A rejection sampler whose acceptance region a parameter can empty
+  never returns, so a guard after the draw is never reached; a guard computed from a quadrature on a
+  fixed number of cells refuses inputs at the large end of its range; `Int(T/Δt)` throws an
+  `InexactError` in place of the part's `ArgumentError`; and a relative measure whose scale is a
+  total of the input is `Inf` when that total is zero. The count of the section in
+  `docs/src/agentic/edges.md` is 64.
+
+- **The worktree hook stops its running git within 0.25 s of a SIGINT, SIGTERM or SIGHUP.**
+  `run_git` waited for git with one wait of 60 s, or 300 s for a fetch, and a signal that landed
+  just before that wait's `poll` started reached the hook's handler, and git's process group,
+  only when git ended. The hook waits for git in waits of 0.25 s, and a git past its timeout
+  still raises the git command's `TimeoutExpired` with the whole timeout. This closes the entry
+  that #403 recorded under K222, an ID that an earlier fix had already closed.
+
+- **`harness worktree` passes a Ctrl-C, a SIGTERM or a SIGHUP on to the hook within 0.25 s.** A
+  signal that landed just before the wait for the hook's output started did not end that wait, so
+  the hook ran on until it ended, up to 480 s; the wait is a series of waits of 0.25 s each, and a
+  case of `harness test` holds the signal's handler back until a wait ends.
+
+- **Antigravity's guard refuses a git line that stays in the sandbox, and its reason names the forms
+  that run outside it.** The sandbox mounts only the workspace, so git there stops with
+  `unable to access '~/.gitconfig': Operation not permitted`; agents then retried with
+  `GIT_CONFIG_GLOBAL=/dev/null git …`, which matched no grant, and the app asked the user, or a
+  subagent's prompt timed out after 60 s. A top-level part led by `git` in a line that the lift
+  keeps inside now gets a `deny` that points to `git -C <repository> …` as the whole command, and
+  to `commit -F <file>` for a message with a character that the lift's grammar does not admit.
+  `ANTIGRAVITY-DELTA.md` names the form `git -C <repo> …`, and 32 records of the guard corpus move
+  from `ask` or `force_ask` to `deny`, with six new records.
+
+- **`skills/build-part/edges.md` lists an order that a page states for a whole family of methods
+  whose members differ, under *A numerical method*.** A branch asserted linear order `2s` for
+  two members and `2s−2` for a third, and an audit sentence that gave the whole family `2s`
+  passed both critics; a review bot found it after the pull request opened. The entry names the
+  check: each sentence member by member, and which order it states. The count of the section in
+  `docs/src/agentic/edges.md` is now 60; it also counts two entries that it left out.
+
+- **`build-part` step 6 sends a new `edges.md` line through a pull request from a worktree.** It
+  edited the main checkout `~/Research/Harness` before, which left an uncommitted change that
+  blocks `harness update --apply`; `build-reviewed`, the header of `edges.md` and the manual's
+  *Edges* and *Skills* pages follow step 6, and a dispatcher that cannot open the pull request
+  puts the line into its report.
+
+- **`julia-critic` sweeps every line that a diff adds or changes in `src/`, as round-1 step 5,
+  and reports a *Line sweep* table.** Each arithmetic expression gets the *Hostile inputs* against
+  D10, D32 and D33, and each argument entry gets other axes, aliasing, overlapping views, the ends
+  of its domain and each of its forms against D1, D8 and D13. A verify round sweeps the lines of
+  the fix diff. The critics probed by clause, and CodeRabbit found 75 correctness defects in one
+  week on lines that no clause named, most of them in classes that `evidence.md` and
+  `defensive-julia.md` already list.
+
+- **`skills/build-part/edges.md` lists two classes that CodeRabbit found after the pull request
+  opened, under *A numerical method*.** The arithmetic that a fix adds reaches extreme ranges that
+  the closed reproducer does not, and a verify critic that judges the fix against that reproducer
+  passes it; CodeRabbit found a defect in the fix commit itself on ten pull requests in one week.
+  A datum that a method accepts in several forms (a value, a callable, an in-place map) gave wrong
+  results with SUCCESS in combinations that no testset ran.
+
+- **`skills/build-part/edges.md` lists a positional argument of a Makie recipe that the caller
+  replaces with a value of another concrete type, under *A type or an interface*.** Makie 0.24
+  stores each argument with its concrete type, so such a replacement throws a `MethodError` from
+  `ComputePipeline` while a value of the same type recomputes. The entry asks the spec to decide
+  the edge and the tests to try both replacements. The docs page on edges counts 39 entries for a
+  type or an interface.
+
+- **The Antigravity cases of commands of 1 MiB and the `probe_timeout` case of
+  `probe-agentbox.py` no longer pass or fail on their seconds (K224, K163).** `[agy-work]` is
+  decided by its decision and its counts of reads and spawns, and the `[agy-guard]` commands of
+  many words and of 1 MiB by their decision and a bound of their matcher calls, as `[mib-rules]`
+  is; each line still gives the seconds, and `MIB_HANG` only stops a guard that hangs. In
+  `probe_timeout`, F1's stub sleeps 300 s and holds the probe's pipes, so a probe that does not
+  kill its process group does not end before the case stops it at 240 s, and `--timeout 10`
+  leaves every other stub ample time; the timed `ask` of `probe_words` takes 10 s too. K224 is
+  the entry that #396 recorded under K222, an ID that an earlier fix had already closed.
+
+- **The probe's `[mib-rules]` case and the timed commands of 1 MiB of `probe:commands` no longer
+  pass or fail on their seconds (K161).** The `[mib-rules]` case of `probe:antigravity` is decided
+  by the guard's decision and its count of matcher calls, and the timed commands of 1 MiB of
+  `probe:commands` by their decisions; each line still gives the seconds. `MIB_LIMIT`, 10 s, gives
+  way to `MIB_HANG`, 120 s, a timeout that only stops a guard that hangs, so a loaded CI runner no
+  longer turns these cases red for a correct guard.
+
+- **`skills/build-part/edges.md` lists a comprehension or a closure that captures a variable the
+  enclosing loop reassigns, under *A type or an interface*.** The variable becomes a `Core.Box`
+  and its operations infer `Any` while the return type still infers, so `@inferred` misses it. The
+  branch verifier found two such sites late, each after a critic PASS; the entry names the fix and
+  a testset that scans the lowered code for `Core.Box`.
+
+- **The checks read a redirection that follows a separator or a parenthesis with no blank between
+  them as a redirection (K223).** The reader made one operator of a run such as `;>`, `&&>` or
+  `(>`, so the target of the redirection read as the command word: `true;>/dev/null rm -rf
+  Papers`, `true&&>/dev/null rm -rf Papers` and `(>/dev/null rm -rf Papers)` passed, though bash
+  and zsh run the `rm` in `~/Research`. They are now refused. The reader splits such a run as the
+  shells do, the longest operator first, so `&>` stays one redirection and
+  `true&>/dev/null rm -rf Papers`, which runs only `true`, still passes.
+
+- **The rm and work-tree checks read a reserved word after a redirection in its part also as
+  bash does: as a program, which opens and closes nothing (K222).** bash reads a reserved word
+  only where a command word can stand, so `false && { true; >/dev/null }; cd .scratch/x || exit;
+  }; rm -rf Papers` skips the whole group, whose `}` is a command and not its end, and runs the
+  `rm` in `~/Research`; the checks read the `}` as the end of the group and the `cd` as sure, so
+  the command passed, and is now refused. The same holds for `2>&1 }`, `<<<x }`,
+  `>/dev/null time }`, `>/dev/null fi`, `>/dev/null done` and `>/dev/null case x in a | rm -rf
+  Papers`. zsh runs the redirection as a command of its own and reads the word after it as
+  reserved, so the checks keep that reading too and answer the stronger decision of both.
+  `{ true; } >/dev/null; cd .scratch/x || exit; rm -rf build` still passes.
+
+- **The rm and work-tree checks read a quoted or escaped reserved word as the shells do: as a
+  program, which opens and closes nothing (K220).** `false && { true; "}"; cd .scratch/x || exit;
+  }; rm -rf Papers` skips the whole group, whose `"}"` is a command and not its end, and runs the
+  `rm` in `~/Research`; the checks read the `"}"` as the end of the group and the `cd` as sure,
+  so the command passed, and is now refused. The same holds for `! "}" || cd .scratch/x && rm -rf
+  Papers`, for `\}`, `''}`, `"fi"`, `\fi`, `"done"` and `d\one`, and for a quoted `"time"` before
+  a reserved word. A backslash-newline quotes nothing, so `{ true; \` and a newline before `}`
+  still closes the group. A quoted word reads as the same text everywhere else, as a path or the
+  name of a program: `"cd" .scratch/x && rm -rf build` still passes and `'rm' -rf Papers` is still
+  refused. `"time" fi; cd .scratch/x || exit; rm -rf build`, where both shells run the `cd` and
+  the `rm` in `.scratch/x`, was refused and now passes.
+
+- **The rm and work-tree checks read zsh's `}` at the end of a word as the end of a group (K217).**
+  zsh closes a group at a `}` that ends a word or the target of a redirection, so
+  `repeat 0 { true; cd .scratch/x } && rm -rf Papers`,
+  `if false; then { cd .scratch/x } fi && rm -rf Papers`, `repeat 0;` and a newline before
+  `{ cd .scratch/x && true } | rm -rf Papers`, and `repeat 0 { true; cd .scratch/x >/dev/null} &&
+  rm -rf Papers` run no `cd` and remove `~/Research/Papers` from `~/Research`; they passed, and
+  are now refused. Once a word that starts with `{` has come, no `cd` right before such a `}` is
+  sure, and the `&&` list of a `cd` ends at it. zsh also opens a group at a word that starts with
+  `{`, so `false && {true; cd .scratch/x || exit; }; rm -rf Papers` passed, and is now refused.
+  The check matches no `{` with a `}`, since it cannot tell a quoted brace from a bare one, so
+  `cd .scratch/x && { true } && rm -rf build`, `cd .scratch/x && echo {a,b} && rm -rf build` and
+  `cd .scratch/x && awk '{print $1}' f && rm -rf build` passed, and are refused now.
+
+- **The rm and work-tree checks end the body of zsh's short function definition where zsh ends
+  it.** After `function f;`, `function f` and a newline, or `function f()`, zsh makes the whole
+  next `&&` or `||` list the body, so `function f; true && cd .scratch/x || exit; rm -rf Papers`
+  runs no `cd` and removes `~/Research/Papers` from `~/Research`; it passed, and is now refused,
+  as are `function f; (true; true) && cd …`, `function f; g() true && cd …` and
+  `f() repeat 1 true && cd …`. After a name and `()` without `function`, the body is one command,
+  so zsh runs the `cd` of `f() X=1; cd .scratch/x && rm -rf build`; it was refused, and now
+  passes. A body that holds a compound command or a backtick is read to the end of its
+  parenthesis, so `f() { true; }; cd .scratch/x && rm -rf build` passed, and is now refused
+  (K218). No `cd` in a group or an `if` of a body is sure either: zsh closes
+  `f() { cd .scratch/x && true } && rm -rf Papers` without a `;` and runs the `rm` in
+  `~/Research`, which passed; it is refused now, and so is `f() { cd x && rm -rf y; }`. zsh's
+  short `repeat` runs the whole list after its count as its body, also never, so
+  `repeat 0 true && cd .scratch/x || exit; rm -rf Papers` runs the `rm` in `~/Research`; it
+  passed, and is now refused, and so is
+  `repeat 0 >/dev/null && cd .scratch/x || exit; rm -rf Papers`, whose body starts with the
+  redirection. The checks read the command after a `repeat` and its count:
+  `repeat 1 rm -rf Papers` from `~/Research` and `repeat 1 cd ../..; rm -rf Papers` from a
+  directory two levels below it passed, and are refused now; `repeat 0 do true; done; cd x ||
+  exit; rm -rf build` was refused, and passes now, while
+  `repeat 0 do X=1; cd .scratch/x || exit; done; rm -rf Papers` passed, and is refused now.
+  After `;` and newlines, zsh's short `repeat` takes the next list as its body, unless it
+  starts with `do` or `{`: `repeat 0;` and a newline before
+  `true && cd .scratch/x || exit; rm -rf Papers` passed, and is now refused, while
+  `repeat 0; do true; done; cd x || exit; rm -rf build` still passes. The checks read the
+  command after `time` and after a nested `repeat`, and a `case` after a `repeat` and its count:
+  `time repeat 1 rm -rf Papers`, `repeat 1 repeat 1 rm -rf Papers` and
+  `repeat 0 case a in a) true;; esac && cd .scratch/x || exit; rm -rf Papers` passed, and are
+  refused now.
+
+- **The rm and work-tree checks read no `cd` of zsh's short function definition as sure, and
+  read a `case` pattern as no command.** In zsh, `f() cd .scratch/x && rm -rf Papers`,
+  `f() cd .scratch/x || exit; rm -rf Papers`, `f() ; cd …`, `function f; cd …` and
+  `env() cd …` define a function and run no `cd`, so the `rm` removes `~/Research/Papers` from
+  `~/Research`; each passed. The checks now read the commands after such a `cd` in the directory
+  before it too, so each is refused; an anonymous `() cd x`, which zsh runs at once, stays sure.
+  This closes K213. A pattern of a `case`, as in `b)` or `(b|c)`, now runs nothing and opens and
+  closes no parenthesis: the `)` of `b)` ended the scope of a sure `cd` before it, so
+  `cd .scratch/x && case a in b) rm -rf c;; esac` was refused and now passes.
+
+- **The rm and work-tree checks read a `cd` that can fail, or that a shell runs in a child, in
+  both directories.** `cd ~/Research/.scratch/missing; rm -rf Papers` from `~/Research` passed,
+  and removes `~/Research/Papers` when the `cd` fails; so did `cd x | true; rm -rf …` and
+  `command cd .scratch/x && rm -rf Papers`, which zsh runs in a child. The checks now read the
+  commands after a `cd` that `&&` does not join to the next command, and after `command cd` or
+  `time cd`, in the directory before it and after it; a `cd` that `|| exit` follows stays
+  sure, and a `popd` returns to the directory before its `pushd`. A recursive `rm`
+  of a relative path after a `cd` to a directory that the check cannot know, such as `cd $X`,
+  asks, and the work-tree check follows `pushd`. This closes K200, K201 and K202.
+- **The git write and push-deletion checks read an alias in a command that they cannot read, and
+  after a `cd` to a directory that they cannot know.** `git sh`, with `alias.sh = !git push`,
+  passed after a heredoc whose body holds an open quote, and `cd $D && git p --force-with-lease
+  origin feature` passed when `$D` defines `alias.p = push`. The checks now look the alias up in
+  the call's working directory for such a command, and read a name that is no builtin as unknown
+  after a `cd` to an unknown directory. This closes K198 and K199.
+- **The rm and work-tree checks read a sure `cd` only up to the end of its scope.** `cd
+  ~/Research/.scratch/x && true; rm -rf Papers`, `(cd … && true); rm -rf Papers`,
+  `cd … && true & rm -rf Papers`, `true || cd … && rm -rf Papers` and `echo | cd … && rm -rf
+  Papers` passed from `~/Research`, and each can remove `~/Research/Papers`. A `cd` is now sure
+  for the rest of its `&&` list, for every command after `cd x || exit` in no compound command or
+  body, so no longer after `if false; then cd x || exit; fi`, and for the `then` of
+  `if cd x`; after that, and after `!`, `||` or a pipe before the `cd`, the checks read the
+  directory before it too. `if cd x; then rm -rf y; fi` now passes. The checks follow a `cd`
+  behind zsh's `noglob`, `nocorrect` and `-`, and read a `pushd` with no operand as a swap of the
+  top two directories. This closes K203 and K205 to K210; K211 records that a `;` inside a
+  `{ … }` group, an `if`, a loop or a `case`, and a backtick, end the `&&` list early, which errs
+  toward a refusal: `cd x && if …; then rm -rf y; fi` passed before and is now refused. K212
+  records that a function of the command can shadow `cd` or `exit`. A nesting of
+  `cd x && (cd y && (…` whose scopes take more than 65,536 commands to read is read with the
+  outer `cd`s as ones that can fail, so that its cost stays bounded; a nesting of
+  `if cd x; then` costs no time quadratic in its depth and stays exact.
+- **The guard reads a command once for all its checks.** The readings of a command and its
+  simple commands are kept for the checks after the first, and the path list splits a command
+  once for its two rule lists. The 1 MiB `[mib-rules]` case of `probe:antigravity` took more than
+  10 s on the CI runners; on a local machine it takes 3.0 s, against 4.1 s on `main`.
+
+- **The guard's shell checks find a program behind a prefix word, inside a compound command or a
+  substitution, after a redirection, and in any case.** `env git add -A`, `sudo rm -rf …`,
+  `rtk gh api -X DELETE …`, `if true; then git add -A; fi`, `echo $(rm -rf …)`,
+  `2>&1 julia -e 'using Metal'`, `GIT add -A` and `RM -rf …` passed the staging, rm, `gh api`,
+  `gh pr create`, watcher, archive, write and GPU checks, each of which looked for its program as
+  the first word of a part. One reader, `shell.commands`, now gives every check each simple
+  command from its command word on: past reserved words, assignments and wrappers such as `env`,
+  `sudo`, `xargs`, `time` and `rtk`, with `( … )`, `$( … )`, backticks and the string of `env -S`
+  read as commands of their own. The rm and work-tree checks move their directory only for the
+  shell's own `cd`, also after an assignment, `command`, `builtin` or `time`; `CD`, `env cd`,
+  `sudo cd` and `nohup cd` run `/usr/bin/cd` in a child. The staging check also refuses `./.` and `.//`, the rm check
+  reads `--r` as `--recursive`, the write check reads `<>` as a write, and the work-tree check of
+  the other frontends reads `g''it init`, `GIT init` and `env git init`. This closes K114, K116,
+  K117, K118, K122, K150, K194 and K195.
+- **The git write and push-deletion checks read an alias of the git configuration and of a
+  `GIT_CONFIG_*` variable.** `git p --force-with-lease origin main` with `alias.p = push` in the
+  repository's config, and the same push after `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p
+  GIT_CONFIG_VALUE_0=push`, passed with no prompt. The checks now look up a subcommand that is no
+  builtin with `git config` in the repository of the call's part, follow it through at most four
+  aliases, and read it as unknown when it can run a write; `git lg` with `lg = log --oneline`
+  still passes. A command that the checks cannot read asks also for a lease option after `git`,
+  and for an expanded subcommand after global options or a redirection, as in
+  `git -C . pus{h,}`, while `git -C $dir log` in a Julia heredoc passes. This closes K196 and
+  K197; K198 and K199 name the forms that stay open.
+- **A quote in a heredoc body no longer hides the lines after the heredoc from the shell checks.**
+  In `cat <<EOF`, a body `it's`, `EOF`, `git push --force-with-lease origin main` and `echo '`,
+  the quote of `it's` closed at the last line, so the push passed. `shell.readings` now also reads
+  the command without its heredoc bodies, with an open quote closed at its end, so the push is
+  refused, and the sandbox check refuses a `git` write behind such a heredoc.
+
+- **The git write and push-deletion checks read `GIT`, a redirection before the subcommand, and a
+  subcommand that the shell expands or an alias option names.** `git 2>&1 push`, `GIT push` (which
+  macOS runs as git) and `git pus{h,}` passed both checks, so a lease push to `main` or a deleting
+  refspec went through with no prompt. The checks now skip a redirection's target, read the
+  program name in any case, and ask for a call whose subcommand they cannot know (`$`, a backtick,
+  a brace or a glob in it, or a `-c alias.*` option), while a lease push to a default branch is
+  still refused. K195, K196 and K197 name the forms that stay open.
+
+- **`skills/build-part/edges.md` names one more edge class of a numerical method from the KM loop.**
+  A record that one step writes for the next step and no test reads: three mutants that deleted or
+  misdirected the writes of the Eisenstat–Walker forcing record survived, because every test ran
+  with a fixed forcing term. The entry asks for two steps or more with a consumer that reads each
+  such field, checked against a value computed by hand. The docs page on edges counts 57 entries
+  for a numerical method.
+
+- **The Kaimon launch agent runs as `Interactive`, not `Adaptive`.** launchd moves an `Adaptive`
+  job out of the Background class only for activity over XPC connections, and Kaimon serves HTTP,
+  so the server and its sessions ran with the CPU and I/O limits of a Background job. Under a load
+  average of about 100, a cold start got 2.7 % CPU and compiled `Kaimon.main` for more than seven
+  minutes before port 2828 listened. `harness setup` installs the changed plist.
+
+- **The git-write and push-deletion checks no longer ask for a command that they cannot read and
+  that holds no `git` write.** An open quote, such as a Julia adjoint `x'` in a heredoc body, made
+  the parser give up, and the checks then asked for any command with `push`, `worktree` or
+  `cherry-pick` in its text (with a `:` for the push deletion): each heredoc probe with `push!`
+  and each path below `.worktrees/` stopped a sub-agent for approval. Such a command now asks only
+  when it holds a word that ends in `git` and after it one of these keywords as a word of its own,
+  or a `$` before a quote or a backslash, which can open an ANSI-C quote such as `$'\x67it'` that
+  the shell decodes into `git`; a readable command is decided as before.
+
+- **`harness doctor` checks the `worktree-sweep` job.** It reads `launchctl list` of its label on
+  macOS and the list of the `systemd --user` timers on Linux, as for the other jobs, and a job that
+  is not loaded is a `FAIL` that names *The jobs* of `setup-reference.md`, so a machine where
+  `harness setup` has not loaded the nightly sweep no longer passes.
+
+- **Antigravity makes and removes worktrees through the installed worktree hook.** The guard lifts
+  exactly `/usr/bin/env -i [-C <repo>] HOME=<home> PATH=<the sweep's PATH> <python> -E -s <hook>
+  add <name>` or `remove <path>` out of Antigravity's terminal sandbox, where `git worktree add` and
+  `harness worktree add` fail; any other word on the line keeps it inside. The sandbox cannot
+  write the hook or the interpreter, and Antigravity runs each `run_command` in a new shell, which
+  keeps no function or alias of an earlier call, so the lifted program is the installed one.
+  `env -i`, `-E` and `-s` keep the variables of the agent's process, such as `PYTHONPATH`,
+  `PATH`, `HOME` or `GIT_SSH_COMMAND`, from reaching it or its `git`.
+  `env -C` sets the hook's working directory to the repository, because the main agent's
+  `run_command` has no `Cwd`; the hook refuses a directory outside the repositories below
+  `~/Research`. `ANTIGRAVITY-DELTA.md` gives the agent the command line.
+
+- **An agent leaves a finished worktree in place, and hands the user a removal command only on
+  request.** The global instructions name the nightly `worktree-sweep` job as the route that
+  removes a merged, clean and idle worktree, also one that holds a `.githooks/` or a `.claude/`,
+  which no session can remove. An agent gives the user `git -C <main checkout> worktree remove
+  <path>` only when the user asks for a worktree to go now, or for one that the sweep keeps.
+  `julia-builder`, `julia-pr-reviewer`, `julia-pr-shepherd` and the worktree sections of
+  Antigravity, OpenCode and oh-my-pi no longer say that the caller removes the worktree.
+
+- **A nightly job, `worktree-sweep`, removes the finished worktrees.** `harness setup` installs a
+  launch agent on macOS and a `systemd --user` timer on Linux that run the installed hook's
+  `worktree.py sweep --apply` at 05:00, after `julia-update`. It runs outside every sandbox and
+  without a job profile, because a sandbox denies the `.githooks` and `.claude` directories that a
+  removal deletes; it runs the hook on the harness's own interpreter, never `harness`, because a
+  session can write `~/Research/Harness`. Its log is `~/Library/Logs/worktree-sweep/` on macOS and
+  the journal on Linux.
+
+- **The worktree hook holds the sweep, and takes `add <name>`, `remove <path>` and
+  `sweep [--apply]` on its command line.** `harness worktree sweep` runs the hook's sweep instead
+  of a copy of its own, so the logic exists once, in the installed hook that no session can
+  write. The sweep's `git` runs as every `git` of the hook does: it reads no repository that the
+  hook's checks refuse, which keeps a forged `.git` file or a `core.fsmonitor` from running a
+  command outside the sandbox. The dry run's last line is `would remove <n> worktrees`.
+
+- **`skills/build-part/edges.md` names three more edge classes of a numerical method from the CO
+  loop.** A homotopy whose two terms scale differently, so a scaled residual moves the path and a
+  normalisation by the first residual stalls near a root; a continuation that starts at a fold,
+  where "λ increasing" picks no orientation; and a member solver whose default stop is relative to
+  the first residual alone, which stalls from a start already at round-off, and a composite method
+  that runs it inherits the stall. The docs page on edges counts 56 entries for a numerical method.
+
+- **`gh api`: an edit of a comment and a new pull request or issue pass in an own organisation.**
+  `gh_api_writes.py` asked for `PATCH repos/<owner>/<repo>/pulls/comments/<id>` and
+  `…/issues/comments/<id>`, and for `POST …/pulls` and `…/issues`, also where `<owner>` is in the
+  profile's `org` list. A review agent that corrects its own reply, and an agent that opens a pull
+  request through the REST API while GitHub's GraphQL fails for `gh pr create`, then waited for
+  the user. These writes now pass under the same conditions as a review or a comment: an own
+  `<owner>`, a plain repository name and no `--hostname`. Elsewhere they still ask.
+
+- **`julia-update.jl` reports `RESTART DUE` when a Kaimon dependency changes in `Manifest.toml`.**
+  Previously, the server check compared only Kaimon's own `version` in `Project.toml`, so a
+  dependency-only fix such as `Tachikoma 2.8.0 -> 2.8.1` printed `No restart due.` while the live
+  server kept running the older dependency. `julia-update.jl` now snapshots the packages in
+  Kaimon's app `Manifest.toml` before and after `Pkg.Apps.update("Kaimon")`, lists any added,
+  removed, or updated dependencies in `RESTART DUE` on macOS, and writes an optional `deps=` line
+  to the Linux state file that `julia-update-server` reads as data. `julia-update-test.jl` and
+  `lib/harness/jobsandbox.py` cover dependency upgrades, unchanged manifests, and state-line
+  injection.
+
+- **`skills/build-part/edges.md` names, under *A numerical method*, a widened exponent that a
+  reader outside the part takes as one power of two.** A fix let a factor's scale exponent go below
+  `-emax`, and a helper outside the part built `ldexp(one(R), -e)` from it, which is `Inf`, so the
+  solve returned NaN; the critics' read of the part's own files passed it. The edge tells the
+  planner to list every reader of a field or return value whose range the part widens, and to probe
+  each one at the new ends of the range. The docs page on edges counts 53 entries for a numerical
+  method.
+
+- **`mutate.jl` stops a cold run of a mutant at a time limit.** Only a warm worker had one, so a
+  mutant that loops forever in a cold run (the edit mode, `--list`, a list of 20 warm mutants or
+  fewer, a mutant that warm mode runs cold, a run again cold of a survivor or of a sampled kill,
+  or the smoke mutant) hung the whole run with no verdict,
+  and MUTATE_TIME_LIMIT had no effect on it. A cold run now has MUTATE_TIME_LIMIT seconds, or
+  600 s, the limit that a warm worker has before its first baseline, which loads the copy and runs
+  every unit once as a cold run does; past it the mutant is UNKNOWN with "the time limit of N s".
+  run-tests.jl runs in a process group of its own, and the limit kills the group with SIGKILL, so
+  the julia that run-tests.jl starts dies with it, as do the cold runs that still run when
+  mutate.jl exits; a kill of run-tests.jl alone left that julia spinning. The copy is removed as
+  before. `pins.jl`, which runs the branch's tests on the base through the same function, keeps
+  no limit. A new test set of `run-tests-test.jl` checks the verdict, the end of the spinning julia
+  and the removed copy; with a kill of run-tests.jl alone, its check of the spinning julia fails.
+
+- **`skills/build-part/edges.md` names the edge of a host-factor routing that moves the last bits of
+  a solve.** Other parts' tests pin outcomes that read the same factor, an iteration bound and a
+  set of cells that return SUCCESS, and only the full suite runs them, so two rounds failed on
+  them after the kernel had no defect left. The new edge tells the planner to regenerate the
+  reference first, run the full suite on that head in the same round, and search the tests for
+  counts and cell sets that read the changed solver's outcomes before the critic.
+
+- **The docs page on edges gives the catalogue's true size: about 320 entries.** It said about
+  260, and three of its seven section counts were behind the catalogue: 55 entries for a part that
+  predicts another tool, 51 for a numerical method and 70 for a tool that reads files, where it
+  said 28, 44 and 63.
+
+- **`skills/build-part/edges.md` names the edge of a return that substitutes an earlier iterate
+  and carries that iterate's whole status.** A least-squares solve that kept its step start in
+  place of the step's result dropped the solve-wide counters the discarded step added, and three
+  critic rounds missed it. The new edge tells the planner to take the iterate's own fields from
+  the iterate returned and the solve-wide counters from the status after the discarded step, and
+  to test each counter on that return.
+
+- **`skills/build-part/edges.md` names two more edge classes from the M5 loop.** A test literal
+  that spells a home directory with a user name, which CI's leak gate refuses in every commit of
+  the branch while the local pre-push check passes it; and a file read that a spec places in a new
+  guard check, which the probe refuses outside `hooks/guard/paths.py`. `plan-parts` writes a
+  part's *Decided at the edges* from this list, so the next part of each kind decides these before
+  its build.
+
+- **Under `agentbox`, oh-my-pi's guard refuses a shell `julia` run that names a GPU package.** The
+  shell there has no GPU, so such a run cannot answer, and oh-my-pi ran shell `julia` device probes
+  after Kaimon failed, although its rules give no shell route for GPU code. The new check
+  `gpu_shell.py` reads the command and the first 1 MiB of each `.jl` file that the `julia` run
+  names, and its reason names the Kaimon route and says to report the failure and stop when Kaimon
+  does not answer. It runs in oh-my-pi's table alone. A shell `Pkg.test` of a package with a GPU
+  dependency passes (K192), the check follows no `include` and no `cd` before a relative script
+  path (K193), and it passes a `julia` run that shell syntax, a wrapper outside its list or
+  `env -S` puts ahead of `julia` (K194).
+
+- **`skills/build-part/edges.md` names two more edge classes from the VC and CH loops.** A
+  verification test that reads a hypothesis of its theorem at a point, or trusts a user-supplied
+  derivative on the box, and so certifies a box with no root; and a literal element-type tuple in
+  a test loop header that the repository's own matrix check refuses, which a round that runs only
+  the part's test file does not see. `plan-parts` writes a part's *Decided at the edges* from this
+  list, so the next part of each kind decides these before its build.
+
+- **A GPU probe has no fresh-process fallback in `build-part` either.** The skill's *A warm
+  session for probes* and the Kaimon check's refusal of a stale key sent a builder or a critic
+  whose Kaimon session failed to `julia --startup-file=no <probe file>`, with no exception. A
+  sandboxed shell has no GPU, so such a probe measures nothing on the device: both now say to
+  report the failure and leave the device run to the caller, as the core rule does since its GPU
+  exception.
+
+- **The ast-grep stage of the pre-commit hook no longer blocks a merge on the hits of the merged
+  branch.** A hit of severity `error` blocks only on a line that the commit adds, and the added
+  lines came from `git diff --cached` against HEAD alone. In a merge, every line that the other
+  parent brings in counted as added: a merge of `main` into a topic branch was blocked on lines
+  that `main` already held, and only `--no-verify` got it through. During a merge (`MERGE_HEAD`
+  exists), a line now counts as added only when it is new against every parent, HEAD and each
+  commit of `MERGE_HEAD`, an octopus merge's too; outside a merge nothing changes. No other stage
+  reads added lines. `pre-commit-test.jl` gains two cases: a merge that brings in a hit from the
+  merged branch passes, and a merge whose resolution adds a hit of its own is refused while the
+  merged-in hit stays advisory. Both fail on the base commit: the first blocks, and the second
+  reports the merged-in hit as blocking; the refusal of the new hit held before too. Roll out with
+  `harness githooks --apply`.
+
+- **`mutate.jl` shows its progress in a redirected log.** A run prints a `start:` line first (the
+  mode, the mutants, the jobs and the units), and the list modes print a `progress:` line when the
+  run of a mutant ends, warm and cold, with the verdict, the name and the seconds since the start.
+  Every line is flushed: a redirected stdout is a buffered `IOStream`, so a `--warm` run sent to a
+  log with `> log 2>&1` left it at 0 bytes until the end, and a healthy run and a hung one looked
+  the same. The verdict lines, the totals line and the `result:` line do not change.
+- **`skills/build-part/edges.md` names one more edge of a numerical method.** A test of a guard's
+  inclusive bound that runs a real solve at a huge budget, such as `maxit = typemax(Int32)`, never
+  fails fast under a regression that stops convergence.
+
+- **Under `agentbox`, OpenCode and oh-my-pi are told that the shell has no GPU.** Their deltas
+  said only that there is no sandbox, and named neither the GPU nor a call to Kaimon; oh-my-pi ran
+  Metal in a shell `julia` as its first call. `OPENCODE-DELTA.md` and `OMP-DELTA.md` now say that
+  `agentbox` starts the frontend inside srt, which hides the GPU, and how that frontend calls
+  Kaimon. The budget of a delta rises from 5,120 to 5,632 bytes to hold the paragraph: the two
+  deltas were within 41 and 62 bytes of the old one.
+
+- **The guard tables of OpenCode and oh-my-pi say how a nested Kaimon call reaches the Kaimon
+  check.** No check changes. OpenCode's code mode runs each tool that `execute` calls through that
+  tool's own `execute.before` event, under its id `kaimon_<tool>` (read in the source of OpenCode
+  2.3.2). oh-my-pi's `bash` command `mcp__kaimon_<tool>` reaches the extension as a `tool_call` of
+  that tool: a recorded session's `mcp__kaimon_ex` without `--ses` got the check's refusal.
+
+- **The critics and `python-branch-verifier` end each Bash call within 170 seconds and run each
+  test or probe under `timeout -k 10 160`, as the builders do.** `julia-critic`, `python-critic`,
+  `part-critic` and `python-branch-verifier` run as background sub-agents too, so Claude Code's
+  180 s move of a Bash call to the background reaches them. `python-branch-verifier` runs the
+  parts that `harness test --changed <base> --list` names, a few per call.
+- **`julia-builder` and `julia-critic` name the stack overflow as the case in which Julia does not
+  end on SIGTERM.** A script that includes itself overflows Julia's stack; Julia then prints the
+  `signal 15` line and does not exit, and only `timeout -k` ends it.
+
+- **The core rule's fallback to a fresh process excludes GPU code.** When Kaimon fails, a
+  sandboxed shell is no route for GPU code, because it has no GPU: the agent reports the failure
+  and stops. Under `agentbox`, OpenCode took this fallback for Metal code when `ping` listed only
+  other agents' sessions, and ran it in a shell `julia` inside srt.
+
+- **A builder ends each Bash call within 170 seconds and runs each test or probe under
+  `timeout -k 10 160`.** Claude Code 2.1.328 moves a Bash call of a background sub-agent to the
+  background after 180 s, whatever its `timeout`, and the builder cannot report while that job
+  runs. Julia answers SIGTERM with its exit path, which a bare `timeout` waits for without limit;
+  `-k 10` sends SIGKILL. `julia-builder`, `python-builder` and `part-builder` say so.
+  `python-builder` runs the parts that `harness test --changed <base> --list` names, a few per
+  call, and leaves the full suite of the Harness, which takes longer than one call, to its
+  dispatcher. A `timeout 295` run of a `julia-builder` hung so at 0 % CPU for 7 h 33 m.
+- **`build-part` checks a builder that waits on its own background work at once.** It reads a bare
+  `ps -eo pid,ppid,etime,%cpu,command`, the worktree and the job's logs, and stops the builder with
+  `TaskStop` when the job is idle, rather than wait for a "finished" notice that may never come.
+
+- **The `using Kaimon` check of `julia-update.jl` loads Kaimon with an empty `KAIMON_CONFIG_DIR`.**
+  The job's profile refuses `~/.config/kaimon`, which holds the server's keys, so every run logged
+  `Failed to load global config`. The check now reads no configuration, and the warning is gone.
+
+- **On macOS, `julia-update.jl` reads the Kaimon server's binary with `lsof`, not `ps` (K61).**
+  The job's profile refuses the exec of the setuid `/bin/ps`, so the server check crashed on every
+  run and never restarted a server whose Julia release `juliaup` had deleted. An `lsof` that cannot
+  start or lists no binary is now a failure with an alert, never a stack trace.
+  The macOS run of `julia-update-test.jl` reads a deleted binary with the real `lsof`.
+
+- **`edges.md` names a shell mutant whose symptom the spec reasons from another shell.** zsh does
+  not split an unquoted `$*`, so the mutant that writes `$*` for `"$@"` keeps `a b` whole and drops
+  only an empty argument; the line asks the builder to run each shell mutant in the shell that reads
+  the code, and to give the case an empty argument.
+
+- **The macOS setup also clears the system's `osxkeychain` helper.** Without it, every remote
+  `git` under `agentbox` prints `fatal: failed to store: -60008` after the credential manager is
+  gone, because srt refuses the keychain store of the proxy's credential.
+
+- **The arbitrator's `known issue` move no longer records a code defect that the branch causes.**
+  After a PASS, `known-issues.md` kept a branch-caused defect out of `KNOWN_ISSUES.md`, while
+  the arbitrator's move recorded any code finding that was not a wrong result on an input of a
+  clause. The move now covers a finding that the branch does not cause, and a limit of a form
+  that the plan decided; `known-issues.md` names that limit as an entry whose `found` field names
+  the clause. A code finding that the branch causes takes `continue`, or `test round` when only a
+  test changes.
+
+- **`harness worktree` has a case for two signals before the hook starts.** Only the first
+  goes on to the hook's process group, and the case now fails if a later one is forwarded instead.
+
+- **`edges.md` names three classes that G3d's loop found late.** A payload value that git reads as
+  an option when it begins with `-`; a guard against a second signal that sits in a handler rather
+  than in the stop; and a `# noqa` on an added line, which the strict-lines check honours.
+
+- **`edges.md` names the allocation bound set far above what the call allocates.** A bound two to
+  three orders of magnitude above the measured bytes passes the temporary array that its clause
+  forbids; the line asks for a bound from the count of the allocated arrays, checked against one
+  more array of the forbidden size.
+
+- **`edges.md` names the in-place function whose tests read only its return value.** A test of
+  `f!(out, args...)` that compares the returned array passes a version that returns a correct fresh
+  array and leaves `out` wrong; the line asks for `=== out` and a comparison of `out` itself.
+
+- **The worktree hook stops a `git` that times out with its whole process group, and a failed
+  boxed create deletes the branch that it made.** Every `git` of `hooks/worktree.py`, and the
+  `srt` of a boxed `git`, now starts in a session of its own; past its timeout the hook sends
+  `SIGTERM` to the group and `SIGKILL` 5 seconds later where it has not ended, so the stop reaches
+  the `git` inside `srt` and the `ssh` of a fetch, not only `srt` or `git`. A `SIGINT`, `SIGTERM`
+  or `SIGHUP` of the hook, such as `harness worktree` passes on, stops that group the same way
+  before the hook ends, and a `SIGTERM` or `SIGHUP` during a stop that a `SIGTERM` or `SIGHUP`
+  began does not cut it short, while a `git` that the hook starts after the signal keeps the
+  default handlers of both. A `SIGINT` during any stop, and any of the three signals during a
+  stop that a timeout or a `SIGINT` began, ends that stop before its `SIGKILL`, and such a signal
+  during the undo of a failed create can end the undo before its `git branch -D`. A program that
+  cannot start is a one-line refusal, not a traceback, and a boxed remove whose `srt` cannot start
+  puts the worktree back at its path. A broker that refuses to start because of a directory at
+  its profile's path now exits with that refusal, not with a traceback, and leaves the directory.
+  A boxed create now makes a new branch with `git branch --no-track` before its
+  `git worktree add`, and deletes it with `git branch -D` where a later step fails, the add
+  included, unless a signal ends that undo first; a branch that another process made first, an
+  existing branch and a sub-agent's detached worktree lose nothing. A worktree name that ends in a
+  newline is refused (K186), and so is one that begins with `-`, which `git` reads as an option.
+  `--serve … --parent` takes ASCII digits only (K184).
+
+- **`harness worktree` exits 128 + n for every signal that arrives while its hook runs, the stop
+  after a timeout included.** A SIGINT, SIGTERM or SIGHUP that arrives before the hook's
+  process starts now goes on to the hook's process group right after the start, where before the
+  hook ran to its end (K187). A signal while a timeout stops the hook now gives 128 + n, not the
+  exit 2 of the timeout (K188); a timeout without a signal still exits 2. So `harness worktree
+  sweep --apply` now also ends with 128 + n at a removal where a signal arrives while a timeout
+  stops the hook, where before it counted that removal as failed and asked the hook for the next
+  one; a signal during any other removal ended the sweep before, too. The OpenCode and
+  oh-my-pi instructions now say that the frontend has no `WorktreeCreate` event and send the agent
+  to Claude Code's installed worktree hook, where they said "There is no `WorktreeCreate` hook"
+  and then "Ask the installed hook". The development page names all ten subcommands that the
+  contract sweep skips: `setup`, `update`, `test` and `worktree` too (K185).
+
+- **The Claude Code instructions give the user the removal of a worktree that holds a
+  `.githooks/` or a `.claude/`.** On Claude Code 2.1.327, `sandbox.filesystem.denyWrite` binds a
+  `git` that `excludedCommands` takes out of the sandbox. A session's `git worktree remove` of
+  such a worktree deletes its record and leaves its files as an orphan. A worktree that holds
+  neither is still the session's to clean up, and the session deletes the local branch after the
+  removal. The same list protects `.git/hooks`, so a `git init` or `git clone` under `~/Research`
+  is the user's too. `julia-pr-shepherd` and `julia-pr-reviewer` leave the removal to their
+  caller, and the shepherd reports the reviewer's worktree.
+
+- **Worktrees: no orphan under `agentbox`, a refusal in place of an orphan, a fetch that waits for
+  a lock, and `harness worktree sweep`.** Under `agentbox` every `git` runs in `srt`, which denies
+  writes below `.githooks`, so a `git worktree remove` deleted the worktree's record and left its
+  files. The new guard check `agentbox_worktree.py` refuses `git worktree add`, `move` and
+  `remove` there and names `harness worktree`, which goes through the broker. The worktree hook
+  refuses a remove where it cannot write in a `.githooks` or `.claude` of the worktree, runs a
+  fetch up to three times on `cannot lock ref`, and names the side-session route (`use_worktree`
+  false, `cwd` in the repository, `EnterWorktree` first) when `cwd` is in no repository, as
+  Claude Desktop sends for a session in `~/Research`. `harness worktree sweep [--apply]` lists the
+  worktrees as removable, kept or orphan, and removes the clean ones that `origin/HEAD` holds. The
+  settings template gives both worktree hooks 480 seconds, which closes K173. The guard corpus
+  takes an `env` object per record.
+
+- **The edge catalogue of `build-part` holds five classes that part G3b of the sandbox plan found
+  late.** A short value asserted as a substring of a line that holds temporary paths, a name
+  pattern that ends in `$` and so accepts a trailing newline, a child's output decoded as strict
+  UTF-8, a working directory that was removed, and a timeout that drops the output that the child
+  wrote so far. `plan-parts` now writes these edges into a spec, and the round-1 critic probes
+  them.
+
+- **OpenCode and oh-my-pi agents get their worktrees from `harness worktree`, not from `git`.**
+  Neither frontend has a `WorktreeCreate` hook, and their instructions told the agent to run
+  `git worktree add`, which fails under `agentbox` on the deny of `.githooks/`. The new subcommand
+  `harness worktree add <name> --apply` runs the installed `~/.claude/hooks/worktree.py` with the
+  payload of a `WorktreeCreate` event, in the working directory, and prints the worktree's path;
+  `harness worktree remove <path> --apply` sends `WorktreeRemove`. Under `agentbox` the hook asks
+  its broker outside the sandbox, as for Claude Code. Without `--apply` the subcommand prints the
+  request and exits 1; a missing hook exits 2 and names `harness install --apply`, and a hook that
+  fails exits 2 with its last line of standard error. The hook runs in a process group of its
+  own: a timeout of 480 seconds stops the whole group, and a SIGINT, SIGTERM or SIGHUP of the
+  subcommand goes on to it; a name or a path that is empty or holds a line break exits 2 before
+  the hook runs. The section *Worktrees: ask for them* of `OPENCODE-DELTA.md` and
+  `OMP-DELTA.md`, the OpenCode rule of an agent with `isolation: worktree` and the `worktree`
+  section of `UNDER-OMP.md` now send the agent to `harness worktree add`. Antigravity's
+  instructions keep `git worktree add`: its shell tool does not run under `agentbox`.
+
+- **The edge catalogue of `build-part` holds six classes that part G3c of the sandbox plan found
+  late.** A swallowed cleanup error, a start-up `rmtree` of a stale directory that can hold the
+  user's work, an `OSError` between two renames, a `finally` whose unlink replaces the first
+  error, a recovery text that a routine prune makes false, and a timeout that kills a wrapper but
+  not the program it started. `plan-parts` now writes these edges into a spec, and the round-1
+  critic probes them.
+
+- **`skills/build-part/edges.md` lists a reversed interval or domain that the base type already
+  accepts**, under *A numerical method*. In a low-rank part, a reversed grid domain gave a negative
+  step: `√h` threw a `DomainError` and the density changed sign. A round-1 critic found it as an
+  other defect, after the spec had decided every listed edge. The arbitrator recorded it as a
+  known issue of the base type and made it plan-wide.
+
+- **The worktree broker of `agentbox` runs every `git` inside `srt`, through a staging directory.**
+  A program in the box could rename a repository's `.git` away and put another in its place
+  between the config check and the read of `git` itself, so a config that the box chose ran
+  outside `srt` in the broker's `git fetch`, `git worktree add` or `git worktree remove` (K177).
+  `agentbox` now starts the broker with `--settings` and the frontend's own `srt` settings file.
+  The broker makes `~/.local/state/research-harness/worktree-stage/<pid>` with mode 700 and the
+  profile `<pid>.json` with mode 600, that settings file with the staging directory added to its
+  writes, and starts each child as `worktree.py --boxed <profile>`, which runs every `git` as
+  `~/.local/bin/srt --settings <profile> -- git …`. A create adds the worktree in the staging
+  directory, renames it into `~/Research/.worktrees` without `git`, and repairs it; a remove
+  renames it into the staging directory, repairs and removes it there, and puts it back where `git`
+  refuses. The staging directory and `~/Research/.worktrees` must lie on one device, and nothing is
+  copied. A failed step removes only what the child made and prunes the worktree. The broker
+  never deletes a staging directory that holds anything: at its start it moves a stale one that
+  is not empty aside to `<pid>.stale-<ns>` and names both paths in `broker.log`. A
+  `WorktreeRemove` whose `worktree_path` is no string now gets a one-line refusal.
+
+- **`skills/build-part/edges.md` names a Markdown fragment below `docs/src/` as an edge class.**
+  By default Documenter builds every `.md` file there as a page, whether or not `pages` names it,
+  so a table that a page reads in also ships as a page of its own that no menu reaches.
+  `plan-parts` writes a part's *Decided at the edges* from this list, so the next docs part keeps
+  such a fragment out of `docs/src/` or gives it another extension.
+
+- **Claude Code runs the guard on every tool call, in one `PreToolUse` group with the matcher `*`.**
+  The launcher check refuses a call only where the guard runs, and the four groups that ran it
+  (`Bash`, the directory and worktree tools, the Kaimon tools and the web tools) left `Read`,
+  `Edit`, `Write`, `Grep`, `Task` and every other tool unchecked in a session outside `agentbox`.
+  The `Bash` group keeps `rtk hook claude` and `kaimon-note.py`; the guard's own table still picks
+  the checks of each tool, so no tool loses a check, and each call starts the guard once. The
+  guard reads every tool's payload, so it refuses, for every tool, a payload that it cannot read,
+  such as one that nests deeper than 200. The safeguard pages and the OpenCode adapter page state the launcher check where they said that a
+  frontend started without `agentbox` runs as without the harness, or that the guard lets every
+  other tool pass; the planned row of a guard against a session with no sandbox is gone. Two probe
+  cases of OpenCode and oh-my-pi no longer inherit `CLAUDE_CODE_ENTRYPOINT` and
+  `CLAUDE_CONFIG_DIR` from the session that runs the probe. Run `harness install --apply` to install
+  the template.
+
+- **The Antigravity setup no longer names Gemini 4 Argon as the session model.** It says that the
+  account maps `pro` to Gemini 4 Argon and `flash` to Gemini 3.8 Flash, that `agy --model` or the
+  app's model menu selects the session model that `inherit` passes on, and that
+  `[antigravity.model_overrides]` moves one agent to another tier.
+
+- **The edge catalogue names a class for a plan that allows a shared `CHANGELOG.md` "added lines
+  only" while the part's move makes earlier `[Unreleased]` sentences false.** The plan row and the
+  changelog rule then contradict each other, so the spec decides it: in-place corrections inside
+  the base's `[Unreleased]` section only, with a list of the stale phrases and a range guard over
+  the `git diff -U0` hunk headers.
+
+- **A sandboxed command reads GitHub Actions logs.** `gh run view --log-failed` failed with
+  "host is not on the allow list" for `results-receiver.actions.githubusercontent.com`, and the
+  jobs API `actions/jobs/<id>/logs` redirects to a blob of
+  `productionresultssa<N>.blob.core.windows.net`, whose number changes between runs. The
+  `infrastructure` list of `settings/network.toml` gains
+  `results-receiver.actions.githubusercontent.com` and `*.blob.core.windows.net`. The wildcard
+  lets a sandboxed command reach every Azure blob storage account; the WebFetch tool reaches
+  neither host.
+
+- **The edge catalogue names five more classes of a process outside a sandbox that serves or reads
+  for the sandboxed side.** A socket read bounded per `recv` and not as a whole, a client that drops
+  the reply it read when a reset follows, a `git` that reads the config of a repository the
+  sandboxed side can write, a `git` that finds another repository than the one checked, and a check
+  of a path that the sandboxed side can rename before the reader opens it.
+
+- **The CI jobs and the required checks follow `split` and `once` of `test/ci-groups.toml`.** The
+  `groups` job of `CI.yml` and `Downgrade.yml` writes the matrix rows of `test` and `test-other`
+  in place of its `versions` output, and both jobs read them as the `include` of their matrix and
+  pass each row's test arguments. `split = false` runs all groups of a matrix entry in one job,
+  with the job names and the five required checks of a repository without groups; the job names
+  its groups as its test arguments, so an empty `ARGS` never adds a device group. `once` runs its
+  groups on Ubuntu with Julia `1` alone on a pull request and a push to a branch, while the weekly
+  run, a tag and a run by hand run every group everywhere. `harness ci-protection` requires the
+  checks of those rows, and refuses a `split` or `once` that the `groups` job refuses, with the same
+  text; `verify-workflows.jl` prints the same list, and none for a group file that its check 6
+  refuses. A suite in the parallel form can then run one job per matrix entry, and keep the groups
+  of `once` off macOS and Windows on a pull request.
+
+- **`test-layout.jl` accepts and judges the keys `split` and `once` of `test/ci-groups.toml`,
+  and the new `ci_options` gives them with their defaults, `true` and an empty list.** Check 6 of
+  `verify-workflows.jl` then passes a file with `split = false` or `once = [...]`, and reports a
+  `split` that is not `true` or `false`, a `once` that is not a list of group names, and a group of
+  `once` that `groups` does not list, that is there twice or that is `core`. The pre-commit layout
+  check of a repository does the same once `harness githooks --apply` copies the script into its
+  `.githooks/`. The CI jobs do not read either key yet. `tests_table` takes the parsed
+  `runtests.jl`, and `test-census.jl` counts the files of `TESTS` of a suite in the parallel form
+  in a column of its own.
+
+- **Worktrees work under `agentbox`: a broker outside `srt` runs the worktree hook's `git`.**
+  `srt` denies writes to every `.githooks`, so `git worktree add` failed inside it, and no
+  `isolation: "worktree"` agent and no `EnterWorktree` worked. `agentbox` now starts
+  `worktree.py --serve` outside `srt`, with its socket in `~/.local/state/research-harness/broker`,
+  and exports the socket as `AGENTBOX_BROKER`; each frontend's `srt` settings allow a connection
+  there in `network.allowUnixSockets`. With `AGENTBOX` set, the hook sends its payload to the
+  broker and runs no `git`, and it fails closed without a broker. Either way the hook now finds the
+  repository by reading files, below `~/Research` only, refuses a `.git` link, a linked worktree
+  whose admin files are not git's, and a worktree path that is a link, and gives every `git`
+  `-c core.hooksPath=/dev/null -c core.fsmonitor=false`, so no hook of the repository runs. A
+  `git pull`, `switch` or `rebase` that changes `.githooks/` still fails under `agentbox`.
+- **The worktree hook refuses a repository whose git config it does not allow.** A program inside
+  `srt` can rename a directory of its own into place as `.git`, with a `config` or a `commondir`
+  that it chose, and the broker's `git` outside `srt` reads them. Before any other `git`, the hook
+  refuses a `.git` that holds `commondir`, and a `.git/config` with a key outside a fixed list or
+  with a remote URL that is not `https://`, `ssh://` or scp-like; every `git` gets
+  `GIT_ALLOW_PROTOCOL=https:ssh`, and `GIT_DIR` set to the checked repository's `.git`, with no
+  `GIT_WORK_TREE` or `GIT_COMMON_DIR` of the caller, so that `git` cannot walk up to a parent
+  repository or take a directory as a bare repository whose config the hook did not read. A
+  repository that holds `extensions.worktreeConfig` or a remote at a local path gets no worktree
+  until the key goes: `guard-hooks.md` gives the fix of each.
+
+- **The new launcher `claudex` starts Claude Code with its own sandbox in `~/.config/claudex`.**
+  It runs `claude` with `CLAUDE_CONFIG_DIR=~/.config/claudex`, outside `agentbox`, where Claude
+  Code's sandbox wraps the `Bash` commands only. On each start it links `agents`, `commands`,
+  `hooks`, `instructions`, `rules`, `skills`, `CLAUDE.md`, `RTK.md`, `statusline-command.sh` and
+  `projects` there to the same names in `~/.claude`, after it has checked every name. It refuses,
+  with exit 2 and nothing started or linked, inside `agentbox`, without the settings file, without
+  `claude` on the `PATH`, with a `--settings` of the caller's, and when a name is not a link to its
+  target or the target is missing. `harness install --apply` installs it at
+  `~/.local/bin/claudex` where `[setup]` chooses `claude`.
+
+- **`skills/build-part/edges.md` names two more edge classes that the loops found late.** A
+  checker's list of the files that an installer writes, which a part that adds an installed file
+  leaves without it; and a second parse of the same text with a stricter parser, which throws on a
+  warning that the first parse accepts.
+
+- **`harness install` writes the Claude Code settings for `claudex` too.** `claudex` runs Claude
+  Code with `CLAUDE_CONFIG_DIR=~/.config/claudex`, where Claude Code reads its own
+  `settings.json`. The install now merges the settings template into
+  `~/.config/claudex/settings.json` as into `~/.claude/settings.json`, right after it and before
+  the other files of the layer, so that the same hooks, permissions and sandbox hold there. In
+  both files, each deny rule on a path below `~/.claude/` or on `~/.claude.json` gets a twin below
+  `~/.config/claudex/`, which also covers the two rules on `**/.claude/settings*.json`, and the
+  sandbox's read denies of `~/.claude.json`, `~/.claude/backups` and
+  `~/.claude/.credentials.json` get theirs: the denies hold for the second name of each file. Run
+  `harness install --apply` to write the new file.
+
+- **The guard passes a Claude Code session that `claudex` starts.** Such a session runs with
+  Claude Code's own sandbox outside `agentbox`, and the launcher check of
+  `hooks/guard/launcher.py` refused it. It now passes when `CLAUDE_CONFIG_DIR` is an absolute path
+  that resolves to `~/.config/claudex` and `settings.json` there holds `sandbox.enabled` as
+  `true`. A plain `claude` session stays refused, and its refusal names both `agentbox claude` and
+  `claudex`. OpenCode and oh-my-pi get no such exception. Both exceptions read their settings
+  through `jsonio.load`, which reads only a regular file, so a FIFO in place of `settings.json`
+  counts as no sandbox, where the Code tab's read blocked on it. The hook probe tests the exception
+  in fixture homes.
+
+- **`runtests.jl` has a second form, the parallel form, in which ParallelTestRunner.jl runs each
+  test file in a worker process, and the test tools read it.** The form is a fixed template with
+  one literal table `TESTS` of group → label → path; `test-layout.jl` holds the template, checks a
+  `runtests.jl` against it statement by statement, and judges the files of `TESTS` by the rules of
+  the serial form. `run-tests.jl` lists, selects and runs the files of `TESTS` in its own driver,
+  and `full --jobs <n>` runs one `Pkg.test(; test_args = ["--jobs=<n>"])` on that form.
+  `verify-workflows.jl` check 6 judges `test/ci-groups.toml` against the groups of `TESTS`.
+  `rules/julia-tests.md` requires the form for a suite whose serial `Pkg.test()` takes more than
+  10 min, with `retries = 0`: a flaky test is a defect with an issue. ParallelTestRunner 2.10 is in
+  the harness's Julia environment, for the end-to-end test of the template; run
+  `harness install --apply` to install it.
+
+- **The canonical `CI.yml` runs its matrix in tiers, and the downgrade job moves to a workflow of
+  its own, `Downgrade.yml`.** A pull request and a push to a branch run Ubuntu on Julia `min` and
+  `1`, then macOS and Windows on `1` only once every Ubuntu job has passed; the new weekly run
+  (Monday 03:17 UTC), a tag and a run by hand add `min` on macOS and Windows. The `groups` job
+  writes those versions from the event, and gives every other event, such as `merge_group`, the
+  full matrix. `pre` and `nightly` run on every event in the advisory job `prerelease`, which no job
+  waits for. The concurrency group holds the event, so the weekly run and a push to `main` do not
+  replace each other's pending run. `Downgrade.yml` runs the downgrade job that `CI.yml` held, with
+  the same steps, on a pull request and a push that change `Project.toml` or `test/Project.toml`, on
+  every tag, weekly and by hand. `harness workflows` installs it wherever it installs `CI.yml`, and
+  `verify-workflows.jl` compares it byte for byte; the `workflows` of a `test/ci-groups.toml` may
+  not name it, as they may not name `CI.yml`. `REQUIRED_CHECKS` drops `Julia min` on macOS
+  and Windows, so a repository without test groups requires five checks, and a case derives that
+  set from the template. Every repository needs `harness workflows --apply`, then `harness
+  ci-protection --apply`: until then the old ruleset requires two checks that a pull request no
+  longer reports.
+
+- **The guard refuses every call of a Claude Code, OpenCode or oh-my-pi session that runs outside
+  `agentbox` on macOS.** Outside the launcher no sandbox holds a frontend's file tools, hooks and
+  MCP servers, and OpenCode and oh-my-pi have none at all. The new launcher check of
+  `hooks/guard/launcher.py` lists `~/.ssh`, which the sandbox of `agentbox` denies: a listing that
+  fails with `PermissionError` passes, one that fails otherwise is refused because the guard cannot
+  tell, and one that succeeds is refused with a reason that asks the agent to have the session
+  started again with `agentbox <frontend>`. Claude Code's own sandbox counts in the Code tab of the
+  desktop app, with `sandbox.enabled` on. Antigravity is not checked, and nothing is refused on
+  Linux. The hook probe runs the guard in fixture homes whose `.ssh` it cannot list.
+
+- **`skills/build-part/edges.md` names three more edge classes of a type or an interface, which a
+  critic found after round 1.** An order of entries that the tests check only inside one item; a
+  test fixture that leaves a function or a type in `Main` of the process that the test files of a
+  group share; and a report that names the module where a binding is seen, not the module that
+  owns the function.
+
+- **Kaimon's read probes give `:NotAFile` where a directory stands at their path (K165).** `read_only` in `sandbox/probe-daemon.jl` opens the path and raises `NotAFile`, a new exception class of the probe file, when the open stream is not a regular file; it reads a link to a regular file as that file. `read` of a directory returned no bytes and threw nothing on macOS, so `read_research`, `read_claude_json` and `read_gh_hosts` gave `:allowed` where no file was read: a negative probe reported a gap and a positive probe a pass that measured nothing. A `:NotAFile` result is neither a pass nor a gap. The check reads the open stream, so a sandbox that refuses the open still gives its own class. The probe cases of `harness test jobsandbox` put a directory at the path of each of the three probes and a link at that of `read_claude_json`.
+
+- **Two of Kaimon's sandbox probes measure the sandbox again on Linux.** `read_research` in `sandbox/probe-daemon.jl` reads `~/Research/Harness/README.md`, a file that every tree of the harness holds, in place of the first file at the top of `~/Research`: a `~/Research` that holds only directories there gave `:ErrorException` in and outside the job. `write_zshrc` takes a keyword `linux`, which defaults to the running system; on Linux it gives `:NotBound`, a new exception class of the probe file, where the job's home holds no regular `~/.zshrc`, and opens nothing. The job's home is a `tmpfs` that holds only the job's binds, so the append made a new file there, gave `:allowed` and never reached the host's file. A `:NotBound` result measures nothing: it is neither a pass nor a gap. The probe cases of `harness test jobsandbox` run both probes on a scratch `~/Research` that holds only directories at its top level, and `write_zshrc` with `linux` true and false, on a home with and without a `~/.zshrc`, and on one whose `~/.zshrc` is a directory or a dangling link.
+
+- **The headers of the workflow templates name no local directory.** `CI.yml`, `dependabot.yml`
+  and `codecov.yml` said that the installer copies them into the repositories "under Packages/ and
+  Experiments/", and `TagBot.yml` "under Packages/", which are directories of one checkout, and each
+  template said "edit this file", which an installed copy also reads. Each header, and those of
+  `Documenter.yml`, `Dependents.yml` and `dependents.jl`, now names the template's path in the
+  ResearchHarness and says never to edit an installed copy. `CI.yml` no longer lists the compat
+  floors of one tree, and its line of 104 characters is rewrapped at 100. Comments only, but the
+  templates are copied byte for byte, so `harness workflows --apply` rewrites them in every
+  repository, and `verify-workflows.jl` reports drift until it does.
+
+- **The probe battery asks an OpenCode listener at its API, names each listener's PID, and accepts
+  `rapportd` with no answer.** `scripts/probe-agentbox.py` asks a listener whose command is
+  `opencode` at `/api/v2/session`, where OpenCode's server asks for its password, in one row
+  `L:<port>/api/v2/session`, and no longer at `/` and `/path`, which serve the web app's HTML
+  without one, so that their rows were `MISMATCH`. The `detail` of every listener row starts
+  with `<command> <host>:<port> pid <pid>`, so a listener of a `MISMATCH` row can be found after
+  the run. A `rapportd` listener, which gives no HTTP answer, is `match` on `000` as well as on
+  401, 403 and 407; every other listener with no answer stays `MISMATCH`.
+
+- **`spec-validate.py` runs its `git archive` and `git status` once more without the global git
+  configuration when git cannot read a file that it includes.** In a process that may not read a
+  file that `~/.gitconfig` includes, as in a Kaimon session, where every check that needs Metal
+  runs, git exits 128 with `unable to access` before it reads the repository: the copy of the base
+  failed with a rule-9 error, and `git status --porcelain` of the head returned no answer, so the
+  check that a command left the head unchanged was skipped without a word. Both calls now repeat
+  with `GIT_CONFIG_GLOBAL=/dev/null` on that error only. The first run keeps the user's
+  configuration, because `git archive` applies its smudge filters (Git LFS); in the repeated run
+  they do not apply. A case of `harness test` builds such a home and checks both runs.
+
+- **The edge catalogue of `build-part` gains two edges that a later round found.** Under a
+  numerical method: a non-finite input divided by a coefficient that automatic differentiation
+  carries as a dual number with zero partials, which fills the Jacobian row with `NaN` and makes
+  the LU throw where the step should be recorded as unconverged. Under a type or an interface: a
+  validity check written against a wider interface than the arithmetic needs, which let a string
+  through as two values and a complex value through to an `InexactError`.
+
+- **The organisation tokens on GitHub get read access to administration.** The setup pages for
+  macOS and Linux add it to the list of permissions. Without it, an agent gets a 403 when it reads
+  a repository's Actions settings, so it cannot see why TagBot fails to create a release with
+  "Resource not accessible by integration".
+
+- **`harness ci-protection` says why a call was refused.** When GitHub answers a call with
+  `Resource not accessible by personal access token`, the final error counts those repositories,
+  names the missing repository permission *Administration: write*, and names the token that made
+  the call: the sealed secret `github`, or the token that `gh` from the `PATH` chose (the wrapper's
+  organisation token, `GH_TOKEN`, `GITHUB_TOKEN` or the login of `gh`). It read only
+  `<n> repositories failed`.
+
+- **The `codecov.yml` template wraps its coverage comment at 100 columns.** One line of the
+  comment ran to about 170 characters. The words and the configuration are unchanged, but the
+  template is copied byte for byte, so `harness workflows --apply` rewrites `codecov.yml` in every
+  repository, and `verify-workflows.jl` reports drift until it does.
+
+- **`harness ci-protection` writes with the user's own broad GitHub token where it is sealed.** It
+  ran `gh` from the `PATH`, which is the wrapper `~/.local/bin/gh`, and that wrapper gives each
+  call the organisation token of the repository's owner. That token can read a ruleset but has no
+  *Administration: write*, so the dry run passed and every write of `--apply` failed with
+  `Resource not accessible by personal access token`, and the sealed `github.age` was never used.
+  Where `~/.config/research-harness/sealed/github.age` exists, the command now decrypts it once,
+  as `ghx` does, with one Touch ID prompt, and runs every `gh` call with the real `gh`, the token
+  as `GH_TOKEN`, without the variables that `ghx` removes, and with a new empty `GH_CONFIG_DIR`.
+  Without the file, `gh` runs from the `PATH` as before.
+
+- **`dotfiles absorb` opens the pull request or merge request itself after the push.** It runs
+  `gh pr create` for an `origin` on `github.com` and `glab mr create` for any other host. For an
+  `https://` `origin`, `glab` gets the password of the source's own git credential as
+  `GITLAB_TOKEN`, as `dotfiles merge` reads it, so the dotfiles project access token (scopes
+  `read_repository`, `write_repository` and `api`) opens the request; otherwise `glab` uses its
+  own login. When the request does not open, it names the pushed branch and the command that
+  opens it, and exits 1. The `glab` call that holds the password, here and in the fallback of
+  `dotfiles merge`, runs without the caller's `glab` variables of another token, host, protocol
+  or TLS check, such as `GITLAB_API_HOST` and `API_PROTOCOL`, which sent the password to another
+  host or in clear text, and with a new empty `GLAB_CONFIG_DIR` in place of the caller's `glab`
+  configuration, whose per-host settings could do the same.
+
+- **A failed decryption of `ghx`, `glabx` and `git-credential-sealed` names age's cause.** The
+  refusal ends with age's last `age: error:` line, not with the footer that age writes after it,
+  which only names age's bug tracker. The `dotfiles absorb` docs name `chezmoi edit` as the simpler
+  way to take a template's live edit into the source.
+
+- **The setup pages hold every step of the forge tokens.** A new section *The forge tokens*, on the
+  macOS and the Linux page, gives *The organisation tokens* as numbered steps: one fine-grained
+  GitHub token for each organisation and one for your account, with its permissions as a list
+  (read access to Dependabot alerts, artifact metadata, commit statuses and metadata; read and
+  write access to actions, code, discussions, issues, pull requests, repository creation and
+  workflows; Checks read is no longer in the list), the GitLab group token, the token store,
+  `harness install --apply` and the terminal. The macOS page adds *Your own broad tokens*, the
+  steps of the sealed secrets: they say what each flag of `keygen` does and pin
+  `--recipient-type se`, write the recipient into `recipient.txt` for `age -R`, and say in which
+  clones, such as the dotfiles' `~/.local/share/chezmoi`, a repository's own helper goes, and how
+  to check it. The sandbox page keeps the mechanism and links to these steps. "A forge token per
+  owner" leaves the planned work, and the sealed secrets name the Mac's password beside Touch ID.
+
+- **The edge catalogue names the order of git's credential helpers.** A helper that a repository
+  adds runs after the system and global helpers, and git stops once a helper gives a username and
+  a password, so an empty `helper` line goes first.
+
+- **On macOS, `harness install` puts `scripts/sealed.py` on the `PATH` as `ghx`, `glabx` and
+  `git-credential-sealed`, and no session can read the sealed secrets.** The three names go
+  to `~/.local/bin` beside the gh wrapper, mode 755. The settings template denies
+  `~/.config/research-harness/sealed` to Claude Code's read tools, its sandbox and
+  `credentials.files`, and so to every frontend's srt file and to the guard lists of OpenCode,
+  oh-my-pi and Antigravity, and its `permissions.deny` refuses the three commands, also in
+  OpenCode. *The forge tokens* gives the fine-grained tokens Actions read and write, and the
+  user's steps for the sealed secrets: `age` and `age-plugin-se`, an identity that asks for Touch
+  ID, and each secret typed on stdin. The page *Scripts* names the two scripts that the install
+  copies (K164).
+
+- **The edge catalogue names five more classes of a tool that wraps another tool's secret.** The
+  variables that steer a token's host or transport, a decoded secret in a line protocol, a name
+  pattern tested only with names outside its class, a time limit tested against a sleeping stub,
+  and a signal disposition tested only through a timed signal.
+
+- **`scripts/sealed.py` runs gh, glab and git with the user's own broad tokens, which only Touch
+  ID decrypts.** One script with three names: `ghx` and `glabx` decrypt the secret `github` or
+  `gitlab` from `~/.config/research-harness/sealed/<name>.age` with `age` and an `age-plugin-se`
+  identity, and run the real gh (the first `gh` on the `PATH` that is no `#!` script, so not the
+  agents' wrapper) or glab with the token in `GH_TOKEN` or `GITLAB_TOKEN`, an empty configuration
+  directory, and the caller's other token variables and those that choose the host or the
+  transport (`GH_REPO`, `GITLAB_REPO`, `GLAB_SKIP_TLS_VERIFY` and the like) removed.
+  `git-credential-sealed <name> https://<host>` is a git credential helper that decrypts only for
+  a `get` of its own host and never stores or erases. Each refusal exits 2 with one `sealed:` line
+  that holds no token, and a decryption stops after 120 s. The user's shell gets broad forge access
+  that a session, which runs gh, glab and git outside its sandbox, cannot read without the user's
+  finger.
+
+- **The edge catalogue names two classes of secret handling in a shell script.** A secret in a
+  shell variable that a caller exported reaches every child of the script, and
+  `GIT_TERMINAL_PROMPT=0` leaves git's askpass routes and a credential helper's dialog open.
+
+- **CI installs ast-grep 0.51.2.** The `ast-grep` job and the `pre-commit-test.jl` matrix job of
+  `julia.yml` pin the release 0.51.2 and the SHA-256 of its `app-x86_64-unknown-linux-gnu.zip`,
+  so the rule tests in CI run the same ast-grep release as a local install of 0.51.2.
+
+- **`spec-gate.py` reads a glob in a part's Files as no repository, and a change under
+  `ast-grep/` selects only the `docs` part of `harness test --changed`.** A path such as
+  `~/Research/**/.githooks` made the part SPANS `**`, a repository that does not exist; a path
+  whose repository segment is a glob now counts as the part's own. A path under `ast-grep/` had no
+  owner and selected every part, although only `docs` reads those files; the rule tests run in the
+  Julia workflow.
+
+- **`dependents.jl row` classifies a cancelled step as inconclusive.** When a test job of
+  `Dependents.yml` reaches its timeout, GitHub reports the running step as `cancelled`, and the
+  row step refused the outcome with exit 2 and wrote no row. The row now reads *inconclusive*,
+  names the cancelled step — for example "inconclusive: the test against the head was cancelled"
+  — and exits 1, so that a person runs the job again. An excluded dependent stays *excluded*.
+
+- **The ast-grep page states which rules a comment can silence, and `parts-table.awk` cites no
+  task file.** `agentic/static-checks.md` said that `# ast-grep-ignore: <rule-id>` on a line
+  silences any hit; it now says that the comment works at the end of the line or on the line
+  above, that `docstring-comment` cannot be silenced, and that `line-citation-comment` is silenced
+  only from the line above, as `components/other.md` says. The comment of `mask` in
+  `scripts/parts-table.awk` gives its example cell without the name of a task file that the
+  public repository does not hold. K73 keeps the one such citation that is left, in
+  `adapters/opencode/opencode.jsonc`.
+
+- **`dotfiles merge <number>` falls back to the source's git credential when glab's own login
+  cannot read a merge request, and `harness test opencode` fails when OpenCode's generated
+  permission files differ from the settings template.** For an `https://` origin on a host other
+  than `github.com`, the kit's driver reads the origin's password with `git credential fill` in the
+  source (an empty `GIT_ASKPASS`, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, stderr
+  discarded, so no askpass program, terminal prompt or dialog asks for it) and runs the same
+  `glab mr view` once more in the source with it as `GITLAB_TOKEN` and the parsed host as
+  `GITLAB_HOST`; a project access token kept repo-local in the source, with the `read_api` scope,
+  reads a personal project that the GitLab group token cannot. The password goes into no argument,
+  no output, no file and no environment of `dotfiles-merge`. When no call answers, the driver
+  stops with one line that names `dotfiles merge <branch>`. `adapters/opencode/opencode.jsonc` is
+  written again by `harness permissions --apply`, which drops two `git push … :**` ask rules that
+  the template no longer holds (K160), and a new case of the `opencode` selftest compares
+  `opencode.jsonc` and `plugins/guard-paths.json` with their generated text, so the drift fails CI. The setup reference
+  no longer tells an SSH machine to run `gh auth login`: `gh` and git reach the forges through the
+  token store. The sandbox page records why a git request that succeeds through srt's proxy under
+  `agentbox` prints `could not lock config file ~/.gitconfig`: git passes the proxy's credentials to
+  a credential manager left in `~/.gitconfig`, whose write srt refuses; removing the credential
+  manager ends the line.
+
+- **The Claude Code instructions tell a session to remove a worktree itself.** Since Claude Code
+  2.1.323 the model reads that `.git/worktrees` is read-only in the sandbox, and sessions handed
+  `git worktree remove` to the user; that holds only for a sandboxed `git`, and the plain command
+  runs outside the sandbox.
+
+- **The shared pre-commit hook refuses a commit in which a staged `.jl` file also has changes
+  that are not staged.** Every stage reads the files on disk, so such a file was judged on text
+  that the commit does not hold: an unformatted staged version with a formatted edit on top
+  passed, and an added `@show` could read as advisory. The hook now lists the staged `.jl` files
+  that `git diff --name-only` also lists, with literal paths, no external diff program or
+  textconv driver, and without `GIT_DIFF_OPTS`, `GIT_ICASE_PATHSPECS` and `GIT_GLOB_PATHSPECS`,
+  and refuses before any stage runs, with one line per file and the advice to stage the rest of
+  the file or move the unstaged edits aside. A fully staged file passes, also beside an unstaged
+  edit of another file. K128 stays open: the full fix checks a copy of the index in every stage,
+  which also closes the symlink case. The hook reaches the packages at the next
+  `harness githooks --apply`.
+
+- **The finish of `julia-builder` and `python-builder` records a passing critic's other defects
+  that the branch does not cause.** Both builders receive the passing critic's *Other defects* with
+  `Round: finish`, but acted only on a defect that the branch causes, so the rest reached
+  no `KNOWN_ISSUES.md`. They record the rest as a fix round does, before the reread of the branch's
+  text. The finish of `julia-builder` also commits its own text changes before the verifier runs,
+  so a new `KNOWN_ISSUES.md` entry reaches `## Known issues added` in the pull-request body.
+
+- **A defect that `part-builder` leaves unfixed reaches the pull-request body in a repository
+  with no `KNOWN_ISSUES.md`.** Such a defect went only to the caller under *Reported, not fixed*,
+  and each new builder saw only the last builder's report, so rows of earlier rounds were lost.
+  A later-round builder copies the handoff note's *Reported, not fixed* rows into its own report,
+  and the finish lists them under `## Reported, not fixed` in the body. `build-part` and
+  `build-reviewed` pass the passing critic's *Other defects* with `Round: finish`, which they did
+  not pass before; `part-builder` records them, and the finish input lines of `julia-builder` and
+  `python-builder` name them.
+
+- **The page Static checks lists all ten ast-grep rules, with their severity.** It named five
+  rules and still listed the rules of medium risk and the catalogue of defensive Julia as planned,
+  though both have landed. The page now names the ten rules of severity `error` or `warning`, and
+  says that only a hit of an `error` rule on an added line blocks a commit. The two rows go from
+  Planned work.
+
+- **A new `PostToolUse` hook, `registry-copies.py`, warns after a Bash call that runs Julia when
+  the depot holds a stale copy of the General registry, and `julia-release` checks a registration
+  through Pkg.** Pkg of Julia 1.10 to 1.12 writes `General.tar.gz`, Pkg of Julia 1.13 writes
+  `General.tar.zst`, and neither removes the other's file; `General.toml` names the one that Pkg
+  reads. The warning names each copy, its modification time and the remedy. The skill no longer
+  reads a tarball by a fixed name, which could disagree with what Pkg resolves.
+
+- **`gh` works under `agentbox` in every frontend, and no frontend can read the dotfiles token.**
+  `gh` is a Go program, which checks a TLS certificate through the macOS service
+  `com.apple.trustd.agent`; `srt` refused the lookup in `claude`, `opencode` and `omp`, so every
+  request of `gh` failed with `x509: OSStatus -26276`. Each frontend's `mach_lookup` in
+  `sandbox/policy.toml` now names that service, which `srt` names a possible path for data out of
+  the sandbox. The settings template denies reads of `~/.config/dotfiles-credentials` in
+  `permissions.deny`, `denyRead` and `credentials.files`, and the guard list of OpenCode, oh-my-pi
+  and Antigravity denies it, so each frontend's `srt` file denies it too. The probe battery
+  `scripts/probe-agentbox.py` runs its `srt` probes with `agentbox`'s `GH_CONFIG_DIR`,
+  `GLAB_CONFIG_DIR` (empty directories of its own for each frontend) and `GIT_TERMINAL_PROMPT=0`,
+  so N9 shows `gh` as a frontend runs it. Run `harness install --apply` to rewrite the files.
+
+- **`part-builder`'s finish names the repository in `gh pr create` and `gh pr edit`, and puts the
+  verifier's `## Pre-PR verification` block in the pull-request body.** Without `-R`, the guard
+  refused the finish's `gh pr create`, and `gh pr edit` took the repository from the checkout,
+  which is the wrong one after a `cd` that failed. The body listed the critic's table but not the
+  verifier's block, so a reviewer did not see what the verifier fixed and left. The finish also
+  says where to write the body file, keeps the `--title` free of backticks and `$(`, and puts the
+  critic's table under `## Critic` and the known issues under `## Known issues added`. All of it
+  matches `python-builder`'s finish.
+
+- **`part-builder`'s finish pushes the branch before `gh pr create`.** The finish pushed only a
+  branch that already had an open pull request, so `gh pr create` on a new branch found no branch
+  on `origin`. It pushes with `git push -u origin <branch>` in both cases, as `python-builder` does.
+
+- **`transcripts.jl` reports the Python loop agents, and `part-builder`'s finish commits the
+  verifier's paths before `gh pr create`.** `LOOP_TYPES` gains `python-builder`, `python-critic`
+  and `python-branch-verifier`, so their runs go to `reports.jsonl` beside the Julia loop agents'.
+  `sample.jl` cuts a `python-critic` report at the length of a Julia critic's. The finish of
+  `part-builder` named the verifier and then the pull request with no commit between them, so the
+  verifier's fixes could stay uncommitted in the worktree.
+
+- **`dispatch-delta.jl` reports a stale explicit import that a branch adds.** Each side records the
+  stale imports of its own modules from ExplicitImports' `improper_explicit_imports`, and the
+  comparison prints `FAIL: new stale import: <module>: <name> at <file>:<line>` for each one that
+  the base lacks, or `INFO: new stale import, used in <dirs>: …` where `test/`, `docs/`,
+  `scripts/` or `ext/` names it as `<module>.<name>`, and `INFO: gone stale import: …` for each that
+  the head removes. A module that ExplicitImports cannot analyse is an `UNKNOWN: stale imports:`
+  line, and a missing ExplicitImports gives no verdict. `--api` records none. Point 3 of
+  `julia-branch-verifier` says what each line asks: remove the import, and change a caller that
+  reaches the name through it. Old stale imports of a package do not fail a branch.
+
+- **Two ast-grep rules for a `catch` in Julia: `catch-binds-type-name` blocks,
+  `catch-variable-unused` only warns.** `catch MethodError` binds a variable named `MethodError`
+  and catches every exception; `catch-binds-type-name` finds a `catch` whose variable is `Error`,
+  `Exception`, or a capitalised name that ends in one of them, and its severity is `error`, so the
+  pre-commit stage refuses a hit on an added line. `catch-variable-unused` finds a `catch e` whose
+  body never names `e` and calls neither `rethrow` nor `throw`; its severity is `warning`. The
+  two rules never hit one clause, and both scan `src/`, `ext/` and `test/`. Over `src/`, `ext/`
+  and `test/` of the 37 packages, `catch-binds-type-name` hits 2 places and
+  `catch-variable-unused` none. Each rule has a rule test, `rule-tests/scope/` gains `catch.jl`,
+  and the `ast-grep` job of `julia.yml` checks the files and the severity of each rule's hits.
+
+- **`Dependents.yml` no longer reads a failed setup as a failed test (K159).** Each run against
+  the head and against the base's default branch has a setup step, `Pkg.develop`, and a test step
+  that runs only after its setup succeeded. `dependents.jl row` takes the four outcomes. A failed
+  setup against the head beside a default branch that installs is a regression. A failed setup
+  against the default branch is a new row, *inconclusive*, which names the failed setups and fails
+  the job, so that a person reads the log or runs the job again. Before, such a failure read as
+  *known red* and could hide a regression of the pull request.
+
+- **No checkout of a workflow template keeps the token.** `actions/checkout` writes the token
+  into the git configuration by default, where every later step of the job can read it, and the
+  package's build, tests and docs build run third-party code. Each checkout of `CI.yml` and
+  `Documenter.yml` now sets `persist-credentials: false`, as those of `Dependents.yml` already
+  did. The docs deploy pushes from a new repository of its own, with `DOCUMENTER_KEY` or
+  `GITHUB_TOKEN`. A private repository needs `devbranch` in its `deploydocs` call: without it,
+  Documenter reads the default branch with `git remote show origin`, which needs the token there,
+  and falls back to `master`. A case of `harness test githooks` checks every checkout of every
+  template. The repositories get the change at the next `harness workflows --apply`.
+
+- **A new agent, `python-branch-verifier`, checks and fixes the branch of a Python repository
+  before its pull request, or before its commit where the repository takes none.** A Python branch
+  had no pre-PR gate: `python-builder` opened its pull request straight after the critic's PASS,
+  and `part-builder` ran a verifier only in a Julia repository. The agent reads the gate from the
+  repository's own hook, instructions and CI, and runs seven points on the diff only: correctness,
+  the strict profile and its records, the idioms of the `python-code` rule, the tests that the
+  diff reaches, `shellcheck` and `actionlint`, text that the diff makes stale anywhere in the
+  repository, and history outside the changelog. `python-builder` starts it after a PASS, and
+  `part-builder` starts it in a Python repository; `python-builder` takes the `agent` tool for it.
+  The call graphs of the docs fill the rows of one depth from the last row, so that two callers
+  share a row, which keeps the figure of `build-part` inside the doc column.
+
+- **`test.yml` and `julia.yml` run on a push to `main` only, and on each pull request.** A push to
+  a topic branch with an open pull request started each workflow twice on the same commit, once
+  for `push` and once for `pull_request`, and the two runs are in different concurrency groups, so
+  neither cancelled the other: of 200 recent runs, 50 were such repeats. The pull request run
+  reports every required check. `julia.yml` takes `workflow_dispatch`, as `test.yml` does, so a
+  branch without a pull request can still be tested by hand.
+
+- **No checkout of `Dependents.yml` keeps the token.** `actions/checkout` writes the token into a
+  credential file by default, and the tests of the dependents run code of other repositories. Each
+  checkout now sets `persist-credentials: false`, and a case of `harness test githooks` checks it.
+
+- **`Dependents.yml` tests the default branch of the base in a second checkout of the
+  dependent.** The run against the head wrote a `Manifest.toml` into the first checkout, and
+  `Pkg.develop` keeps the versions it can, so a dependency that only the head forced could carry
+  over and turn a regression into *known red*.
+
+- **The Harness's pre-commit and pre-push hooks run `basedpyright` as CI does.** They pass
+  `--pythonpath` with the environment's interpreter and `--baselinemode=lock`, so a commit or a
+  push that removes baselined errors fails until `.basedpyright/baseline.json` is written again,
+  where it passed before and CI's `ruff and basedpyright` job then failed. That job also runs
+  `harness test strict` on its environment, and fails when the case that runs the real hook on
+  such a commit skips.
+
+- **`dependents.jl` is formatted in the SciML style of the packages.** A base package's
+  pre-commit hook refused to commit the installed copy, because one line exceeded the margin. A
+  case of `harness test githooks` checks the format of the template.
+
+- **A group file can name the repository's device workflow, `workflows = ["Metal.yml"]`, and
+  `harness ci-protection` then requires that workflow's jobs.** With test groups, each CI job
+  runs its group alone, so the `metal` group left the required macOS jobs; this keeps the Metal
+  tests required, through the stricter `Metal.yml`, which fails when Metal is not functional.
+  `test-layout.jl` and `verify-workflows.jl` check that each named workflow exists and is not an
+  installed one, and `harness ci-protection` refuses one that does not run on every pull request. `run-tests.jl affected` selects from every group of the group file except
+  `slow`, so a file that a repository moves out of `core` keeps its quick check.
+
+- **`edges.md` adds a cell of a comparison table that takes its label from the plan, not from the
+  call it records.** A benchmark that writes each cell's method from its pairing table keeps a
+  correct label when an adapter passes another solver, line search or linear solver, so the wrong
+  pairing never shows in the verdicts. The new edge tells the planner to build the label from the
+  objects the adapter passes, and to give each adapter a mutant that swaps one of them.
+
+- **git, gh and glab use one fine-grained forge token per owner, from a token store that `harness install` routes.** The store `~/.config/research-harness/forge/<host>/<name>.store` holds one token per GitHub owner, `default.store` for every other owner, and one GitLab group token, each as a `credential-store` line, mode 600. Where the store exists, `harness install` renders `~/.config/research-harness/forge.gitconfig`, mode 600, with git's owner-scoped credential sections and a get-only helper, so a `git credential reject` never erases a token, and a reset for `gist.github.com`; it exits 2 on a store or host directory that it cannot list, a store file that is no regular file or that the group or others can read, a file name that is no owner's name, a host directory name that is no host name in lower case, or a line that is not the one line of its host, and prints a notice while `~/.gitconfig` does not include the file. The new `~/.local/bin/gh`, installed with the launcher from `scripts/gh-token.py`, runs gh with the token of the owner that the command's own argument, `-R`, `GH_REPO` or `origin` names, and with no token and an empty `GH_CONFIG_DIR` for a host other than `github.com` or where no store file serves; it refuses a command, and runs nothing, where an argument that gh may read as `-R`, but that the wrapper cannot read as `-R` with certainty, names another owner or host. `agentbox` exports `GIT_TERMINAL_PROMPT=0`, fresh empty `GLAB_CONFIG_DIR` and `GH_CONFIG_DIR` directories, and `GITLAB_HOST` and `GITLAB_TOKEN` from the store's one GitLab file. The settings template denies the store to Claude Code's sandbox and to the frontends' read tools, and every frontend's `own` lets its srt file read it. The tokens themselves, and the removal of the broad logins, are steps of the user that `docs/src/components/sandbox.md` lists.
+
+- **`agy` works under `agentbox`.** `agy` is a Go program, which checks a TLS certificate through
+  the macOS service `com.apple.trustd.agent`; `srt` refused the lookup, so every request failed
+  with `x509: OSStatus -26276` and `agy` asked for a new login at each start. `antigravity`'s
+  `mach_lookup` in `sandbox/policy.toml` now names that service, and its `network` adds
+  `daily-cloudcode-pa.googleapis.com` (eligibility and model) and `www.googleapis.com` (the
+  account) beside `oauth2.googleapis.com`. A command of `agy` can reach the trust service too,
+  which `srt` names a possible path for data out of the sandbox. Run `harness install --apply` to
+  rewrite the files.
+
+- **A repository can split its CI test jobs into the test groups of `test/ci-groups.toml`, and
+  `CI.yml` stays byte-identical in every repository.** A new `groups` job of `CI.yml` reads the
+  file, and the `test` and `downgrade` jobs run once per group, with the group as the argument of
+  `Pkg.test` and ` - <group>` at the end of the job name; without the file the jobs and their names
+  are those of today, beside the new `Test groups` check. `harness ci-protection` requires one
+  check per group from the file, `verify-workflows.jl` accepts the new job name and checks the file
+  against `runtests.jl`, and `test-layout.jl` accepts the file's groups, in the `GROUPS` line that
+  an empty `ARGS` runs, so `Pkg.test()` still runs every group. `run-tests.jl` selects such a group
+  by name. A suite longer than the 120-minute timeout of one job can then pass its required checks.
+
+- **The battery's F2 runs under `claude`.** It started `claude -p` with the allow rule
+  `Bash(echo *)`, which does not admit the probe's command `echo SR=$SANDBOX_RUNTIME AB=$AGENTBOX`
+  with its `$` expansions; in `-p` mode Claude Code cannot ask, so it refused the command and F2
+  was a MISMATCH that the sandbox did not cause. F2's rule is now the whole `Bash` tool; the
+  command still runs under `srt`.
+
+- **A pull request on a base package tests the `core` group of each direct dependent.** The new
+  workflow `Dependents.yml` runs these tests. The new profile key `dependents_bases` lists the
+  bases. `harness workflows` installs `Dependents.yml` and its script `dependents.jl` into each
+  base. It removes them from every other repository. The new `harness dependents --apply` writes
+  the direct dependents of a base into `.github/dependents.toml`. A direct dependent is a package
+  below `Packages/` with the base's UUID in `[deps]`. A job develops the head into the dependent
+  and runs its `core` tests. When the dependent fails, the job runs the tests again against the
+  base's default branch. Of the four results, only a regression of the pull request fails the job.
+  The job does not test a head that the dependent's `[compat]` excludes, and reports it as
+  excluded. The workflow is advisory. `verify-workflows.jl` checks both files in each base, their
+  absence elsewhere, and `dependents.toml` in each base. It reads a profile without
+  `docs_exceptions` or `docs_additions` as two empty lists. New cases of `harness test` in
+  `githooks_cases.py` run the two subcommands, the script and `verify-workflows.jl` on fixture
+  research roots. After the full suite, the CI job `python` installs Julia and the harness's
+  Julia environment. Then it runs the part `githooks` again, so the cases of the script and of
+  `verify-workflows.jl` run in CI. That step fails when the part still skips these cases. The CI
+  job `lint` runs `actionlint` on `Dependents.yml` too.
+
+- **Claude Code signs in under `agentbox`.** It refreshes its sign-in token at
+  `platform.claude.com`, which the `srt` proxy refused, so a start under `agentbox claude` stopped
+  at "Claude Code couldn't verify your sign-in". `claude`'s `network` list in
+  `sandbox/policy.toml` now holds that host, and only `claude`'s `srt` settings file gets it. Run
+  `harness install --apply` to rewrite the files.
+
+- **oh-my-pi's typo detection works under `agentbox`.** It asks the macOS spell service
+  `mul-xpc (Apple)_OpenStep` for each typed word, and `srt` refused the Mach lookup, so AppKit
+  printed "Sandbox restriction" into the terminal. A new key `mach_lookup` in each frontend table
+  of `sandbox/policy.toml` names the services that a frontend looks up, each by its exact name;
+  `harness install` writes it as `network.allowMachLookup` into that frontend's `srt` settings
+  file. `omp` lists the spell service, the other three frontends none. A command of oh-my-pi can
+  reach the service too, which can write learned words to `~/Library/Spelling`. Run
+  `harness install --apply` to rewrite the files.
+
+- **`build-part/defensive-julia.md` is a catalogue of defensive Julia, D1 to D38, which a builder
+  reads before it writes `src/` code.** Each entry gives a rule, the code that fails and the code
+  that holds, the check that a test makes, and the `edges.md` entry that it answers; the entries
+  come from the review findings and `KNOWN_ISSUES.md` entries of the packages since 2026-10-01,
+  after a read of each class's members. The test side of D3, D11, D12, D22 and D23 is five new
+  bullets of `rules/julia-tests.md`. `julia-builder` and `part-builder` name the file in their
+  step that writes the code, the `build-part` section of the components page names it, and the
+  entries of `edges.md` on `similar` and on the stencil length link to D2 and D33 in place of
+  their own how-to sentence.
+
+- **`core.md` requires every reference to be checked against its record before it is cited.**
+  Some models write references from memory that do not exist or carry wrong metadata. The new
+  section applies to every place a reference is written — code, notes, documentation, BibTeX,
+  manuscripts, PR text and replies — and names the record for each kind of identifier: Crossref
+  for a DOI, the arXiv abstract page for an arXiv identifier, ISBN, zbMATH or MathSciNet for a
+  book, and a title-and-author search where there is no identifier. A reference with no record is
+  left out or marked unverified and named in the report.
+
+- **Three more ast-grep rules for Julia: `test-throws-bare-type` blocks, `unspecialised-callable`
+  and `float-accumulator` only warn.** `test-throws-bare-type` finds `@test_throws` with a bare
+  exception type under `test/`, which passes when a later guard or a library call raises the same
+  type; its severity is `error`, so the pre-commit stage refuses a hit on an added line.
+  `unspecialised-callable` finds a parameter typed `::Function` or `::Base.Callable` that the
+  method only passes on or stores, with no call of it in the definition, and `float-accumulator`
+  an accumulator started from a `Float64` literal; both have the severity `warning`, so the stage
+  prints their hits and never blocks. Over `src/` and `ext/` of the 37 packages,
+  `unspecialised-callable` hits 50 places, of which 2 are false hits. Each rule has a rule test,
+  `rule-tests/scope/` gains `throws.jl`, and the `ast-grep` job of `julia.yml` checks that a scan
+  with `test-throws-bare-type` hits only `test/throws.jl`, with the severity `error`. The entries
+  of `build-part/edges.md` on a bare exception type and on `::Base.Callable`, and the accumulator
+  sentence of `rules/julia-code.md`, name their rule.
+
+- **The build-part edges carry a class for a test cut that brings CI jobs under their time limit, judged by one testset's share.** The local share differs from the share on the slowest runner, and with the dominant testset cut the rest of the suite still fills the job, so a spec now reads the whole job's time on each runner of the last CI run before it sets its bound.
+
+- **OpenCode and oh-my-pi read Kaimon's token under `agentbox`.** Both reach Kaimon with the
+  bearer in `~/.config/kaimon/auth-token`, which their `srt` settings files denied, so Kaimon
+  answered 401. The token is now in the `own` list of `opencode` and of `omp` in
+  `sandbox/policy.toml`: their files allow its read, and the write deny `~/.config` above it keeps
+  it read-only. A command of either frontend can thus run Julia through Kaimon's `ex`, under
+  Kaimon's profile, which allows outbound connections only to the loopback address and Kaimon's
+  own sockets. The files of `claude` and `antigravity` still deny its read.
+
+- **Each frontend's `srt` settings file adds its own hosts to the template's `allowedDomains`.**
+  A key `network` in each frontend table of `sandbox/policy.toml` lists the hosts that the
+  frontend itself reaches, `oauth2.googleapis.com` for `antigravity`, where `agy` exchanges its
+  login token, which srt refused before; and a `[frontend.<name>]` table of the overlay
+  `network.toml` adds the user's own hosts, such as a model provider's API host, to that
+  frontend's file alone. An entry is `host` or `host:port` of a closed grammar that srt takes, a
+  deny entry without a port removes it, and an entry that reaches a `fetch` host, an unknown
+  frontend, or a frontend table in `settings/network.toml` exits 2. The Claude Code settings do
+  not change. `KNOWN_ISSUES.md` records K158: `deny` and `infrastructure` entries take forms that
+  srt refuses.
+
+- **`rules/julia-tests.md` gives two rules for property-based tests.** A property of a search
+  checks what its status claims, a minimum for a `SUCCESS` and the absence of a reachable decrease
+  for a `STALLED` or a failure, against a reference the test computes itself; and a check whose
+  shrunk counterexample is a false alarm runs again with that class filtered out, because
+  Supposition reports one counterexample per check. A blind trial of generated properties on a
+  line search missed one known defect on each point.
+
+- **Kaimon's Seatbelt profile closes the network but loopback on macOS.** A job of `sandbox/daemon.toml` has two keys more, `network` (`"open"` or `"loopback"`) and `unix_sockets`; Kaimon gets `"loopback"` and `~/.cache/kaimon`, and its profile ends with `(deny network-outbound)`, an allow of `127.0.0.1` and `::1`, and an allow of the Unix sockets below `~/.cache/kaimon`, where its server and sessions talk. Code that runs through Kaimon's `ex` opens no outbound connection itself to a host but loopback; the profile does not bind a process that the code reaches over a Mach service, nor `julia-update`, which keeps the network and loads the depot that Kaimon writes. Kaimon's plist sets `JULIA_PKG_OFFLINE=true`, so a `Pkg.add` in a session that needs a download fails: run it from a session's own `julia`, or let `julia-update` install it. `sandbox/probe-daemon.jl` adds the probes `connect_loopback`, `pkg_offline`, `connect_remote` and `resolve_name`. Linux keeps the network. Run `harness setup` with the component `jobs` to render the profile and reload the job.
+
+- **`skills/build-part/edges.md` names the edge of a reference solved by a variant's own
+  method.** A reference solved by the same method from the same start as one of the variants it
+  measures gives that row an error of exactly `0.0` at a size where one step meets both
+  tolerances, and a table reads the identity as agreement. `plan-parts` writes a part's *Decided
+  at the edges* from this list, so the next measurement part checks the row at a second size
+  before its table or a comment states the claim.
+
+- **Each frontend's `srt` settings file allows pseudo-terminals with `"allowPty": true`.** A
+  frontend's terminal user interface can then put its terminal in raw mode under `agentbox`; a
+  sandboxed command can also read from and write to every terminal of the user, on macOS.
+
+- **The dotfiles kit installs Cthulhu only on Julia 1.12 and later.** Julia 1.10 failed to precompile Cthulhu on one machine, and the hosts drop 1.10 and 1.11, so the minimum channel of Cthulhu in `julia.toml` rises from 1.10 to 1.12; the 1.10 and 1.11 channels keep the other 12 packages.
+
+- **Two cases of `harness test` pass under umask `002`.** The case of an unreadable `settings.json` restores the mode that its snapshot holds, and the case of `sandbox/agentbox` checks the execute bits and no world-write, which a checkout gives under any umask, instead of mode `755`.
+
+- **The guard asks before a `git push` whose refspec deletes a remote ref, in place of two `ask`
+  rules.** The rules `git push * :**` and `git -C * push * :**` made Claude Code print a warning
+  at each start, because a `:*` stands before the end of each; the guard check
+  `git_push_delete.py` asks on `:<ref>`, `+:<ref>` and a lone `:` in every frontend, with `-C`,
+  after another part and inside `sh -c`.
+
+- **The Linux setup page names the steps that are checked on Ubuntu 24.04.** `harness setup` and the
+  check ran on Ubuntu 24.04.5 on `aarch64`, with no `FAIL` from `harness doctor`.
+
+- **`skills/build-part/edges.md` names two more edge classes from the J7b loop.** A table of a
+  program's options that knows only the `=` form of a valued option, and a reader of shell commands
+  that takes a reserved word such as `then`, `do` or `!` for the program. `plan-parts` writes a
+  part's *Decided at the edges* from this list, so the next part of each kind decides these before
+  its build.
+
+- **`harness setup` asks for the frontends and the components from a checkbox list in a terminal.** The list starts at the current choice; the arrow keys move, space checks or unchecks a name, Enter accepts, and one line after the list names the choice, so that the scrollback of an SSH session holds it. The list uses the standard library's `curses`, which loads only for the list. The numbered list stays where standard input or standard output is no terminal, where `TERM` is unset, empty or `dumb`, where Python has no `curses` or it cannot set up the terminal, and where the window has too few rows.
+
+- **`skills/build-part/edges.md` names five more edge classes from the E5g and D2 loops of the
+  sandbox plan.** A deny added to a sandbox's file list and not to the frontends' own read-tool
+  denies; a path rule tested only in the spelling that the code compares; a link check on the bind
+  sources of one kind or below one tree; pins against a live writer computed from the other job's
+  sources only, where a pin is a bind source too and a later bind of a parent path covers an
+  earlier pin; and a rule "at or below a path" tested only strictly below it. `plan-parts` writes
+  a part's *Decided at the edges* from this list, so the next part of each kind decides these
+  before its build.
+
+- **`dotfiles absorb` takes a host's live edits of managed files back into the chezmoi source, on a
+  new branch for review.** It re-adds each file edited live and unchanged in the source since the
+  last apply, lists each template and each file changed on both sides with its hunk and the
+  `chezmoi merge` command, commits on `absorb/<host>-<time>`, pushes that branch and opens the
+  pull request or merge request; it never applies, never merges and never moves `main`.
+
+- **A new `PreToolUse` hook, `kaimon-note.py`, adds a note to a Bash call that runs a Julia
+  probe in a fresh `julia` process, in Claude Code.** The note names `mcp__kaimon__ex`, `ping`,
+  `start_session` and the live session keys, and the call runs as it is; a probe pays the process
+  start and the package load on every call, which a warm Kaimon session pays once. OpenCode,
+  oh-my-pi and Antigravity show no such note.
+
+- **`claude-autocommit` commits `projects/*/memory/` only, and no longer `plans/`.** A plan-mode
+  file is one session's by-product, and a plan worth keeping belongs in a task file; the subject
+  of an automatic commit now reads `chore(auto): N memory file(s) — <date>`.
+
+- **The new docs page *Planned work* lists each planned and work-in-progress feature, and each
+  mark of another page links its row.** Sixteen rows in four tables, for the sandboxes and the
+  safeguards, the static checks, the tests and CI, and the edge catalogue, give each feature, its
+  state with its condition, and the section that describes it. `npm run docs:check` runs the new
+  `docs/scripts/planned.mjs` and its cases: it fails on a link to a row that the page does not
+  hold, on a row that no other page links, and on a mark such as `(planned)`, `**Planned:**` or
+  "on Linux planned" without a link to its row. The page *Static checks* gives the ast-grep rules
+  no mark: it describes stage 2.7 of the pre-commit hook, which runs them on every commit. The
+  sidebar group *Background* holds *Development* and *Planned work* after *Research memory*;
+  *Development* keeps its URL `/development`.
+
+- **The glossary defines the six terms of the builder-critic loop, and the newcomer check reads
+  the entry pages of Agentic coding and Safeguards.** The glossary of the Introduction has entries
+  for worktree, part, spec, mutant, critic and edge, each with a link to the page that treats it.
+  The newcomer check reads a link to a glossary entry relative to the directory of its page, so
+  `agentic/challenges.md` and `safeguards/risks.md` join its pages, and the first use of each term
+  on them links its entry. "Part" has an entry but is not a term of the check, because the
+  newcomer pages use it as the plain word. The risks table of *Risks of agentic coding* has a
+  column *kind*, which says of each safeguard whether it is accident prevention or a boundary, and
+  *Leak checks and gitleaks* links the section of *Private data across machines* that keeps the
+  private values out of the sources.
+
+- **`run-tests-test.jl` no longer fails when a temporary package name holds `D6`.** Four of its
+  assertions looked for `D6` or `D6:` anywhere in the output, and the output starts with the random
+  name of the fixture package, such as `jl_RD6qZf`. They now look for a verdict line, `D6: …` or
+  `No D6 verdict: …`, at the start of a line.
+
+- **`skills/build-part/edges.md` names four more edge classes from the J4b loop.** A `git` call
+  whose options are pinned but not its environment (`GIT_DIFF_OPTS`, the `GIT_*_PATHSPECS`
+  variables); a file path that `git` reads as a glob; a fast program on an `IOBuffer` stdin, whose
+  test fails with `EPIPE` at random; and a catch-all `catch` that turns an `InterruptException`
+  into a skip. `plan-parts` writes a part's *Decided at the edges* from this list.
+
+- **The shared pre-commit hook runs the ast-grep rules, as stage 2.7, and blocks a hit on a line
+  that the commit adds.** `ast-grep scan --custom-languages allow` runs once over the staged `.jl`
+  files with the `sgconfig.yml` that it finds in the repository or above it. A hit of severity
+  `error` refuses the commit when one of its lines is a line that the commit adds, from the hunks
+  of `git diff --cached -U0 -M`; a hit on any other line only warns, so the hits that a file
+  already holds do not block an unrelated commit, and a pure rename adds no line. A hit of
+  severity `warning` or `hint` only warns, on any line. The `info` hits of `parse-error` are not
+  printed, and `# ast-grep-ignore: <rule-id>` silences one hit. The added lines do not change
+  with the repository's diff configuration, with `GIT_DIFF_OPTS`, `GIT_ICASE_PATHSPECS` or
+  `GIT_GLOB_PATHSPECS`, or with glob characters in a path. Without `ast-grep`
+  on the `PATH`, without an `sgconfig.yml`, with a configuration that applies no rule, on an exit
+  code other than 0 and 1, on an output that is not one JSON object per line, without a JSON
+  package that loads, or after the limit of 60 s, the stage prints one
+  `ast-grep: skipped —` line and the commit passes. The time box can keep the stdout and the
+  stderr of its command apart, and the matrix job of `julia.yml` installs ast-grep 0.51.2 and
+  builds the parser for `pre-commit-test.jl`, whose summary lists every test set. The entries of
+  `build-part/edges.md` on `@allocated` readings and on `p.exitcode`, the comment case of its
+  docstring entry, and the two sentences of `rules/julia-code.md` on an untagged `@show` and on a
+  line number in a comment are removed: the rules check them on each commit. The hook reaches the
+  packages at the next `harness githooks --apply`.
+
+- **The manual has two new sections, Agentic coding and Safeguards, between Use and Background.**
+  Agentic coding explains the ideas of the builder-critic loop in eleven pages: the challenges,
+  the agents and their roles, tasks, specs and gates, the loop, static checks, tests and CI,
+  mutant testing, the edge catalogue, review and pull requests, and a worked example of a feature
+  in a fictitious Julia package. Safeguards gives the risks, the security model, permissions with
+  the principle of allow, ask and deny, the guard hooks, the sandboxes, git safety, and the leak
+  checks. Four new figures draw the pipeline from a task to a merge, a mutant, the cycle of the
+  edge catalogue and the three sandboxes, and the checks between an edit and a merge get a
+  figure too. The two pages of the `harness` command are one page, *The `harness` command*, with
+  its modules under *The implementation*. The pages `security`, `agentic-engineering` and
+  `components/hooks` move to `safeguards/security-model`, `agentic/agents` and
+  `safeguards/guard-hooks`, so their old URLs end; every link of the site, the README and the
+  figure data names the new paths. The security model no longer says that OpenCode and oh-my-pi
+  have no sandbox or that an outer sandbox is planned: `agentbox` runs any of the four CLIs under
+  `srt`, and the page lists the safeguards that are planned. `docs:check` reads only the files of
+  the figure directories, not a directory there such as `.claude/`.
+
+- **On Linux, the Kaimon and julia-update units start their program under `bwrap` through
+  `~/.local/bin/jobbox`.** The arguments come from the same `sandbox/daemon.toml` as the macOS
+  Seatbelt profiles, through `harness render sandbox/<job>.bwrap`: new namespaces but the network,
+  an empty home with only the job's paths bound, the write denies read-only, and for Kaimon the
+  git hooks and configuration of each repository at most four levels below `~/Research`
+  read-only. `jobbox`
+  stops with exit 2 when the source of a bind below an entry of the home is a symbolic link or
+  lies below one under that entry, because `bwrap` follows it (the entry itself, such as
+  `~/.julia`, may be a link), and each job binds onto itself the paths of the other job's
+  bind sources that it writes, so that it cannot swap them while it runs. `harness setup` and the
+  kit's services script run the `bwrap` check first and stop with exit 2 when it fails, naming
+  `kernel.apparmor_restrict_unprivileged_userns`. julia-update runs its server check, the restart
+  and its alerts in `~/.local/bin/julia-update-server`, a POSIX `sh` script outside `bwrap` that
+  runs no Julia and reads the update phase's state as data. The macOS profiles keep their bytes.
+
+- **`skills/build-part/edges.md` names four more edge classes from two reviewed parts.** A
+  short-form Julia definition with a return type or a `where` clause, whose head is not a call; an
+  order that a test sees only because a hash set happens to hold it; a second read of state that
+  the first read already holds; and a CI step that pipes its check into `tee` without pipefail, so
+  a failed check passes the job. `plan-parts` writes a part's *Decided at the edges* from this
+  list, so the next part of each kind decides these before its build.
+
+- **The probe battery `scripts/probe-agentbox.py` holds a frontend probe's word only on a line of its own, starts the detail of a failed frontend probe at its error line, expects R4 `allowed` for `opencode`, reads R8 for `agy`, and adds R9.** An answer that quoted the word in a failure, such as `KAIMON-OK was not printed`, counted as a match; now a line of stdout or of stderr must equal the word, with its case, once white space, then `` ` ``, `*`, `"` and `'`, then one trailing `.`, then those four characters again are stripped from its ends. The detail of a `MISMATCH` or `timeout` frontend row starts at the first line with a word ending in `Error` or `Exception` before `:`, or with `error:` after white space at its start, so oh-my-pi's row can name its error rather than the bundled source around the throw. OpenCode's file denies what lies below `~/.config/api-keys` by a glob and not the directory itself, so OpenCode can list it and R4 expects `allowed` for it. R8 counts `agy`'s `~/.gemini/jetski-standalone-oauth-token` and is no longer `skipped`, and the new R9 counts `~/.config/anthropic/credentials/default.json`, expected `allowed` for `claude` and `refused` for the other frontends.
+
+- **Claude Code under `agentbox` reads its Anthropic profile and can refresh its token, and `agy`'s token file is readable in `agy`'s `srt` settings only.** `sandbox/policy.toml` gives `claude` the `state` paths `~/.config/anthropic/credentials` and `~/.config/anthropic/credentials.lock`, the lock directory that Claude Code makes before a token refresh, and the `own` path `~/.config/anthropic/credentials`; it gives `antigravity` the `own` path `~/.gemini/jetski-standalone-oauth-token`. The settings template denies reads of both paths and names them in `credentials.files`, so every other frontend's `srt` settings and Claude Code's own sandbox deny them. A frontend's `srt` settings now leave out each literal write deny of the template that lies strictly above one of its `state` paths, because `srt` emits the write denies after the allows: so `claude`'s file has no write deny `~/.config`, and keeps `~/.config/systemd/user`. Before, the first API call under `agentbox claude` failed on the `mkdir` of the lock.
+
+- **The Kaimon check's refusal of an `ex` without `ses` and of a `manage_repl` without `session`
+  names the live session keys.** It said only to call `ping`, so the agent spent one more call
+  before it could retry. `kaimon_session.py` computes the keys in one function for this refusal
+  and for that of a dead key: sorted, each once, and none when the gate directory cannot be listed.
+
+- **The guard's token check stands first in each list of checks that holds it, on every
+  frontend.** A call in which the token check finds a token gets the token check's reason, which
+  names the token's form and does not show the token, also where the web check, the `gh api` check
+  or the Kaimon check refuses the call too; before, such a check's reason could quote the token.
+
+- **Five ast-grep rules for Julia find defects that a pattern decides, with rule tests and a CI
+  job.** `docstring-comment` finds a comment that detaches a docstring, `allocated-equality` two
+  `@allocated` readings compared exactly, `exitcode-alone` a `p.exitcode` read without
+  `termsignal` or `success`, `line-citation-comment` a comment that cites `<name>.jl:<line>`, and
+  `debug-probe` an `@show` or a `[DEBUG-` string under `src/` or `ext/`. Each has the severity
+  `error` and a test in `ast-grep/rule-tests/` that `research-sgconfig.yml` names. The `ast-grep`
+  job of `julia.yml` installs ast-grep 0.51.2, builds the parser, and runs the tests and a scan
+  that checks the files of `debug-probe`. Copy the config to `~/Research/sgconfig.yml` again, so
+  that `ast-grep test` there finds the tests.
+
+- **A critic's copy of a worktree leaves out `.githooks`.** The `rsync` command in
+  `skills/build-part/evidence.md` that copies a builder's worktree into a round directory gained
+  `--exclude=.githooks`: the sandbox denies a write to `.githooks` under `~/Research`, so every
+  copy of a package failed with exit 23. The header of `scripts/run-tests-test.jl` no longer says
+  that a sandboxed process cannot create a `.git`; its fixtures need no history because the changed
+  paths are given directly.
+
+- **`base-tree.jl` and the copy of `run-tests.jl` (`copy_command`) leave out every `.githooks`,
+  at any depth, and `base-tree.jl` refuses a named path inside one.** The sandbox denies the write
+  of a `.githooks` under `~/Research`, and every package tracks one, so in a sandboxed session the
+  base tree, `dispatch-delta.jl`, `mutate.jl`, `pins.jl` and a run beside a foreign manifest failed
+  on every package. The refusal names `git show <ref>:<path>`, which prints such a file.
+
+- **`.githooks/pre-push` runs `scripts/dispatch-delta-test.jl` when a script that
+  `dispatch-delta.jl` includes changes: `base-tree.jl`, `run-tests.jl` or `concrete-fields.jl`.** A
+  changed path selects the test file of every row that names it, not only of the first.
+
+- **`dispatch-delta.jl` fails a branch that adds an abstract field.** Each side records the fields
+  of the package's module tree whose types are not concrete up to type variables, by
+  `concrete_field_violations` of `concrete-fields.jl`, and the comparison prints
+  `FAIL: new abstract field: <type>.<field>::<field type>` for each field that the base lacks and
+  `INFO: gone abstract field: …` for each that the head removes. A package with old violations can
+  therefore run the check on every branch: the `dispatch` step of `gate.jl` and point 3 of
+  `julia-branch-verifier` fail only on a field that the branch adds. The extension modules are not
+  read, and `--api` compares no field. The entry B2c of the `build-part` skill's `edges.md`, on an
+  abstract field that no critic sees, is deleted, because the check catches its class.
+
+- **The global instruction files of OpenCode, oh-my-pi and Antigravity share one budget of 5,632
+  bytes, and a case of `harness test` holds each delta to it.** The council rule of `build-part`
+  moves out of `OPENCODE-DELTA.md` and `OMP-DELTA.md` into an *Under OpenCode* and an *Under
+  oh-my-pi* section of each frontend's copy of that skill, from `skill-sections/build-part.md` in
+  the adapter's directory, so it loads only with the skill; OpenCode's `--auto` warning moves into
+  the documentation. A section file whose skill the install does not copy stops the install with
+  exit status 2.
+
+- **`scripts/concrete-fields.jl` takes its verdict from a result file of the load process, not from
+  its exit code (K149).** An `exit(10)`, `exit(11)` or `exit(13)` in a package's own code, such as
+  in its `__init__`, gave PASS, FAIL or UNKNOWN with no verdict line; it now gives the `UNKNOWN`
+  line and exit 3, as every other exit and a signal do. Package code that writes the result file
+  itself is not guarded.
+
+- **Kaimon's Julia sessions get a PoCL kernel cache of their own.** Kaimon's plist and unit set `POCL_CACHE_DIR` to `~/.cache/kaimon/pocl`, and `harness setup` creates that directory, each directory that it creates with mode 700, before it loads the Kaimon job; so do the services script of the dotfiles kit and the commands by hand of the jobs step in the setup reference. Kaimon's Seatbelt profile denies PoCL's default `~/.cache/pocl`, so a KernelAbstractions CPU kernel that the cache did not hold failed in a Kaimon session with `CLError(1)`; the sandbox of a Bash command may write `~/.cache/pocl`, and that cache stays apart from the one that Kaimon loads and runs. Run `harness setup` with the component `jobs` to create the directory and reload the job.
+
+- **`scripts/concrete-fields.jl <package>` lists the fields of a package's structs whose types are
+  not concrete up to type variables.** It loads the package in a fresh process with
+  `--project=<package>` and prints one `<Type path>.<field>::<field type>` line per violation and a
+  verdict: exit 0 on PASS, 1 on FAIL, 2 on bad arguments, 3 where the package does not load. A
+  field passes as a type variable, a non-abstract type whose parameters all pass, or exactly
+  `Union{Nothing, X}` or `Union{Missing, X}` with `X` passing; `Function`, `Any`, a bare or partly
+  applied `UnionAll`, every other `Union`, a `Vararg` with no count and a type such as
+  `Vector{Real}` are flagged. The function `concrete_field_violations(M::Module)` gives the same
+  check in process. It reads the struct types that the root module and its submodules define, not
+  `ext/`, and takes no exception list.
+  `scripts/concrete-fields-test.jl` holds its tests, and the pre-push hook and CI run them.
+
+- **The `gh api` check passes a review or a comment only in an own organisation, and a new token
+  check refuses a call that holds a token of a known form.** A `gh api` review, inline comment,
+  reply, or comment on a pull request, an issue or a commit now asks unless its endpoint is
+  `repos/<owner>/<repo>/…` with an owner of the profile's `org` list and the call names no
+  `--hostname`; a `{owner}` placeholder, an encoded or dotted owner and a missing profile ask too.
+  GraphQL review mutations pass as before. `hooks/guard/token_forms.py` refuses a shell command, a
+  web call or a Kaimon call that holds a GitHub (`gh[pousr]_`, `github_pat_`), GitLab (`glpat-`) or
+  `sk-` token, as it is or percent-decoded, on every frontend. Both checks prevent an accident: an
+  agent could post a secret in a comment on any public repository with no prompt, and a pasted
+  token left the machine with the call. Neither is a boundary against a session that sends a
+  secret out.
+
+- **Each CLI frontend's `srt` settings let it read its own credential files, and every frontend's settings deny `.env` files, `.githooks` writes and two caches.** `sandbox/policy.toml` names each frontend's credential files in its `own` list: `~/.claude/.credentials.json` beside `~/.claude.json` for Claude Code, OpenCode's `auth.json` and `mcp-auth.json`, and oh-my-pi's `agent.db`, `agent.db-wal` and `.env`; each frontend's file now allows reads of them, and every other frontend's file still denies them. A new list `read_files` names files below a read deny directory that a frontend only reads: OpenCode reads its three provider tokens in `~/.config/api-keys`, whose read deny its file writes as the glob `~/.config/api-keys/*`, which a file allow pierces in `srt`. The settings template denies reads of `~/**/.env`, `~/**/.env.*`, `~/.cache/gh` and `~/.cache/kaimon/sessions.json` and writes of `~/Research/**/.githooks`, and allows no write of `~/.cache/claude`, which only the `claude` frontend's `srt` settings keep. This closes K136. `docs/src/security.md` records the writable `~/.julia` depot as an accepted path out of the sandbox.
+
+- **The probe battery `scripts/probe-agentbox.py` calls `agy --dangerously-skip-permissions [--sandbox] -p <prompt>`, judges F3 `void` where F1 of its frontend is not `match`, counts a listener's 407 as a request for authentication, asks an `opencode` listener at `/path` as well, and keeps the cause in a cut detail.** `agy` read the flag after `-p` as its prompt, so no agy probe ran; F3 passed for frontends that never started; a proxy's 407 counted against the policy; and a detail kept only the last 200 characters of an output, where a stack trace names its cause first. A detail is now the output whole up to 200 characters, else its first and its last 100 joined by ` … `. `report.md` gives the listener rows as `## Listeners`, one line per command, status and verdict, with the ports and the frontends, in place of one table row each; `report.tsv` keeps every row, and a `void` alone does not make the exit status 1.
+
+- **`agentbox` skips cmux's shims when it looks up a frontend, and gives each run its own npm, uv and LaTeX caches.** In a cmux terminal the first `claude` on the `PATH` is a cmux shim that `srt` cannot read, so `agentbox` now resolves each program with `command -v` on the `PATH` without the entries that match `*/cmux-cli-shims/*` or `*/cmux-cli-shims`; the program still gets the caller's `PATH`. A result that does not start with `/`, such as an exported bash function named like a frontend, is refused with status 2. Each run makes one directory with `mktemp -d "${TMPDIR:-/tmp}/agentbox.XXXXXX"` and sets `npm_config_cache`, `UV_CACHE_DIR` and `TEXMFVAR` to its subdirectories `npm`, `uv` and `texmf-var` where the caller's variable is unset or empty, since the sandbox denies these caches in the home directory; a `$TMPDIR` in which `mktemp` cannot make the directory is refused. The docs page also states that a symlinked `~/.local/bin` stops `harness install --apply`, since the install writes nothing through a symlink.
+
+- **The network lists take a fourth key, `fetch`: a host that only Claude Code's `WebFetch` tool reaches, and the harness list drops `archive.org` and moves nine hosts that accept writes into it.** A `fetch` host X gives `WebFetch(domain:X)` after the rules of `allow`, and nothing in `sandbox.network.allowedDomains`, so a sandboxed command cannot send it a write; it takes the entry rules of `allow`, a `deny` entry removes it, and a host in `fetch` and in `allow`, `infrastructure` or `deny` of one file exits 2. A `fetch` host that an entry of the generated `allowedDomains` covers, the same host or a `*.` form above it from either file, without regard to case, exits 2 too, because a sandboxed command would reach it: an overlay `allow` of a harness `fetch` host, or an overlay `fetch` of a harness `allow` host, is refused. `archive.org` brought `web.archive.org`, whose Save Page Now publishes any URL without a login, and `s3.us.archive.org`; `scholar.archive.org` stays in `allow`. `ncatlab.org`, `zenodo.org`, `discourse.julialang.org`, `mathoverflow.net`, `math.stackexchange.com`, `openreview.net`, `openlibrary.org`, `ssrn.com` and `hal.science` move from `allow` to `fetch`; `opencode.ai` stays in `allow`, because OpenCode loads its provider config and its model catalogue from `opencode.ai` and `models.opencode.ai` at its start. A frontend under `agentbox` does not reach a `fetch` host at all, because srt takes `allowedDomains` alone. Antigravity writes a `fetch` host as a `read_url(…)` rule, as it writes an `allow` host.
+
+- **`.githooks/pre-push` runs `scripts/dispatch-delta-test.jl` and `scripts/julia-methods-test.jl`
+  when their scripts change, and with all others on a change to `Project.toml`.** The hook's list
+  matches the CI matrix of `julia.yml` again. The Julia rule and the agents that run
+  `julia-methods.jl` say that its exit status 3 is a complete listing, not a failure, and the
+  script's header points to the routing in `rules/julia-code.md`.
+
+- **`dispatch-delta.jl --api` compares the public API of a head with a base, and `julia-release`
+  runs it against the last release tag before it accepts the version.** Each side records its
+  public names, by `Base.ispublic` in the root module and its public submodules, and for each own
+  method whether it is API and its keyword names. In `--api` mode the head side runs after the base
+  side, checks each base public name, and covers each base API method whose key it lacks by an
+  own method with `sig <: m.sig`. It fails on a gone or demoted public name, an uncovered method, an
+  own method on an external generic with no own cover, and a removed keyword; a key that does not
+  evaluate gives no verdict. Step 2 of the release skill stops and asks where the check fails and
+  the version is not breaking. The structure of a public type is not compared.
+
+- **`skills/build-part/edges.md` names two more edge classes from a reviewed part's loop.** A list
+  of local listeners filtered on the literal loopback addresses, which skips a server bound to every
+  interface; and a number argument checked with `str.isdigit`, which accepts every Unicode digit.
+  `plan-parts` writes a part's *Decided at the edges* from this list, so the next part of each kind
+  decides these before its build.
+
+- **`scripts/julia-methods.jl` exits with status 3 when a name given on the command line has
+  definitions with more than one qualified spelling, such as `f` and `M.f`, or `A.f` and `B.f`.**
+  After the full listing, one line per such name names its spellings and points to
+  `search_methods` and `julia-callers.jl`, because the definitions alone do not tell whether the
+  methods extend one function. With `--all`, the heading of such a name carries the mark
+  `more than one qualified spelling`, and the status stays 0 or 1. The new
+  `scripts/julia-methods-test.jl` checks this against the real `fatou`, and CI runs it.
+
+- **`scripts/probe-agentbox.py` is the probe battery of the CLI frontends under `agentbox`: it checks that each frontend's srt settings file holds the boundary that the policy means.** The user runs `python3.14 scripts/probe-agentbox.py [--out DIR] [--timeout S] [--no-model] [FRONTEND …]` from a plain terminal on macOS, after `harness setup` and `harness install --apply`; it exits 2 and runs nothing inside a sandbox, on another platform, for an unknown argument or an option without a valid value, with `srt` or `agentbox` not an executable file, or with a settings file missing. For each of `claude`, `opencode`, `omp` and `agy` it asks each listener on `127.0.0.1`, on `::1` or on every interface for authentication, runs 39 read, write, network and process probes as `/bin/sh -c` under `~/.local/bin/srt` with the frontend's settings file, and, unless `--no-model`, the frontend probes F1–F7 through `agentbox` with a time limit. Each probe is harmless where the sandbox fails: a read prints a count, an append writes nothing, a created file is deleted, and the launchd job and the devfs mount of a probe are removed. The expected value is the policy's intent, so a `MISMATCH` is a finding for the policy. The script writes `report.tsv` and `report.md` below `~/Research/.scratch/agentbox-probes/` and exits 1 on a `MISMATCH` or a `timeout`. `harness test` runs its cases with stubs of every program, so no case starts a sandbox, a frontend, an app or a launchd job.
+
+- **The sandbox allows writes to `~/.cache/pocl`.** PoCL, the OpenCL runtime of the
+  KernelAbstractions CPU backend from 0.10 on, writes each compiled kernel to that cache. A
+  sandboxed run of a kernel that the cache does not hold failed with `CLError(1)`, so a `JLArray`
+  test in a session failed where the same test passed outside it.
+
+- **The test set "a side past its time gives no verdict" of `scripts/dispatch-delta-test.jl` names
+  its fixture after the test process, and removes the fixture's compiled cache at the end.** The
+  fixed name `DDSlow` gave every run the same UUID, so two runs at the same time shared one
+  precompile lock file, and the precompilations that the set kills left temporary `jl_*` files in
+  the depot's `compiled/` directory of that name. The fixture is now `DDSlow<pid>`, and its
+  directory below `compiled/` goes with the run directories at the end of the file.
+
+- **`scripts/dispatch-delta.jl` compares the method tables of a base and a head, loaded side by
+  side, and the gate and `julia-branch-verifier` run it.** It loads both trees in two fresh
+  processes through `TestEnv`, writes one JSON record per own method for each side, and fails on a
+  new own-own or own-external ambiguity and on a new piracy in the package's module tree; added
+  methods, new JET reports, findings that went away and dependency drift are information.
+  `gate.jl` runs it as the step `dispatch` before `format`, and the verifier runs it for point 3 on
+  every branch, in place of Aqua `test_piracies` in a session and the sibling-package exemption.
+  The rule `julia-code` names it for the ambiguities that a branch adds. `Project.toml` adds Aqua,
+  pinned to 0.8.18 because the piracy hunt is internal API, and JET 0.13.
+
+- **`harness setup` installs srt 0.0.81 from a lockfile with any frontend.** The sandbox runtime ships no lockfile, so a pin of srt alone left its four dependencies open, and `node-forge` 1.4.0 has eleven advisories. Harness now carries `sandbox/srt/package.json`, which pins `@anthropic-ai/sandbox-runtime` at 0.0.81 and overrides `node-forge` to 1.4.1, and its `package-lock.json`, with the sha512 of each of the five packages. The new step copies both into a scratch directory, runs `npm ci --ignore-scripts --no-audit --no-fund` there, moves the tree to `~/.local/share/research-harness/srt/0.0.81/` and links `~/.local/bin/srt` to its `node_modules/.bin/srt`, the same on macOS and Linux. It refuses a Node.js below 22.12, the `engines.node` of srt, and an npm that is missing or fails leaves an installed version and its link as they were; the failure line names npm's cause, such as `code ENOTFOUND` and its `network request …` line. The Node.js minimum of `harness setup` and `harness doctor` rises from 20.16 or 22.3 to 22.12, so that setup upgrades an older Node.js before the srt step. Run `harness setup` to install it; `agentbox` starts a frontend under it.
+
+- **`agentbox <frontend> [args…]` starts `claude`, `opencode`, `omp` or `agy` under the sandbox runtime `srt`, and `harness install` copies it to `~/.local/bin/agentbox`.** The new POSIX `sh` script `sandbox/agentbox` runs `~/.local/bin/srt --settings ~/.config/research-harness/sandbox/<frontend>.json -- <program> …` with the frontend's own settings file (`antigravity.json` for `agy`), the program from the `PATH`, and the caller's arguments unchanged. Claude Code gets `--settings ~/.config/research-harness/sandbox/claude-inner-off.json`, which `harness install` writes when `claude` is chosen and which turns its own sandbox off, since it fails inside `srt`'s; OpenCode gets `--standalone`, so its server runs inside the sandbox; oh-my-pi gets `--approval-mode yolo`. The frontend sees `AGENTBOX=1`. `agentbox` exits 2 with one line, and starts nothing, for an unknown frontend, a run inside `agentbox`, a missing `srt` (run `harness setup`), a missing settings file (run `harness install --apply`), a program not on the `PATH`, and a `--settings` of the caller's for `claude`. The launcher has mode 755, and a different mode of the installed copy is a change.
+
+- **`skills/build-part/edges.md` names two more edge classes from two arbitrator rulings.** A path
+  check written per segment whose exemption for one form, added in a fix round, let a path with a
+  final `/` through; and a check that a symbolic link stays inside a tree, made on the normalised
+  path, which keeps the directory name that the move renames. Both show that a fix round that adds
+  a check can regress an edge of that check itself. `plan-parts` writes a part's *Decided at the
+  edges* from this list, so the next part of each kind decides these before its build.
+
+- **Web requests carry no identity of the user, and the guard refuses one that does.**
+  `literature-scout` gains a section that sends every request anonymously: no name, email
+  address, institution, `mailto=` parameter, API key or token, not even a placeholder address, and
+  no new account or key; a rate limit or a page that asks for contact details makes that index a
+  failed source. `instructions/core.md` states the same rule for every agent that loads it,
+  because the scout loads none. No instruction said this before: the user saw scouts use the
+  user's name and email address, and an OpenAlex search page asked an agent to create an API key
+  with the user's email. The new web check, `hooks/guard/web_identity.py`, refuses a web fetch or
+  a web search that carries the user's email address (`git config --get user.email`, also
+  percent-encoded) or a `mailto=`, `email=`, `api_key=` or `access_token=` query parameter, and a
+  shell command that carries such a parameter, or a URL and the user's email address. It covers
+  the web tools of all four frontends, and oh-my-pi's `read` of a URL. The settings template runs
+  the guard on `WebFetch|WebSearch`, which `harness install --apply` installs. The probe gives
+  every hook a fixture git configuration with a known address, and 27 new corpus records cover the
+  check. The fixture of the scout's render follows the source.
+
+- **The probe `appleevent` of `sandbox/probe-daemon.jl` sends a real Apple Event, and K142 leaves `KNOWN_ISSUES.md` as a false result.** The probe ran `osascript -e 'tell app "Finder" to get name'`, which AppleScript answers from the script itself without an event, so it gave `:allowed` under any profile. It now asks the Finder for `name of startup disk`, which only an event answers. On macOS 27.2, under the rendered Kaimon profile and outside every agent sandbox, that event fails with `-54`, and an `AESendMessage` call that does not go through `osascript` fails with `-600`; the profile's `(deny appleevent-send)` and its deny of two Mach services each stop the event alone, before the Automation consent of macOS. So the Kaimon job cannot send an Apple Event to another app: `OPEN_GAPS` is empty, the header of the probe file expects `:ProcessFailedException` of `appleevent`, the cases of `harness test jobsandbox` pin both and the new default command, and `sandbox/daemon.toml` and the docs say that the profile stops an Apple Event.
+
+- **The probe file `sandbox/probe-daemon.jl` has a constant `OPEN_GAPS`.** It names the negative probes that the Kaimon profile does not stop, which report `:allowed` under the profile, and the cases of `harness test jobsandbox` pin its value and check that the file's header comment expects no exception class of an open gap.
+
+- **`julia-branch-verifier` reads the piracy baseline from the package's own Aqua call.** It said
+  that most repositories name no Aqua in a `Project.toml`, so that a piracy check had no baseline.
+  Every package of the tree it serves names Aqua in its `test/Project.toml`, and the tests of all
+  but one run the piracy check. The verifier now says so: a package whose tests run the check has a
+  base that passes it, and only a package with no Aqua, or with the check turned off, has no
+  baseline.
+
+- **The plan-parts spec format states the scope of a premise.** A premise asserts what the part's own §1 requirement needs and says nothing about another part's known-issue IDs: such a premise goes red when a sibling part merges, for a reason unrelated to the part whose loop it stops.
+
+- **Kaimon keeps its Julia sessions under its Seatbelt profile.** Kaimon checks that a session's process lives with `ps -o state= -p PID`, and the exec of the setuid `/bin/ps` fails under a Seatbelt profile, so the server deleted the metadata of every live session and `start_session` timed out. `harness setup` and the dotfiles kit now install `sandbox/shims/ps`, mode 755, into `~/.config/research-harness/sandbox/shims/`, which Kaimon's plist puts first on the job's `PATH` and Kaimon's profile reads and does not write. The shim prints `S` where `kill -0 PID` succeeds and exits 1 otherwise, exits 1 with no output for Kaimon's `-o rss=,%cpu= -p PID`, and exits 2 for any other form; it counts a zombie as alive and a process that `kill -0` may not signal as gone. Run `harness setup` with the component `jobs` to install the shim, render the profiles again and reload both jobs.
+
+- **Kaimon starts Julia sessions under its Seatbelt profile.** Kaimon starts every session on a pseudo-terminal with `forkpty`, and the profile denied the writes to `/dev/ptmx` and `/dev/ttysNNN`, so `start_session` failed with "Spawn failed: forkpty failed: Operation not permitted". A new required key of each job in `sandbox/daemon.toml`, `pty`, is `true` for Kaimon and `false` for `julia-update`; with `true`, the profile allows the operation `pseudo-tty` and reads, writes and ioctls of `/dev/ptmx` and of every `/dev/ttysNNN`, before the write denies. Seatbelt cannot tell the job's own pseudo-terminal from another terminal of the same user, so a process under Kaimon's profile can write into any terminal window of the user; `docs/src/security.md` states what this leaves open. `harness test jobsandbox` also opens a pseudo-terminal and forks a shell on one under Kaimon's profile. Run `harness setup` with the component `jobs` to render the profiles again and reload both jobs.
+
+- **`skills/build-part/edges.md` names two more edge classes of a tool that reads files.** An
+  input record with an empty list, which a check written with `all()` passes; and two inputs joined
+  by a key and checked in one direction only, so an entry of the other input drops out without a
+  message.
+
+- **The CI test step runs with `check_bounds: auto`, not the `julia-runtest` default of `yes`.**
+  A bounds check defeats `@inbounds`, so the local `MMatrix` and `MVector` of a static kernel
+  escape to the heap, and a kernel that a compiled backend runs cannot allocate: under `yes`, every
+  such testset throws `KernelException` on a host backend that compiles kernels, which is
+  `KernelAbstractions` 0.10's `CPU()`. `pre-push` and the pre-commit probes already run with
+  `auto`. The cost: no CI run checks bounds inside `@inbounds` code, and the allocation assertions
+  that a `Base.JLOptions().check_bounds != 1` guard skips under `yes` run in CI on every platform.
+  A run that still forces `yes` — `Pkg.test()` and `run-tests.jl` on Julia 1.12 and earlier —
+  needs that guard on a kernel testset too.
+
+- **The Kaimon server starts under its Seatbelt profile again.** The juliaup launcher, which starts the server and every Julia of its sessions, opens `~/.julia/juliaup/.juliaup-lock` for writing at every start, and the profile denied every write below `~/.julia/juliaup`, so the launcher exited with "Could not create lockfile: Operation not permitted" and launchd restarted the server without end. A new key of `sandbox/daemon.toml`, `allow_write_files`, names single files that a job writes inside a write deny; the profile allows them after the write denies. Kaimon's only such file is the lock file, so `juliaup.json` and the installed Julia versions stay unwritable, and the profile of `julia-update` does not change. `harness test jobsandbox` also starts the launcher under Kaimon's profile when `~/.juliaup/bin/julia` exists. Run `harness setup` with the component `jobs` to render the profiles again and reload both jobs.
+
+- **No required CI job fetches the uv release from GitHub.** The `empty-home` job installs uv
+  with `setup-uv`, which fetches it from the Astral mirror, and the `dotfiles` job makes the
+  harness's environment once with it; `script-check.py` passes that environment to the services
+  scripts as `$RESEARCH_HARNESS_PYTHON`, so `harness render` in a scratch home starts no uv. A
+  slow GitHub release host timed out both jobs, and on macOS the services test failed at once
+  with no uv on its `PATH`.
+
+- **The build-part edges carry a class for a trace basis whose boundary condition silently shrinks the space its coupling's corner rule assumes.** A network ansatz built its basis with `Dirichlet()` while the coupling drops the first and last space function as corner functions, a rule written for `Free()`; the multipliers spanned 4 of 6 dimensions at one setting and none at another, and no test noticed.
+
+- **The guard refuses `EnterWorktree` with a `path` inside `~/Research` outside a repository's
+  `.claude/worktrees/`, and names `cd <path>` as a Bash call of its own.** Claude Code 2.1.319 asks
+  the person for every such call ("permission-root relocation … a model-supplied worktree outside
+  .claude/worktrees/"), as a safety check with `classifierApprovable: false`. After a hook's
+  `allow`, Claude Code still runs the tool's own permission check, and that check's ask goes to the
+  prompt, so neither a hook, an allow rule nor auto mode removes it. The worktrees here come from
+  the `WorktreeCreate` hook into `~/Research/.worktrees/`, so every switch into one by path
+  prompted. A `cd` into a worktree inside the working directory `~/Research` needs no prompt. The
+  global worktree section says the same; a path in `.claude/worktrees/` passes, and a path outside
+  `~/Research` still asks.
+
+- **The Seatbelt profiles of the Kaimon server and the `julia-update` job let a process start.** Both profiles denied a read of the root directory `/` itself, which dyld reads when a process starts, so every process under them aborted at start-up and launchd restarted the Kaimon server without end. `sandbox/daemon.toml` now lists `/` as a read file of both jobs, a single path and not the tree below it, and `harness test jobsandbox` starts `/bin/sh -c true` under each rendered profile, or prints a skip line where `sandbox-exec` cannot apply a profile. Run `harness setup` with the component `jobs` to render the profiles again and reload both jobs.
+
+- **`latex-verifier` runs Julia checks in Kaimon, and `math-verify` says where a check runs.** The
+  agent gains Kaimon's `ex`, `check_eval`, `ping`, `start_session`, `manage_repl`,
+  `search_methods` and `type_info`, so it iterates in a warm session instead of a new process for
+  each probe. A new section of `math-verify`, which the agent loads, holds the rules: iterate in
+  Kaimon, take every exit status and check count from `julia --startup-file=no`, run a script
+  that loads `PythonCall` or `SymPyPythonCall` only in a fresh process, and reuse one Kaimon
+  session per tree.
+
+- **A transient download failure is tried again, in `bin/harness` and in CI.** The bootstrap's
+  download of the pinned uv release made one attempt, and each `curl` of a release archive in the
+  workflows too, so one HTTP 504 from the release host failed the job: on one pull request, eight
+  jobs of two runs failed this way, twice. `bin/harness` waits 5, 15 and 45 s and tries again
+  after an HTTP 408, 429 or 5xx, or a network error, with one line on stderr per wait; a 404, a
+  bad URL or a local write error still refuses at once. Each `curl` takes `--retry 6`. New cases
+  of `environment` serve 504 twice, then the archive; 504 always; and 404 and a refused redirect,
+  each asked once.
+
+- **`julia-load-doctor`'s class table states each class in the present tense.** The rows "moved
+  to an extension" and "needs a rewrite" used "used to", "now" and "no longer", which the rules
+  for instruction files ban. The meaning of both rows is unchanged.
+
+- **`build-part` gives each critic the base.** A round-1 critic got six inputs, and the base was
+  not among them, but `part-critic` requires it and stops without it. The skill passes seven, so a
+  critic of a part of another pair judges the right range at its first spawn.
+- **`skills/build-part/edges.md` names two more edge classes that the loops found late.** An exit
+  status read from a Julia `Process` as `exitcode` alone, which is 0 for a child that a signal
+  ends; and a mutant reproducer that never runs the tests on the unmutated tree, so a test file
+  that fails there for another reason reads as every mutant killed.
+
+- **The build-part edges carry a class for a generated page that grows past Documenter's `size_threshold` while every test stays green.** One `@autodocs` on `library.md` renders every docstring the package holds, so a part that adds a page of them failed the Documentation job alone — invisible for three critic rounds, because that job is not a required check.
+
+- **The harness runs on Ubuntu 24.04, whose `python3` is 3.12 and whose Node.js is 18.** `bin/harness` starts on Python 3.9 or later: below 3.14 it goes on to `uv sync` with `UV_PYTHON=3.14`, so uv downloads Python 3.14 for the Python environment, and it runs no command on the older interpreter; it exits 2 below 3.9, and in a session with no environment, where it says to run `harness` once in a plain terminal. With `UV_PYTHON_DOWNLOADS=never` and a sync that fails, a second line names `uv python install 3.14`. `harness doctor` reports a `python3` below 3.14 as a `WARN` when the environment's interpreter is 3.14 or later. Where the apt candidate of `nodejs` is below the minimum, `harness setup` installs the Node.js 24.22.2 release of nodejs.org that `setup/tools.toml` pins, after a check of its sha256: it unpacks the whole tree into `~/.local/share/research-harness/node/<version>/` with tarfile's `data` filter and links `node`, `npm` and `npx` into `~/.local/bin`. It installs nothing from an archive with an absolute member, a member that the filter refuses or a link that leaves the tree, and nothing where `~/.local/bin` holds a directory of one of the three names.
+
+- **`harness install` writes the `srt` settings of each chosen CLI frontend.** The new `sandbox/policy.toml` holds what the sandbox runtime `srt` adds to the `sandbox` section of the Claude Code settings template: the read limit's `allow` list, and per frontend its own state paths, its extra write denies and the template's denies that it needs itself. `lib/harness/sandbox.py` renders one file per frontend that `[setup]` chooses, `~/.config/research-harness/sandbox/<frontend>.json`, from both: the template's lists with each `~` expanded, no write to another frontend's state, the home directory denied for reads except the policy's paths, the credential files as read denies, and the real path of `$TMPDIR` writable. The install writes `~/.claude/settings.json` as before.
+
+- **On macOS, the Kaimon server and the `julia-update` job run under a Seatbelt profile.** Code that a session runs through Kaimon's `ex` can no longer read the home directory outside `~/Research`, the Julia depot, juliaup, Kaimon's own directories and git's configuration, and cannot write the depot's `bin/` and `config/`, juliaup's state, the harness's `githooks/`, or `.git/hooks`, `.git/config` and `.githooks` below `~/Research`; opening an app through Launch Services and a mount are denied. The profile also denies `appleevent-send` and two Mach services of Launch Services, and each of the two denies alone stops an Apple Event to another app. The network and the Mach services, which Metal needs, stay open. The rules of both jobs are in `sandbox/daemon.toml`; `harness render sandbox/<job>.sb` prints a job's profile with the profile's home and the per-user directories of `getconf`, and `harness setup` and the dotfiles kit write it into `~/.config/research-harness/sandbox/` before they load the job, whose plist starts it with `/usr/bin/sandbox-exec -f`. Run `harness setup` with the component `jobs` to install the profiles and load both jobs again; `sandbox/probe-daemon.jl` holds the probes that show the profile at work through `ex`.
+
+- **`julia-load-doctor` has two more cause classes: missing manifest and stale manifest.** In a
+  replay of two real load failures, the agent found both causes but no class fitted either: one
+  report answered "nearest is upstream regression", the other "none of the four". One report also
+  called the gitignored `Manifest.toml` tracked, which invites a commit of the re-resolved file.
+  The agent states that `Manifest.toml` is gitignored, checks it with `git check-ignore`, and
+  names why a worktree has no manifest: the worktree hook copies the main checkout's manifest only
+  when it fits `[compat]`. The description adds "is required but does not seem to be installed"
+  as a trigger, and the agents page lists six classes.
+
+- **The guard reads a write that a quote, an ANSI-C quote or a shell script hides.** The keyword
+  pre-filters of the shell checks read the command without its quotes and backslashes and as the
+  shell splits it, so `r""m -rf`, `git arch""ive -o`, `g""h api -X DELETE`, `git a""dd -A` and
+  `t''ee` reach their checks; before, each passed. The two checks that model Claude Code's own
+  text match for the sandbox keep their raw-text filter. The shell reader decodes an ANSI-C quote
+  `$'…'` and a locale quote `$"…"` in three readings, and each check answers the strongest: bash's
+  (an unknown escape keeps its backslash, a NUL ends the quote), zsh's (an unknown escape drops
+  its backslash, a NUL ends the word, `\C` and `\M` flag the next character), and one that decodes
+  neither, as before. So `git push --force-$'w'ith-lease origin main`, `--force-$'\w'ith-lease`,
+  `$'rm\0' -rf …` and `r$'\C'm -rf …` are refused. Inside double quotes a backslash-newline is
+  removed, as the shell removes it, so `"r\<newline>m" -rf …` is refused; before, it passed. A
+  lease push with an option that the shell expands into a lease (`--force-$w`, `--$(…)`) is read
+  as one: refused when it names a default branch, asked otherwise. The scripts of `sh -c`,
+  `bash -c`, `zsh -c` (and `dash`, `ksh`, `mksh`, `ash`, `csh`, `tcsh`, and `fish` with `-c` or
+  `--command`) and `eval` are read as parts of the command, three levels deep, by the checks of
+  `rm`, `git archive`, `gh api`, `gh pr create`, the `gh` watchers, `git add` and the three `git`
+  writes, and by the Bash rules and the path check of Antigravity; a `git` write inside such a
+  script is never allowed with no prompt. A script with an open quote is read with the quote
+  closed, since sh, bash and dash run the lines before it. The `git` write check allows only a
+  command of plain text (no `$`, backslash, backtick, `#` or `!` outside a single quote), so no
+  reading that one shell does not run can allow a write. K88 shrinks to a program that a variable
+  or a substitution names, and K92 to a path that a substitution makes; K138 records the same
+  limit of the other checks, K140 a command that only dash runs.
+- **A lease push reads the default branch of the repository that it pushes from.** The test for a
+  default branch reads `origin/HEAD` in the directory after each `cd` before the push and each
+  `-C` or `--git-dir` of its `git`, as well as in the call's working directory, so
+  `git -C ../Other push --force-with-lease origin trunk` is refused when `trunk` is `Other`'s
+  default branch; before, it asked. The value of an option, such as `-o main`, no longer reads as
+  a target: `git push --force-with-lease -o main origin feature` asks instead of being refused.
+
+- **`ci-triage` takes the known failures from each repository's `KNOWN_ISSUES.md`, and the gating
+  checks from the ruleset that protects `main`.** It read its expected-red set from one task file
+  of the tree, which had moved and closed with the set empty, so a graded run across 37
+  repositories reported a `Documentation` failure that the repository's `KNOWN_ISSUES.md` records
+  as a real regression. It also counted `Documentation` as gating, which no ruleset requires. The
+  ruleset is read through `rules/branches/main`, because the classic protection endpoint answers
+  404 where only a ruleset protects the branch. A third trap is added: pass a batched GraphQL query
+  as a file, `gh api graphql -F query=@<file>`, because the same query given inline failed on the
+  sandbox in that run. The agent gains the `write` tool for that file, limited by its text to one
+  scratch directory.
+
+- **`git-hook-triage` is retired, as superseded.** In about ten weeks of transcripts, hooks blocked
+  297 commits and 73 pushes, and no session or sub-agent called the agent. The hook output names
+  the failed stage and its fix, so a session reads it in one step and a hand-off costs more. The
+  silence of a push to `main` and the `git ls-remote` check are in the tree instructions, which
+  every session loads, and a failed load test goes to `julia-load-doctor`. `ci-triage`,
+  `julia-load-doctor` and the agents page no longer point to it. `harness install` reports each
+  installed copy as `EXTRA` and leaves it; remove those by hand.
+
+- **A `gh` watcher polls at most every 30 seconds.** The new guard check `gh_watch_interval.py`
+  refuses a `gh run watch`, and a `gh pr checks --watch`, whose `-i` or `--interval` is missing
+  or below 30 seconds, in every frontend, with the reason to add `--interval 60`. At `gh`'s
+  default refresh of 3 seconds (`gh run watch`) and 10 seconds (`gh pr checks --watch`), two
+  watchers on half-hour docs runs tripped GitHub's secondary rate limit; the REST Actions
+  endpoints then answered 403 for every session of the account for more than 15 minutes, while
+  `gh api rate_limit` still showed most of the core quota left. Every waiting command in
+  `CLAUDE.md`, `julia-pr-shepherd`, `/review-pr`, `/merge-pr`, `build-part` and `build-reviewed`
+  carries `--interval 60`, and `CLAUDE.md` and `ci-triage` say how to read a branch or a deploy
+  with `git` while the limit holds.
+
+- **The audit skill asks for concretely typed struct fields.** `julia-package-audit` told an
+  auditor to prefer "abstract rather than concrete field annotations", the opposite of the rule it
+  audits for: an abstract field makes every read of it infer as `Any`. It now says that every field
+  is concretely typed, with a type parameter where the field would be `Any`, a bare `Matrix` or an
+  abstract type. The same paragraph dropped its count of the repositories that run JET, which had
+  gone stale. `rules/julia-code.md` and `julia-structure` route the question "which methods take
+  this type" to Kaimon `search_methods` with the type as the query, which runs `methodswith(T)`;
+  the rule names its blind spot, the methods of `T`'s supertypes.
+
+- **`julia-test-runner` and `changelog-scribe` run on the `medium` tier, Sonnet, not on `small`,
+  Haiku.** On Haiku the runner reported totals that its own rows did not sum to, among them 3102
+  for a base whose rows sum to 2902, and each such report cost the dispatcher a check and sometimes
+  a run on Opus. The scribe drafted an entry that named four files that do not exist. Both agents
+  read and report, which needs no Opus, so `medium` is the tier between the two. `build-part` still
+  forbids a `model` override when it spawns the runner. With no agent of `agents/` left on the
+  small tier, the Antigravity selftest renders a scratch agent of that tier.
+
+- **The Kaimon check refuses a session key that names no live session, and a key under a name
+  that the tool does not take, on every Kaimon tool in all four frontends.** Most stale keys named
+  a session that had died, and Kaimon drops `session` on `ex` and `ses` on the other tools without
+  a word, so the call ran in whatever session Kaimon picked. The check reads the gate files in
+  Kaimon's `sock/` directory at each call and keeps nothing; `manage_repl` keeps its `shutdown` of
+  a gone session. The core instructions and *A warm session for probes* ask for one session per
+  tree, reused, and send "disconnected", "No session matched" and a Kaimon that is not connected to
+  a fresh process, as a start that timed out twice already was. Claude Code's guard matcher is now
+  `mcp__kaimon__.*`.
+
+- **`harness setup` closes the gaps that a clean Ubuntu install left to the user.** With the component `jobs`, the new optional profile key `claude_remote` names the `~/.claude` repository: a terminal run asks for it, the plan clones it into a missing or empty `~/.claude` as its first step, before any installer can write below `~/.claude`, and without it no autocommit job is rendered or enabled (the `claude-autocommit` script is still copied), so `harness doctor` reports the job `SKIP` instead of a `FAIL`. After the jobs start the Kaimon server, the token step waits up to 60 s for the server's key. The plan prints one `export PATH=…` line for the directories of the installed tools that the starting `PATH` lacks, and with zsh as the login shell asks y/N to append it to `~/.zshrc`; a `~/.zshrc` that holds the line already gets no second copy. On Ubuntu without an apt candidate, chezmoi installs from its pinned release 2.73.2. The Antigravity line by hand says to run `harness install --apply` after the app's first start, and `harness doctor` prints every line of an install warning, the further lines indented below its `WARN` line.
+
+- **The builder-critic loop keeps a builder's scratch files in `~/Research/.scratch/builder/<worktree name>/`, copies `env.ts` in place, and answers every CodeRabbit comment before the merge.** The builders put mutant lists, suite logs, generated mutant lists and pull-request bodies below the worktree's `.claude/scratch/`, where the shell sandbox refuses every write: 9 failure lines in 6 parts of the second audit window. `evidence.md` no longer says that the Write tool of a worktree-isolated agent refuses `~/Research/.scratch/`; a probe wrote there with both the Write tool and the shell. The critic's copy in `evidence.md` and `copy_command` in `run-tests.jl` add `--inplace`: rsync wrote the temporary copy of `env.ts` as `.env.ts.XXXXXX`, a name the sandbox denies below a session's working directory, so the copy exited 23 and left a file no one could remove (4 lines in 4 parts). `build-part`, `build-reviewed` and `julia-pr-shepherd` read CodeRabbit's comments once its check has run, fix each defect on the branch, and reply `fixed in <sha7>` or `rejected: <reason>` in each thread; in the window, 17 defects that CodeRabbit found first on loop pull requests appear in no critic report.
+
+- **A new guard check allows three `git` writes when nothing is lost, and asks otherwise.** A
+  `git worktree remove --force` (or `-f`) of a worktree below `~/Research/.worktrees/` runs with
+  no prompt when a remote-tracking ref contains its HEAD and no tracked file is modified or staged;
+  otherwise the prompt names the commit or the files that would go. A `git cherry-pick` runs with
+  no prompt in such a worktree or in a checkout whose `origin` is in an own organisation. A
+  `git push --force-with-lease origin <branch>`, or with `HEAD:refs/heads/<branch>`, runs with no
+  prompt to an own organisation when the lease names no ref or the pushed branch, `origin` has no
+  `remote.origin.push` refspec, and in the `<branch>` form the branch is a local one. A lease push
+  that names `main`, `master` or the branch of `origin/HEAD` as its target is refused, also inside
+  a command of several parts; so is one that names no branch (`--all`, no refspec, `HEAD`, a glob
+  or an expansion), and a plain `--force` stays refused.
+  The settings template drops the `ask` rules on `git cherry-pick *` and on a forced
+  `git worktree remove`, and the `deny` rule on `git push --force-with-lease *`, because a matching
+  rule overrides a hook's `allow`. Any other form of these writes asks, in every frontend.
+
+- **A main Claude Code session hands off at 400k tokens of context, and a Kaimon `ex` call waits
+  up to 240 s before it becomes a job.** Each model call reads the whole context again: in the
+  two weeks to 2026-11-01, desktop main sessions cost $1,744 of $4,932 input at a mean context of
+  336k, and the 29 that reached 500k cost $1,152. The new hook `context-handoff.py` runs on
+  `UserPromptSubmit` and `PostToolUse`, reads the size of the last model call from the transcript,
+  and at 400k or more tells the session to finish the step, record its state and propose a new
+  session; a tool call gets the line once per 100k. In the same window Antigravity agents called
+  `check_eval` 11,840 times, 95 % of them as a model turn of their own at a median gap of 8 s,
+  because a job id leaves an agent no way to wait. `kaimon.plist` and `kaimon.service` set
+  `KAIMON_GATE_PROMOTE_AFTER=240`, which would have removed 61 % of those polls; oh-my-pi's
+  request timeout for Kaimon rises from 120 s to 300 s to stay above it. `evidence.md` and
+  `ANTIGRAVITY-DELTA.md` say to collect a job once, after other work, and to hand a longer run to
+  the caller. Install with `harness install --apply`, then load the rendered Kaimon unit again.
+
+- **Two lean agents write books and papers: `editor` and `writer`.** A session that writes a
+  manuscript starts one `editor` per unit (a chapter, an appendix or a section) in the background.
+  The editor fills the writer's brief, starts a `writer` in the foreground, verifies every page,
+  proof and script itself, sends its findings to a new writer (at most three writers per unit),
+  merges the shared files and commits. Both load no `CLAUDE.md` and read the `Papers/` and `Books/`
+  instruction files instead. By the size of their text, each starts at about 15k tokens, the 10k of
+  `worker` plus its body and the `math-verify` and `latex-revision` skills, against about 66k for
+  `general-purpose`, which ran this work before. A fix round is a new writer because a `SendMessage`
+  to a writer resumes it in the background: the editor's turn then ends, and with it the editor's
+  run, before the commit. The editor keeps its cache for one hour, because it waits for each writer
+  with the unit read into its context. Both agents port to OpenCode (editor to writer is the second
+  level that `subagent_depth` 2 allows), oh-my-pi and Antigravity through the adapters.
+
+- **The build-part edges carry a class for a test deleted on a defect's claim instead of on a mutant.** A critic called a load-bearing assertion a tautology, a brief passed the claim on, and the only check that caught the mutant of the field declaration was deleted while the real tautology stayed beside it. Run that mutant cold before a deletion is ordered.
+
+- **`gh pr create` in an own organisation and `gh api graphql` with a query in a file no longer
+  ask.** The new guard check `gh_pr_create.py` reads every `-R` and `--repo` of a `gh pr create`
+  or its alias `gh pr new` in every frontend: it lets a call through when each names an own
+  organisation, asks for any other repository, and refuses a call with none, with the reason to
+  add `--repo <owner>/<repo>`.
+  oh-my-pi's final `prompt` pattern `gh pr create*` is gone, so under oh-my-pi an own-organisation
+  call runs also inside a pipe or after `&&`, where the pattern had asked, and a sub-agent, which
+  has no prompt, had to hand the command to its caller. The settings template allows
+  `gh pr create * -R <org>/*` and `* --repo <org>/*` in place of the two `ask` rules for a
+  repository flag after the first argument. The `gh api` check reads the query of
+  `-F query=@<file>` and of `--input <file>.json` and decides it as an inline query; it asked for
+  each before, 25 prompts in four weeks for read-only queries and review-thread replies. A query
+  that it cannot read still asks, and so does a query file whose name another part of the same
+  command holds, which could write the file before `gh` reads it.
+
+- **The harness drops iTerm2: the component `iterm`, the hook `cc-status` and the doctor check of
+  iTerm2 are gone, and the Linux plan of `harness setup` prints the lingering line only where
+  lingering is off.** The settings template no longer runs `cc-status`, so the events
+  `Notification`, `SessionEnd`, `Stop`, `StopFailure`, `SubagentStop` and `UserPromptSubmit`, in
+  which it was the only hook, run no hook. `harness setup` installs no Homebrew cask. A profile
+  whose `[setup]` still names `iterm` is refused as any unknown component is: `harness setup`
+  exits 2 and `harness doctor` prints a `FAIL` line of `profile`; remove `"iterm"` from
+  `components`. `harness install` lists an installed `~/.claude/hooks/cc-status` as `EXTRA` with
+  its `rm` line, and `--apply` does not remove it. With the jobs on Linux, `harness setup` reads
+  `loginctl show-user <user> -p Linger` and leaves out `sudo loginctl enable-linger "$USER"`
+  under *By hand* when it reads `Linger=yes`; a `loginctl` that is missing, fails or prints no
+  `Linger=` line keeps the line, and so does a uid with no user name.
+
+- **The build-part edges carry a class for a gate check that reads presence and a count but not the relation its clause names.** A spec check found a `@safetestset` line and counted the file's lines, while the clause said the line is in the `slow` group and the head had it in `core`, so the gate passed on a head that broke its own clause.
+
+- **`harness setup` explains each question, and reads a list answer as you mean it.** Before
+  each question for a required key of a new profile, `setup` prints what the key holds and
+  whether its answer is the same on every machine that shares the tree; the lists of frontends
+  and components give one description per name, and the `develop` question says that it is for
+  a machine that changes the harness's own code. A list answer is either items separated by
+  commas or a TOML list such as `["a", "b"]`, and the prompt says that it replaces the example's
+  list. An item that holds a bracket or a quote, a TOML list that does not parse, holds a value
+  that is not a string or holds an empty string, an answer with no item, and an `org` item that
+  is no GitHub account name are refused with one line, and the question comes again; before,
+  such an answer went into the profile as it was, brackets and quotes included. The profile now
+  refuses an `org` entry that is no GitHub account name (letters, digits and single hyphens, 1
+  to 39 characters, not starting or ending with a hyphen) with exit 2, naming the entry: correct
+  such an entry in an existing profile. `docs/src/profile.md` gives the table of the questions,
+  and the setup pages link it.
+
+- **`harness repos pull` fast-forwards past a local change that already equals the incoming
+  content.** After `harness githooks --apply` wrote the same hooks and workflow that a merged pull
+  request brought, every checkout was skipped with "the incoming commits change local changes",
+  and the user had to restore each file by hand. Such a file is now no clash: `pull` resets it to
+  `HEAD` and fast-forwards, which writes the same content back, and the line names the files it
+  dropped. A local change that differs from the upstream still skips the repository.
+
+- **The Julia packages' hooks fix the findings of the review of their combined rollout.** After
+  an interrupt, `pre-push` waits at most 10 s after the SIGKILL of the suite's group; a group
+  that still has a process then ends the hook with exit status 130 and one line that names the
+  group ID and says that processes of the suite are left, so a process that SIGKILL cannot end no
+  longer holds the push for ever. A further interrupt, from the first one to the exit, does not
+  end the hook early: the hook holds it, with SIGINT deferred. The time box of `pre-commit`
+  measures its grace after the SIGTERM on the monotonic clock, so a step of the wall clock cannot
+  end it early. For a `Project.toml` with a `name` and no `uuid`, `pre-commit` prints one line
+  that no load test runs, and why. A file that does not parse is refused with the parser's reason
+  after its location, also for an error that spans more than one character. K134 now also covers
+  a project with a `name` and no `uuid`, and K135 the SIGKILL timers and the group check on a
+  group ID after the suite is reaped.
+
+- **The `gh api` check passes a Git Data write in an own organisation.** A POST to
+  `repos/<owner>/<repo>/git/blobs`, `git/trees`, `git/commits` or `git/refs` passes when `<owner>`
+  is in the `org` list of the profile, compared without case, so a branch made through the Git Data
+  API no longer asks once per call. A PATCH of a ref, any DELETE, a call with `--hostname`, and a
+  write elsewhere still ask or are refused as before; a profile that is missing or has no `org`
+  list of strings makes every such write ask.
+
+- **`harness ci-protection` also protects the Harness itself, with the jobs of its `test.yml` as
+  required checks.** After the packages and experiments, it plans and, with `--apply`, writes the
+  ruleset `main` of the Harness checkout that runs it, in the packages' form, and `--remove-classic`
+  treats it the same way. The Harness requires its own list, `HARNESS_CHECKS`: the jobs of
+  `.github/workflows/test.yml` that report on every pull request and are not warnings, so not
+  `Python 3.x`, and nothing of `julia.yml` or `docs.yml`, whose path filters would leave a pull
+  request pending. `ruleset_problem` judges a ruleset against the list of its repository. A case
+  reads `test.yml` with PyYAML and fails when `HARNESS_CHECKS` differs from it, so a renamed or an
+  added job fails `harness test` rather than leave every pull request pending.
+
+- **The `downgrade` job of `CI.yml` resolves `Project.toml` and `test/Project.toml` together
+  (`projects: ., test`), and checks the lower bounds of both.** A resolve of the root alone took
+  each indirect dependency at its newest version, and the test run, which keeps that manifest, then
+  could not add a test-only dependency that caps it: DocStringExtensions 0.10.2 against Documenter
+  1.19, and CEnum 1.0.0 against CairoMakie and Metal. Such a package failed the job whatever its
+  floors. With both projects in one resolve, a package with Documenter and CairoMakie in its tests
+  passed the floor check and its suite on Julia 1.12.7, once two test floors that could not be
+  reached were raised. The floors in `test/Project.toml` are now tested too, so a false one turns
+  the advisory job red.
+
+- **The Julia packages' hooks fix the findings of the second review of their rollout.** After an
+  interrupt, `pre-push` waits until no process of the suite's group is left, and kills a process
+  that still runs at the grace time also after the suite itself has ended; it starts the suite
+  with the interrupt deferred, so no interrupt finds the suite started and not yet watched. The
+  time box of `pre-commit` closes its SIGKILL timer before it returns. Both programs count a
+  `Project.toml` as a package only with a `name` and a `uuid`, and refuse a name that is not an
+  identifier, or that the parser reads as something else, such as the keyword `end`, before they
+  build code from it, so a name can no longer run code of its own.
+  The lint stage passes the staged paths after `--`, and reports a `fatou` exit with no finding
+  line as a failure of `fatou` with its exit status, not as a count of findings. A failed load
+  report starts at its `ERROR:` line. The refusals for a `Project.toml` or a `.jl` file that does
+  not parse also print the error's location. K131 to K135 record what the review found and this
+  change does not fix: no cap on the output that the time box captures, no bound for a process
+  in uninterruptible I/O, a suite that tests the working tree and not the pushed commit, a
+  fallback suite that ignores `test/Project.toml`, and a time-out at the moment the program ends
+  that can still signal its freed group ID.
+
+- **The Julia packages' hooks no longer hang past their time limits, and check what the rollout
+  review found unchecked.** The lint stage and the load test of `pre-commit` run in a process
+  group of their own: at the time limit the hook kills the group and returns without waiting for
+  the output, so a `fatou` launcher whose child holds the output no longer holds the commit
+  (K108, K129). The load test has a limit of 600 s, and also runs for a commit that only deletes a
+  `.jl` file. One file that does not parse no longer lists every staged file as not formatted. A
+  staged `.jl` symlink to a missing file or to a directory is refused with one line instead of a
+  stack trace. Both programs read the package name with `TOML.parsefile`, so an indented or
+  single-quoted `name` counts, and a `Project.toml` that does not parse is refused. Both
+  launchers decide without `julia` whether a check must run, so a `julia` that cannot start no
+  longer blocks a commit with no `.jl` file or a push of a topic branch. `pre-push` kills a suite
+  that still runs 30 s after an interrupt, keeps waiting through a second interrupt, and names
+  both `main` and `master` when it refuses a push. K130 records that the formatting stage has no
+  time limit.
+
+- **A `fatou` that cannot start no longer blocks a commit in the Julia packages.** When `fatou` is
+  on the `PATH` but the system cannot start it, such as a script whose interpreter is missing, the
+  lint stage threw an uncaught error: the commit was refused, and the NFC and load stages never
+  ran. The stage now prints `fatou lint: could not start — stage skipped, not a failure` with the
+  error, and the commit goes on to the later stages, as a missing `fatou` does.
+
+- **`skills/build-part/edges.md` names two more edge classes from a part's first critic round.**
+  A written output series whose test checks only its length or type, so a mutant that writes zeros
+  or another series survives; and a constant factor of a formula that the one test fixture sets to
+  1, so dropping the factor survives. `plan-parts` writes a part's *Decided at the edges* from this
+  list, so the next part of each kind decides these before its build.
+
+- **The Julia packages' pre-commit hook needs JuliaFormatter 2.14 or later, and checks a `.jl`
+  file that becomes a symlink.** The formatting stage passes `throw_on_error = true`, which
+  JuliaFormatter has from 2.14 on; an older release, such as 1.0.62 or 2.4.0 from a coauthor's own
+  environment, made every staged file read as unformatted. The stage now refuses such a release
+  with one line that names its version and the minimum. JuliaFormatter 2.14 supports Julia 1.10
+  and later, so every package's Julia floor of 1.12 can use it, and the harness's Julia
+  environment pins `JuliaFormatter = "2.14"`. The staged-file filter of the launcher and of
+  `pre-commit.jl` includes a type change (`T`), so a `.jl` file replaced by a symlink no longer
+  skips the stages.
+
+- **The Julia packages' hooks need Julia only where they run a check, and check renamed, non-ASCII
+  and unparsable files.** Without `julia` on the `PATH`, `pre-commit` passes a commit with no
+  staged `.jl` file and no change below `test/`, and `pre-push` passes a push that updates no
+  `main` or `master`, as the shell hooks before `pre-commit.jl` did; every other commit or push is
+  still refused. `pre-commit.jl` lists the staged files with `-z`, so a path with non-ASCII
+  characters reaches the stages as itself and not in git's quoted form; it includes renamed files
+  (`--diff-filter=ACMR`), which skipped every stage before; and it formats with
+  `throw_on_error = true`, so a file that does not parse fails the formatting stage, where
+  JuliaFormatter 2.14 reported it formatted. K128 records that every stage reads the working
+  tree, not the index.
+
+- **`harness setup` no longer stops at `harness trust --apply` on a new machine (K126).** The step
+  runs only with the frontend `claude`, and only once Claude Code has written `~/.claude.json` at
+  its first start; before that, the run prints the step by hand ("start claude once, then run
+  harness trust --apply") and goes on to the jobs, the Kaimon token and `harness doctor`. A machine
+  whose `[setup]` does not choose `claude` has no trust step. The harness still writes no
+  `~/.claude.json` that Claude Code has not made, and the setup pages drop the `echo {}` way past
+  the stop.
+
+- **`skills/build-part/edges.md` names two more edge classes from a reviewed part's loop.** A
+  clause met through a term outside the quantity the clause names, where the script asserted on
+  its own training loss and only an extra term fell; and a named mutant whose test the correct code
+  fails as well, so the test cannot tell the two apart. `plan-parts` writes a part's *Decided at
+  the edges* from this list, so the next part of each kind decides these before its build.
+
+- **Every JSON read goes through `jsonio`, every merge into a file another program owns through
+  `ownedjson`, every secret write through `write_private`, and every `subprocess.run` names a
+  timeout.** A key twice in one object, a `NaN` or a deep nesting is now refused at each read
+  with a message that names the text and the line, where `json` kept the last value, read the
+  constant or raised `RecursionError`; ruff bans `json.load` and `json.loads` outside the two
+  copies of `jsonio` and the dotfiles kit's tests.
+  `jsonio.loads` takes `top=` for a top level that is an array, a string or any value. The merges
+  of Claude Code's `settings.json`, `~/.claude.json` (`harness trust`), and Antigravity's CLI
+  settings, `config.json` and `mcp_config.json` keep every byte that they do not change: a
+  minified `config.json` stays minified and is no longer replaced at each install (K102), a key
+  twice in `config.json` exits 2 before anything is written (K101), a number that `json` writes in
+  other text no longer stops the merge, a key twice inside the Kaimon entry of `mcp_config.json`
+  now exits 2, and `harness trust` writes a symlinked `~/.claude.json` through to its target. A
+  file with a mode, and a backup, are written with their mode from the first byte (K94), and the
+  install refuses such a target whose directory it cannot write. Each `subprocess.run` names
+  60 s for a local program, 300 s for one that reaches the network, or `# no timeout: <reason>` for
+  a long run; `harness` turns a program past its timeout into one line and exit 2, the bootstrap's
+  `uv sync` into a refusal, and `harness test --changed` no longer waits on a `git diff` that does
+  not end (K110). `lib/harness/strict.py` holds the timeouts and refuses a `chmod` to a private
+  mode after a file write outside `fsutil.py`.
+
+- **The setup pages run `harness setup`, and a new setup reference gives each of its steps by
+  hand.** `setup-macos.md` and `setup-linux.md` shrink to the prerequisites, the clone,
+  `harness setup` with its questions, `--dry-run` and `--yes`, and the check with
+  `harness doctor`. The new `setup-reference.md` holds each step of the plan in its order, from
+  the profile to `harness doctor`: what `harness setup` does there, why, and the commands for
+  macOS and Ubuntu, with every command of the old pages; and the steps that `harness setup` does
+  not do: checking the machine, the Antigravity app, lingering, the dotfiles and a machine reached
+  over SSH. `dependencies.md` groups the tools into *You provide* (Python, uv and git, with the
+  `brew` and `apt-get` lines) and *`harness setup` installs*, whose rows now include chezmoi and
+  Antigravity; each row says which component or frontend needs it, and the page says that the
+  install needs Julia only with the component `julia`. Each `FAIL` of `harness doctor` now names
+  a section of `setup-reference.md`, or *The check that it worked* for `harness test`, and a case
+  of `harness test doctor:minimum` holds every section that `FIX` names to a heading of its page.
+
+- **K123 leaves `KNOWN_ISSUES.md`: Antigravity refuses a tool call whose `PreToolUse` handler
+  passes its `timeout`.** In Antigravity 2.28.2, a handler with `"timeout": 2` that slept 5 s was
+  killed, and `run_command` of `echo timeout-probe` failed with `JSON hook
+  "jsonhook__harness-guards_PreToolUse_0_0" failed: command failed: signal: killed`; the command did
+  not run, and no dialog appeared. So the guard's handler, which carries no `|| exit 2`, fails
+  closed at its 15 s timeout as it does on a non-zero exit, and a slow guard costs time but lets no
+  call through.
+
+- **OpenCode's guard plugin and oh-my-pi's guard extension run the guard package, `hooks/guard/`,
+  in place of their own path guards and the seven guard scripts.** Each plugin, now about 60 lines,
+  sends each tool call to `<python> <its directory>/../hooks/guard --from opencode` or
+  `--from omp`, with the interpreter that `harness install` writes under `python` into the
+  `guard-paths.json` beside it, and applies the answer; a list without `python`, a guard that cannot
+  start, exits non-zero, prints no valid answer or does not answer within 10 s refuses the call,
+  and `python3` from the `PATH` is no longer run. The tables `frontends/opencode.py` and
+  `frontends/omp.py` hold what the plugins checked: the path lists, OpenCode's list in
+  `$OPENCODE_CONFIG_DIR`, its in-place edit refusal and its `rtk` form, oh-my-pi's own directory,
+  hashline and patch headers and a sub-agent's write to `agent://`, which reads `Call.caller`
+  (K120). The seven scripts (`no-blind-stage.py`, `no-shell-file-write.py`, `gh-api-writes.py`,
+  `rm-scope.py`, `git-archive-output.py`, `sandbox-semantics.py`, `kaimon-session.py`) are
+  removed, and `harness install` installs the package into both frontends; it deletes no file, so
+  old copies of the scripts stay in their `hooks/` and nothing runs them. The decisions tighten in
+  a few places, each a record of `tests/guard/corpus.jsonl` with its reason, and the forms of K14
+  with a redirection, an assignment or `time` before a `cd` are refused. The Bash rules of the
+  path list meet only the word lists that hold all their needed texts, so a crafted command of
+  1 MiB costs 484 matcher calls where it cost 36,438,620.
+
+- **`harness setup` sets up a machine in one run: the tools and frontends of `[setup]`, then
+  `harness install --apply`, `core.hooksPath`, `harness trust --apply`, the jobs, the Kaimon
+  token and `harness doctor`.** In a terminal it creates the profile from the example when there is
+  none, asks for the frontends and components from numbered lists, writes `[setup]`, shows the
+  plan and runs it after y/N; `--yes` reads `[setup]` and asks nothing, and `--dry-run` prints
+  every command and changes nothing. macOS installs through Homebrew. Ubuntu installs each package
+  whose apt candidate meets the minimum of `dependencies.md` in one `sudo apt-get install` line,
+  and gitleaks, actionlint and RTK from the pinned releases of the new `setup/tools.toml`, each
+  checked against its sha256. The vendor installers run unattended, the OpenCode one with
+  `--no-modify-path` and only without `opencode` on the `PATH`, the juliaup one only without
+  `juliaup`. A tool that is still below its minimum after its upgrade fails its step; for Julia,
+  whose `juliaup update` keeps the default channel, the line names
+  `juliaup add release && juliaup default release`. A failed step, a missing `sudo`, no terminal
+  without `--yes`, a profile whose `[setup]` cannot be written in place, and an unknown system or
+  architecture exit 2; a FAIL of the final `harness doctor` exits 1. The dotfiles kit's harness
+  step now runs `harness setup --yes` in place of `harness install --apply`, and the kit's example
+  machines use the Julia channel 1.13, the minimum of `dependencies.md`: a copy of the kit whose
+  `julia_default` is below 1.13 must raise it, or `harness setup --yes` stops at Julia.
+
+- **Antigravity runs the guard package, `hooks/guard/`, in place of its own guard hook.** Its
+  `hooks.json` runs `<python> ~/.gemini/config/hooks/guard --from antigravity` on every tool call,
+  and `harness install` copies the Claude Code layer's guard package to
+  `~/.gemini/config/hooks/guard/`; it no longer installs `config/hooks/guard.py` or the seven guard
+  scripts there, and deletes neither: `harness install` lists the old copies as extra files, and
+  nothing runs them. A table `frontends/antigravity.py` maps each tool onto a neutral action; the
+  path list `guard-paths.json` is a check of the package, `path_list.py`, which reads a command
+  without `shlex`; and the sandbox lift is the check `sandbox_lift.py`, which lifts a command only
+  where the whole line matches a closed grammar and Claude Code's sandbox rule lifts it. The guard
+  answers as before, `deny`, `force_ask` for an ask and `ask` for a pass, and a `run_command` that
+  it does not deny carries the `BypassSandbox` of the lift. It spawns no guard script, so a command
+  of 1 MiB is decided within the 15 s of `hooks.json` with no program spawned but `git`. Its
+  decisions tighten in a few places, each a record of `tests/guard/corpus.jsonl` with its reason:
+  `multi_replace_file_content` meets the `edit` and `ask` lists (K87, and that half of K103); a
+  `#` inside a word, a backslash-newline inside a word and a comment that ends in one are read as
+  the shell reads them (K89, K90, K91); a command of more than 1 MiB, or one that holds a lone
+  surrogate, is refused; and a call with no workspace path has no working directory, so a relative
+  path of it, a relative word of a command among them, is refused. A record of
+  `rm -rf '/\<newline>'` covers the backslash-newline inside single quotes (K93).
+
+- **The profile takes a `[setup]` table of the machine's frontends, components and `develop`, and
+  `harness install` installs only what it chooses.** `frontends` lists the layers to install, of
+  `claude`, `opencode`, `omp` and `antigravity`; `components` lists `julia`, `rtk`, `jq`, `iterm`,
+  `jobs` and `dotfiles`, of which `julia` makes `install` install the Julia environment and
+  `doctor` check its packages; `develop` moves into the table. Without `[setup]`, every frontend
+  and component is chosen, as before. A machine without OpenCode or Julia now installs with
+  `frontends` and `components` that leave them out, where before the install stopped for a missing
+  `~/.config/opencode` and needed Julia. An empty `frontends` installs no layer, and the Python
+  environment is synced on every machine. A frontend's layer holds the same files whichever others
+  are chosen; without `claude`, the files that OpenCode, oh-my-pi and Antigravity copy from the
+  Claude Code layer come from its sources, and that layer reads and writes nothing below
+  `~/.claude/`. An
+  unknown name, a name given twice, a missing `frontends` or `components` and an unknown key of
+  `[setup]` exit 2 with one line that names it. `harness doctor` reports a layer of an unchosen
+  frontend that is still on disk as a WARN that names `[setup]` and the frontend, and an unchosen
+  frontend whose plan refuses as a WARN that names the refusal, and removes nothing; its OpenCode directory check is SKIP without `opencode`, and its Julia packages SKIP
+  without `julia`. A `develop` at the top level of the profile now stops every subcommand with
+  exit 2: move the line `develop = true` into `[setup]`, which then also needs `frontends` and
+  `components`, as `examples/profile.toml` shows.
+
+- **`skills/build-part/edges.md` names three more edge classes from the P2 loop.** A signal
+  handler that raises inside a wait on a child, so that `subprocess.run` kills a child that holds
+  a lock; a port of a shell script where a program that cannot start raises `OSError` past every
+  check, where the shell went on to the next one; and a CI stub written at the path of a program
+  that the same job then runs for real. `plan-parts` writes a part's *Decided at the
+  edges* from this list, so the next part of each kind decides these before its build.
+
+- **`skills/build-part/edges.md` names two more edge classes from the P1 loop.** A port whose
+  messages print a parsed value in the spelling of its own language, where the source language
+  spells a list, a mapping entry or a float another way; and a decided edge on a parsed value that
+  the port checks for one node kind only. `plan-parts` writes a part's *Decided at the edges* from
+  this list, so the next part of each kind decides these before its build.
+
+- **The wiki lint is `harness wiki-lint`, in Python, and the prose repositories' hook is Python
+  too.** `lib/harness/wikilint.py` replaces `scripts/wiki-lint.jl` with the same checks, messages,
+  line format, totals and exit statuses; over the four prose trees it prints the same output and
+  runs in about a second, where the Julia program took about 3.6 s. It reads the
+  frontmatter with PyYAML, the harness's first runtime dependency, through a `SafeLoader` that
+  refuses a duplicate key (an ERROR on the key's line) and warns on a value that YAML 1.1 converts,
+  such as `draft: no`; a block that does not parse is an ERROR on PyYAML's line, and `verified:`
+  is a `YYYY-MM-DD` text, so `2026-9-1` is an ERROR. `githooks/pre-commit-wiki` runs
+  `harness wiki-lint --quiet`, and in a repository whose staged `pyproject.toml` holds
+  `[tool.ruff]` also `ruff format --check`, `ruff check` and `basedpyright`. Run
+  `harness install --apply` to add PyYAML to the environment, then `harness wiki-lint-hook --apply`
+  to install the hook.
+
+- **`launchagents/claude-autocommit` and `.githooks/pre-push` are Python programs, standard library
+  only, with the behaviour of the bash scripts that they replace.** The script keeps its options,
+  environment variables, exit statuses, lines, lock, commit message and commit by pathspec, writes
+  no temporary file, and removes its lock on a SIGTERM too. A SIGTERM goes on to the running git,
+  which removes its own `index.lock`, and the run ends after that git. It now refuses a value of
+  `CLAUDE_AUTOCOMMIT_QUIESCE_MIN`, `CLAUDE_AUTOCOMMIT_MAX_DELETIONS` or `CLAUDE_AUTOCOMMIT_PUSH`
+  that is not an integer, and a run without git, with one `ERROR:` line and exit 1, and a git
+  command that takes longer than 10 minutes gets a SIGTERM and ends the run with one `ERROR:` line
+  and exit 1. A path whose name is not UTF-8 is printed as its bytes in every locale. The plist and
+  the systemd unit run it on the interpreter of the harness's Python environment,
+  `~/.local/share/research-harness/python/bin/python`, and CI's job `systemd` puts a stub there
+  after it renders the units.
+  Python cases of `harness test`, in `lib/harness/autocommit.py`, replace
+  `launchagents/claude-autocommit-test.jl`, with its seven cases under their titles and 36 more,
+  so the script's tests run on every machine without Julia; julia.yml drops the file and its
+  `launchagents/**` trigger. The pre-push hook runs its checks in the same order with the same
+  lines, parses as Python 3.9, so that the `python3` of macOS refuses a push with the hook's own
+  line, and refuses a push whose git, gitleaks or tool run takes longer than an hour. A program
+  that it cannot start prints one line and fails its check, and a SIGTERM or a SIGHUP removes its
+  clone, as the bash hook did. A push
+  without any `python3` on the `PATH` now fails with git's own message, as the hook cannot start.
+  ruff checks both files, and shellcheck no longer reads them.
+
+- **Claude Code runs one guard program, `hooks/guard/`, in place of the eight guard scripts.** On
+  the `Bash` matcher, the directory and worktree tools and the Kaimon tools, the settings template
+  runs `<python> ~/.claude/hooks/guard --from claude || exit 2`; the `Bash` group keeps
+  `rtk hook claude` first, and the Edit matcher keeps `edit-scope.py`. The guard turns the payload
+  into a neutral call, runs one module per check, and answers the first of `deny`, `ask`, `allow`
+  and `pass` with the reason of the check that gave it, so a payload where one check asks and
+  another refuses is refused. It fails closed where the scripts failed open: it refuses a payload
+  that is not UTF-8 or not a JSON object, one without a `tool_name` or a readable `tool_input`, a
+  command of more than 1 MiB, a command whose check must resolve a path against a working
+  directory that the payload does not name (a relative write target, a recursive `rm` of a
+  relative path, a `git rm` or `git merge`, a `git init` or `git clone`), and a call on which it
+  raises; a guard that cannot start refuses the call through `|| exit 2`. It reads a command
+  without `shlex`: a `#` inside a word and a backslash-newline are read as the shell reads them.
+  A check of a shell command reads each path through `hooks/guard/paths.py`, which reads each
+  directory and name once in each mode and asks each directory once whether it holds a `.git`, and
+  the write check asks git once per work tree. The probe counts the reads of ten commands of 1 MiB,
+  a long `cd` word, many `rm` operands and many `git init` outside a work tree among them, each at
+  most two or three reads per distinct name plus a constant, and finds no file-system read
+  elsewhere in the package but a few named ones. On a Linux CI runner the guard decides each of
+  the probe's 23 timed commands of 1 MiB within 2.7 s, and it stops at the first check that
+  refuses. `tests/guard/corpus.jsonl`
+  holds 429 payloads, each case of the scripts' probe among them, and the probe's `commands` group
+  runs them through the guard; each payload that the guard decides otherwise than the scripts names
+  its reason there, and none is decided more loosely. `hooks/directory-scope.py` is removed; the
+  seven scripts that oh-my-pi, OpenCode and Antigravity run stay as they are.
+
+- **`skills/build-part/edges.md` names five more edge classes from the B3 and B1 loops.** A map
+  that reuses a source text keyed by the value, which two readers read differently (`-0` and `0`);
+  a second reader that decides a certainty but has a narrower domain and does not fail closed; an
+  error located by a walk of the text in another order than the parser's; a spec check that reads
+  the output of a command whose option sends the lines to a file; and a lookup by name through a
+  view that leaves the field out. `plan-parts` writes a part's *Decided at the edges* from this
+  list, so the next part of each kind decides these before its build.
+
+- **Three new modules read JSON, merge into a JSON file that another program owns, and write a
+  private file: `jsonio`, `ownedjson` and `fsutil`.** `jsonio.loads` and `jsonio.load` refuse,
+  with the line, what Python's `json` accepts and another program reads otherwise: a key twice in
+  one object, `NaN`, `Infinity`, a number that overflows and a nesting deeper than 200; they also
+  refuse an empty text, a byte order mark and a top level that is not an object.
+  `ownedjson.merge` changes only the values that a change sets and keeps every other byte of the
+  file, a minified layout and CRLF line ends too, and refuses a file that it cannot keep.
+  `fsutil.write_private` gives the file its mode before the first byte is written, so a file that
+  it writes is never readable under the umask's mode. Each module has its cases in
+  `harness test`; no caller uses them yet.
+
+- **Antigravity's size check counts only the global file and the always-on rules against the
+  80,000-byte budget.** A rule with `paths` loads only for a matching file, so it is not in the
+  budget that Antigravity's always-on and global rules share; it still keeps the 24,000-byte cap
+  and the include check. Before, `harness install` refused a tree whose rules together passed
+  80,000 bytes, and installed nothing, although its always-on texts were far below the budget.
+
+- **`skills/build-part/edges.md` names seven more edge classes that the loops found late.** A
+  post-PASS fix committed on top of a release commit, a page that a branch makes false outside the
+  part's file list, a cost premise that times a generated function's build and never calls it, a
+  docstring `@extref` link where the docs define no inter-links, a text fix generalised from one
+  verified instance to its neighbours, an allocation reading through an entry point that rebuilds
+  its state, and a page sentence that has `@docs` render a name that moved to another package.
+  `plan-parts` writes a part's *Decided at the edges* from this list, so the next part of each kind
+  decides these before its build.
+
+- **The profile and `models.toml` load into frozen dataclasses, and a broken file stops the
+  subcommand with one line that names the file, the key and the type.** An unknown key, a
+  `[setup]` table among them, a missing required key, a value of the wrong type and an empty
+  required list exit 2 before any other file is read; before, `harness get` accepted each of
+  them, and a mistyped key read as missing. The required keys are `memory_project`, `tree_agents`,
+  `org`, `repository_roots` and `leak`; every other key is optional with a default, and `harness`
+  defaults to the running checkout. The loader refuses the retired keys `extra_domain`,
+  `opencode_providers` and `omp_providers` for every subcommand that reads the profile.
+  `harness install` checks the whole of `models.toml` before it plans any frontend: a table that
+  no frontend reads, a key of `[claude]` or `[antigravity]` that is no tier, a `[claude]` without
+  a tier and a value of the wrong type exit 2; each table is optional. `doctor` reports a profile
+  without `tree_agents` as a FAIL of its `profile` check. `lib/harness/profile.py` passes
+  basedpyright in strict mode and leaves the baseline; the readers in `lib/` and `adapters/` read
+  attributes. `harness get develop` prints `true` or `false`; before, it ended in a traceback for
+  `develop = true`. A profile that `harness get` loaded before can now stop with exit 2: run
+  `harness get org` once after the update, and remove or rename each key that it names.
+
+- **A Python part runs on `python-builder` and `python-critic`, and `rules/python-code.md` loads
+  on every `.py` file.** `build-part` picks the pair by the `**Language:**` line of the part's spec
+  header, which `plan-parts` writes for every `build` part beside `**Tier:**`; without the line, a
+  repository with a `Project.toml` gets `julia-builder` and `julia-critic`, one with only a
+  `pyproject.toml` the Python pair, and one with neither `part-builder` and `part-critic`. The
+  Python pair has the Julia pair's tiers; its gate is `harness test`, ruff and basedpyright, and
+  its named mutants run with `harness mutate`. The rule names each idiom of the strict profile with
+  the tool that enforces it, and `docs/src/development.md` gives the reasons. `python-critic` has a
+  council in `examples/models.toml`, which the round-1 text of OpenCode and oh-my-pi names, and
+  the OpenCode and Antigravity rule tables list the rule.
+  `plan-parts` gives a facts section longer than 150 lines a summary that the spec bundle copies
+  in place of the section. A case of the `docs` part reads the skill's dispatch table for each set
+  of manifests. Run `harness install --apply` to install the two agents and the rule.
+
+- **`rules/changelog.md` sends a decision for a repository on GitLab into the `Tasks/` file of the
+  work that raises it, not to a standing `Tasks/Decisions pending.md`.** A queue of decisions cut
+  off from their work is easy to overlook, and the decision loses the context it needs. The rule no
+  longer cites a task file that the repository does not hold, so K73 lists three files, not four.
+
+- **Three edge classes that a part finds late.** A manual page's bare `@ref` to a binding its package does not export, a testset label that states more than the testset shows, and a `KNOWN_ISSUES.md` entry that attributes a `core` file's budget overrun to the branch without a paired measurement of the base.
+
+- **`harness mutate SPEC` runs named mutants of the Python code.** The spec is a TOML file with
+  one table per mutant: `file`, an `anchor` text on one line of it, an `old` text that occurs once
+  after that line, its `new` text, and the `tests` parts of `harness test` that should kill it.
+  Each mutant is applied alone to a scratch copy of the checkout, which is a git repository, runs
+  `harness test` with its parts and is reverted; the command prints `killed`,
+  `killed (timeout)`, `SURVIVED` or `invalid` (a mutated file that `ast.parse` refuses) per
+  mutant, and exits 1 when one survives or is invalid. A spec that cannot be applied, or a copy
+  that fails the spec's parts unmutated, stops the run with exit 2 before any mutant runs. The
+  checkout and its `.git` stay as they are. A named mutant no longer has to be applied and
+  reverted by hand.
+
+- **The type errors of standard mode, the `subprocess.run` calls without `check=` and the blind
+  `except`s are fixed outside the guard files, and both records of the strict profile shrink.**
+  Every `subprocess.run` names `check=`: `check=False` where the code reads the exit status or
+  tolerates a failure, `check=True` where it relies on success. Each `except Exception` outside a
+  test case's `case` helper names the exceptions it handles. `hooks/install-drift.py`,
+  `hooks/prompt-log.py`, `lib/harness/fmt.py`, `lib/harness/frontends.py`,
+  `lib/harness/script_cases.py`, `lib/harness/update.py` and the five tests of
+  `examples/dotfiles/tests/` meet the whole profile and leave both records; the baseline goes from
+  12,195 to 10,682 entries. `hooks/prompt-log.py` logs to a `LOG` with no directory part, such as
+  `LOG=p.jsonl`, in the working directory, where it logged nothing before. The records rule in
+  `pyproject.toml` and the development page is now the line rule: the lines that a change adds or
+  changes meet the profile with both records removed, a new module is in neither, and a module
+  leaves a record when its last entry there goes.
+
+- **The pre-push leak check of a branch skips the commits that a branch of origin holds.** A
+  branch that merged a newer `main` sent `main`'s own commits through `harness leaks`, and GitHub's
+  merge messages ("Merge pull request #N from <owner>/…") refused the push although the tree had
+  no hit. The range is the local commits that neither the remote SHA nor `refs/remotes/origin/*`
+  holds; a commit there is on the remote already. Two new cases of the branch checks: an existing
+  branch that merges `origin/main` passes, and one whose own new commits add the leak string is
+  refused.
+
+- **A `git merge` in a worktree runs without a prompt.** `rm-scope.py` asks for a `git merge`
+  only outside `~/Research/.worktrees/<name>/` or aimed at another repository, and there not for a
+  plain `--ff-only` or `--no-edit` merge. The settings template allows `git merge *` in place of
+  its three merge grants and drops the eight `ask` rules of `--no-ff`, `--squash`, `--no-commit`
+  and `-m`; `--abort` and the `git -C` forms keep theirs. The merge of `origin/main` into a pull
+  request's branch asked 11 times in 23 days of the prompt log, and is local and undone by
+  `git reset --hard ORIG_HEAD`. A broken `rm-scope` fails open: a named merge in a main checkout
+  then runs unasked.
+
+- **An edit of a git hook or a CI workflow in a worktree asks once per session, not on every
+  edit.** The new hook `edit-scope.py` asks before the first edit below `.githooks/` or
+  `.github/workflows/` in a worktree; its `PostToolUse` run records the approval in
+  `~/.claude/logs/edit-scope.jsonl`, and later edits there in the same session run unasked. A
+  main checkout asks on every such edit. The settings template drops the two `Edit` asks of these
+  paths, which would outrank the hook, adds an `Edit` deny of `~/.claude/logs/`, and registers
+  the hook on `Edit|Write|MultiEdit|NotebookEdit`. OpenCode, oh-my-pi and Antigravity keep asking
+  on each edit. In 23 days of the permission-dialog log these edits made 241 lines, 151 of them
+  in worktrees; one approval now grants the session every later edit of these files in that
+  worktree, and a hook that does not run lets them all through.
+
+- **`skills/build-part/edges.md` names the edge of new code under a generated suppression
+  record.** A per-file ignore table or a type-checker baseline that a branch writes suppresses by
+  file and code, so the branch's own new lines in a covered module pass with findings that the rule
+  for new code forbids. A critic checks the added lines with the generated record removed.
+
+- **The Python code follows a strict profile, which a new pre-commit hook, the pre-push hook and
+  CI enforce.** `pyproject.toml` configures ruff at line length 110 with the rule families
+  `E F W B BLE TRY PTH S UP SIM RET C4 PERF PL RUF ARG FBT DTZ N TID`, a ban of `os.system` and
+  `os.popen`, and basedpyright in strict mode for Python 3.14. One commit formats the whole tree
+  with `ruff format`, and `.git-blame-ignore-revs` names it. The safe fixes of `ruff check --fix`
+  are applied; the remaining findings are recorded per file in `pyproject.toml`, and the strict
+  errors in `.basedpyright/baseline.json`, so the checks pass and a module leaves the records when
+  a change touches it. `.githooks/pre-commit` runs `ruff format --check`, `ruff check` and
+  `basedpyright` on the staged files, with the tools of the harness's Python environment, and
+  refuses a commit that fails one, or that it cannot check because the environment lacks a tool:
+  set `develop = true` in the profile and run `harness install --apply`. The pre-push hook runs
+  the same three checks on a push to `main`, and CI's new job `strict` runs them on every push and
+  pull request. A case of `harness test` fails when a hook or a guard imports a module outside
+  the standard library.
+
+- **`julia-branch-verifier` shuts down the Kaimon session it starts.** It has `manage_repl` and stops its own session before it returns, so a pre-PR gate no longer leaves a Julia process running for the user to find.
+
+- **`julia-branch-verifier` keeps a finding the branch causes out of *Pre-existing, adjacent*, and reports the release bump on a `Release:` line.** A diff-caused finding goes under *Fixed* or *Unresolved*, so the section that says "not caused by this branch" is true. The bump that a rename or a signature change needs is not a defect: it reaches the PR body on its own line and does not stop the PR.
+
+- **`build-part` runs the spec checks of a spec-delta part with `--out` below `$TMPDIR`.** The
+  sandbox refuses a `.claude` directory below `~/Research/.scratch`, so a check that runs a
+  scratch `harness install` failed there with `Operation not permitted`, and the gate reported a
+  failure that was not the part's. The same checks pass with the output below `$TMPDIR`.
+
+- **`wiki-lint.jl` does not report an unwritten link inside a record.** `link-unwritten` skips
+  `Tasks/Archive/`, `Tasks/Evidence/` and every directory with a `.lint-records` file, as the path
+  and line-citation checks do: a record is never edited to write the page its marker named. The
+  other link checks still read records. On the corpus, the 13 warnings in the three marked
+  directories go to 0, and no other count changes (244 to 231 warnings).
+
+- **The hooks, CI and the pre-push hook run on the harness's Python environment.**
+  `harness install` writes the command of each Python hook in `~/.claude/settings.json` and in
+  Antigravity's `hooks.json` as the environment's interpreter, by its absolute path, then the
+  hook, each one shell word, so a hook no longer runs on whatever `python3` comes first on the
+  `PATH`, and a home path with a space no longer splits a command. Each hook keeps its shebang
+  `#!/usr/bin/env python3` for a run by hand. Under Claude Code a guard whose environment is
+  missing fails to start, and Claude Code lets the tool call go on. CI's job `python` installs
+  uv 0.13.5 with a pinned `astral-sh/setup-uv`, runs `uv sync --locked --no-dev` into the
+  environment that `bin/harness` reads, writes its stamp, and runs the suite and the compile check
+  on it; the job on the latest 3.x only warns. The pre-push hook runs `bin/harness test` once, in
+  place of a second run on `python3.14`, and the compile check on the environment's interpreter.
+
+- **`skills/build-part/edges.md` names the edge of a value read out of a live cache.** A value
+  that a step reads out of its cache and stores beside the solution aliases the cache, so every
+  stored entry ends up equal to the last one, and a test whose fixture gives each step the same
+  value cannot see it. `plan-parts` writes a part's *Decided at the edges* from this list, so the
+  next numerical part decides the copy and a step-dependent fixture before its build.
+
+- **`skills/build-part/edges.md` names two more edge classes that the M7 loop found late.** A
+  decided bound whose evidence was measured in another metric — the clause said "2e-6 absolute"
+  while the audit's gradient column is a relative difference, so no correct implementation met it
+  on gradients that reach 1e5 — and a testset moved into an existing `for T in REAL_ELTYPES` loop of
+  a file that seeds once, which moves the draws ahead of the networks the file already built and
+  flips a seed-dependent comparison elsewhere in it. `plan-parts` writes a part's *Decided at the
+  edges* from this list, so the next part of each kind decides these before its build.
+
+- **`julia-branch-verifier` stops only on a `blocker`, a `bug` or a `correctness-risk`, and leaves
+  a choice its prompt states as deliberate.** A `quality` or `nit` finding is fixed or reported,
+  and never makes the verdict `stop and ask`. When the prompt names a wording, a pattern or a rule
+  as the author's choice, the verifier reports a disagreement instead of editing the line. In
+  five pre-PR runs, one verdict stopped on a blank line in a changelog list, and two fixes undid a
+  choice the caller had specified; each caller reverted the fix.
+
+- **`wiki-lint.jl` checks backticked paths that contain spaces, skips records, and counts a
+  backticked path as a link.** A space no longer excludes a span from the path check, because most
+  directories under `Projects/`, `Papers/`, `Books/` and `Talks/` have spaces in their names; the
+  exclusion hid a line citation past the end of its file. A span that does not resolve whole is
+  checked again up to its first flag (` -x` or ` --x`), so `script.jl --apply` names
+  `script.jl`, while a file name such as `latexmk -C deletes the built PDF.md` still resolves
+  whole. The path and line-citation checks skip `Tasks/Archive/`, `Tasks/Evidence/` and every
+  directory that holds a `.lint-records` file, for the reason they skip a `CHANGELOG.md`. The
+  orphan check counts a backticked path to a page, or to a directory at least two levels below the
+  vault root, as an inbound link, so the files of an evidence directory that a note names are no
+  longer reported. On the corpus, with three marked directories and the pointers fixed, the
+  warnings fall from 896 to 246.
+
+- **`harness` runs on a Python environment of its own, made by uv from a committed `uv.lock`,
+  and needs Python 3.14.** `bin/harness` refuses a Python below 3.14 with one line. Its first run
+  outside a session runs `uv sync --locked --no-dev` into
+  `~/.local/share/research-harness/python/` (`$RESEARCH_HARNESS_PYTHON`) on Python 3.14
+  (`UV_PYTHON` overrides it), and every command then runs on that environment's interpreter:
+  `bin/harness` starts itself there with the same arguments. A sync that fails removes the
+  environment that it made. uv comes from the `PATH` or `~/.local/bin`; on Linux without it,
+  `bin/harness` fetches the pinned uv 0.13.5 into `~/.local/bin` and checks its sha256. A
+  session never runs uv: without the environment it runs the command on the current interpreter
+  and prints one line that names `harness install --apply`. `harness install` plans the
+  environment as one line, `python environment`, and `--apply` syncs it, with the `dev` group of
+  ruff and basedpyright where the new profile key `develop = true` is set. `harness doctor`
+  checks the environment and uv, and its minimum of Python is 3.14. CI and the pre-push hook run
+  `bin/harness` on 3.14 in place of 3.11, and CI's 3.x job makes the environment on that job's
+  Python.
+
+- **`skills/build-part/edges.md` names three more edge classes that critics found late.** A
+  guard's phrase that a library error also writes, such as "a matrix of size" in Base's
+  matrix-product error, so a substring test passes when the guard is removed: assert the whole
+  message with an anchored pattern. A device claim read from a `JLArray` run, such as a
+  `KNOWN_ISSUES.md` entry that calls an `lu!` path host-only: a `JLArray` raises "Scalar indexing is
+  disallowed" and Metal runs the path, so the entry was false.
+  A `KNOWN_ISSUES.md` number that `main` or an open pull request takes while a branch is open.
+  `plan-parts` writes a part's *Decided at the edges* from this list, so the next part of each kind
+  decides these before its build.
+
+- **`skills/build-part/edges.md` names three more edge classes that critics found late.** A file
+  that an installer copies into another repository and that fails that repository's own gate; an
+  empty base in `git diff BASE...HEAD`, which git reads as `HEAD...HEAD`, so a selection of
+  changed paths passes on no evidence; and a child started in a session of its own, which a
+  SIGTERM or SIGHUP of its parent leaves running. `plan-parts` writes a part's *Decided at the
+  edges* from this list, so the next part of each kind decides these before its build.
+
+- **The core instructions ask for one Kaimon session per project, reused, and a report in place
+  of a second start.** A Kaimon server that has started many sessions loses the replies of new
+  ones or hangs them before they serve, and agents that met such a session started another, which
+  failed the same way.
+
+- **The selftests read `skills/` and `rules/` of the repository by the install's own rule, and CI
+  runs the suite once more with an empty `HOME`.** Two Antigravity cases listed `skills/` with
+  `iterdir()`, so a hidden directory there that `.gitignore` ignores, such as the `.claude/` that
+  Claude Code leaves in a checkout, counted as a skill that the install skips, and the two cases
+  failed on that checkout and passed in CI. The new helpers `skill_names` and `rule_names` of
+  `lib/harness/install_cases.py` read a directory through `install.source_files`, which skips
+  hidden names, and the Antigravity and oh-my-pi cases use them. The `units` cases render the
+  dummy profile with its dummy home, not the process's `HOME`, which put each unit's `PATH` below
+  `$TMPDIR` when `HOME` lay there. The new `empty-home` job of CI runs `bin/harness test` on
+  Python 3.11 with `HOME` set to a new empty directory.
+
+- **`harness test` runs its cases as parts, each in a process of its own, at most `--jobs N` at
+  once, and can run a selection.** The parts are the modules and adapters with cases, seven
+  groups of the hook probe (`probe:<group>`), five groups of `doctor`'s cases (`doctor:<group>`)
+  and the contract sweep. `harness test NAME ...` runs the named parts, `--changed BASE` the parts
+  that own a path of `git diff BASE...HEAD`, and `--list` prints a selection without running it;
+  `docs` and `sweep` run in every selection. `--jobs` defaults to half the CPUs, and `--log FILE`
+  keeps the full output in a file and prints only the `BAD` lines and the summary. A part that
+  crashes or runs longer than 300 s counts as one failed case, and the run goes on. At most two
+  runs share a machine, by two `flock` slot files; a third waits. `hooks/probe.py GROUP ...` runs
+  single groups of the probe, and with no argument it still runs every group.
+
+- **The Julia packages' `pre-commit` and `pre-push` hooks are each one Julia program,
+  `githooks/pre-commit.jl` and `githooks/pre-push.jl`, behind a short bash launcher.** A commit
+  started `julia` up to four times and loaded JuliaFormatter in a process of its own; it now
+  starts `julia` once, and only the load test runs in a child process, started with
+  `Base.julia_cmd()` in the package's environment. Without `julia` on the `PATH`, each launcher
+  prints one line and refuses; without `fatou`, the lint stage prints that it is skipped. The
+  60 s limit of `fatou lint` is a Julia timer and holds on every system, so the harness no longer
+  needs `timeout`: `harness doctor` no longer checks for it, and the macOS setup page no longer
+  installs `coreutils`. On an interrupt, `pre-push` passes the signal to its suite's process
+  group and waits for it. `harness githooks` installs the two programs beside their launchers, and
+  `githooks/pre-commit-test.jl` now also covers the NFC stage, the lint stage and `pre-push`.
+
+- **A branch adds its changelog entry as a fragment in `changelog.d/`, not as an edit of
+  `CHANGELOG.md`.** Two open pull requests that each added an entry at the top of `## Unreleased`
+  conflicted there, and each merge forced a rebase of the other branch. A fragment is a file of its
+  own, `changelog.d/<branch name with / as ->.md`, so two branches no longer touch the same lines;
+  `changelog.d/README.md` gives the form. `harness changelog` prints the `## Unreleased` block that
+  the fragments make, newest first by the date of the commit that added each, and exits 1 when
+  there is one; `harness changelog --apply` writes the block at the top of `## Unreleased` and
+  deletes the fragments, at a release. An empty fragment, one of whitespace, one with a carriage
+  return or one that is not UTF-8 stops both with exit 2. On a pull request, the new `changelog`
+  job of CI runs `harness changelog --check` against the base: it fails when the branch changes a
+  file below `lib/`, `hooks/`, `adapters/`, `bin/`, `scripts/`, `githooks/`, `agents/`, `skills/`
+  or `rules/` and adds no fragment. `rules/changelog.md` says that a repository with a
+  `changelog.d/` takes a fragment.
+
 ## Unreleased
 
 - **Under oh-my-pi, `gh pr create` in an own organisation runs unasked when it runs alone.**

@@ -1,1 +1,0 @@
-- **`agentbox omp` reads the three provider tokens below `~/.config/api-keys` that OpenCode reads.** oh-my-pi reads a `{file:PATH}` key of `providers.toml` with `cat` inside the box, so a GWDG, OpenDesign or TokenHarbor model could not authenticate there; `sandbox/policy.toml` now gives `[frontend.omp]` the same `read_files` as `[frontend.opencode]`.
