@@ -142,7 +142,8 @@ HARNESS_CHECKS = [
 ]
 
 
-# Parameters of GitHub's `merge_queue` rule for public Packages/ and Experiments/ repositories.
+# Parameters of GitHub's `merge_queue` rule for organisation-owned public Packages/ and
+# Experiments/ repositories.
 # `check_response_timeout_minutes` covers the serial `groups` (10 min) + `test` (120 min) +
 # `test-other` (`needs: [groups, test]`, 120 min) chain.
 MERGE_QUEUE_PARAMETERS: dict[str, Any] = {
@@ -1915,6 +1916,7 @@ def command_cases() -> tuple[int, int]:
 def resolve_cases() -> tuple[int, int]:
     """`resolve` reads `owner.__typename` and fails closed when it is absent or unexpected."""
     wrong = 0
+    queries: list[tuple[str, ...]] = []
 
     def resolve_with(owner_typename: str | None) -> tuple[str, str, bool]:
         fake_git = mock.Mock(stdout="https://github.com/o/R.git\n")
@@ -1930,9 +1932,14 @@ def resolve_cases() -> tuple[int, int]:
                 }
             }
         }
+
+        def fake_gh_object(*argv: str) -> dict[str, Any]:
+            queries.append(argv)
+            return payload
+
         with (
             mock.patch.object(githooks, "git", return_value=fake_git),
-            mock.patch.object(sys.modules[__name__], "gh_object", return_value=payload),
+            mock.patch.object(sys.modules[__name__], "gh_object", fake_gh_object),
         ):
             return resolve(pathlib.Path("R"))
 
@@ -1943,14 +1950,29 @@ def resolve_cases() -> tuple[int, int]:
         missing_err = ""
     except GhError as e:
         missing_err = str(e)
+    try:
+        resolve_with("Bot")
+        unexpected_err = ""
+    except GhError as e:
+        unexpected_err = str(e)
 
     cases = [
+        (
+            "resolve queries owner { __typename }",
+            queries[0] if queries else (),
+            bool(queries) and any("owner { __typename }" in arg for arg in queries[0]),
+        ),
         ("resolve reports is_org=True for Organization", got_org, got_org == ("o/R", "main", True)),
         ("resolve reports is_org=False for User", got_user, got_user == ("o/R", "main", False)),
         (
             "resolve fails closed when owner.__typename is absent",
             missing_err,
             "cannot read the owner type of o/R" in missing_err,
+        ),
+        (
+            "resolve fails closed when owner.__typename is unexpected",
+            unexpected_err,
+            "cannot read the owner type of o/R" in unexpected_err,
         ),
     ]
     for label, seen, ok in cases:
@@ -2154,7 +2176,8 @@ def token_cases() -> tuple[int, int]:
 
 def selftest():
     """Cases for `ruleset_problem`, `targets`, `workflow_checks`, the contexts of the canonical
-    CI.yml, `github_token`, `cmd_ci_protection` and the message of `protect` for a refused write."""
+    CI.yml, `github_token`, `cmd_ci_protection`, `resolve` and the message of `protect` for a
+    refused write."""
     total = wrong = 0
     for cases in (
         ruleset_cases,
