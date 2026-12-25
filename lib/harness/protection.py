@@ -52,7 +52,10 @@ or an added job fails `harness test` rather than leave every pull request pendin
 Rulesets. Each repository has one ruleset, named `main`, matched by name and updated in place;
 one that matches no branch is repaired, not duplicated. More than one named `main` is an error; rulesets of other
 names are left alone. Rulesets need a public repository on the Free plan, and organisation-level
-rulesets need the Team plan, which a free organisation does not have.
+rulesets need the Team plan, which a free organisation does not have. Packages and experiments
+carry a `merge_queue` rule (`MERGE`, `ALLGREEN`, 250 min timeout covering the serial `groups`,
+`test`, and `test-other` chain); the Harness omits it because its `"changelog fragment"` check
+runs on `pull_request` only.
 
 Admin bypass. The admin bypass is load-bearing. `bypass_actors` gives the repository-admin role
 (actor_id 5) the `always` mode, so the owner can push the narrow direct-to-main commits: a release
@@ -135,38 +138,56 @@ HARNESS_CHECKS = [
 ]
 
 
-def ruleset_for(checks: list[str]) -> dict[str, Any]:
+# Parameters of GitHub's `merge_queue` rule for public Packages/ and Experiments/ repositories.
+# `check_response_timeout_minutes` covers the serial `groups` (10 min) + `test` (120 min) +
+# `test-other` (`needs: [groups, test]`, 120 min) chain.
+MERGE_QUEUE_PARAMETERS: dict[str, Any] = {
+    "merge_method": "MERGE",
+    "grouping_strategy": "ALLGREEN",
+    "max_entries_to_build": 5,
+    "min_entries_to_merge": 1,
+    "max_entries_to_merge": 5,
+    "check_response_timeout_minutes": 250,
+    "min_entries_to_merge_wait_minutes": 0,
+}
+
+
+def ruleset_for(checks: list[str], *, merge_queue: bool = True) -> dict[str, Any]:
     """The ruleset `main` that requires `checks`. `~DEFAULT_BRANCH`, so a repository whose default
-    branch is `master` is covered too."""
+    branch is `master` is covered too. When `merge_queue` is true, append GitHub's `merge_queue`
+    rule at index 4."""
+    rules: list[dict[str, Any]] = [
+        {"type": "deletion"},
+        {"type": "non_fast_forward"},
+        {
+            "type": "required_status_checks",
+            "parameters": {
+                "strict_required_status_checks_policy": True,
+                "do_not_enforce_on_create": False,
+                "required_status_checks": [{"context": c} for c in checks],
+            },
+        },
+        {
+            "type": "pull_request",
+            "parameters": {
+                "required_approving_review_count": 0,
+                "dismiss_stale_reviews_on_push": False,
+                "require_code_owner_review": False,
+                "require_last_push_approval": False,
+                "required_review_thread_resolution": True,
+                "allowed_merge_methods": ["merge", "squash", "rebase"],
+            },
+        },
+    ]
+    if merge_queue:
+        rules.append({"type": "merge_queue", "parameters": dict(MERGE_QUEUE_PARAMETERS)})
     return {
         "name": "main",
         "target": "branch",
         "enforcement": "active",
         "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}],
         "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
-        "rules": [
-            {"type": "deletion"},
-            {"type": "non_fast_forward"},
-            {
-                "type": "required_status_checks",
-                "parameters": {
-                    "strict_required_status_checks_policy": True,
-                    "do_not_enforce_on_create": False,
-                    "required_status_checks": [{"context": c} for c in checks],
-                },
-            },
-            {
-                "type": "pull_request",
-                "parameters": {
-                    "required_approving_review_count": 0,
-                    "dismiss_stale_reviews_on_push": False,
-                    "require_code_owner_review": False,
-                    "require_last_push_approval": False,
-                    "required_review_thread_resolution": True,
-                    "allowed_merge_methods": ["merge", "squash", "rebase"],
-                },
-            },
-        ],
+        "rules": rules,
     }
 
 
@@ -279,16 +300,23 @@ def gh_array(*args: str) -> list[Any]:
     return jsonio.loads(gh(*args), where=f"gh {' '.join(args[:2])}", top=list)
 
 
-def ruleset_problem(ruleset: dict[str, Any], contexts: list[str]) -> str | None:
-    """The first reason a ruleset read back from GitHub is not `ruleset_for(contexts)`, or None
-    when it is."""
+def ruleset_problem(ruleset: dict[str, Any], contexts: list[str], *, merge_queue: bool = True) -> str | None:
+    """The first reason a ruleset read back from GitHub is not
+    `ruleset_for(contexts, merge_queue=merge_queue)`, or None when it is."""
     rules = ruleset.get("rules", [])
     types = [r.get("type") for r in rules]
     checks = [r.get("parameters", {}) for r in rules if r.get("type") == "required_status_checks"]
     pulls = [r.get("parameters", {}) for r in rules if r.get("type") == "pull_request"]
+    queues = [r.get("parameters") for r in rules if r.get("type") == "merge_queue"]
     # The one rule of each kind, or {} where there is none or more than one, which fails its checks.
     check: dict[str, Any] = checks[0] if len(checks) == 1 else {}
     pull: dict[str, Any] = pulls[0] if len(pulls) == 1 else {}
+    queue: dict[str, Any] | None = (
+        cast("dict[str, Any]", queues[0]) if len(queues) == 1 and isinstance(queues[0], dict) else None
+    )
+    queue_bad = queue is None or any(
+        type(queue.get(k)) is not type(v) or queue.get(k) != v for k, v in MERGE_QUEUE_PARAMETERS.items()
+    )
     include = ruleset.get("conditions", {}).get("ref_name", {}).get("include")
     required = sorted(c.get("context") for c in check.get("required_status_checks", []))
     problems: list[tuple[bool, str]] = [
@@ -312,6 +340,10 @@ def ruleset_problem(ruleset: dict[str, Any], contexts: list[str]) -> str | None:
             "required checks missing or not strict",
         ),
         (required != sorted(contexts), "required checks differ"),
+        (merge_queue and not queues, "merge queue rule missing"),
+        (merge_queue and len(queues) > 1, "more than one merge queue rule"),
+        (merge_queue and queue_bad, "merge queue parameters differ"),
+        (not merge_queue and bool(queues), "unexpected merge queue rule"),
     ]
     return next((message for failed, message in problems if failed), None)
 
@@ -375,13 +407,15 @@ def ruleset_id(slug):
     return ids[0] if ids else None
 
 
-def plan_ruleset(slug: str, rid: int | None, checks: list[str]) -> list[str]:
+def plan_ruleset(slug: str, rid: int | None, checks: list[str], *, merge_queue: bool = True) -> list[str]:
     """What the ruleset step would change: a list of short descriptions."""
     todo: list[str] = []
     if rid is None:
         todo.append("create ruleset main")
     else:
-        problem = ruleset_problem(gh_object("api", f"repos/{slug}/rulesets/{rid}"), checks)
+        problem = ruleset_problem(
+            gh_object("api", f"repos/{slug}/rulesets/{rid}"), checks, merge_queue=merge_queue
+        )
         if problem:
             todo.append(f"update ruleset {rid} ({problem})")
     flags = gh_object("api", f"repos/{slug}")
@@ -390,8 +424,10 @@ def plan_ruleset(slug: str, rid: int | None, checks: list[str]) -> list[str]:
     return todo
 
 
-def apply_ruleset(slug: str, rid: int | None, todo: list[str], checks: list[str]) -> None:
-    body = json.dumps(ruleset_for(checks))
+def apply_ruleset(
+    slug: str, rid: int | None, todo: list[str], checks: list[str], *, merge_queue: bool = True
+) -> None:
+    body = json.dumps(ruleset_for(checks, merge_queue=merge_queue))
     if any(t.startswith(("create", "update")) for t in todo):
         if rid is None:
             gh("api", "--method", "POST", f"repos/{slug}/rulesets", "--input", "-", payload=body)
@@ -410,11 +446,15 @@ def apply_ruleset(slug: str, rid: int | None, todo: list[str], checks: list[str]
         )
 
 
-def plan_classic(slug: str, branch: str, rid: int | None, checks: list[str]) -> list[str]:
+def plan_classic(
+    slug: str, branch: str, rid: int | None, checks: list[str], *, merge_queue: bool = True
+) -> list[str]:
     """What `--remove-classic` would change; a GhError when the ruleset is not right yet."""
     if rid is None:
         raise GhError("no ruleset named main; run `harness ci-protection --apply` first")
-    problem = ruleset_problem(gh_object("api", f"repos/{slug}/rulesets/{rid}"), checks)
+    problem = ruleset_problem(
+        gh_object("api", f"repos/{slug}/rulesets/{rid}"), checks, merge_queue=merge_queue
+    )
     if problem:
         raise GhError(f"classic protection kept: ruleset {rid}: {problem}")
     try:
@@ -733,10 +773,11 @@ def protect(args: argparse.Namespace) -> int:
                 print(f"{repo.name:<28} SKIP   {branch}")
                 continue
             rid = ruleset_id(slug)
+            merge_queue = repo != REPO
             todo = (
-                plan_classic(slug, branch, rid, checks)
+                plan_classic(slug, branch, rid, checks, merge_queue=merge_queue)
                 if cast("bool", args.remove_classic)
-                else plan_ruleset(slug, rid, checks)
+                else plan_ruleset(slug, rid, checks, merge_queue=merge_queue)
             )
             if not todo:
                 print(f"{repo.name:<28} {branch}: up to date")
@@ -745,7 +786,7 @@ def protect(args: argparse.Namespace) -> int:
                 if args.remove_classic:
                     gh("api", "--method", "DELETE", f"repos/{slug}/branches/{branch}/protection")
                 else:
-                    apply_ruleset(slug, rid, todo, checks)
+                    apply_ruleset(slug, rid, todo, checks, merge_queue=merge_queue)
             changes += len(todo)
             print(f"{repo.name:<28} {branch}: {'done' if args.apply else 'would'}: {'; '.join(todo)}")
         except GhError as e:
@@ -763,9 +804,9 @@ def protect(args: argparse.Namespace) -> int:
     return outcome(args, changes)
 
 
-def as_read(checks: list[str]) -> dict[str, Any]:
+def as_read(checks: list[str], *, merge_queue: bool = True) -> dict[str, Any]:
     """The ruleset that requires `checks`, as GitHub returns it to its admin."""
-    return jsonio.loads(json.dumps(ruleset_for(checks)), where="ruleset") | {
+    return jsonio.loads(json.dumps(ruleset_for(checks, merge_queue=merge_queue)), where="ruleset") | {
         "current_user_can_bypass": "always"
     }
 
@@ -780,68 +821,170 @@ def ruleset_cases() -> tuple[int, int]:
         change(r)
         return r
 
-    cases = [
-        (good, REQUIRED_CHECKS, None),
-        (broken(lambda r: r.update(enforcement="disabled")), REQUIRED_CHECKS, "enforcement is disabled"),
+    cases: list[tuple[dict[str, Any], list[str], bool, str | None]] = [
+        (good, REQUIRED_CHECKS, True, None),
+        (
+            broken(lambda r: r.update(enforcement="disabled")),
+            REQUIRED_CHECKS,
+            True,
+            "enforcement is disabled",
+        ),
         (
             broken(lambda r: r["conditions"]["ref_name"].update(include=[])),
             REQUIRED_CHECKS,
+            True,
             "branch list is []",
         ),
         (
             broken(lambda r: r.update(current_user_can_bypass="never")),
             REQUIRED_CHECKS,
+            True,
             "admin bypass is never",
         ),
-        (broken(lambda r: r["rules"].pop(1)), REQUIRED_CHECKS, "deletion or force-push is not blocked"),
+        (
+            broken(lambda r: r["rules"].pop(1)),
+            REQUIRED_CHECKS,
+            True,
+            "deletion or force-push is not blocked",
+        ),
         (
             broken(lambda r: r["rules"].pop(3)),
             REQUIRED_CHECKS,
+            True,
             "an unresolved review thread does not block the merge",
         ),
         (
             broken(lambda r: r["rules"][3]["parameters"].update(required_review_thread_resolution=False)),
             REQUIRED_CHECKS,
+            True,
             "an unresolved review thread does not block the merge",
         ),
         (
             broken(lambda r: r["rules"].append(r["rules"][3])),
             REQUIRED_CHECKS,
+            True,
             "an unresolved review thread does not block the merge",
         ),
         (
             broken(lambda r: r["rules"][3]["parameters"].update(required_approving_review_count=1)),
             REQUIRED_CHECKS,
+            True,
             "a merge needs an approving review",
         ),
         (
             broken(lambda r: r["rules"][2]["parameters"].update(strict_required_status_checks_policy=False)),
             REQUIRED_CHECKS,
+            True,
             "required checks missing or not strict",
         ),
         (
             broken(lambda r: r["rules"][2]["parameters"]["required_status_checks"].pop()),
             REQUIRED_CHECKS,
+            True,
             "required checks differ",
         ),
-        (as_read(HARNESS_CHECKS), HARNESS_CHECKS, None),
-        (as_read(HARNESS_CHECKS), REQUIRED_CHECKS, "required checks differ"),
-        (as_read(REQUIRED_CHECKS), HARNESS_CHECKS, "required checks differ"),
+        (as_read(HARNESS_CHECKS), HARNESS_CHECKS, True, None),
+        (as_read(HARNESS_CHECKS, merge_queue=False), HARNESS_CHECKS, False, None),
+        (as_read(HARNESS_CHECKS), REQUIRED_CHECKS, True, "required checks differ"),
+        (as_read(REQUIRED_CHECKS), HARNESS_CHECKS, True, "required checks differ"),
         (
             broken(
                 lambda r: r["rules"][2]["parameters"]["required_status_checks"].pop(), as_read(HARNESS_CHECKS)
             ),
             HARNESS_CHECKS,
+            True,
             "required checks differ",
         ),
+        (as_read(REQUIRED_CHECKS, merge_queue=False), REQUIRED_CHECKS, True, "merge queue rule missing"),
+        (broken(lambda r: r["rules"].pop(4)), REQUIRED_CHECKS, True, "merge queue rule missing"),
+        (
+            broken(lambda r: r["rules"].append(r["rules"][4])),
+            REQUIRED_CHECKS,
+            True,
+            "more than one merge queue rule",
+        ),
+        (
+            broken(lambda r: r["rules"][4].update(parameters=None)),
+            REQUIRED_CHECKS,
+            True,
+            "merge queue parameters differ",
+        ),
+        (
+            broken(lambda r: r["rules"][4].pop("parameters")),
+            REQUIRED_CHECKS,
+            True,
+            "merge queue parameters differ",
+        ),
+        (
+            broken(lambda r: r["rules"][4]["parameters"].update(only_merge_non_invalidated_entries=True)),
+            REQUIRED_CHECKS,
+            True,
+            None,
+        ),
+        (as_read(HARNESS_CHECKS, merge_queue=True), HARNESS_CHECKS, False, "unexpected merge queue rule"),
+        (as_read(REQUIRED_CHECKS, merge_queue=True), REQUIRED_CHECKS, False, "unexpected merge queue rule"),
     ]
+    bad_queue_params: dict[str, object] = {
+        "merge_method": "SQUASH",
+        "grouping_strategy": "HEADGREEN",
+        "max_entries_to_build": 3,
+        "min_entries_to_merge": 2,
+        "max_entries_to_merge": 3,
+        "check_response_timeout_minutes": 60,
+        "min_entries_to_merge_wait_minutes": 5,
+    }
+    for key, bad_value in bad_queue_params.items():
+        cases.append(
+            (
+                broken(lambda r, k=key, v=bad_value: r["rules"][4]["parameters"].update({k: v})),
+                REQUIRED_CHECKS,
+                True,
+                "merge queue parameters differ",
+            )
+        )
+    for key, bad_bool in (("min_entries_to_merge", True), ("min_entries_to_merge_wait_minutes", False)):
+        cases.append(
+            (
+                broken(lambda r, k=key, v=bad_bool: r["rules"][4]["parameters"].update({k: v})),
+                REQUIRED_CHECKS,
+                True,
+                "merge queue parameters differ",
+            )
+        )
     wrong = 0
-    for ruleset, checks, expected in cases:
-        got = ruleset_problem(ruleset, checks)
+    for ruleset, checks, mq, expected in cases:
+        got = ruleset_problem(ruleset, checks, merge_queue=mq)
         wrong += got != expected
         against = "HARNESS_CHECKS" if checks is HARNESS_CHECKS else "REQUIRED_CHECKS"
-        print(f"{'ok ' if got == expected else 'BAD'}  ruleset against {against} -> {got!r}")
-    return len(cases), wrong
+        print(f"{'ok ' if got == expected else 'BAD'}  ruleset against {against} (mq={mq}) -> {got!r}")
+    want_mq = {
+        "type": "merge_queue",
+        "parameters": {
+            "merge_method": "MERGE",
+            "grouping_strategy": "ALLGREEN",
+            "max_entries_to_build": 5,
+            "min_entries_to_merge": 1,
+            "max_entries_to_merge": 5,
+            "check_response_timeout_minutes": 250,
+            "min_entries_to_merge_wait_minutes": 0,
+        },
+    }
+    with_mq = ruleset_for(REQUIRED_CHECKS, merge_queue=True)["rules"]
+    without_mq = ruleset_for(HARNESS_CHECKS, merge_queue=False)["rules"]
+    shapes = [
+        (
+            "ruleset_for(merge_queue=True) appends merge_queue at index 4",
+            len(with_mq) == 5 and with_mq[4] == want_mq,
+        ),
+        (
+            "ruleset_for(merge_queue=False) omits merge_queue",
+            len(without_mq) == 4 and all(r.get("type") != "merge_queue" for r in without_mq),
+        ),
+    ]
+    for label, ok in shapes:
+        wrong += not ok
+        print(f"{'ok ' if ok else 'BAD'}  {label}")
+    return len(cases) + len(shapes), wrong
 
 
 def scratch_root(root: pathlib.Path) -> None:
@@ -1208,7 +1351,9 @@ def template_cases() -> tuple[int, int]:
     event, so `Static checks` is in the weekly list too. Neither of the two is required."""
     ci = REPO / "githooks" / "workflows" / "CI.yml"
     text = ci.read_text()
-    pr, weekly_run = ("pull_request", "refs/pull/1/merge"), ("schedule", "refs/heads/main")
+    pr = ("pull_request", "refs/pull/1/merge")
+    merge = ("merge_group", "refs/heads/gh-readonly-queue/main/x")
+    weekly_run = ("schedule", "refs/heads/main")
 
     def filled(
         tmp: pathlib.Path, groups_file: str | None, event: tuple[str, str]
@@ -1246,9 +1391,19 @@ def template_cases() -> tuple[int, int]:
                 sorted([*REQUIRED_CHECKS, *UNREQUIRED]),
             ),
             (
+                "CI.yml on a merge_group reports UNREQUIRED and REQUIRED_CHECKS",
+                filled(scratch, None, merge)[0],
+                sorted([*REQUIRED_CHECKS, *UNREQUIRED]),
+            ),
+            (
                 "CI.yml on a pull request with the groups core and long reports UNREQUIRED and "
                 "GROUPED_CHECKS",
                 filled(scratch, two, pr)[0],
+                sorted([*GROUPED_CHECKS, *UNREQUIRED]),
+            ),
+            (
+                "CI.yml on a merge_group with the groups core and long reports UNREQUIRED and GROUPED_CHECKS",
+                filled(scratch, two, merge)[0],
                 sorted([*GROUPED_CHECKS, *UNREQUIRED]),
             ),
             (
@@ -1262,14 +1417,15 @@ def template_cases() -> tuple[int, int]:
             ("split = false", three + "split = false\n"),
             ('split = false and once = ["slow", "long"]', three + 'split = false\nonce = ["slow", "long"]\n'),
         ):
-            body, repo = filled(scratch, groups_file, pr)
-            cases.append(
-                (
-                    f"CI.yml on a pull request with {label} reports UNREQUIRED and required_checks",
-                    body,
-                    sorted([*required_checks(repo), *UNREQUIRED]),
+            for event_label, event in (("pull request", pr), ("merge_group", merge)):
+                body, repo = filled(scratch, groups_file, event)
+                cases.append(
+                    (
+                        f"CI.yml on a {event_label} with {label} reports UNREQUIRED and required_checks",
+                        body,
+                        sorted([*required_checks(repo), *UNREQUIRED]),
+                    )
                 )
-            )
         path = scratch / "CI.yml"
         for label, body, expected in cases:
             path.write_text(body)
@@ -1285,9 +1441,36 @@ def template_cases() -> tuple[int, int]:
     return len(cases), wrong
 
 
+def _payload_rules(calls: list[tuple[str, ...]]) -> list[dict[str, Any]]:
+    """The `rules` list of the one ruleset that `calls` write, or [] unless they write one."""
+    if len(calls) != 1:
+        return []
+    body: dict[str, Any] = jsonio.loads(calls[0][-1], where="payload")
+    return cast("list[dict[str, Any]]", body["rules"])
+
+
+def _fake_resolve(repo: pathlib.Path) -> tuple[str, str]:
+    """Fake `resolve` for `command_cases`: every target resolves to `o/<name>` on `main`."""
+    return f"o/{repo.name}", "main"
+
+
+def _fake_ruleset_object(*argv: str) -> dict[str, Any]:
+    """Fake `gh_object` responses for `command_cases`: rulesets 1..4 and repository flags."""
+    fixtures: dict[str, dict[str, Any]] = {
+        "/rulesets/1": as_read(REQUIRED_CHECKS),
+        "/rulesets/2": as_read(HARNESS_CHECKS, merge_queue=False),
+        "/rulesets/3": as_read(REQUIRED_CHECKS, merge_queue=False),
+        "/rulesets/4": as_read(HARNESS_CHECKS, merge_queue=True),
+    }
+    for suffix, ruleset in fixtures.items():
+        if argv[-1].endswith(suffix):
+            return ruleset
+    return {"allow_auto_merge": True, "delete_branch_on_merge": True}
+
+
 def command_cases() -> tuple[int, int]:
     """`cmd_ci_protection` on a scratch research root with `gh` replaced: each target is planned,
-    written and read back with its own list of required checks."""
+    written and read back with its own list of required checks and `merge_queue` flag."""
     harness_slug = f"o/{REPO.name}"
     written: list[tuple[str, ...]] = []
 
@@ -1297,23 +1480,15 @@ def command_cases() -> tuple[int, int]:
             raise GhError("Branch not protected")
         return ""
 
-    def fake_resolve(repo: pathlib.Path) -> tuple[str, str]:
-        return f"o/{repo.name}", "main"
-
-    def fake_object(*argv: str) -> dict[str, Any]:
-        if argv[-1].endswith("/rulesets/1"):
-            # Ruleset 1 is the packages' ruleset, and ruleset 2 the Harness's.
-            return as_read(REQUIRED_CHECKS)
-        if argv[-1].endswith("/rulesets/2"):
-            return as_read(HARNESS_CHECKS)
-        return {"allow_auto_merge": True, "delete_branch_on_merge": True}
-
     def required_in(calls: list[tuple[str, ...]]) -> list[str]:
-        """The contexts of the one ruleset that `calls` write, or [] unless they write one."""
-        if len(calls) != 1:
-            return []
-        body: dict[str, Any] = jsonio.loads(calls[0][-1], where="payload")
-        return [c["context"] for c in body["rules"][2]["parameters"]["required_status_checks"]]
+        rules = _payload_rules(calls)
+        return [c["context"] for c in rules[2]["parameters"]["required_status_checks"]] if rules else []
+
+    def has_merge_queue(calls: list[tuple[str, ...]]) -> bool:
+        return any(r.get("type") == "merge_queue" for r in _payload_rules(calls))
+
+    def posts_for(slug: str) -> list[tuple[str, ...]]:
+        return [w for w in written if "POST" in w and w[3] == f"repos/{slug}/rulesets"]
 
     def run(*, apply: bool, remove_classic: bool, rid: Callable[[str], int | None]) -> tuple[int, list[str]]:
         written.clear()
@@ -1326,10 +1501,10 @@ def command_cases() -> tuple[int, int]:
                 sys.modules[__name__],
                 verify_workflows=lambda: None,
                 github_token=contextlib.nullcontext,
-                resolve=fake_resolve,
+                resolve=_fake_resolve,
                 ruleset_id=rid,
                 gh=fake_gh,
-                gh_object=fake_object,
+                gh_object=_fake_ruleset_object,
             ),
             contextlib.redirect_stdout(out),
         ):
@@ -1341,35 +1516,38 @@ def command_cases() -> tuple[int, int]:
                 status = 2
         return status, out.getvalue().splitlines()
 
-    wrong = 0
+    total = wrong = 0
 
     def check(label: str, seen: object, *, ok: bool) -> None:
-        nonlocal wrong
+        nonlocal total, wrong
+        total += 1
         wrong += not ok
         print(f"{'ok ' if ok else 'BAD'}  ci-protection: {label}")
         if not ok:
             print(f"     got {seen!r}")
 
     status, lines = run(apply=False, remove_classic=False, rid=lambda _slug: 1)
-    expected = [
-        f"{'A':<28} main: up to date",
-        f"{'C':<28} main: up to date",
-        f"{REPO.name:<28} main: would: update ruleset 1 (required checks differ)",
-    ]
     check(
         "the dry run plans the Harness last, against HARNESS_CHECKS",
         lines,
-        ok=status == 1 and lines[:3] == expected,
+        ok=status == 1
+        and lines[:3]
+        == [
+            f"{'A':<28} main: up to date",
+            f"{'C':<28} main: up to date",
+            f"{REPO.name:<28} main: would: update ruleset 1 (required checks differ)",
+        ],
     )
 
     status, lines = run(apply=True, remove_classic=False, rid=lambda _slug: 1)
     puts = [w for w in written if "PUT" in w]
     check(
-        "--apply writes the Harness's ruleset with HARNESS_CHECKS, and no package's",
+        "--apply writes the Harness's ruleset with HARNESS_CHECKS and no merge_queue, and no package's",
         (puts, lines),
         ok=status == 0
         and [w[3] for w in puts] == [f"repos/{harness_slug}/rulesets/1"]
-        and required_in(puts) == HARNESS_CHECKS,
+        and required_in(puts) == HARNESS_CHECKS
+        and not has_merge_queue(puts),
     )
 
     status, lines = run(apply=False, remove_classic=False, rid=lambda _slug: None)
@@ -1380,32 +1558,58 @@ def command_cases() -> tuple[int, int]:
     )
 
     status, lines = run(apply=True, remove_classic=False, rid=lambda _slug: None)
-    posts = [w for w in written if "POST" in w and w[3] == f"repos/{harness_slug}/rulesets"]
+    posts_harness, posts_a, posts_c = posts_for(harness_slug), posts_for("o/A"), posts_for("o/C")
     check(
-        "--apply creates the Harness's ruleset with HARNESS_CHECKS",
-        (posts, lines),
-        ok=status == 0 and required_in(posts) == HARNESS_CHECKS,
+        "--apply creates packages' rulesets with merge_queue and the Harness's without it",
+        (posts_a, posts_c, posts_harness, lines),
+        ok=status == 0
+        and required_in(posts_harness) == HARNESS_CHECKS
+        and not has_merge_queue(posts_harness)
+        and all(required_in(p) == REQUIRED_CHECKS and has_merge_queue(p) for p in (posts_a, posts_c)),
+    )
+
+    status, lines = run(apply=False, remove_classic=False, rid=lambda slug: 4 if slug == harness_slug else 3)
+    check(
+        "the dry run detects missing merge_queue on packages and unexpected merge_queue on Harness",
+        lines,
+        ok=status == 1
+        and lines[:3]
+        == [
+            f"{'A':<28} main: would: update ruleset 3 (merge queue rule missing)",
+            f"{'C':<28} main: would: update ruleset 3 (merge queue rule missing)",
+            f"{REPO.name:<28} main: would: update ruleset 4 (unexpected merge queue rule)",
+        ],
     )
 
     status, lines = run(apply=False, remove_classic=True, rid=lambda slug: 2 if slug == harness_slug else 1)
-    expected = [
-        f"{'A':<28} main: up to date",
-        f"{'C':<28} main: would: remove classic protection",
-        f"{REPO.name:<28} main: would: remove classic protection",
-    ]
     check(
-        "--remove-classic reads each ruleset back against the list of its repository",
+        "--remove-classic reads each ruleset back against the list and merge_queue of its repository",
         lines,
-        ok=status == 1 and lines[:3] == expected,
+        ok=status == 1
+        and lines[:3]
+        == [
+            f"{'A':<28} main: up to date",
+            f"{'C':<28} main: would: remove classic protection",
+            f"{REPO.name:<28} main: would: remove classic protection",
+        ],
     )
-    return 5, wrong
+
+    status, lines = run(apply=False, remove_classic=True, rid=lambda slug: 4 if slug == harness_slug else 3)
+    check(
+        "--remove-classic refuses when merge_queue rules drift",
+        lines,
+        ok=status == 2
+        and "merge queue rule missing" in lines[0]
+        and "unexpected merge queue rule" in lines[2],
+    )
+    return total, wrong
 
 
 def denied_message(env: dict[str, str] | None, errors: list[str]) -> str:
     """The message of `protect --apply` over one target per error of `errors`, each the GhError of
     its ruleset write, with RUNNER's environment `env`; "" when it raises none."""
 
-    def fail(slug: str, *_rest: object) -> None:
+    def fail(slug: str, *_rest: object, **_kw: object) -> None:
         raise GhError(errors[int(slug.removeprefix("o/"))])
 
     def fake_resolve(repo: pathlib.Path) -> tuple[str, str]:
@@ -1414,7 +1618,7 @@ def denied_message(env: dict[str, str] | None, errors: list[str]) -> str:
     def no_ruleset(_slug: str) -> None:
         return None
 
-    def plan(*_rest: object) -> list[str]:
+    def plan(*_rest: object, **_kw: object) -> list[str]:
         return ["create ruleset main"]
 
     with (

@@ -344,12 +344,12 @@ julia --startup-file=no release-notes-test.jl
 
 `workflows/CI.yml` is the CI workflow. `harness workflows` copies it to
 `.github/workflows/CI.yml` of each repository. It runs on a push to `main` or `master`, on a tag,
-on a pull request, by hand, and weekly on Monday at 03:17 UTC. It reads the package name from
-`Project.toml` at run time, so one file fits every repository.
+on a pull request, on a merge group, by hand, and weekly on Monday at 03:17 UTC. It reads the
+package name from `Project.toml` at run time, so one file fits every repository.
 
 | job | what it runs |
 |:--|:--|
-| `groups` | reads `test/ci-groups.toml` and writes the matrix rows of `test` and `test-other` for the event, each with its Julia version, system, architecture, group and test arguments; one row per entry with an empty group where the file does not exist. `test-other` gets `1` on a pull request and a push to a branch, `min` and `1` on the weekly run, a tag, a run by hand and every other event. It also gives the test groups of the downgrade job |
+| `groups` | reads `test/ci-groups.toml` and writes the matrix rows of `test` and `test-other` for the event, each with its Julia version, system, architecture, group and test arguments; one row per entry with an empty group where the file does not exist. `test-other` gets `1` on a pull request, a merge group and a push to a branch, `min` and `1` on the weekly run, a tag, a run by hand and every other event. It also gives the test groups of the downgrade job |
 | `test` | the tests on Julia `min` and `1` on Ubuntu, one job per row of `groups` |
 | `test-other` | the tests on macOS and Windows, one job per row of `groups`; it starts only after every job of `test` passes |
 | `prerelease` | the tests on Julia `pre` and `nightly` on Ubuntu, the whole suite, on every event; information only |
@@ -408,9 +408,10 @@ request: one per group for each required Julia check, unless the keys below chan
 
 Two optional keys of the file plan the jobs. `split = false` runs all groups of a matrix entry
 in one job, with no group in its name, so the required checks are the five of a repository
-without groups. `once` names groups, never `core` and never every group, that a pull request and
-a push to a branch run on Julia `1` on Ubuntu alone; the other entries of such an event run the
-remaining groups. The weekly run, a tag and a run by hand run every group on every entry:
+without groups. `once` names groups, never `core` and never every group, that a pull request, a
+merge group and a push to a branch run on Julia `1` on Ubuntu alone; the other entries of such an
+event run the remaining groups. The weekly run, a tag and a run by hand run every group on every
+entry:
 
 ```toml
 groups = ["core", "slow", "quality", "verification"]
@@ -596,8 +597,8 @@ It checks these points:
    `dependents_bases`, which also has `.github/dependents.toml`, and absent from every other
    repository. The content of `dependents.toml` is the check of `harness dependents`.
 2. The same files on the default branch, for a repository that is on another branch.
-3. The names of the jobs `test`, `test-other` and `doctest` of `CI.yml` are the names of the
-   required checks.
+3. `CI.yml` declares `merge_group` under `on:`, and the names of the jobs `test`, `test-other` and
+   `doctest` of `CI.yml` are the names of the required checks.
 4. No `Register.yml`, `Documentation.yml`, `CompatHelper.yml` or other forbidden file exists.
 5. Each `uses:` names the expected major version of its action.
 6. A `test/ci-groups.toml` lists distinct group names, each group has an `if` in

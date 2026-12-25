@@ -26,10 +26,10 @@
 #      `dependents_bases` lists, which also has .github/dependents.toml, and ABSENT from every
 #      other repository. The content of dependents.toml is not checked here: `harness dependents`
 #      writes it from the census and reports a stale copy.
-#   2. CI.yml parses, and the names of its jobs `test`, `test-other` and `doctest` are exactly the
-#      strings that harness ci-protection requires, filled in from the values of each matrix row.
-#      A rename here silently invalidates branch protection in every repository, so it is
-#      asserted against a literal rather than derived.
+#   2. CI.yml parses, declares `merge_group` under `on:`, and the names of its jobs `test`,
+#      `test-other` and `doctest` are exactly the strings that harness ci-protection requires,
+#      filled in from the values of each matrix row. A rename here silently invalidates branch
+#      protection in every repository, so it is asserted against a literal rather than derived.
 #   3. No Register.yml, no register.yml, no Documentation.yml, no Documentation.yaml, no
 #      CompatHelper.yml, in the working tree and on the default branch. Register.yml is removed on
 #      purpose (dispatching it uses up a version number); the Documentation
@@ -495,6 +495,9 @@ function check_repo(
         if y !== nothing
             get(y, "name", nothing) == "CI" ||
                 fail("CI.yml workflow name is $(repr(get(y, "name", nothing))), expected \"CI\"")
+            triggers = get(y, "on", get(y, true, nothing))
+            (triggers isa AbstractDict && haskey(triggers, "merge_group")) ||
+                fail("CI.yml `on:` block has no `merge_group` trigger")
             jobs = get(y, "jobs", Dict())
             for job in ("test", "test-other")
                 if haskey(jobs, job)

@@ -721,11 +721,12 @@ as `CI.yml` names its jobs there, and the jobs of each workflow that the file na
 `workflows`, such as `Metal.yml`. With `split = false` in the file, it requires each Julia check
 once, with no group; with `once`, it requires a group of `once` on Julia `1` on Ubuntu alone, as
 a pull request runs it. It refuses a file whose `split` or `once` the `groups` job of `CI.yml`
-refuses, with the same text. Then it protects the Harness itself, the checkout that runs the
-command, with the same ruleset; there the required checks are the jobs of
-`.github/workflows/test.yml` that report on every pull request and are not warnings. In every
-repository the ruleset also blocks a merge while a review thread is unresolved, and requires no
-approving review. It also turns on auto-merge and the deletion of merged branches. It reads the
+refuses, with the same text. Each package and experiment ruleset also includes a `merge_queue` rule
+(`MERGE`, `ALLGREEN`, 250-minute check response timeout). Then it protects the Harness itself, the
+checkout that runs the command, with the same ruleset without `merge_queue`; there the required
+checks are the jobs of `.github/workflows/test.yml` that report on every pull request and are not
+warnings. In every repository the ruleset also blocks a merge while a review thread is unresolved,
+and requires no approving review. It also turns on auto-merge and the deletion of merged branches. It reads the
 current state first and writes only what differs. It refuses to run unless `verify-workflows.jl` passes: a required check that
 never reports leaves every pull request pending.
 
@@ -1600,11 +1601,12 @@ an empty fixture directory.
 The subcommand `harness ci-protection [--remove-classic] [--apply]`. It protects the default
 branch of each repository with a `CI.yml` with a GitHub ruleset named `main`: no deletion, no
 force push, no merge while a review thread is unresolved (the rule `pull_request`, with no
-approving review), and the required status checks of the canonical `CI.yml`: `REQUIRED_CHECKS`,
+approving review), a `merge_queue` rule (`MERGE`, `ALLGREEN`, 250-minute check response timeout),
+and the required status checks of the canonical `CI.yml`: `REQUIRED_CHECKS`,
 or with a `test/ci-groups.toml` the list of `required_checks`: the checks of the jobs that the
 `groups` job of `CI.yml` writes for a pull request, each `Julia` check once per test group that
 its entry runs, or once with `split = false`. Last it protects the Harness itself, the checkout that runs
-the command, with the same ruleset and its own list, `HARNESS_CHECKS`: the jobs of
+the command, with the same ruleset without `merge_queue` and its own list, `HARNESS_CHECKS`: the jobs of
 `.github/workflows/test.yml` that report on every pull request and are not warnings. `julia.yml`
 and `docs.yml` have path filters, so a check of theirs would not report on every pull request,
 and they are not in the list. It also turns on auto-merge and the deletion of merged branches.
