@@ -621,7 +621,8 @@ see it.
 `web_identity.py` refuses a web request that identifies the user, on each web call and each shell
 call of every frontend. The web calls are Claude Code's `WebFetch` and `WebSearch`, OpenCode's
 `webfetch` and `websearch`, oh-my-pi's `web_search` and its `read` of an `http` or `https` URL,
-and Antigravity's `read_url_content` and `search_web`. The check reads each text percent-decoded
+and Antigravity's `read_url_content`, `search_web` and `webview_browser`. The check reads each
+text percent-decoded
 and without case. It refuses:
 
 - a web call any of whose string arguments holds the query parameter `mailto=`, `email=`,
@@ -636,10 +637,10 @@ source. A placeholder address is refused too, because the parameter is refused w
 A parameter name in prose or in a pattern passes, such as `grep 'mailto='`, and so does a search
 for an author by name. The user's email address is `git config --get user.email`, read at most
 once per process; without git or without the key, the check reads the parameters alone. A request
-that a script builds from a file, a request of a browser or an MCP tool, and a `fetch` in the code
-of OpenCode's `execute` tool are beyond its reach. OpenCode's code mode gives that code `fetch` as
-an extension, not as a tool, so no `execute.before` event fires for the request. The user accepts
-this gap.
+that a script builds from a file, a request made inside a browser page or by another browser or an
+MCP tool, and a `fetch` in the code of OpenCode's `execute` tool are beyond its reach. OpenCode's
+code mode gives that code `fetch` as an extension, not as a tool, so no `execute.before` event
+fires for the request. The user accepts this gap.
 
 ### The token check
 

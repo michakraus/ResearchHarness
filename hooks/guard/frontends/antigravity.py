@@ -16,7 +16,10 @@ Antigravity's progress-display tools (`UI_TOOLS`) and agent tools (`AGENT_TOOLS`
 command or network request and have no "Always Allow" grant in the app, so `ask` prompts on each
 call; a pass on them answers `allow` while a denial or ask from any check still wins. The web search
 `search_web` (`SEARCH_TOOLS`) has no such grant either, and Claude Code's template allows its
-`WebSearch`, so a pass on it, after the web check, answers `allow` too. It never
+`WebSearch`, so a pass on it, after the web check, answers `allow` too. The built-in browser tool
+`webview_browser` (`BROWSER_TOOLS`) has no tool-level "Always Allow" grant either — the app's
+Browser Actuation Rules govern its URLs and downloads — so a pass on it, after the web, token and
+path checks, answers `allow` too. It never
 answers `{}`, which Antigravity reads as a deny with an empty reason.
 
 A `run_command` that it does not deny also gets `"overwrite": {"BypassSandbox": …}`, which replaces
@@ -39,9 +42,9 @@ path refuses it. The paths of a call are its arguments of PATH_KEYS; those of WI
 working directory that a `Cwd` names, are paths that the call reads below. Each tool of ACTIONS has
 its neutral action; `call_mcp_tool` is the `mcp` call `<ServerName>.<ToolName>`, whose `Arguments`,
 an object or the JSON text of one, a Kaimon `ex` or `manage_repl` call must hold and any other
-Kaimon call may hold; `read_url_content` and `search_web` are the `mcp` calls `web.fetch` and
-`web.search` (WEB_TOOLS) with their string arguments; any other tool is an `mcp` call by its own
-name, which only the path list checks.
+Kaimon call may hold; `read_url_content`, `search_web` and `webview_browser` are the `mcp` calls
+`web.fetch` and `web.search` (WEB_TOOLS) with their string arguments; any other tool is an `mcp`
+call by its own name, which only the path list checks.
 
 THE CHECKS: the path list, `guard-paths.json` two directories above this package, as
 `harness install` renders it, on every call (`path_list`); on a shell call also the ten shell
@@ -126,7 +129,11 @@ WIDE_KEYS = ("SearchPath",)
 KAIMON = "kaimon"
 KAIMON_TOOLS = ("ex", "manage_repl")
 # The neutral names of Antigravity's web tools.
-WEB_TOOLS = {"read_url_content": "web.fetch", "search_web": "web.search"}
+WEB_TOOLS = {
+    "read_url_content": "web.fetch",
+    "search_web": "web.search",
+    "webview_browser": "web.fetch",
+}
 # Antigravity's progress-display tools: side-effect-free UI updates that have no "Always Allow"
 # grant in the app, so the guard answers `allow` once every check passes.
 UI_TOOLS: frozenset[str] = frozenset(("update_focus", "update_steps"))
@@ -143,8 +150,13 @@ AGENT_TOOLS: frozenset[str] = frozenset(
 # web check reads the query first. `read_url_content` keeps `ask`: the app's `read_url(<host>)`
 # grants decide its hosts.
 SEARCH_TOOLS: frozenset[str] = frozenset(("search_web",))
+# Antigravity's built-in browser tool: it has no tool-level "Always Allow" grant in the app, where
+# Browser Actuation Rules (`execute_url`, `download_url`) govern its domains and downloads, so the
+# guard answers `allow` once every check passes; the web, token and path checks still read its
+# arguments first.
+BROWSER_TOOLS: frozenset[str] = frozenset(("webview_browser",))
 # The tools on which a pass answers `allow`.
-ALLOWED_TOOLS: frozenset[str] = UI_TOOLS | AGENT_TOOLS | SEARCH_TOOLS
+ALLOWED_TOOLS: frozenset[str] = UI_TOOLS | AGENT_TOOLS | SEARCH_TOOLS | BROWSER_TOOLS
 # The reason of `git_kept`.
 GIT_KEPT_MESSAGE = """Refused: git in a line that stays in Antigravity's sandbox
 
