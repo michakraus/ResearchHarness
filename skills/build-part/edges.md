@@ -390,6 +390,16 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   `BigFloat` gave its true order 2. Decide whether a non-finite residual or bound fails the
   condition, and run an overflowing input (B rounds 1a and 1b, *the order diagnostics of a tableau
   package*)
+- **a loss reported as a share of a sum that overflows:** where the sum over all terms is `Inf`, a
+  finite part of it divided by it is 0, so a report of what a cut drops says "nothing" and its
+  warning stays silent. Decide what a non-finite sum reports, and run an input whose single terms
+  are finite and whose sum is not (M5c round 1, *the bracket-based methods of a Vlasov solver
+  package*)
+- **a field reset at the start of a step whose rollback begins later:** a splitting step cleared a
+  diagnostic of its state and ran the first substep before its `try`, so a throw there left 0 in
+  place of the old value. Another substep stood after the `try` and lost the factors too. Throw at
+  every evaluation of the step, not only at one, and compare every field of the state (M2b round
+  1b, the same plan)
 - one scale formed as a scalar and applied to the whole gradient: `1/(‖R‖‖Y‖)` is subnormal in
   `Float32` once its product passes `1/floatmin(Float32)` and is zero at an extreme `Y` scale, where
   dividing each gradient entry by the two norms on its own leaves every entry finite. Divide per

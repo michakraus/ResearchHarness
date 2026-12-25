@@ -1616,3 +1616,26 @@
   `fetch` in code mode.
 - kind: upstream
 - found: 2026-12-13, the user's decision on the finding of the branch verifier on #365
+
+### K285 · The gate runs a mutant list only against the mirror test files, also where the spec names another test file for a mutant.
+
+- location: `scripts/gate.jl` `function named_units(`
+- evidence: `named_units` takes the mirror `test/<path>.jl` of each changed `src/<path>.jl` and
+  looks no further where every file has one. On a part of the Vlasov solver package, the spec
+  names `test/coadjoint/magnetic.jl` for a mutant of `src/coadjoint/distribution_2d.jl`. The gate
+  ran the list against the mirrors of its three source files, `test/coadjoint/distribution_2d.jl`
+  among them, and gave 7 CAUGHT and 1 SURVIVED, so the step failed. Against `magnetic.jl`,
+  `mutate.jl` gave CAUGHT for that mutant. `--units` avoids it by hand.
+- kind: defect
+- found: 2026-12-24, the gate of part M5c of the Vlasov solver package
+
+### K286 · A mutant list of the gate that gets many test files gives UNKNOWN at the limit of 600 s for a cold run.
+
+- location: `scripts/mutate.jl` `cold_limit() = parse(`
+- evidence: on a part of the Vlasov solver package, `named_units` gave a list of 20 mutants 38 test
+  files, because one changed file, `src/lowrank/integrator.jl`, has no mirror and the files that
+  name its functions join the units of every mutant. The mutants ran cold, and 14 were CAUGHT and 6
+  UNKNOWN, each after 600 s. Each of the six was CAUGHT when it ran against the mirror of its own
+  source file with `MUTATE_TIME_LIMIT=1800`. The step ends without a verdict after 1.7 hours.
+- kind: defect
+- found: 2026-12-24, the gate of part M2b of the Vlasov solver package
