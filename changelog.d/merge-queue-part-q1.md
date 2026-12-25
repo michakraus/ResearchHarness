@@ -7,4 +7,6 @@
   repository with an older workflow. `harness ci-protection` now appends GitHub's `merge_queue`
   rule (`MERGE`, `ALLGREEN`, 250-minute check response timeout) to `Packages/` and `Experiments/`
   rulesets while omitting it from the Harness repository itself, whose `changelog fragment` check
-  runs on `pull_request` only.
+  runs on `pull_request` only. For extra workflows listed in `test/ci-groups.toml`'s `workflows`,
+  `harness ci-protection` also fails closed when a workflow lacks an unconditional `merge_group`
+  trigger or gates a job on `if: github.event_name == 'pull_request'`.

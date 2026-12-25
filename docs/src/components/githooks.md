@@ -435,7 +435,8 @@ Each job of `test` and `test-other` names the groups that it runs, also with `sp
 device group such as `metal`, which the file does not list, does not run in the required macOS
 jobs, where empty `ARGS` runs it without a group file. The file names the repository's own
 device workflow instead, and `harness ci-protection` requires every job of that workflow that is
-not a warning:
+not a warning (the workflow must run on every pull request and every merge group, with no job
+gated on `if: github.event_name == 'pull_request'`):
 
 ```toml
 groups = ["core", "backends", "optimizers", "slow"]

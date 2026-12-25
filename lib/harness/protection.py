@@ -519,8 +519,9 @@ def ci_groups(path: pathlib.Path, data: dict[str, object]) -> list[str]:
 def ci_workflows(repo: pathlib.Path, path: pathlib.Path, data: dict[str, object]) -> list[pathlib.Path]:
     """The extra workflows that the group file at `path`, whose table is `data`, names in
     `workflows`, such as Metal.yml, as paths in the repository's .github/workflows/; none without
-    the key. A value that is not a list of distinct WORKFLOW_NAMEs, or a name that is not a file
-    there, is a HarnessError."""
+    the key. A value that is not a list of distinct WORKFLOW_NAMEs, a name that is not a file
+    there, or a workflow that does not run on every pull request and every merge group is a
+    HarnessError."""
     value: object = data.get("workflows", [])
     items = cast("list[object]", value) if isinstance(value, list) else None
     names = [w for w in items or [] if isinstance(w, str) and WORKFLOW_NAME.fullmatch(w)]
@@ -530,26 +531,36 @@ def ci_workflows(repo: pathlib.Path, path: pathlib.Path, data: dict[str, object]
     missing = [f.name for f in files if not f.is_file()]
     if missing:
         raise HarnessError(f"{path}: `workflows` names {', '.join(missing)}, not in .github/workflows/")
-    # A required check that never reports leaves every pull request pending, so a named workflow
-    # runs on every pull request: a `pull_request` trigger with no filter of paths or branches.
+    # A required check that never reports leaves every pull request or merge group pending, so a
+    # named workflow runs on every pull request (no filter of paths or branches) and every merge
+    # group.
     for f in files:
         if not runs_on_every_pull_request(f):
             raise HarnessError(
                 f"{path}: `workflows` names {f.name}, which does not run on every pull request"
             )
+        if not runs_on_every_merge_group(f):
+            raise HarnessError(f"{path}: `workflows` names {f.name}, which does not run on every merge group")
     return files
 
 
-def runs_on_every_pull_request(path: pathlib.Path) -> bool:
-    """Whether the workflow at `path` has a `pull_request` trigger without `paths`, `paths-ignore`,
-    `branches` or `branches-ignore`. YAML 1.1 reads the key `on` as `True`."""
-    import yaml  # noqa: PLC0415 -- only this function and workflow_checks need PyYAML
+def _workflow_triggers(path: pathlib.Path) -> object:
+    """The `on:` triggers of the workflow at `path`. YAML 1.1 reads the key `on` as `True`."""
+    import yaml  # noqa: PLC0415 -- only workflow YAML checks need PyYAML
 
     try:
         data: object = yaml.safe_load(path.read_text())
     except yaml.YAMLError as e:
         raise HarnessError(f"{path}: not valid YAML") from e
-    triggers: object = cast("dict[object, object]", data).get(True) if isinstance(data, dict) else None
+    return cast("dict[object, object]", data).get(True) if isinstance(data, dict) else None
+
+
+def runs_on_every_pull_request(path: pathlib.Path) -> bool:
+    """Whether the workflow at `path` has a `pull_request` trigger without `paths`, `paths-ignore`,
+    `branches` or `branches-ignore`. YAML 1.1 reads the key `on` as `True`. Paired with
+    `runs_on_every_merge_group` in `ci_workflows` so extra workflows run on both pull requests and
+    merge groups."""
+    triggers = _workflow_triggers(path)
     if isinstance(triggers, str | list):
         return "pull_request" in cast("str | list[object]", triggers)
     if not isinstance(triggers, dict):
@@ -560,6 +571,33 @@ def runs_on_every_pull_request(path: pathlib.Path) -> bool:
     pr: object = table["pull_request"]
     filters = ("paths", "paths-ignore", "branches", "branches-ignore")
     return pr is None or (isinstance(pr, dict) and not any(k in pr for k in filters))
+
+
+def runs_on_every_merge_group(path: pathlib.Path) -> bool:
+    """Whether the workflow at `path` has an unconditional `merge_group` trigger under YAML 1.1
+    `on` (`True`): a list containing `"merge_group"`, or a mapping containing `"merge_group"` whose
+    value is `None`, `{}`, or `{"types": t}` where `t` is a list containing `"checks_requested"`
+    with no other keys."""
+    triggers = _workflow_triggers(path)
+    if isinstance(triggers, list):
+        return "merge_group" in cast("list[object]", triggers)
+    if not isinstance(triggers, dict):
+        return False
+    table = cast("dict[object, object]", triggers)
+    if "merge_group" not in table:
+        return False
+    mg: object = table["merge_group"]
+    if mg is None:
+        return True
+    if not isinstance(mg, dict):
+        return False
+    mg_table = cast("dict[object, object]", mg)
+    types: object = mg_table.get("types")
+    return not mg_table or (
+        mg_table.keys() == {"types"}
+        and isinstance(types, list)
+        and "checks_requested" in cast("list[object]", types)
+    )
 
 
 def ci_plan(path: pathlib.Path, data: dict[str, object], groups: list[str]) -> tuple[bool, list[str]]:
@@ -589,14 +627,17 @@ def required_checks(repo: pathlib.Path) -> list[str]:
     """The required checks of a package or an experiment: REQUIRED_CHECKS without a group file, and
     with one, the contexts of the rows of `test` and `test-other` that CI.yml's `groups` job writes
     for a pull request or a merge group, then the doctest check and the checks of each workflow that
-    the file names in `workflows`. With `split` true, each `Julia` check comes once per group that
-    its entry runs, ` - <group>` at its end, as CI.yml names its jobs: every group on ONCE_ENTRY,
-    and the groups outside `once` elsewhere. With `split = false`, each comes once, with no group."""
+    the file names in `workflows` (checked with `workflow_checks(..., merge_group=True)`, so each
+    extra workflow must run on every pull request and merge group and cannot gate a job on
+    `if: github.event_name == 'pull_request'`). With `split` true, each `Julia` check comes once per
+    group that its entry runs, ` - <group>` at its end, as CI.yml names its jobs: every group on
+    ONCE_ENTRY, and the groups outside `once` elsewhere. With `split = false`, each comes once, with
+    no group."""
     plan = group_file(repo)
     if plan is None:
         return REQUIRED_CHECKS
     julia = [c for c in REQUIRED_CHECKS if c.startswith("Julia ")]
-    extra = [c for w in plan.workflows for c in workflow_checks(w)]
+    extra = [c for w in plan.workflows for c in workflow_checks(w, merge_group=True)]
     rows = (
         [f"{c} - {g}" for c in julia for g in plan.groups if c == ONCE_ENTRY or g not in plan.once]
         if plan.split
@@ -620,7 +661,8 @@ def targets() -> list[tuple[pathlib.Path, list[str]]]:
 
 # A whole value `${{ matrix.<key> }}`, and one such reference in a longer text.
 MATRIX_VALUE = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")
-# The one `if:` that a required job may carry: it runs on every pull request.
+# The one `if:` that a required job may carry when `merge_group` is false: it runs on every pull
+# request, not on merge groups.
 PULL_REQUESTS = "github.event_name == 'pull_request'"
 
 
@@ -702,15 +744,17 @@ def warns(flag: object, row: dict[str, object], where: str) -> bool:
     return value
 
 
-def workflow_checks(path: pathlib.Path) -> list[str]:
+def workflow_checks(path: pathlib.Path, *, merge_group: bool = False) -> list[str]:
     """The sorted contexts of the workflow at `path` that a ruleset can require: for each job and
     each combination of its matrix, the job's name, or its ID without one, with each matrix value
-    filled in, unless `continue-on-error` makes the combination a warning. A job may carry no `if:`
-    but `github.event_name == 'pull_request'`; one with another is refused with its ID, and a file
-    that is not YAML is refused with the parser's reason. It reads
-    `jobs` only, because YAML 1.1 reads the key `on` as `True`."""
+    filled in, unless `continue-on-error` makes the combination a warning. When `merge_group` is
+    false (the default), a job may carry no `if:` but `github.event_name == 'pull_request'`; when
+    `merge_group` is true, `if: github.event_name == 'pull_request'` is refused because it does not
+    run on merge groups. Any other `if:` is refused with its ID, and a file that is not YAML is
+    refused with the parser's reason. It reads `jobs` only, because YAML 1.1 reads the key `on` as
+    `True`."""
     try:
-        import yaml  # noqa: PLC0415 -- only this function needs PyYAML
+        import yaml  # noqa: PLC0415 -- only workflow YAML checks need PyYAML
     except ImportError as e:
         raise HarnessError(
             "PyYAML is not in the harness's Python environment; run harness install --apply"
@@ -730,6 +774,8 @@ def workflow_checks(path: pathlib.Path) -> list[str]:
         where = f"{path}: job {job_id}"
         job = table(value, where, "the job is not a table")
         condition = job.get("if")
+        if merge_group and condition == PULL_REQUESTS:
+            raise HarnessError(f"{where}: `if: {condition}` does not run on merge_group")
         if condition is not None and condition != PULL_REQUESTS:
             raise HarnessError(f"{where}: `if: {condition}` is not a condition that this list reads")
         name = job.get("name", job_id)
@@ -1049,6 +1095,92 @@ ONCE_CHECKS = [
 ]
 
 
+def _merge_group_workflow_cases(
+    workflows: pathlib.Path,
+    read: Callable[[str], list[str] | str],
+    check: Callable[..., None],
+) -> int:
+    """Extra-workflow `merge_group` trigger and job `if:` cases for `target_cases`."""
+    job = "jobs:\n  m:\n    name: Extra\n"
+    expected_ok = [*GROUPED_CHECKS, "Extra"]
+    accepted = (
+        (
+            "a list trigger with pull_request and merge_group",
+            "ListOk.yml",
+            "on: [pull_request, merge_group]\n",
+        ),
+        ("merge_group: null", "MgNull.yml", "on:\n  pull_request:\n  merge_group: null\n"),
+        ("merge_group: {}", "MgEmpty.yml", "on:\n  pull_request:\n  merge_group: {}\n"),
+        (
+            "merge_group with types: [checks_requested]",
+            "MgTypes.yml",
+            "on:\n  pull_request:\n  merge_group:\n    types: [checks_requested]\n",
+        ),
+    )
+    for label, name, header in accepted:
+        (workflows / name).write_text(header + job)
+        check(
+            f"required_checks: extra workflow with {label} is accepted",
+            read(f'groups = ["core", "long"]\nworkflows = ["{name}"]\n'),
+            expected_ok,
+        )
+    refused = (
+        ("missing merge_group", "NoMg.yml", "on:\n  pull_request:\n"),
+        ("a list trigger without merge_group", "ListNoMg.yml", "on: [pull_request]\n"),
+        ("a string trigger pull_request", "StrPr.yml", "on: pull_request\n"),
+        ("a string trigger naming both events", "StrBoth.yml", 'on: "pull_request merge_group"\n'),
+        (
+            "merge_group with branches filter",
+            "MgBranches.yml",
+            "on:\n  pull_request:\n  merge_group:\n    branches: [main]\n",
+        ),
+        (
+            "merge_group with types and unknown key branches",
+            "MgTypesBranches.yml",
+            "on:\n  pull_request:\n  merge_group:\n    types: [checks_requested]\n    branches: [main]\n",
+        ),
+        (
+            "merge_group with types omitting checks_requested",
+            "MgOtherType.yml",
+            "on:\n  pull_request:\n  merge_group:\n    types: [other]\n",
+        ),
+        (
+            "merge_group with non-list types",
+            "MgStrType.yml",
+            'on:\n  pull_request:\n  merge_group:\n    types: "checks_requested"\n',
+        ),
+        (
+            "merge_group with non-mapping value",
+            "MgInvalid.yml",
+            "on:\n  pull_request:\n  merge_group: invalid\n",
+        ),
+    )
+    for label, name, header in refused:
+        (workflows / name).write_text(header + job)
+        check(
+            f"required_checks: extra workflow with {label} is refused",
+            read(f'groups = ["core", "long"]\nworkflows = ["{name}"]\n'),
+            f"`workflows` names {name}, which does not run on every merge group",
+        )
+    mg_str = workflows / "StrMg.yml"
+    mg_str.write_text("on: merge_group\n" + job)
+    check(
+        "runs_on_every_merge_group: bare string trigger merge_group is refused",
+        runs_on_every_merge_group(mg_str),
+        expected=False,
+    )
+    pr_job = workflows / "PrJob.yml"
+    pr_job.write_text(
+        f"on:\n  pull_request:\n  merge_group:\njobs:\n  m:\n    name: Extra\n    if: {PULL_REQUESTS}\n"
+    )
+    check(
+        "required_checks: extra workflow with pull_request-only job is refused",
+        read('groups = ["core", "long"]\nworkflows = ["PrJob.yml"]\n'),
+        f"{pr_job}: job m: `if: {PULL_REQUESTS}` does not run on merge_group",
+    )
+    return len(accepted) + len(refused) + 2
+
+
 def target_cases() -> tuple[int, int]:
     """`targets()` on a scratch research root: the repositories with a CI.yml, each with the list
     of its group file or REQUIRED_CHECKS, then the Harness; `required_checks` on group files with
@@ -1118,8 +1250,16 @@ def target_cases() -> tuple[int, int]:
             "on:\n  pull_request:\n    paths: ['src/**']\njobs:\n  p:\n    runs-on: x\n"
         )
         (workflows / "Metal.yml").write_text(
-            "on:\n  pull_request:\njobs:\n  metal:\n    name: Metal - Julia ${{ matrix.version }} - ${{ matrix.os }}\n"
-            "    strategy:\n      matrix:\n        version: ['min', '1']\n        os: [macos-15]\n"
+            "on:\n"
+            "  pull_request:\n"
+            "  merge_group:\n"
+            "jobs:\n"
+            "  metal:\n"
+            "    name: Metal - Julia ${{ matrix.version }} - ${{ matrix.os }}\n"
+            "    strategy:\n"
+            "      matrix:\n"
+            "        version: ['min', '1']\n"
+            "        os: [macos-15]\n"
         )
         groups.write_text('groups = ["core", "long"]\nworkflows = ["Metal.yml"]\n')
         with mock.patch.object(tomllib, "loads", wraps=tomllib.loads) as loads:
@@ -1132,10 +1272,13 @@ def target_cases() -> tuple[int, int]:
         check("required_checks: reads the group file once", loads.call_count, 1)
         bad_workflows = {
             "a workflow that does not exist": ('["Other.yml"]', "`workflows` names Other.yml, not in"),
-            "a workflow of pushes only": ('["Push.yml"]', "`workflows` names Push.yml, which does not run"),
+            "a workflow of pushes only": (
+                '["Push.yml"]',
+                "`workflows` names Push.yml, which does not run on every pull request",
+            ),
             "a workflow with a path filter": (
                 '["Paths.yml"]',
-                "`workflows` names Paths.yml, which does not run",
+                "`workflows` names Paths.yml, which does not run on every pull request",
             ),
             "the installed CI.yml": ('["CI.yml"]', "`workflows` is not a list of distinct workflow"),
             "the installed CI.yml in lower case": (
@@ -1155,6 +1298,7 @@ def target_cases() -> tuple[int, int]:
                 got[: len(expected)] if isinstance(got, str) else got,
                 expected,
             )
+        mg_total = _merge_group_workflow_cases(workflows, read, check)
         # `split` and `once`, which the rows of a pull request follow, and the values of them that
         # CI.yml's `groups` job refuses, each refused with the job's text
         three = githooks_cases.THREE_GROUPS
@@ -1177,7 +1321,7 @@ def target_cases() -> tuple[int, int]:
         ]
         for label, text, expected in plans:
             check(f"required_checks: a group file with {label}", read(text), expected)
-    return 4 + len(refused) + len(bad_workflows) + len(plans), wrong
+    return 4 + len(refused) + len(bad_workflows) + mg_total + len(plans), wrong
 
 
 def workflow_cases() -> tuple[int, int]:
@@ -1352,7 +1496,36 @@ def workflow_cases() -> tuple[int, int]:
             print(f"{'ok ' if ok else 'BAD'}  workflow: {label}")
             if not ok:
                 print(f"     got {got!r}")
-    return len(cases), wrong
+        mg_cases: list[tuple[str, str, list[str] | str]] = [
+            (
+                "merge_group=True accepts an unconditional job",
+                "jobs:\n  lint:\n    runs-on: x\n",
+                ["lint"],
+            ),
+            (
+                "merge_group=True refuses a pull_request-only job",
+                f"jobs:\n  c:\n    name: fragment\n    if: {PULL_REQUESTS}\n",
+                f"job c: `if: {PULL_REQUESTS}` does not run on merge_group",
+            ),
+            (
+                "merge_group=True keeps the generic refusal for another `if:`",
+                "jobs:\n  c:\n    if: github.event_name == 'push'\n",
+                "job c: `if: github.event_name == 'push'` is not a condition that this list reads",
+            ),
+        ]
+        for label, text, expected in mg_cases:
+            path = pathlib.Path(tmp) / "mg.yml"
+            path.write_text(text)
+            try:
+                got = workflow_checks(path, merge_group=True)
+            except HarnessError as e:
+                got = str(e).removeprefix(f"{path}: ")
+            ok = got == expected
+            wrong += not ok
+            print(f"{'ok ' if ok else 'BAD'}  workflow: {label}")
+            if not ok:
+                print(f"     got {got!r}")
+    return len(cases) + len(mg_cases), wrong
 
 
 # The term of CI.yml's job names that adds ` - <group>` for a group that is not empty.
