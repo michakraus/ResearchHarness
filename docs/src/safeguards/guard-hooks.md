@@ -621,7 +621,8 @@ see it.
 `web_identity.py` refuses a web request that identifies the user, on each web call and each shell
 call of every frontend. The web calls are Claude Code's `WebFetch` and `WebSearch`, OpenCode's
 `webfetch` and `websearch`, oh-my-pi's `web_search` and its `read` of an `http` or `https` URL,
-and Antigravity's `read_url_content` and `search_web`. The check reads each text percent-decoded
+and Antigravity's `read_url_content`, `search_web` and `webview_browser`. The check reads each
+text percent-decoded
 and without case. It refuses:
 
 - a web call any of whose string arguments holds the query parameter `mailto=`, `email=`,

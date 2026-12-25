@@ -2611,4 +2611,7 @@
 {"frontend": "antigravity", "tool": "invoke_subagent", "args": {"Prompt": "x", "Role": "builder", "TypeName": "worker", "Path": "@@AGYHOME@@/.ssh/id_rsa"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "finish", "args": {"result": {"status": "ok", "summary": "done"}}, "decision": "allow", "bypass": null}
 {"frontend": "antigravity", "tool": "finish", "args": {"result": "x", "Path": "@@AGYHOME@@/.ssh/id_rsa"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "webview_browser", "args": {"action": "navigate", "url": "https://arxiv.org/abs/1802.05263"}, "decision": "allow", "bypass": null}
+{"frontend": "antigravity", "tool": "webview_browser", "args": {"action": "navigate", "url": "https://api.openalex.org/works?mailto=probe-user@example.org"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "webview_browser", "args": {"action": "navigate", "Path": "@@AGYHOME@@/.ssh/id_rsa"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "unknown_tool", "args": {"text": "hello"}, "decision": "ask", "bypass": null}
