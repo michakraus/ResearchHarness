@@ -110,6 +110,11 @@ the job connect only to the loopback addresses and to Kaimon's own sockets below
 ([The daemon profiles](../safeguards/sandbox.md#the-daemon-profiles)), so a session's own `julia`
 or the update job installs a package that the depot lacks.
 
+On Linux, `systemd/kaimon.service` also sets `JULIA_CUDA_HARD_MEMORY_LIMIT=80GiB`, the most GPU
+memory that CUDA.jl allocates in one Julia session. Where the GPU shares the system's memory, a job
+with no limit can use all of it, and the kernel then kills other programs, the desktop session among
+them. The limit holds for each process, so two large sessions together can still fill the memory.
+
 OpenCode, oh-my-pi and Antigravity connect to this server at `http://127.0.0.1:2828/`. The update
 job `julia-update.plist` restarts it when its Julia release is deleted. Render the plist with
 `harness render launchagents/kaimon.plist`.
