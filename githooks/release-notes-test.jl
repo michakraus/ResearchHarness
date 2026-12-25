@@ -18,8 +18,8 @@ using Test
 
 const SCRIPT = joinpath(@__DIR__, "release-notes.jl")
 
-"Run the script on a fixture with the given version, CHANGELOG text, and optional extra files; return (code, stdout)."
-function run_on(version::AbstractString, changelog::AbstractString; extra = Dict{String, String}())
+"Run the script on a fixture with the given version, CHANGELOG text, and optional extra files; return (code, stdout, stderr)."
+function run_on_with_stderr(version::AbstractString, changelog::AbstractString; extra = Dict{String, String}())
     dir = mktempdir()
     write(joinpath(dir, "Project.toml"), "name = \"Fixture\"\nversion = \"$version\"\n")
     write(joinpath(dir, "CHANGELOG.md"), changelog)
@@ -29,9 +29,16 @@ function run_on(version::AbstractString, changelog::AbstractString; extra = Dict
         write(path, text)
     end
     out = IOBuffer()
+    err = IOBuffer()
     code = run(pipeline(ignorestatus(`$(Base.julia_cmd()) --startup-file=no $SCRIPT $dir`);
-                        stdout = out, stderr = devnull)).exitcode
-    return code, String(take!(out))
+                        stdout = out, stderr = err)).exitcode
+    return code, String(take!(out)), String(take!(err))
+end
+
+"Run the script on a fixture with the given version, CHANGELOG text, and optional extra files; return (code, stdout)."
+function run_on(version::AbstractString, changelog::AbstractString; extra = Dict{String, String}())
+    code, out, _ = run_on_with_stderr(version, changelog; extra)
+    return code, out
 end
 
 "A changelog with one heading shape: `heading(v)` is the heading line of version `v`."
@@ -230,7 +237,7 @@ end
         changelog = "# Release Notes\n\n## 0.1.1\n\n### Fixes\n\n* A patch.\n"
 
         # A remaining sectioned fragment refuses with exit 1 and empty stdout (MU4).
-        code, out = run_on(
+        code, out, err = run_on_with_stderr(
             "0.1.1",
             changelog;
             extra = Dict(
@@ -240,15 +247,19 @@ end
         )
         @test code == 1
         @test isempty(out)
+        @test occursin("un-folded", err)
+        @test occursin("topic.fix.md", err)
 
         # A remaining flat fragment is also refused.
-        code, out = run_on(
+        code, out, err = run_on_with_stderr(
             "0.1.1",
             changelog;
             extra = Dict("changelog.d/topic.md" => "* Unfolded entry.\n"),
         )
         @test code == 1
         @test isempty(out)
+        @test occursin("un-folded", err)
+        @test occursin("topic.md", err)
 
         # changelog.d/ containing only README.md is accepted.
         code, out = run_on(

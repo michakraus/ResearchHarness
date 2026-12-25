@@ -1003,14 +1003,16 @@ heading) and `### Changed`, merging into existing subsections without duplicates
 
 | option | meaning |
 |:--|:--|
-| `--root DIR` | repository root to inspect or update (default: the harness checkout) |
-| `--heading TEXT` | level-2 section heading in `CHANGELOG.md` (default: `## Unreleased`, also matching an existing `## [Unreleased]` or `## [Unreleased] — ...` heading) |
+| `--root DIR` | non-empty repository root directory to inspect or update (default: the harness checkout) |
+| `--heading TEXT` | single-line non-empty level-2 section heading in `CHANGELOG.md` without leading or trailing whitespace (default: `## Unreleased`, also matching an existing `## [Unreleased]` or `## [Unreleased] — ...` heading) |
 | `--apply` | put the block at the top of the matched section of `CHANGELOG.md`, above its entries, and delete the fragments. Without that heading, it inserts the heading above the first `## ` heading, or at the end |
 | `--check BASE` | read `git diff --name-status BASE...HEAD`, and fail when the branch changes a path below `lib/`, `hooks/`, `adapters/`, `bin/`, `scripts/`, `githooks/`, `agents/`, `skills/` or `rules/`, adds no fragment, and carries no `Changelog: none` commit trailer in `BASE..HEAD` |
 
 A fragment that is empty, holds only whitespace, holds a carriage return, is not UTF-8, or carries
-an unrecognised section suffix in a package or sectioned repository stops the dry run and
-`--apply`; the message names it, and no file changes.
+an unrecognised section suffix (or an empty/whitespace-only stem) in a package or sectioned
+repository stops the dry run and `--apply`; a `CHANGELOG.md` that is not UTF-8 or holds a carriage
+return, or a `Project.toml` that cannot be read or parsed, stops both as well. The message names
+the file, and no file changes.
 
 **Exit status:** without `--check`, 0 when there is no fragment, or after `--apply`; 1 when the
 dry run prints a block; 2 on a bad fragment, an invalid `--root` or `--heading`, or a failure.

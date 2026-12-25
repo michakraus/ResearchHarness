@@ -27,6 +27,7 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import tomllib
@@ -50,6 +51,7 @@ FIX_HEADING = "### Bug Fixes"
 FIX_ALT_HEADING = "### Fixes"
 # The directories whose change needs a changelog entry.
 CODE = ("lib/", "hooks/", "adapters/", "bin/", "scripts/", "githooks/", "agents/", "skills/", "rules/")
+_GIT_ENV_CLEAR = ("GIT_DIFF_OPTS", "GIT_ICASE_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_EXTERNAL_DIFF")
 
 
 def git(
@@ -59,7 +61,18 @@ def git(
 ) -> subprocess.CompletedProcess[str]:
     """One git command in `root`; the caller reads its exit status."""
     command = [shutil.which("git") or "git", *args]
-    return subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, check=False, timeout=60)
+    base_env = os.environ if env is None else env
+    clean_env = {k: v for k, v in base_env.items() if k not in _GIT_ENV_CLEAR}
+    return subprocess.run(
+        command,
+        cwd=root,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+        timeout=60,
+    )
 
 
 def fragments(root: pathlib.Path) -> list[pathlib.Path]:
@@ -101,11 +114,14 @@ def join(texts: list[str]) -> str:
 
 
 def validate_heading(heading: str | None) -> str | None:
-    """Verify an explicit `--heading` value is a non-empty level-2 Markdown heading."""
+    """Verify an explicit `--heading` value is a single-line non-empty level-2 Markdown heading."""
     if heading is None:
         return None
-    if not heading.startswith("## ") or not heading[3:].strip():
-        raise HarnessError(f"--heading {heading!r} must be a non-empty '## ' heading")
+    if not heading.startswith("## ") or heading != heading.strip() or "\n" in heading or "\r" in heading:
+        raise HarnessError(
+            f"--heading {heading!r} must be a single-line non-empty '## ' heading"
+            " without leading or trailing whitespace"
+        )
     return heading
 
 
@@ -130,14 +146,27 @@ def target_heading(changelog: str | None, heading: str | None = None) -> str:
 
 
 def has_package_project(root: pathlib.Path) -> bool:
-    """Whether `root/Project.toml` exists and defines a non-empty string `name`."""
+    """Whether `root/Project.toml` exists and defines a non-empty string `name`.
+    Raises `HarnessError` if `Project.toml` exists and cannot be read, decoded, or parsed."""
     project = root / "Project.toml"
-    if not project.is_file():
-        return False
     try:
-        data = tomllib.loads(project.read_bytes().decode("utf-8"))
-    except OSError, UnicodeDecodeError, tomllib.TOMLDecodeError:
+        st = project.stat()
+    except FileNotFoundError:
         return False
+    except OSError as exc:
+        raise HarnessError(f"Project.toml: {exc.strerror or exc}") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise HarnessError("Project.toml: not a regular file")
+    try:
+        raw = project.read_bytes()
+    except OSError as exc:
+        raise HarnessError(f"Project.toml: {exc.strerror or exc}") from None
+    try:
+        data = tomllib.loads(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise HarnessError("Project.toml: not UTF-8") from None
+    except tomllib.TOMLDecodeError as exc:
+        raise HarnessError(f"Project.toml: invalid TOML ({exc})") from None
     name = data.get("name")
     return isinstance(name, str) and bool(name.strip())
 
@@ -145,7 +174,7 @@ def has_package_project(root: pathlib.Path) -> bool:
 def section_of(name: str) -> str | None:
     """The canonical subsection heading for fragment filename `name`, or None if unrecognised."""
     for suffix, sub_heading in SECTIONS:
-        if name.endswith(suffix) and len(name) > len(suffix):
+        if name.endswith(suffix) and name[: -len(suffix)].strip():
             return sub_heading
     return None
 
@@ -219,6 +248,7 @@ def render_sections(sections: list[tuple[str, str]]) -> str:
 def insert(changelog: str, block: str, heading: str | None = None) -> str:
     """`changelog` with `block` at the top of the matched level-2 section; without that heading, a
     new section above the first `## ` heading, or at the end."""
+    heading = validate_heading(heading)
     lines = changelog.splitlines(keepends=True)
     idx = next((i for i, line in enumerate(lines) if matches_heading(line, heading)), None)
     if idx is not None:
@@ -250,7 +280,7 @@ def merge_subsection(sec_body: list[str], sub_heading: str, block: str) -> list[
         last_prior = prior[-1]
         insert_at = next((i for i in sub_indices if i > last_prior), len(sec_body))
     else:
-        insert_at = 0
+        insert_at = sub_indices[0] if sub_indices else len(sec_body)
     before = list(sec_body[:insert_at])
     while before and not before[-1].strip():
         before.pop()
@@ -266,6 +296,7 @@ def merge_subsection(sec_body: list[str], sub_heading: str, block: str) -> list[
 
 def insert_sectioned(changelog: str, sections: list[tuple[str, str]], heading: str | None = None) -> str:
     """`changelog` with each `(subsection, block)` merged into the matched level-2 section."""
+    heading = validate_heading(heading)
     lines = changelog.splitlines(keepends=True)
     idx = next((i for i, line in enumerate(lines) if matches_heading(line, heading)), None)
     if idx is None:
@@ -306,13 +337,18 @@ def plan(root: pathlib.Path, env: dict[str, str] | None = None) -> tuple[list[pa
 
 
 def read_changelog(target: pathlib.Path) -> str | None:
-    """Read UTF-8 text of `target`, or None if absent; invalid UTF-8 raises."""
+    """Read UTF-8 LF text of `target`, or None if absent; invalid UTF-8, CR, or read error raises."""
     if not target.is_file():
         return None
     try:
-        return target.read_bytes().decode("utf-8")
+        text = target.read_bytes().decode("utf-8")
+    except OSError as exc:
+        raise HarnessError(f"{target.name}: {exc.strerror or exc}") from None
     except UnicodeDecodeError:
         raise HarnessError(f"{target.name}: not UTF-8") from None
+    if "\r" in text:
+        raise HarnessError(f"{target.name}: holds a carriage return")
+    return text
 
 
 def write(
@@ -384,7 +420,13 @@ def has_none_trailer(root: pathlib.Path, base: str, env: dict[str, str] | None =
     """Whether any commit in `base..HEAD` carries a `Changelog: none` trailer (case-insensitive)."""
     p = git(
         root,
-        ["log", "--format=%(trailers:key=Changelog,valueonly)", "--end-of-options", f"{base}..HEAD"],
+        [
+            "log",
+            "--no-show-signature",
+            "--format=%(trailers:key=Changelog,valueonly)",
+            "--end-of-options",
+            f"{base}..HEAD",
+        ],
         env,
     )
     if p.returncode != 0:
@@ -413,12 +455,19 @@ def check(root: pathlib.Path, base: str, env: dict[str, str] | None = None) -> i
     return 1
 
 
+def _root_arg(value: str) -> pathlib.Path | str:
+    """Parse `--root` as a Path, preserving an empty or blank string for `cmd_changelog`."""
+    return value if not value.strip() else pathlib.Path(value)
+
+
 def cmd_changelog(
     args: argparse.Namespace,
     root: pathlib.Path = REPO,
     env: dict[str, str] | None = None,
 ) -> int:
     arg_root = cast("pathlib.Path | str | None", getattr(args, "root", None))
+    if isinstance(arg_root, str) and not arg_root.strip():
+        raise HarnessError("--root is empty")
     target_root = pathlib.Path(arg_root) if arg_root is not None else root
     if not target_root.is_dir():
         raise HarnessError(f"{target_root}: not a directory")
@@ -442,7 +491,8 @@ def register(sub: fmt.Subcommands) -> None:
     )
     p.add_argument(
         "--root",
-        type=pathlib.Path,
+        type=_root_arg,
+        metavar="DIR",
         default=None,
         help="repository root (default: the harness repository)",
     )
@@ -833,7 +883,17 @@ def selftest() -> tuple[int, int]:
             is not None,
             "--root with a missing directory raises HarnessError",
         )
-        for bad_heading in ("", "Unreleased", "## "):
+        for bad_heading in (
+            "",
+            "Unreleased",
+            "## ",
+            "## Next  ",
+            "## Next\nInjected",
+            "## Next\r",
+            "## Next\rInjected",
+            "##\tNext",
+            " ## Next",
+        ):
             check_(
                 raises(
                     lambda: cmd_changelog(
@@ -845,6 +905,41 @@ def selftest() -> tuple[int, int]:
                 is not None,
                 f"--heading {bad_heading!r} raises HarnessError",
             )
+        check_(
+            raises(lambda: insert("# Changelog\n\n## Next\n", "- A.\n", heading="## Next  ")) is not None
+            and raises(
+                lambda: insert_sectioned(
+                    "# Changelog\n\nNext\n", [("### Bug Fixes", "* A.\n")], heading="Next"
+                )
+            )
+            is not None,
+            "insert and insert_sectioned reject malformed headings directly",
+        )
+        check_(
+            raises(
+                lambda: cmd_changelog(
+                    argparse.Namespace(check=None, apply=False, root="", heading=None), root, env
+                )
+            )
+            == "--root is empty"
+            and raises(
+                lambda: cmd_changelog(
+                    argparse.Namespace(check=None, apply=False, root="   ", heading=None), root, env
+                )
+            )
+            == "--root is empty",
+            "--root '' and '   ' raise HarnessError",
+        )
+        parsed_empty_root = parser.parse_args(["changelog", "--root", ""])
+        check_(
+            raises(lambda: cmd_changelog(parsed_empty_root, root, env)) == "--root is empty",
+            "register + cmd_changelog rejects CLI --root ''",
+        )
+        parsed_dot_root = parser.parse_args(["changelog", "--root", "."])
+        check_(
+            getattr(parsed_dot_root, "root", None) == pathlib.Path(),
+            "register accepts --root . as Path()",
+        )
 
         # Sectioned fragment assembly: heading order (MU2), newest-first within sections, validation.
         sec_root = repo(pkg_cl)
@@ -943,6 +1038,11 @@ def selftest() -> tuple[int, int]:
             fix_heading_for(mixed_fix_cl) == "### Fixes",
             "### Fixes in target section wins over ### Bug Fixes in an older release",
         )
+        both_fix_cl = "# Release Notes\n\n## [Unreleased]\n\n### Fixes\n\n* A.\n\n### Bug Fixes\n\n* B.\n"
+        check_(
+            fix_heading_for(both_fix_cl) == "### Bug Fixes",
+            "### Bug Fixes takes precedence when both ### Bug Fixes and ### Fixes appear in target section",
+        )
 
         # Appending a new subsection after a file with no trailing newline keeps a blank line.
         no_eof_nl = "# Changelog\n\n## [Unreleased]\n\n### Breaking Changes\n\n* Old."
@@ -951,6 +1051,47 @@ def selftest() -> tuple[int, int]:
             == "# Changelog\n\n## [Unreleased]\n\n### Breaking Changes\n\n* Old.\n\n"
             "### New Features\n\n* New.\n",
             "insert_sectioned keeps a blank line after a prior subsection lacking a trailing newline",
+        )
+
+        # Preamble intro prose stays above newly inserted subsections (with or without existing subsections).
+        intro_with_sub = "# Changelog\n\n## [Unreleased]\n\nIntro prose.\n\n### New Features\n\n* Old feat.\n"
+        check_(
+            insert_sectioned(intro_with_sub, [("### Breaking Changes", "* Brk.\n")])
+            == "# Changelog\n\n## [Unreleased]\n\nIntro prose.\n\n"
+            "### Breaking Changes\n\n* Brk.\n\n### New Features\n\n* Old feat.\n",
+            "insert_sectioned keeps preamble prose above a higher-ranked inserted subsection",
+        )
+        intro_only = "# Changelog\n\n## [Unreleased]\n\nIntro prose.\n"
+        check_(
+            insert_sectioned(intro_only, [("### Bug Fixes", "* Fix.\n")])
+            == "# Changelog\n\n## [Unreleased]\n\nIntro prose.\n\n### Bug Fixes\n\n* Fix.\n",
+            "insert_sectioned keeps preamble prose above the first inserted subsection",
+        )
+
+        # Canonical subsections are placed before unknown subsections (e.g. ### Documentation).
+        unknown_sub_cl = "# Changelog\n\n## [Unreleased]\n\n### Documentation\n\n* Docs.\n"
+        check_(
+            insert_sectioned(unknown_sub_cl, [("### Bug Fixes", "* Fix.\n")])
+            == "# Changelog\n\n## [Unreleased]\n\n### Bug Fixes\n\n* Fix.\n\n"
+            "### Documentation\n\n* Docs.\n",
+            "insert_sectioned places canonical subsections before unknown subsections",
+        )
+
+        # CRLF in CHANGELOG.md is refused without modifying any file.
+        crlf_root = repo(pkg_cl)
+        (crlf_root / "CHANGELOG.md").write_bytes(
+            b"# Changelog\r\n\r\n## [Unreleased]\r\n\r\n## [0.1.0]\r\n\r\n* Old.\r\n"
+        )
+        fragment(crlf_root, "a.fix.md", "* Fix.\n")
+        before_crlf = state(crlf_root)
+        msg_crlf = raises(
+            lambda: cmd_changelog(
+                argparse.Namespace(check=None, apply=True, root=crlf_root, heading=None), root, env
+            )
+        )
+        check_(
+            msg_crlf == "CHANGELOG.md: holds a carriage return" and state(crlf_root) == before_crlf,
+            f"CRLF in CHANGELOG.md raises HarnessError and writes nothing -> {msg_crlf!r}",
         )
 
         # Sectioned validation: empty, CR, non-UTF-8, malformed suffixes in package repos and mixed sets.
@@ -973,7 +1114,7 @@ def selftest() -> tuple[int, int]:
                 f"{label} stops with HarnessError and writes nothing -> {msg!r}",
             )
 
-        for bad_name in ("topic.md", "topic.typo.md", ".fix.md"):
+        for bad_name in ("topic.md", "topic.typo.md", ".fix.md", " .fix.md"):
             pkg_bad = repo(pkg_cl)
             (pkg_bad / "Project.toml").write_text('name = "Fixture"\nversion = "0.1.0"\n')
             commit(pkg_bad, "2026-01-01", "project", "Project.toml")
@@ -987,6 +1128,55 @@ def selftest() -> tuple[int, int]:
                 msg is not None and bad_name in msg,
                 f"package repo rejects malformed fragment suffix {bad_name!r} -> {msg!r}",
             )
+
+        # Corrupt, non-UTF-8, directory, and unreadable Project.toml fail closed with HarnessError.
+        for label, proj_bytes in [
+            ("corrupt Project.toml", b"name = [\n"),
+            ("non-UTF-8 Project.toml", b'name = "\xff"\n'),
+        ]:
+            bad_proj = repo(pkg_cl)
+            (bad_proj / "Project.toml").write_bytes(proj_bytes)
+            fragment(bad_proj, "topic.md", "* Entry.\n")
+            msg_proj = raises(
+                lambda: cmd_changelog(
+                    argparse.Namespace(check=None, apply=False, root=bad_proj, heading=None), root, env
+                )
+            )
+            check_(
+                msg_proj is not None and msg_proj.startswith("Project.toml: "),
+                f"{label} raises HarnessError -> {msg_proj!r}",
+            )
+        dir_proj = repo(pkg_cl)
+        (dir_proj / "Project.toml").mkdir()
+        fragment(dir_proj, "topic.md", "* Entry.\n")
+        msg_dir_proj = raises(
+            lambda: cmd_changelog(
+                argparse.Namespace(check=None, apply=False, root=dir_proj, heading=None), root, env
+            )
+        )
+        check_(
+            msg_dir_proj == "Project.toml: not a regular file",
+            f"directory Project.toml raises HarnessError -> {msg_dir_proj!r}",
+        )
+        unreadable_proj = repo(pkg_cl)
+        pt_unreadable = unreadable_proj / "Project.toml"
+        pt_unreadable.write_text('name = "Fixture"\nversion = "0.1.0"\n')
+        fragment(unreadable_proj, "topic.md", "* Entry.\n")
+        pt_unreadable.chmod(0o000)  # not private: test fixture
+        try:
+            msg_unreadable = raises(
+                lambda: cmd_changelog(
+                    argparse.Namespace(check=None, apply=False, root=unreadable_proj, heading=None),
+                    root,
+                    env,
+                )
+            )
+        finally:
+            pt_unreadable.chmod(0o644)
+        check_(
+            msg_unreadable is not None and msg_unreadable.startswith("Project.toml: "),
+            f"unreadable Project.toml raises HarnessError -> {msg_unreadable!r}",
+        )
 
         mixed_root = repo(old)
         fragment(mixed_root, "a.fix.md", "* Fix.\n", "2026-02-01")
@@ -1060,6 +1250,91 @@ def selftest() -> tuple[int, int]:
         check_(
             quiet(lambda: check(tr_root, "main", env))[0] == 1,
             "--check: non-trailer text 'Changelog: none needed' exits 1",
+        )
+
+        git(tr_root, ["switch", "-q", "-c", "trailer-extra-words", "main"], env)
+        (tr_root / "lib").mkdir(exist_ok=True)
+        (tr_root / "lib" / "z2.py").write_text("z2 = 1\n")
+        commit(tr_root, "2026-02-04", "Refactor z2\n\nChangelog: none needed", "lib/z2.py")
+        check_(
+            quiet(lambda: check(tr_root, "main", env))[0] == 1,
+            "--check: real trailer 'Changelog: none needed' exits 1",
+        )
+
+        # Non-UTF-8 bytes in a trailer value do not crash check().
+        git(tr_root, ["switch", "-q", "-c", "trailer-nonutf8", "main"], env)
+        (tr_root / "lib").mkdir(exist_ok=True)
+        (tr_root / "lib" / "z3.py").write_text("z3 = 1\n")
+        git(tr_root, ["add", "lib/z3.py"], env)
+        bad_msg = tr_root / ".git" / "nonutf8-msg"
+        bad_msg.write_bytes(b"Refactor z3\n\nChangelog: \xffnone\n")
+        dated_tr = dict(
+            env,
+            GIT_AUTHOR_DATE="2026-02-04T12:00:00Z",
+            GIT_COMMITTER_DATE="2026-02-04T12:00:00Z",
+        )
+        git(tr_root, ["commit", "-q", "-F", str(bad_msg)], dated_tr)
+        check_(
+            quiet(lambda: check(tr_root, "main", env))[0] == 1,
+            "--check: non-UTF-8 trailer value exits 1 without crashing",
+        )
+
+        # Direct has_none_trailer with a leading '-' ref does not act as a git log option.
+        before_tr = state(tr_root)
+        msg_dash = raises(lambda: has_none_trailer(tr_root, "--output=written", env)) or ""
+        check_(
+            msg_dash.startswith("git log --output=written..HEAD: ") and state(tr_root) == before_tr,
+            f"has_none_trailer: a BASE starting with - is no option of git log -> {msg_dash!r}",
+        )
+
+        # Hostile GIT_* diff/pathspec env vars are cleared by git().
+        hostile_env = dict(
+            env,
+            GIT_DIFF_OPTS="--unified=3",
+            GIT_EXTERNAL_DIFF="/usr/bin/false",
+            GIT_ICASE_PATHSPECS="1",
+            GIT_GLOB_PATHSPECS="1",
+        )
+        env_lines = set(
+            git(tr_root, ["-c", "alias.envcheck=!env", "envcheck"], hostile_env).stdout.splitlines()
+        )
+        leaked = [key for key in _GIT_ENV_CLEAR if any(line.startswith(f"{key}=") for line in env_lines)]
+        check_(
+            leaked == [] and quiet(lambda: check(tr_root, "main", hostile_env))[0] == 1,
+            f"git() clears GIT_DIFF_OPTS/GIT_EXTERNAL_DIFF/GIT_*_PATHSPECS -> leaked={leaked}",
+        )
+
+        # log.showSignature=true does not spoof a Changelog: none trailer.
+        sig_root = repo()
+        fake_gpg = pathlib.Path(tmp) / "fakegpg"
+        fake_gpg.write_text("#!/bin/sh\necho none >&2\nexit 0\n")
+        fake_gpg.chmod(0o755)
+        tree_sha = git(sig_root, ["rev-parse", "HEAD^{tree}"], env).stdout.strip()
+        parent_sha = git(sig_root, ["rev-parse", "HEAD"], env).stdout.strip()
+        signed_raw = (
+            f"tree {tree_sha}\nparent {parent_sha}\n"
+            "author changelog <changelog@example.org> 1700000000 +0000\n"
+            "committer changelog <changelog@example.org> 1700000000 +0000\n"
+            "gpgsig -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----\n\n"
+            "Signed commit without changelog trailer\n"
+        )
+        hash_cmd = [shutil.which("git") or "git", "hash-object", "-t", "commit", "-w", "--stdin"]
+        signed_sha = subprocess.run(
+            hash_cmd,
+            cwd=sig_root,
+            env=env,
+            input=signed_raw,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        ).stdout.strip()
+        git(sig_root, ["switch", "-q", "-c", "signed", signed_sha], env)
+        git(sig_root, ["config", "log.showSignature", "true"], env)
+        git(sig_root, ["config", "gpg.openpgp.program", str(fake_gpg)], env)
+        check_(
+            not has_none_trailer(sig_root, "main", env),
+            "has_none_trailer passes --no-show-signature when log.showSignature is enabled",
         )
 
         # A Changelog: none trailer on main (outside BASE..HEAD) does not pass the topic branch.

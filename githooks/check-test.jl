@@ -222,6 +222,43 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
             )
             @test code == 1
             @test occursin("direct CHANGELOG.md edit", out)
+
+            # Deleting an old fragment alongside an ext/ change is not a rollup commit.
+            code, out = range_check(
+                [Dict("ext/E.jl" => "module E end\n", "CHANGELOG.md" => unreleased("* Ext."), "changelog.d/old.fix.md" => nothing) => "ext"];
+                base = merge(FRAGMENT_BASE, Dict("changelog.d/old.fix.md" => "* Old.\n")),
+            )
+            @test code == 1
+            @test occursin("direct CHANGELOG.md edit", out)
+
+            # Deleting changelog.d/README.md is not deleting a fragment (not a rollup commit).
+            code, out = range_check(
+                [Dict("CHANGELOG.md" => unreleased("* Direct."), "changelog.d/README.md" => nothing) => "rm-readme"];
+                base = FRAGMENT_BASE,
+            )
+            @test code == 1
+            @test occursin("direct CHANGELOG.md edit", out)
+
+            # Missing entry hint in a changelog.d/ repo points to changelog.d/, not CHANGELOG.md.
+            code, out = range_check([Dict(CODE) => "f"]; base = FRAGMENT_BASE)
+            @test code == 1
+            @test occursin("changelog.d/", out)
+            @test !occursin("Add a line under", out)
+        end
+        @testset "a PR introducing changelog.d/ for the first time may edit CHANGELOG.md" begin
+            code, out = range_check(
+                [Dict(CODE, "changelog.d/README.md" => "The fragments.\n", "CHANGELOG.md" => unreleased("* Init.")) => "init"],
+            )
+            @test code == 0
+            @test occursin("changelog: ok", out)
+        end
+        @testset "a regular file named changelog.d is not a changelog.d/ directory" begin
+            code, out = range_check(
+                [Dict(CODE, "CHANGELOG.md" => unreleased("* Direct.")) => "f"];
+                base = Dict("changelog.d" => "not a dir\n"),
+            )
+            @test code == 0
+            @test occursin("changelog: ok", out)
         end
         @testset "rollup commit passes in a changelog.d/ repository" begin
             code, out = range_check(
@@ -242,6 +279,22 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
             @test code == 0
             @test occursin("changelog: ok", out)
 
+            # Release commit also touching src/ passes via is_release (not is_rollup).
+            code, out = range_check(
+                [Dict(CODE, "Project.toml" => bumped, "CHANGELOG.md" => released, "changelog.d/old.fix.md" => nothing) => "release-src"];
+                base = merge(FRAGMENT_BASE, Dict("changelog.d/old.fix.md" => "* Old.\n")),
+            )
+            @test code == 0
+            @test occursin("changelog: ok", out)
+
+            # Version bump with direct CHANGELOG.md edit and no deleted fragment fails.
+            code, out = range_check(
+                [Dict("Project.toml" => bumped, "CHANGELOG.md" => released, "changelog.d/f.fix.md" => "* New.\n") => "bump-no-del"];
+                base = FRAGMENT_BASE,
+            )
+            @test code == 1
+            @test occursin("direct CHANGELOG.md edit", out)
+
             # A version downgrade is not a release commit.
             downgraded = replace(PROJECT, "version = \"0.1.0\"" => "version = \"0.0.9\"")
             code, out = range_check(
@@ -252,7 +305,7 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
             @test occursin("direct CHANGELOG.md edit", out)
         end
         @testset "package repositories reject invalid fragment suffixes" begin
-            for bad in ("changelog.d/topic.md", "changelog.d/topic.typo.md", "changelog.d/.fix.md")
+            for bad in ("changelog.d/topic.md", "changelog.d/topic.typo.md", "changelog.d/.fix.md", "changelog.d/ .fix.md")
                 code, out = range_check(
                     [Dict(CODE, bad => "* Entry.\n") => "f"];
                     base = FRAGMENT_BASE,
@@ -267,6 +320,31 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
             )
             @test code == 1
             @test occursin("changelog.d/topic.md", out)
+
+            # Adding or removing Project.toml in a changelog.d/ repo still enforces package suffixes.
+            code, out = range_check(
+                [Dict(CODE, "Project.toml" => PROJECT, "changelog.d/topic.md" => "* New pkg.\n") => "add-pkg"];
+                base = merge(FRAGMENT_BASE, Dict("Project.toml" => nothing)),
+            )
+            @test code == 1
+            @test occursin("changelog.d/topic.md", out)
+
+            code, out = range_check(
+                [Dict(CODE, "Project.toml" => nothing, "changelog.d/topic.md" => "* Drop pkg.\n") => "drop-pkg"];
+                base = FRAGMENT_BASE,
+            )
+            @test code == 1
+            @test occursin("changelog.d/topic.md", out)
+
+            # Corrupt or non-UTF-8 Project.toml fails closed as a package repo and rejects topic.md.
+            for (label, bad_proj) in (("corrupt", "name = [\n"), ("non-utf8", String(UInt8[0x5b, 0x64, 0x65, 0x70, 0x73, 0x5d, 0x0a, 0x23, 0x20, 0xff, 0x0a])))
+                code, out = range_check(
+                    [Dict(CODE, "changelog.d/topic.md" => "* $label.\n") => label];
+                    base = merge(FRAGMENT_BASE, Dict("Project.toml" => bad_proj)),
+                )
+                @test code == 1
+                @test occursin("invalid fragment filename", out)
+            end
         end
         @testset "flat repositories accept fragments without a section suffix" begin
             flat_base = merge(FRAGMENT_BASE, Dict("Project.toml" => nothing))
@@ -284,11 +362,24 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
             @test code == 1
             @test occursin("direct CHANGELOG.md edit", out)
 
-            # A Project.toml without `name` is also a flat repository.
+            # Missing entry hint in a flat changelog.d/ repo also points to changelog.d/.
+            code, out = range_check([Dict(CODE) => "f"]; base = flat_base)
+            @test code == 1
+            @test occursin("changelog.d/", out)
+            @test !occursin("Add a line under", out)
+
+            # A Project.toml without `name` or with whitespace-only `name` is also a flat repository.
             env_project = "[deps]\nLinearAlgebra = \"37e2e46d-f89d-539d-b4ee-838fcccc9c8e\"\n"
             code, _ = range_check(
                 [Dict(CODE, "changelog.d/topic.md" => "* Env entry.\n") => "f"];
                 base = merge(FRAGMENT_BASE, Dict("Project.toml" => env_project)),
+            )
+            @test code == 0
+
+            blank_name = replace(PROJECT, "\"Fixture\"" => "\"   \"")
+            code, _ = range_check(
+                [Dict(CODE, "changelog.d/topic.md" => "* Blank name.\n") => "f"];
+                base = merge(FRAGMENT_BASE, Dict("Project.toml" => blank_name)),
             )
             @test code == 0
         end
@@ -329,6 +420,10 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
         end
         @testset "the word none in a body that is no trailer records nothing" begin
             code, _ = range_check([Dict(CODE) => "Refactor f\n\nChangelog: none needed, I think.\nMore text."])
+            @test code == 1
+        end
+        @testset "a Changelog trailer with extra words records nothing" begin
+            code, _ = range_check([Dict(CODE) => "Refactor f\n\nChangelog: none needed"])
             @test code == 1
         end
         @testset "an entry on main after the fork point is not the topic's" begin

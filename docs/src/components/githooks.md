@@ -174,13 +174,13 @@ not parse; a bump of a bound alone, as Dependabot opens it, needs no entry. When
 holds `changelog.d/`, a pull request may not edit `CHANGELOG.md` directly unless it is a release
 commit (bumps `version` in `Project.toml` and deletes fragments) or a rollup commit (deletes
 fragments with no `src/` or `ext/` change), and added fragments in a package repository (where
-`Project.toml` defines `name`) must end with `.breaking.md`, `.feature.md`, `.fix.md`, or
-`.changed.md`. The range records its change when it adds a valid fragment under `changelog.d/`
-other than `README.md`, when it adds a line that is not blank to `CHANGELOG.md` below a heading
-that is no released heading of the merge base (when no `changelog.d/` exists in the base, or on a
-release commit), or when a commit of the range has the trailer `Changelog: none`. A line of the
-preamble and an edit of a released section record nothing. A change of the tests, the docs or the
-CI alone needs no entry.
+`Project.toml` defines `name`, or fails to parse as UTF-8 TOML) must have a non-empty stem ending
+with `.breaking.md`, `.feature.md`, `.fix.md`, or `.changed.md`. The range records its change when
+it adds a valid fragment under `changelog.d/` other than `README.md`, when it adds a line that is
+not blank to `CHANGELOG.md` below a heading that is no released heading of the merge base (when no
+`changelog.d/` exists in the base, or on a release commit), or when a commit of the range has the
+trailer `Changelog: none`. A line of the preamble and an edit of a released section record
+nothing. A change of the tests, the docs or the CI alone needs no entry.
 
 The `tense` stage reads the lines that the diff adds, from the hunks of `git diff -U0 -M`: the
 comments and the triple-quoted strings of a `.jl` file below `src/` or `ext/`, and `README.md`,
