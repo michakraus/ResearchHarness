@@ -200,7 +200,7 @@ The verifier checks and fixes a topic branch of a Julia package before its pull 
 
 It finds the diff against the merge base and the set of changed symbols. Then it runs a
 seven-point pass on the diff only, for example correctness, type piracy, type instability,
-avoidable allocations, stale comments and history outside `CHANGELOG.md`. A finding counts
+avoidable allocations, stale comments and history outside the changelog. A finding counts
 against the branch only when its source is in the changed lines, or when the branch made it
 wrong. It fixes what it can, under the rules of the `julia-surgical-fix` skill.
 
@@ -240,10 +240,10 @@ traps, for example a check that is missing instead of failed, or a corrupted cac
 operating system. It never reports green for a repository that it could not read.
 
 It returns one verdict per repository: `green`, `FAIL`, `expected red`, `no runs` or `drift`. An
-`expected red` is a real answer, not a hedge: a red check that an entry of the repository's
-`KNOWN_ISSUES.md` explains. It writes only its query files, in one scratch directory, and changes
-nothing else. Use `julia-pr-reviewer` for the
-content of one pull request.
+`expected red` is a real answer, not a hedge: a red check explained by an open GitHub issue
+(`#<number>`) in a GitHub code repository, or by an entry of `KNOWN_ISSUES.md` in a prose
+repository or where that file exists. It writes only its query files, in one scratch directory,
+and changes nothing else. Use `julia-pr-reviewer` for the content of one pull request.
 
 ## `julia-load-doctor`
 

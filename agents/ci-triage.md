@@ -25,12 +25,20 @@ that are already known.
 ## `expected red` is a verdict, not a hedge
 
 A failure that is already known is no evidence against anything. Reporting it as a regression
-buries the real ones. Each repository records its known defects in its own `KNOWN_ISSUES.md`.
-Before you give a verdict on a red check, read that file on the default branch, with
-`git show origin/main:KNOWN_ISSUES.md` after a `git fetch` in the checkout, or with
-`gh api -H "Accept: application/vnd.github.raw" repos/<owner>/<repo>/contents/KNOWN_ISSUES.md`.
-A red check that an entry there explains is `expected red`, with the entry's id as the reason, not
-`FAIL`. A red check that no entry explains is a finding.
+buries the real ones. Before you give a verdict on a red check, read the repository's known
+defects:
+
+- In GitHub code repositories, read open GitHub issues with
+  `gh issue list -R <owner>/<repo> --state open --limit 1000 --json number,title,labels` for one
+  repository, or batched GraphQL `issues(states: OPEN, first: 100)` via
+  `gh api graphql -F query=@<file>` across many repositories (obeying the nested-`gh` trap below).
+- In prose repositories, or where a repository keeps `KNOWN_ISSUES.md` on `origin/main`, read it
+  with `git show origin/main:KNOWN_ISSUES.md` after a `git fetch` in the checkout, or with
+  `gh api -H "Accept: application/vnd.github.raw" repos/<owner>/<repo>/contents/KNOWN_ISSUES.md`.
+
+A red check that an open issue or a `KNOWN_ISSUES.md` entry explains is `expected red`, with
+`#<number>` (or the entry's id) as the reason, not `FAIL`. A red check that none explains is a
+finding.
 
 ## The uniform-CI facts this depends on
 
