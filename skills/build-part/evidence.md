@@ -108,7 +108,8 @@ because the warm mode's coverage runs and its cold sample of the kills cost more
 there (`MUTATE_WARM_MIN` sets the 20).
 `--warm` first runs one smoke mutant, an `error` call in each function that the list changes:
 when no unit reaches one of them, every verdict is UNKNOWN, and the units are the wrong ones. When
-the package does not load with the smoke mutant, the list runs without a smoke verdict.
+the package does not load with the smoke mutant, the list runs without a smoke verdict, and every
+warm kill runs again cold.
 Each run writes a result file under `~/Research/.scratch/mutants/`, named for the worktree and the
 list, with every verdict and the survivors grouped by line, and prints its path on the `result:`
 line. The list stays in the builder's scratch directory. A run of the same list on the same tree, with the same units, keeps each
