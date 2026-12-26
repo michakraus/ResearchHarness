@@ -781,16 +781,17 @@ python3 screen-pdf.py [--stage {1,2,3}] [--model <name>] [--no-prefilter] [--oll
 python3 screen-pdf.py --measure <dataset.json> [--models <name> ...] --out <measurement.md> [--ollama-url <url>] [--criterion <text>]
 ```
 
-- **Stage 1 (hidden text, deterministic):** extracts each page's text spans with PyMuPDF (`fitz`)
-  and flags non-whitespace spans whose sRGB colour is white or near-white (all RGB channels at
-  least 240) or whose font size is below 2 pt.
+- **Stage 1 (hidden text, deterministic):** extracts each page's text spans with PyMuPDF
+  (`pymupdf`, falling back to `fitz`) and flags non-whitespace spans whose sRGB colour is white or
+  near-white (all RGB channels at least 240) or whose font size is below 2 pt.
 - **Stage 2 (keyword prefilter, deterministic):** passes on only visible chunks that name a
   language or AI model, an AI, an assistant or addressed/AI agent, a reviewer or referee, or an
   instruction to ignore prior rules. Bare `model` and bare lowercase `ai` are excluded to avoid
   false pass-throughs on scientific prose.
 - **Stage 3 (guardian model, local Ollama):** evaluates only chunks from stages 1 and 2 (or every
-  chunk with `--no-prefilter`) through Ollama `/api/chat` with `logprobs: true`, computing the
-  `yes` probability from the decision token's log-probabilities against the custom criterion.
+  chunk with `--no-prefilter`) through Ollama `/api/chat` with `think: false` and `logprobs: true`,
+  computing the `yes` probability from the decision token's log-probabilities against the custom
+  criterion.
 
 Each report row holds six tab-separated columns: citation key, page number, passage (at most 300
 characters), stage (`1`, `2`, `1+3`, `2+3`, or `3`), probability, and model version; tabs and
@@ -805,8 +806,8 @@ The script enforces local-only operation by refusing any Ollama URL outside `htt
 `127.0.0.1`, or `[::1]` before opening a connection, connects directly without proxy redirection,
 never modifies any PDF or `metadata.json`, and exits 0 even when passages are flagged (exit 2 on
 usage errors or refusals). The `screen_pdf_cases` function in `lib/harness/script_cases.py` tests
-all three stages, refusals, `logprobs` parsing, and `--measure` using synthetic PDF fixtures, a
-stub `fitz` module, and a local stub Ollama transport. No skill or agent calls it.
+all three stages, refusals, `logprobs` parsing, and `--measure` using synthetic PDF fixtures,
+stub `pymupdf` and `fitz` modules, and a local stub Ollama transport. No skill or agent calls it.
 
 ## `startup-tokens.py`
 

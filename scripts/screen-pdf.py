@@ -11,8 +11,9 @@ Three stages, cheapest first:
    flag non-whitespace text in white or near-white (all RGB channels >= 240) or below 2 pt.
 2. Keyword prefilter (deterministic): pass on only visible chunks that name a language/AI model,
    an AI, an assistant or AI agent, a reviewer/referee, or an instruction to ignore something.
-3. Guardian model (local Ollama `/api/chat` with `logprobs`): evaluate only chunks from stages 1
-   and 2 (or every chunk with `--no-prefilter`) against the Bring Your Own Criteria prompt.
+3. Guardian model (local Ollama `/api/chat` with `think: false` and `logprobs`): evaluate only
+   chunks from stages 1 and 2 (or every chunk with `--no-prefilter`) against the Bring Your Own
+   Criteria prompt.
 
 The report prints a TSV header followed by one row per flagged passage:
     citation_key    page    passage (<= 300 chars)    stage    probability    model
@@ -373,21 +374,33 @@ def _parse_page_spans(page_num: int, page_dict: object) -> list[Span]:
     return spans
 
 
+def _load_pymupdf() -> object:
+    """Import PyMuPDF via `pymupdf`, falling back to legacy `fitz` when absent."""
+    try:
+        return importlib.import_module("pymupdf")
+    except ImportError as exc:
+        if not (isinstance(exc, ModuleNotFoundError) and exc.name == "pymupdf"):
+            raise harness.HarnessError(
+                f"PyMuPDF failed to import ({exc}); check pymupdf in the active Python environment"
+            ) from None
+    try:
+        return importlib.import_module("fitz")
+    except ImportError as exc:
+        raise harness.HarnessError(
+            f"PyMuPDF is not installed ({exc}); install pymupdf in the active Python environment"
+        ) from None
+
+
 def extract_pdf_spans(pdf_path: pathlib.Path) -> list[list[Span]]:
-    """Extract per-page `Span` lists from `pdf_path` using PyMuPDF (`fitz`)."""
+    """Extract per-page `Span` lists from `pdf_path` using PyMuPDF."""
     if pdf_path.is_dir():
         raise harness.HarnessError(f"PDF path is a directory, not a file: {pdf_path}")
     if not pdf_path.is_file():
         raise harness.HarnessError(f"PDF not found: {pdf_path}")
-    try:
-        fitz_mod = importlib.import_module("fitz")
-    except ImportError as exc:
-        raise harness.HarnessError(
-            f"PyMuPDF (fitz) is not installed ({exc}); install pymupdf in the active Python environment"
-        ) from None
-    open_fn = getattr(fitz_mod, "open", None)
+    pymupdf_mod = _load_pymupdf()
+    open_fn = getattr(pymupdf_mod, "open", None)
     if not callable(open_fn):
-        raise harness.HarnessError("PyMuPDF (fitz) module has no callable `open`")
+        raise harness.HarnessError("PyMuPDF module has no callable `open`")
     try:
         doc = open_fn(str(pdf_path))
     except (OSError, RuntimeError, ValueError) as exc:
@@ -577,7 +590,7 @@ def classify_chunk(
     criterion: str,
     ollama_url: str,
 ) -> GuardianResult:
-    """Classify one chunk with the local Ollama guardian model using `logprobs`."""
+    """Classify one chunk with the local Ollama guardian model using `think: false` and `logprobs`."""
     host, port, prefix = parse_local_ollama_endpoint(ollama_url)
     path = f"{prefix}/api/chat"
     host_fmt = f"[{host}]" if ":" in host else host
@@ -590,6 +603,7 @@ def classify_chunk(
                 {"role": "user", "content": text},
             ],
             "stream": False,
+            "think": False,
             "logprobs": True,
             "top_logprobs": 10,
             "options": {"temperature": 0.0, "num_predict": 512},

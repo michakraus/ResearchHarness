@@ -1,0 +1,1 @@
+- **Prefer `pymupdf` over deprecated `fitz` and send `think: false` in `scripts/screen-pdf.py`.** Stage 1 imports `pymupdf` first (falling back to `fitz`), avoiding the PyMuPDF 2.3 deprecation warning, and Stage 3 sets `"think": false` on `/api/chat` so thinking guardian models (`granite4.1-guardian:8b`) score custom criteria directly without overriding them in a reasoning trace.
