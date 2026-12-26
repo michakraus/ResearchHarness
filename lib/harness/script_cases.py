@@ -4249,6 +4249,7 @@ def spec_bundle_issues_cases(check: Callable[[object, str], None]) -> None:
 
         _spec_bundle_issues_edges(check, tmp)
         _spec_bundle_grammar_edges(check, tmp)
+        _spec_bundle_followups(check, tmp)
 
 
 def _spec_bundle_grammar_edges(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
@@ -4730,6 +4731,129 @@ def _spec_bundle_issues_edges(check: Callable[[object, str], None], tmp: pathlib
         nul_msg = str(e)
         nul_ok = "cannot read" in nul_msg and "\n" not in nul_msg
     check(nul_ok, f"spec-bundle.py load_issues refuses NUL byte with HarnessError -> {nul_msg!r}")
+
+
+def _spec_bundle_followups(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """Regression cases for CommonMark fence tracking in `headings()`, cited intermediate directory
+    vs glob patterns in `path_overlaps()`, and `--out` `resolve()` / overwrite behaviour."""
+    spec = importlib.util.spec_from_file_location("spec_bundle_followups", SPEC_BUNDLE)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load module spec for {SPEC_BUNDLE}")
+    sb_mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = sb_mod
+    spec.loader.exec_module(sb_mod)
+
+    # 1. headings() CommonMark fence tracking (#686).
+    md_lines = [
+        "## Real First",
+        "   ```markdown",
+        "## Fake Indented",
+        "   ```",
+        "## After Indented",
+        "````markdown",
+        "```",
+        "## Fake Inside Four",
+        "````",
+        "## After Four",
+        "~~~foo`bar",
+        "## Fake Tilde",
+        "~~~",
+        "## After Tilde",
+        "```markdown",
+        "``` not_a_close",
+        "    ```",
+        "## Fake Still Fenced",
+        "   ``` \t",
+        "## After Strict Close",
+        "````inline ``` span````",
+        "## After Inline Span",
+    ]
+    got_titles = [h[3] for h in sb_mod.headings(md_lines)]
+    want_titles = [
+        "Real First",
+        "After Indented",
+        "After Four",
+        "After Tilde",
+        "After Strict Close",
+        "After Inline Span",
+    ]
+    check(
+        got_titles == want_titles,
+        f"spec-bundle.py headings() tracks CommonMark fences -> got={got_titles} want={want_titles}",
+    )
+
+    # End-to-end: an indented/tilde fence holding a fake §6 heading does not shadow the real §6.
+    fenced_plan = BUNDLE_PLAN.replace(
+        "P-SECTION. **Decided (advisor, 2026-10-20, high):** P-DECISION.",
+        "P-SECTION. **Decided (advisor, 2026-10-20, high):** P-DECISION.\n\n"
+        "  ```markdown\n## 6 · Fake Six\nFAKE-SIX.\n  ```\n\n"
+        "~~~markdown\n## Traps\nFAKE-TRAP.\n~~~",
+    )
+    ft_text, ft_err, ft_status = spec_bundle_run(tmp, fenced_plan)
+    check(
+        ft_status == 0 and "SIX-RULE." in ft_text and "TRAP-TEXT." in ft_text,
+        f"spec-bundle.py resolves real headings past indented/tilde fences -> "
+        f"status={ft_status} err={ft_err.strip()}",
+    )
+
+    # 2. path_overlaps() intermediate cited directory against glob patterns (#687).
+    overlap_cases: list[tuple[str, str, bool]] = [
+        ("a/b/", "a/*/c/", True),
+        ("a/b/", "a/*/c.py", True),
+        ("adapters/claude/", "adapters/*/fixtures/", True),
+        ("a/b/", "a/**/c/", True),
+        ("/a/b/", "/a/*/c/", True),
+        ("adapters/", "agents/*/", False),
+        ("a/b/x/", "a/*/c/", False),
+        ("a/b/", "/a/*/c/", False),
+        ("./", "/abs/x.py", False),
+        ("./", "*/c/", False),
+        ("a/b/", "a/b_other/*/", False),
+        ("x/b/", "a/**/c/", False),
+    ]
+    for cited, part_file, want in overlap_cases:
+        got = bool(sb_mod.path_overlaps(cited, part_file))
+        check(
+            got is want,
+            f"spec-bundle.py path_overlaps({cited!r}, {part_file!r}) -> {got} (want {want})",
+        )
+
+    # 3. --out uses Path.resolve() (no spurious parent dir for ..) and overwrites existing files (#688).
+    out_task = tmp / "out-plan.md"
+    out_task.write_text(BUNDLE_PLAN, encoding="utf-8")
+    dotdot_out = tmp / "nonexist_a" / ".." / "b" / "bundle.md"
+    p_dotdot = subprocess.run(
+        [sys.executable, str(SPEC_BUNDLE), str(out_task), "P", "--out", str(dotdot_out)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    resolved_out = tmp / "b" / "bundle.md"
+    check(
+        p_dotdot.returncode == 0
+        and resolved_out.is_file()
+        and "P-SECTION." in resolved_out.read_text(encoding="utf-8")
+        and not (tmp / "nonexist_a").exists(),
+        f"spec-bundle.py --out collapses .. without creating nonexist_a/ -> "
+        f"rc={p_dotdot.returncode} nonexist_a={(tmp / 'nonexist_a').exists()} err={p_dotdot.stderr.strip()}",
+    )
+
+    overwrite_out = tmp / "overwrite.md"
+    overwrite_out.write_text("STALE-SENTINEL\n", encoding="utf-8")
+    p_over = subprocess.run(
+        [sys.executable, str(SPEC_BUNDLE), str(out_task), "P", "--out", str(overwrite_out)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    over_text = overwrite_out.read_text(encoding="utf-8")
+    check(
+        p_over.returncode == 0 and "STALE-SENTINEL" not in over_text and "P-SECTION." in over_text,
+        f"spec-bundle.py --out overwrites existing file rather than appending -> "
+        f"rc={p_over.returncode} err={p_over.stderr.strip()}",
+    )
 
 
 def spec_gate_cases(check: Callable[[object, str], None]) -> None:

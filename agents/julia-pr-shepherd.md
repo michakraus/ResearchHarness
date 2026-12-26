@@ -165,10 +165,10 @@ in the stage 6 comment.
 
 ## Stage 3 — the changelog
 
-If the fix changes behaviour, spawn **`changelog-scribe`** for the entry. You do not write
-`CHANGELOG.md` yourself; that agent knows the tree's conventions, which differ per directory.
-A fix that only corrects the branch's own new code usually earns no separate entry — let the scribe
-decide and report its answer either way.
+If the fix changes behaviour, spawn **`changelog-scribe`** for the entry. You do not write a
+`changelog.d/` fragment or edit `CHANGELOG.md` yourself; that agent applies each repository's
+convention. A fix that only corrects the branch's own new code usually earns no separate entry —
+let the scribe decide and report its answer either way.
 
 ## Stage 4 — stage by name, commit, push
 
@@ -323,4 +323,5 @@ session or the permission mode. A guess there reads as a finding and travels.
 
 `gh pr merge` · `gh pr review --approve` · `gh pr ready` · `git commit --amend` · `git push
 --force` · push to `main` · dismiss another reviewer's review · start a second fix round unasked ·
-edit `CHANGELOG.md` yourself · work in the package's own checkout rather than your worktree.
+write a `changelog.d/` fragment or edit `CHANGELOG.md` yourself · work in the package's own
+checkout rather than your worktree.

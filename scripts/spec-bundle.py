@@ -55,7 +55,6 @@ import os
 import pathlib
 import re
 import shutil
-import stat
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -139,6 +138,26 @@ class BundleParts:
     part_sections: int
 
 
+def _fence_step(line: str, fence_char: str, fence_len: int) -> tuple[str, int, bool]:
+    """Advance CommonMark fenced-code state by `line`: `(fence_char, fence_len, in_fence)`."""
+    if fence_char:
+        stripped = line.lstrip(" ")
+        leading = len(line) - len(stripped)
+        if (
+            leading <= MAX_FENCE_INDENT
+            and stripped.startswith(fence_char * fence_len)
+            and not stripped.lstrip(fence_char).strip(" \t")
+        ):
+            return "", 0, True
+        return fence_char, fence_len, True
+    m = FENCE_OPEN.match(line)
+    if m:
+        fence, info = m.group(1), m.group(2)
+        if fence[0] == "~" or "`" not in info:
+            return fence[0], len(fence), True
+    return "", 0, False
+
+
 def strip_code_blocks(text: str) -> str:
     """Replace fenced and blank-preceded indented code blocks with blank lines."""
     out: list[str] = []
@@ -148,15 +167,8 @@ def strip_code_blocks(text: str) -> str:
     prev_blank = True
     for line in text.splitlines():
         if fence_char:
-            stripped = line.lstrip(" ")
-            leading = len(line) - len(stripped)
-            if (
-                leading <= MAX_FENCE_INDENT
-                and stripped.startswith(fence_char * fence_len)
-                and not stripped.lstrip(fence_char).strip(" \t")
-            ):
-                fence_char = ""
-                fence_len = 0
+            fence_char, fence_len, _ = _fence_step(line, fence_char, fence_len)
+            if not fence_char:
                 prev_blank = True
             out.append("")
             continue
@@ -173,14 +185,10 @@ def strip_code_blocks(text: str) -> str:
             out.append("")
             continue
         in_indented = False
-        m = FENCE_OPEN.match(line)
-        if m:
-            fence, info = m.group(1), m.group(2)
-            if fence[0] == "~" or "`" not in info:
-                fence_char = fence[0]
-                fence_len = len(fence)
-                out.append("")
-                continue
+        fence_char, fence_len, in_fence = _fence_step(line, "", 0)
+        if in_fence:
+            out.append("")
+            continue
         prev_blank = False
         out.append(line)
     return "\n".join(out)
@@ -274,11 +282,31 @@ def issue_cited_paths(issue: Issue) -> set[str]:
     return paths
 
 
+def _cited_dir_overlaps_glob(cited: str, part_file: str) -> bool:
+    """Whether a cited directory prefix can contain paths matched by glob `part_file`."""
+    if cited.startswith("/") != part_file.startswith("/"):
+        return False
+    cited_parts = [seg for seg in cited.strip("/").split("/") if seg and seg != "."]
+    part_parts = [seg for seg in part_file.strip("/").split("/") if seg]
+    if not cited_parts or not part_parts:
+        return False
+    dir_parts = part_parts if part_file.endswith("/") else part_parts[:-1]
+    for c_seg, p_seg in zip(cited_parts, dir_parts, strict=False):
+        if p_seg == "**":
+            return True
+        if not fnmatch.fnmatchcase(c_seg, p_seg):
+            return False
+    return len(cited_parts) <= len(dir_parts)
+
+
 def path_overlaps(cited: str, part_file: str) -> bool:
     """Whether a cited path overlaps one normalized entry of the part's `**Files**`."""
-    if cited.endswith("/") and part_file.startswith(cited):
-        return True
     has_glob = any(ch in part_file for ch in GLOB_CHARS)
+    if cited.endswith("/"):
+        if part_file.startswith(cited):
+            return True
+        if has_glob and _cited_dir_overlaps_glob(cited, part_file):
+            return True
     if part_file.endswith("/"):
         if has_glob:
             return fnmatch.fnmatchcase(cited, f"{part_file}*")
@@ -327,21 +355,18 @@ def _parse_labels(raw_labels: object, where: str) -> tuple[str, ...]:
 
 def load_issues(path: pathlib.Path) -> list[Issue]:
     """Load and validate open GitHub issues from JSON array at `path` via `harness.jsonio`."""
-    label = repr(str(path))
+    raw = str(path)
+    label = repr(raw)
     try:
-        regular = stat.S_ISREG(path.stat().st_mode)
-        data = path.read_bytes() if regular else b""
-    except OSError as e:
-        raise harness.HarnessError(f"cannot read {label}: {e.strerror}") from None
-    except ValueError as e:
-        raise harness.HarnessError(f"cannot read {label}: {e}") from None
-    if not regular:
-        raise harness.HarnessError(f"cannot read {label}: not a regular file")
-    try:
-        raw_text = data.decode("utf-8")
-    except UnicodeDecodeError as e:
-        raise harness.HarnessError(f"{label} is not UTF-8: {e.reason} at byte {e.start}") from None
-    items = jsonio.loads(raw_text, where=label, top=list)
+        items = jsonio.load(path, top=list)
+    except harness.HarnessError as e:
+        msg = str(e)
+        for prefix in ("cannot read ", ""):
+            if msg.startswith(prefix + raw):
+                msg = prefix + label + msg[len(prefix) + len(raw) :]
+                break
+        msg = " ".join(msg.splitlines())
+        raise harness.HarnessError(msg) from None
     issues: list[Issue] = []
     for idx, item in enumerate(items):
         where = f"{label}[{idx}]"
@@ -418,11 +443,11 @@ def parse_argv(argv: Sequence[str]) -> CliArgs:
 def headings(lines: list[str]) -> list[tuple[int, int, str | None, str]]:
     """Each heading of level 2–4: (line index, level, key or None, title)."""
     out: list[tuple[int, int, str | None, str]] = []
-    fence = False
+    fence_char = ""
+    fence_len = 0
     for i, line in enumerate(lines):
-        if line.startswith("```"):
-            fence = not fence
-        if fence:
+        fence_char, fence_len, in_fence = _fence_step(line, fence_char, fence_len)
+        if in_fence:
             continue
         m = HEADING.match(line)
         if not m or len(m.group(1)) < 2:
@@ -697,9 +722,9 @@ def main(argv):
     lines = text.count("\n") + 1
     out = args.out
     if out:
-        pathlib.Path(out).absolute().parent.mkdir(parents=True, exist_ok=True)
-        with pathlib.Path(out).open("w", encoding="utf-8") as f:
-            f.write(text)
+        out_path = pathlib.Path(out).resolve()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text, encoding="utf-8")
         print(f"{out}\t{lines} lines\tsha256 {digest}")
     else:
         sys.stdout.write(text)
