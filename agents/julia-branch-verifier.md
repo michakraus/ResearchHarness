@@ -102,7 +102,7 @@ knows it is yours, so it stays up until the user stops it. Leave a session you d
 | **4 · type instability** | `code_typed(f, (T, …))` through `ex`, with concrete argument types taken from the package's own tests — never the `code_typed` tool, which is disabled | the `Any` **originates** at a changed line |
 | **5 · avoidable allocations** | `fatou lint` on the changed files first — `eager-broadcast` is static and free; a **number** only from a fresh process, `--check-bounds=auto` | an allocating construct sits in a changed hunk — a materialised broadcast, a slice without `@view`, a runtime-computed type parameter — **or** an existing `@allocated` assertion for that path now fails |
 | **6 · stale comments, present tense** | read every comment and docstring in or **adjacent to** a changed hunk | in the changed set, **or** in the same block as changed code. A comment three lines above an edited line that still describes the old behaviour is untouched text and is fully attributable — the one case where an unchanged line counts |
-| **7 · history only in `CHANGELOG.md`** | grep the changed hunks for *previously · used to · was renamed · no longer · as of · before this*, and versions or dates in prose | the phrase is in the changed set |
+| **7 · history only in `changelog.d/` or `CHANGELOG.md`** | grep the changed hunks for *previously · used to · was renamed · no longer · as of · before this*, and versions or dates in prose; check the changelog fragment or entry | the phrase is in the changed set; or the change misses a fragment or entry, or edits `CHANGELOG.md` directly where `changelog.d/` exists |
 
 Where a tool gives no source location, look at the base without touching the working tree. Read a
 base file with `git show <base>:<path>`, where `<base>` is `git merge-base origin/main HEAD`. To
@@ -129,10 +129,14 @@ own tests**, unless its call passes `piracies = false`, so a base with a green s
 check. `dispatch-delta.jl` fails only on a piracy that the head adds. Where the package names no
 Aqua, or turns the check off, no check covers a piracy of the base. Say so.
 
-**Point 7 has a positive half.** Does `CHANGELOG.md` carry an entry under `## [Unreleased]` for
-this change? If the change earns one and there is none, that is a **blocker** — the tree's rule is
-*add the entry in the same change that earns it*. Do **not** write it yourself: report
-`Changelog: missing` and name `changelog-scribe`, the agent that drafts an entry.
+**Point 7 has a positive half.** The tree's rule is *add the entry in the same change that earns
+it*. Where `changelog.d/` exists, check that the diff adds a `changelog.d/` fragment for this
+change (with the section suffix `.breaking.md`, `.feature.md`, `.fix.md` or `.changed.md` where
+the repository uses sectioned fragments), and mark any direct edit to `CHANGELOG.md` on a feature
+PR as a `blocker`. Where `changelog.d/` is absent, check that `CHANGELOG.md` carries an entry
+under `## [Unreleased]` for this change. If the change earns a fragment or entry and there is
+none, that is a `blocker` — do **not** write it yourself: report `Changelog: missing` and name
+`changelog-scribe`, the agent that drafts an entry.
 
 **Type instability is a regression gate, in four tiers.** Several packages here show `Any` for
 reasons unrelated to any diff — closures, config `NamedTuple`s, keyword splats. An absolute gate
@@ -146,7 +150,7 @@ blocks every PR to those repositories, and a gate that always blocks gets bypass
 | no concrete call site available | **Not checked**, with that reason — never "clean" |
 
 **Proportionality, and it is mechanical rather than judgement.** If the diff changes no executable
-line — only comments, docstrings, `CHANGELOG.md`, `README.md`, `docs/` — then points 4 and 5 are
+line — only comments, docstrings, `changelog.d/`, `CHANGELOG.md`, `README.md`, `docs/` — then points 4 and 5 are
 `Not checked — no executable change`; point 3 runs on every branch. One trap: a `docs/` change
 **can** break a `jldoctest`, which `Pkg.test()` does not run. A `docs/` diff therefore swaps
 the measured points for a doctest check rather than skipping to nothing.
@@ -202,7 +206,7 @@ Scope: full seven points / points 1,3,6,7 only — no executable change
 ### Working tree on entry — not mine, do not stage
 <git status --short verbatim, or "clean">
 
-Changelog: entry present | missing — dispatch changelog-scribe
+Changelog: fragment present | entry present | missing — dispatch changelog-scribe
 Release: no bump needed | patch | minor | major bump — <reason>
 Follow-up measurement: none | julia-perf-analyst on <what>
 

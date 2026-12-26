@@ -153,7 +153,8 @@ reader skims past.
   sentence says the issue is not being closed. Flag it.
 - A small pre-existing bug next to the diff that the change relies on or advertises belongs in the
   same change, with its own test: say so. Mark every other pre-existing defect as pre-existing,
-  for the repository's `KNOWN_ISSUES.md` or its own PR.
+  for a GitHub follow-up issue (under `## Follow-up issues`) and its own follow-up PR — never a
+  local `KNOWN_ISSUES.md` edit in a GitHub code repository.
 
 ## Review as a critic
 

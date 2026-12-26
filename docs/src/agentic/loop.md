@@ -59,8 +59,9 @@ OpenCode and oh-my-pi.
    critic fails, and its findings are the union of both reports. One draw of a critic misses defects
    that a second one finds, and round 1 is the one broad search of the loop.
 4. **A fix and a verify round.** After a FAIL, a new builder fixes each blocking defect and the
-   other defects that its branch causes, and records the rest in the repository's
-   `KNOWN_ISSUES.md`. Before it returns, it runs the mutants of its fix diff and re-runs the
+   other defects that its branch causes, and lists non-blocking defects for `## Follow-up issues`
+   in the pull-request body in GitHub code repositories (or records them in local `KNOWN_ISSUES.md`
+   in prose repositories). Before it returns, it runs the mutants of its fix diff and re-runs the
    reproducers of every earlier round, and its report lists both. One new critic then judges only
    the fix: it gets the earlier blocking defects
    and their reproducers, never the builder's report.

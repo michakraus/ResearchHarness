@@ -666,7 +666,7 @@ builder and critics read, in one file. `julia-builder`, `julia-critic`, `python-
 through it.
 
 ```bash
-python3 spec-bundle.py "<task file>" <part> [--out <file>]
+python3 spec-bundle.py "<task file>" <part> [--out <file>] [--issues-json <file>]
 ```
 
 The bundle holds the part's `PART` row and the `COLLISION` rows that name it, the sections that
@@ -677,7 +677,11 @@ section's text up to its first subheading. A key with no heading, such as a T-nu
 table row whose first cell is the key, under its table's header. §V and §L end at their next
 heading, so a handover filed below §L stays out, and the `PART` row keeps only the state, not the
 narration that a state cell gathers over the builds. The key `spec` gives the part's spec in the
-spec-delta format, whole, and the header names the spec's directory as `$SPEC`.
+spec-delta format, whole, and the header names the spec's directory as `$SPEC`. When
+`--issues-json <file>` is given, the bundle appends a compact `## Open issues touching these files`
+section with only the open GitHub issues whose cited file path overlaps the part's `**Files**` or
+whose `#<number>` is named in the bundled text; when omitted, empty, or matching nothing, no
+open-issues section is emitted.
 
 The header lists each section with its line range in the task file, the task file's commit, and
 a SHA-256 of the body, which a report names. It prints the path, the line count and the hash, and

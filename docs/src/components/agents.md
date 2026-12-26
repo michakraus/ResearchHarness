@@ -35,13 +35,14 @@ It closes each surviving mutant, or gives a reason to keep it. Its report lists 
 its verdict.
 
 As the last step of every round, it rereads each line of text that its diff adds or changes, or
-that the diff makes false: comments, docstrings, messages, `CHANGELOG.md`, `KNOWN_ISSUES.md` and
-the docs. It checks each claim and fixes the false ones. Its report lists the lines that it
-checked and fixed. Then it commits and returns `Verdict: ready for critic`. After each critic
-round, the caller starts a new builder on the same worktree. After a FAIL, the new builder fixes
-the blocking defects and records other defects in the repository's `KNOWN_ISSUES.md`. Before it
-returns, it runs the mutants of its fix diff and re-runs the reproducers of every earlier critic,
-and its report lists both. After a
+that the diff makes false: comments, docstrings, messages, `changelog.d/` fragments, `CHANGELOG.md`,
+`KNOWN_ISSUES.md` (in prose repositories) and the docs. It checks each claim and fixes the false
+ones. Its report lists the lines that it checked and fixed. Then it commits and returns
+`Verdict: ready for critic`. After each critic round, the caller starts a new builder on the same
+worktree. After a FAIL, the new builder fixes the blocking defects and lists non-blocking defects
+for `## Follow-up issues` in the pull-request body in GitHub code repositories (or records them in
+local `KNOWN_ISSUES.md` in prose repositories). Before it returns, it runs the mutants of its fix
+diff and re-runs the reproducers of every earlier critic, and its report lists both. After a
 PASS, it rereads the text of the whole branch, runs `julia-branch-verifier` and opens the pull
 request.
 
@@ -199,7 +200,7 @@ The verifier checks and fixes a topic branch of a Julia package before its pull 
 
 It finds the diff against the merge base and the set of changed symbols. Then it runs a
 seven-point pass on the diff only, for example correctness, type piracy, type instability,
-avoidable allocations, stale comments and history outside `CHANGELOG.md`. A finding counts
+avoidable allocations, stale comments and history outside the changelog. A finding counts
 against the branch only when its source is in the changed lines, or when the branch made it
 wrong. It fixes what it can, under the rules of the `julia-surgical-fix` skill.
 
@@ -218,7 +219,8 @@ or before the commit to the default branch in a repository that takes no pull re
 It takes the diff against the merge base and reads the gate from the repository: its pre-commit
 hook, its instructions and its CI. In the Harness, the tests are `harness test --changed` and the
 changelog is a fragment in `changelog.d/`. Elsewhere, the tests are the command that the
-repository names, or `unittest` discovery, and the changelog is `CHANGELOG.md`. Then it runs a
+repository names, or `unittest` discovery, and the changelog is a fragment in `changelog.d/` where
+the repository keeps one, else `CHANGELOG.md`. Then it runs a
 seven-point pass on the diff only: correctness, the strict profile and its records, the idioms of
 the `python-code` rule, the tests that the diff reaches, `shellcheck` and `actionlint`, text that
 the diff makes stale anywhere in the repository, and history outside the changelog.
@@ -238,10 +240,10 @@ traps, for example a check that is missing instead of failed, or a corrupted cac
 operating system. It never reports green for a repository that it could not read.
 
 It returns one verdict per repository: `green`, `FAIL`, `expected red`, `no runs` or `drift`. An
-`expected red` is a real answer, not a hedge: a red check that an entry of the repository's
-`KNOWN_ISSUES.md` explains. It writes only its query files, in one scratch directory, and changes
-nothing else. Use `julia-pr-reviewer` for the
-content of one pull request.
+`expected red` is a real answer, not a hedge: a red check explained by an open GitHub issue
+(`#<number>`) in a GitHub code repository, or by an entry of `KNOWN_ISSUES.md` in a prose
+repository or where that file exists. It writes only its query files, in one scratch directory,
+and changes nothing else. Use `julia-pr-reviewer` for the content of one pull request.
 
 ## `julia-load-doctor`
 
@@ -408,15 +410,17 @@ scope. For a quick check, use `reader`.
 
 ## `changelog-scribe`
 
-This agent writes the `CHANGELOG.md` entry for a change that is already made. Use it with a
-request such as "write the changelog entry" or "does this need a changelog entry".
-`julia-pr-shepherd` starts it, and `julia-branch-verifier` names it for a missing entry.
+This agent writes the changelog entry for a change that is already made. Use it with a request
+such as "write the changelog entry" or "does this need a changelog entry". `julia-pr-shepherd`
+starts it, and `julia-branch-verifier` names it for a missing entry.
 
-It reads the top of the file first, because the convention differs from tree to tree: version
-headings for a package, dated passes for a paper, a research log for a project. It writes one
-entry in that convention: what changed and why it matters to a user. For a format pass, a typo or
-a rename with no effect, it reports "no entry needed".
+When the target repository has a `changelog.d/` directory, it writes a new fragment file there
+(with a Keep-a-Changelog section suffix in package and sectioned repositories, or `<branch>.md` in
+flat repositories) and leaves `CHANGELOG.md` untouched. Otherwise it reads the top of
+`CHANGELOG.md` first and writes one entry in the tree's convention: version headings for a
+package, dated passes for a paper, a research log for a project. For a format pass, a typo or a
+rename with no effect, it reports "no entry needed".
 
-It edits `CHANGELOG.md` and no other file. Under OpenCode, a path rule limits its edits to that
-file. It does not stage or commit, and it does not change a version number. Use the
-`julia-release` skill for a release.
+It touches `changelog.d/*.md` or `CHANGELOG.md` and no other file. Under OpenCode, path rules
+limit its edits to `**/CHANGELOG.md` and `**/changelog.d/*.md`. It does not stage or commit, and
+it does not change a version number. Use the `julia-release` skill for a release.

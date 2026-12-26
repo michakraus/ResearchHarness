@@ -56,7 +56,9 @@ Read the diffs, not the claims about them: `cd <worktree> && git diff <base>..<h
 design, and `git diff <head N-1>..<head N>` for each fix. Re-run a reproducer where a diagnosis
 rests on it. Your `cd` does not persist: put it in each call. Never `git -C`.
 
-Read `~/.claude/skills/build-part/edges.md` and the repository's `KNOWN_ISSUES.md`.
+Read `~/.claude/skills/build-part/edges.md` and, in prose repositories, the repository's
+`KNOWN_ISSUES.md`; in GitHub code repositories, open issues touching the part's files are included
+in the spec bundle.
 
 ## Diagnose
 
@@ -86,7 +88,7 @@ those counts are no progress, whatever the critics' wording.
 | `test round` | only `evidence` is left: the fix round writes tests and changes no source | no |
 | `fresh build` | the first design is the cause, and a redesign on it costs more than a new start. A new builder starts from the base with the spec, the decisions and the list of dead ends. Once per part | no |
 | `rerun` | only `harness` is left | no |
-| `known issue` | after a PASS, the finding is in code, not a wrong result on an input of a clause, and the branch does not cause it or it is a limit of a form that the plan decided (`~/.claude/rules/known-issues.md`): record it, change nothing. A finding in code that the branch causes takes `continue`, or `test round` when only a test changes | no |
+| `known issue` | after a PASS, the finding is in code, not a wrong result on an input of a clause, and the branch does not cause it or it is a limit of a form that the plan decided (`~/.claude/rules/known-issues.md`): record it (under `## Follow-up issues` in the PR body for GitHub code repositories, or in local `KNOWN_ISSUES.md` for prose repositories), change nothing. A finding in code that the branch causes takes `continue`, or `test round` when only a test changes | no |
 | `park` | the move needs the user: a weaker or narrower clause, a scope cut, a split, a change to a rule outside the plan, landing with an unmet clause, or a fourth critic round | yes |
 
 **You do not decide**, and you park instead: a `decision` part; a weaker *Done when*; a

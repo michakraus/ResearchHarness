@@ -1,5 +1,5 @@
 ---
-paths: ["**/CHANGELOG.md"]
+paths: ["**/CHANGELOG.md", "**/changelog.d/*.md"]
 description: How an entry is written in this tree, why a changelog is never corrected, and what does not belong in one at all.
 ---
 
@@ -10,7 +10,17 @@ than working without. This is the one place history belongs: comments and prose 
 current state, the changelog records how it got there.
 
 - **Add the entry in the same change that earns it**, not in a sweep afterwards.
-- **A repository with a `changelog.d/` takes the entry as a fragment there**, not in `CHANGELOG.md`.
+- **Code repositories (`Packages/`, `Experiments/`, `Harness/`) use `changelog.d/` fragments.**
+  Direct edits to `CHANGELOG.md` on feature PRs are forbidden in these repositories; `changelog.d/`
+  eliminates merge conflicts across concurrent branches.
+  - In package and sectioned repositories (`Packages/`, `Experiments/`), name the fragment
+    `changelog.d/<branch>.<section>.md`, replacing `/` with `-` in `<branch>` and choosing one of
+    `.breaking.md` (`### Breaking Changes`), `.feature.md` (`### New Features`), `.fix.md`
+    (`### Bug Fixes` or `### Fixes`), or `.changed.md` (`### Changed`).
+  - In flat repositories (`Harness/`), name the fragment `changelog.d/<branch>.md`.
+  - `harness changelog --root <dir> --apply` folds fragments into `CHANGELOG.md` at release or
+    rollup time and deletes the folded files.
+- **Prose repositories without `changelog.d/`** edit `CHANGELOG.md` directly.
 - Write **what changed and why it matters to someone using this**, not which files were touched.
 - **Name the gaps.** An honest "these versions were never written up" beats a silently incomplete
   record.
@@ -52,11 +62,13 @@ the `[Unreleased]` section, is not history: correct it until it is true for its 
 ## An open question is not an entry
 
 A changelog records what changed. A known defect, a deferred fix and a decision still to take are
-statements about the present. A known defect and a deferred fix go to the repository's
-`KNOWN_ISSUES.md`, in every repository under `~/Research`, not to its issue tracker. A body of work
-goes to a `Tasks/` file. Anything else goes to the issue tracker of a repository on GitHub. A
-repository on GitLab gets no issue: a decision for it goes into the `Tasks/` file of the work that
-raises it.
+statements about the present. In GitHub code repositories (`Packages/`, `Experiments/`,
+`Harness/`), a known defect and a deferred fix go to GitHub issues (listed under
+`## Follow-up issues` in a pull-request body during a build, never into a local backlog file). In
+prose repositories (`Papers/`, `Books/`, `Projects/`, `Knowledge/`, `Environment/`, `Tasks/`,
+`Library/`, `Reports/`, `Formal/`), they go to the repository's local `KNOWN_ISSUES.md`. A body of
+work goes to a `Tasks/` file. A repository on GitLab gets no issue: a decision for it goes into the
+`Tasks/` file of the work that raises it.
 
 The two rules compound where a standing note sits in a changelog anyway. The rule above then
 applies to text that is not history: the next measurement lands as a correction stacked under the

@@ -51,7 +51,8 @@ section that §L's *also reads* lines name. The builder reads the same file, so 
 bundle binds the work whether or not the part's section repeats it; a rule that the bundle lacks
 did not reach the builder, and a defect against it has the cause `spec`. Read
 `~/.claude/skills/build-part/evidence.md`: the evidence table, the rules for a row, and the test
-tools, and how a spec in the spec-delta format is read. Read the repository's `KNOWN_ISSUES.md` where it exists.
+tools, and how a spec in the spec-delta format is read. Open GitHub issues touching the part's
+files are included in the spec bundle; read a local `KNOWN_ISSUES.md` only in prose repositories.
 
 **The benchmark is the part's done-condition**, split into clauses as `evidence.md` says, with the
 plan rules of the file's `§V`. Split it yourself, before you look at the diff. **Each clause has a
@@ -148,7 +149,8 @@ Judge `cd <worktree> && git diff origin/main...HEAD`.
    with no history. Formatting and the CHANGELOG's wording are the verifier's, after the last
    round, and the full docs build is the pull request's Documentation workflow (`Documenter.yml`),
    not CI's Doctests job, which runs `doctest` and the `src/` reachability check, not `makedocs`;
-   judge only that a CHANGELOG entry exists where the part asks for one.
+   judge only that a `changelog.d/` fragment (or a `CHANGELOG.md` entry in repositories without
+   `changelog.d/`) exists where the part asks for one.
 8. **Check the scope.** Quote anything in the diff that the part does not name.
 9. **Check the size.** Quote code that could be shorter and as easy to read, and say by how much.
    For each new name, run `julia --startup-file=no
@@ -182,7 +184,8 @@ A **blocking defect** is one of these:
   introduces.
 
 **A failure outside every clause's domain is an other defect of kind *found late***, with its
-reproducer. **An entry of `KNOWN_ISSUES.md` blocks only when the part claims to fix it.**
+reproducer. **An existing known issue (in the spec bundle's open GitHub issues, or in local
+`KNOWN_ISSUES.md` in prose repositories) blocks only when the part claims to fix it.**
 **A floating-point difference of one or a few ULPs (at least up to `8 ulp`, `8 * eps(real(T))`)
 is acceptable and never blocks**, and a removed exact pin is not a defect. A typed seeded draw, a
 test bound on wall-clock time, a training outcome asserted in `test/` and an abstract struct field
