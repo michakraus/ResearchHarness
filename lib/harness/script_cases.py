@@ -72,12 +72,13 @@ runs them.
   (LF and CRLF), passes issue bodies via `--body-file` in a temp directory, truncates titles above
   200 characters on a word boundary while preserving the full lead sentence in the body, and
   writes `legacy_id -> #number` to `--map-out` on `--apply`.
-- scripts/screen-pdf.py on synthetic PDF 1.4 fixtures with a stub `fitz` module on `PYTHONPATH`
-  and a local stub Ollama transport via `sitecustomize.py`: Stage 1 flags white/near-white and
-  sub-2 pt spans while ignoring black, light gray, yellow, >= 2 pt, and whitespace-only spans;
-  Stage 2 filters chunks deterministically by keyword categories without calling Ollama; Stage 3
-  sends only Stage 1 and Stage 2 chunks (unless `--no-prefilter` is given) to Ollama with the
-  default criterion and `logprobs: true`, computes softmax probabilities from both direct and `<score>`
+- scripts/screen-pdf.py on synthetic PDF 1.4 fixtures with stub `pymupdf` and `fitz` modules on
+  `PYTHONPATH` and a local stub Ollama transport via `sitecustomize.py`: Stage 1 flags
+  white/near-white and sub-2 pt spans while ignoring black, light gray, yellow, >= 2 pt, and
+  whitespace-only spans; Stage 2 filters chunks deterministically by keyword categories without
+  calling Ollama; Stage 3 sends only Stage 1 and Stage 2 chunks (unless `--no-prefilter` is given)
+  to Ollama with the default criterion, `think: false`, and `logprobs: true`, computes softmax
+  probabilities from both direct and `<score>`
   token streams, truncates reported passages to 300 characters, exits 0 without modifying any PDF
   or `metadata.json`, refuses non-localhost Ollama URLs before any network request, and produces
   cold-process `measurement.md` reports with a one-line D1/D2 verdict.
@@ -117,7 +118,7 @@ PROBE = REPO / "scripts" / "probe-agentbox.py"
 GH_TOKEN = REPO / "scripts" / "gh-token.py"
 MIGRATE_KNOWN_ISSUES = REPO / "scripts" / "migrate-known-issues.py"
 SCREEN_PDF = REPO / "scripts" / "screen-pdf.py"
-# A minimal test-only PyMuPDF (`fitz`) stub that parses uncompressed PDF 1.4 content streams
+# A minimal test-only PyMuPDF stub that parses uncompressed PDF 1.4 content streams
 # (`Tf`, `rg`, `g`, `Tj`) from real PDF files on disk into `page.get_text("dict")` span dicts.
 SCREEN_FITZ_STUB = r"""
 import pathlib
@@ -4784,7 +4785,7 @@ def screen_pdf_run(
     extra_env: dict[str, str] | None = None,
     cwd: pathlib.Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run scripts/screen-pdf.py as a subprocess with an optional stub `fitz` directory."""
+    """Run scripts/screen-pdf.py as a subprocess with an optional stub PyMuPDF directory."""
     env = dict(os.environ)
     if stub_dir is not None:
         existing = env.get("PYTHONPATH", "")
@@ -5040,7 +5041,7 @@ def _screen_pdf_out_path_probe_cases(
 def screen_pdf_refusal_cases(
     check: Callable[[object, str], None], tmp: pathlib.Path, stub_dir: pathlib.Path
 ) -> None:
-    """Refusal paths: missing PDF, missing fitz, invalid stage, and non-localhost Ollama URLs."""
+    """Refusal paths: missing PDF, PyMuPDF/fitz loading, invalid stage, and non-localhost URLs."""
     log = tmp / "refusal-ollama.log"
     base_env = {"SCREEN_OLLAMA_STUB": "1", "SCREEN_OLLAMA_LOG": str(log)}
     p_missing = screen_pdf_run([str(tmp / "nope.pdf")], stub_dir=stub_dir, extra_env=base_env)
@@ -5086,6 +5087,25 @@ def screen_pdf_refusal_cases(
         f"screen-pdf falls back to legacy fitz when pymupdf is absent -> "
         f"exit {p_fb.returncode}, {p_fb.stderr.strip()!r}",
     )
+    for label, stub_src in (
+        ("broken native import", 'raise ImportError("broken native lib")\n'),
+        (
+            "missing sub-dependency",
+            'raise ModuleNotFoundError("no sub", name="pymupdf._mupdf")\n',
+        ),
+    ):
+        broken_dir = tmp / f"broken-pymupdf-{label.replace(' ', '-')}"
+        broken_dir.mkdir()
+        (broken_dir / "pymupdf.py").write_text(stub_src, encoding="utf-8")
+        (broken_dir / "fitz.py").write_text(SCREEN_FITZ_STUB, encoding="utf-8")
+        p_broken = screen_pdf_run(["--stage", "1", str(valid_pdf)], stub_dir=broken_dir)
+        check(
+            p_broken.returncode == 2
+            and "PyMuPDF failed to import" in p_broken.stderr
+            and "Traceback" not in p_broken.stderr,
+            f"screen-pdf refuses pymupdf {label} without falling back to fitz -> "
+            f"exit {p_broken.returncode}, {p_broken.stderr.strip()!r}",
+        )
     # Local only: every non-localhost, non-http, malformed, control-char, or port-0 URL is refused.
     for bad_url in (
         "https://example.com:11434",
@@ -6287,7 +6307,7 @@ def screen_pdf_measure_edge_cases(
 
 
 def screen_pdf_cases(check: Callable[[object, str], None]) -> None:
-    """The cases of scripts/screen-pdf.py, with synthetic PDFs, stub `fitz`, and stub Ollama."""
+    """The cases of scripts/screen-pdf.py, with synthetic PDFs, stub `pymupdf`/`fitz`, and stub Ollama."""
     check(SCREEN_PDF.is_file(), f"{SCREEN_PDF.name} exists")
     if not SCREEN_PDF.is_file():
         return

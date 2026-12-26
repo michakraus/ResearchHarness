@@ -806,8 +806,8 @@ The script enforces local-only operation by refusing any Ollama URL outside `htt
 `127.0.0.1`, or `[::1]` before opening a connection, connects directly without proxy redirection,
 never modifies any PDF or `metadata.json`, and exits 0 even when passages are flagged (exit 2 on
 usage errors or refusals). The `screen_pdf_cases` function in `lib/harness/script_cases.py` tests
-all three stages, refusals, `logprobs` parsing, and `--measure` using synthetic PDF fixtures, a
-stub `fitz` module, and a local stub Ollama transport. No skill or agent calls it.
+all three stages, refusals, `logprobs` parsing, and `--measure` using synthetic PDF fixtures,
+stub `pymupdf` and `fitz` modules, and a local stub Ollama transport. No skill or agent calls it.
 
 ## `startup-tokens.py`
 
