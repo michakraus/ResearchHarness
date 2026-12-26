@@ -99,13 +99,16 @@ They run under `~/Research/Harness/scripts/`:
 The header of `mutate.jl` gives the form of a mutant list. Its TOML strings take Unicode and
 several lines, with no shell quoting. A mutant whose `from` does not occur exactly once, whose
 mutated file does not parse, or that adds an undefined name is INVALID and does not run: it would
-fail to load and read as CAUGHT. Fix the list; run `--check` on a new list before you run it.
+fail to load, so no test would see it. Fix the list; run `--check` on a new list before you run it.
+A mutant is UNKNOWN when the package does not load with it or the test environment does not load:
+no test ran, so its line gives no evidence. Fix the cause and run it again.
 `--warm` runs a list of more than 20 mutants in warm processes and each survivor again cold; a
 list of 20 or fewer, as a named list is, it runs cold, one copy per mutant, about 15 s each,
 because the warm mode's coverage runs and its cold sample of the kills cost more than they save
 there (`MUTATE_WARM_MIN` sets the 20).
 `--warm` first runs one smoke mutant, an `error` call in each function that the list changes:
-when no unit reaches one of them, every verdict is UNKNOWN, and the units are the wrong ones.
+when no unit reaches one of them, every verdict is UNKNOWN, and the units are the wrong ones. When
+the package does not load with the smoke mutant, the list runs without a smoke verdict.
 Each run writes a result file under `~/Research/.scratch/mutants/`, named for the worktree and the
 list, with every verdict and the survivors grouped by line, and prints its path on the `result:`
 line. The list stays in the builder's scratch directory. A run of the same list on the same tree, with the same units, keeps each

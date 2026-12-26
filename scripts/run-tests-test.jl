@@ -700,6 +700,131 @@ end
     @test !occursin("SURVIVED", out)
 end
 
+const Changes = Dict{String, Union{String, Nothing}}
+
+# TestEnv merges test/Manifest.toml into the manifest of the package, and refuses this one: it pins
+# another version of Dates than the package resolves
+const DATES = "Dates = \"ade2ca70-3891-5945-98fb-dc099432e06a\"\n"
+const CLASH = Changes(
+    "Project.toml" => FIXTURE["Project.toml"] * "\n[deps]\n" * DATES,
+    "test/Project.toml" => FIXTURE["test/Project.toml"] * DATES,
+    "test/Manifest.toml" => """
+    julia_version = "$VERSION"
+    manifest_format = "2.0"
+
+    [[deps.Dates]]
+    pinned = true
+    uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"
+    version = "0.0.1"
+    """)
+# a test environment that does not resolve
+const NO_ENVIRONMENT = Changes("test/Project.toml" =>
+    FIXTURE["test/Project.toml"] * "NoSuchPackage = \"11111111-2222-3333-4444-555555555555\"\n")
+
+const NO_TEST_RAN = "no test ran: the test environment does not load"
+
+@testset "a mutant copy leaves out an untracked test/Manifest.toml, and keeps a tracked one" begin
+    # no unit sees h, so the one true verdict is SURVIVED
+    unseen = ("src/base/tools.jl", "h() = 3", "h() = 4", "base/options.jl")
+    pkg = fixture(CLASH)
+    _, out = script(MUTATE, pkg, unseen...)
+    @test occursin("\nSURVIVED", out) && !occursin("CAUGHT", out)
+    @test occursin("The copies leave out test/Manifest.toml, which git does not track.", out)
+    @test isfile(joinpath(pkg, "test/Manifest.toml"))
+    # no verdict depends on the manifest, so the tree hash leaves it out too
+    h = M.tree_hash(pkg)
+    rm(joinpath(pkg, "test/Manifest.toml"))
+    @test M.tree_hash(pkg) == h
+    # a tracked manifest is part of the package: it stays in the copy and in the hash. The
+    # repository lies in the temporary directory, because the sandbox refuses a `.git/hooks` below
+    # ~/Research
+    tracked = R.copy_tree(fixture(CLASH), mktempdir())
+    git(args...) = run(pipeline(`git -C $tracked $args`; stdout = devnull))
+    git("init", "-q", ".")
+    @test M.untracked_manifests(tracked) == ["test/Manifest.toml"]
+    git("add", "test/Manifest.toml")
+    @test M.untracked_manifests(tracked) == String[]
+    h = M.tree_hash(tracked)
+    write(joinpath(tracked, "test/Manifest.toml"), CLASH["test/Manifest.toml"] * "\n")
+    @test M.tree_hash(tracked) != h
+    code, out = script(MUTATE, tracked, unseen...)
+    @test code == 3
+    @test occursin("UNKNOWN — $NO_TEST_RAN", out) && !occursin("CAUGHT", out)
+end
+
+@testset "a run whose test environment does not load gives UNKNOWN, in every mode" begin
+    dir = mktempdir(mkpath(expanduser("~/Research/.scratch/run-tests-test")))
+    list = joinpath(dir, "mutants.toml")
+    write(list, "[[mutant]]\nname = \"g is wrong\"\nfile = \"src/base/options.jl\"\nfrom = \"g() = 2\"\nto = \"g() = 3\"\n")
+    runs = [(MUTATE, "src/base/options.jl", "g() = 2", "g() = 3", "base/options.jl"),
+        (MUTATE, "src/base/options.jl", "g() = 2", "g() = 3", "full"),
+        (MUTATE, "--list", list, "base/options.jl"),
+        (MUTATE, "--warm", list, "base/options.jl"),
+        (joinpath(SCRIPTS, "pins.jl"), fixture(), "base/options.jl")]
+    results = asyncmap(((s, args...),) -> script(s, fixture(NO_ENVIRONMENT), args...), runs; ntasks = 3)
+    for (code, out) in results
+        @test code == 3
+        @test occursin("UNKNOWN", out) && occursin(NO_TEST_RAN, out)
+        @test !occursin(r"^(CAUGHT|SURVIVED|PINS|FAILS)"m, out)
+    end
+end
+
+@testset "a mutant that stops the package from loading is UNKNOWN, cold and warm" begin
+    dir = mktempdir(mkpath(expanduser("~/Research/.scratch/run-tests-test")))
+    list = joinpath(dir, "mutants.toml")
+    write(list, """
+    [[mutant]]
+    name = "an error at top level"
+    file = "src/base/options.jl"
+    from = "g() = 2"
+    to = "g() = 2; error(\\"no load\\")"
+
+    [[mutant]]
+    name = "g is wrong"
+    file = "src/base/options.jl"
+    from = "g() = 2"
+    to = "g() = 3"
+    """)
+    # the package runs this __init__ after its load, so its module is in Base.loaded_modules
+    init = ("src/base/options.jl", "g() = 2", "g() = 2\n__init__() = error(\"no init\")", "base/options.jl")
+    # Pkg.test() runs runtests.jl, which loads SafeTestsets
+    safe = Changes("test/Project.toml" => "[deps]\nSafeTestsets = \"1bc83da4-3b8d-516f-aca4-4fe02f6d838f\"\nTest = \"8dfed614-e22c-5e08-85e1-65c5234f0b40\"\n")
+    (cold, warm, full, (icode, iout)) = asyncmap(a -> script(MUTATE, a...),
+        [(fixture(), "--list", list, "base/options.jl"), (fixture(), "--warm", list, "base/options.jl"),
+            (fixture(safe), "--list", list, "full"), (fixture(), init...)]; ntasks = 3)
+    for (code, out) in (cold, warm, full)
+        @test code == 3
+        @test occursin("UNKNOWN: an error at top level", out)
+        @test occursin("CAUGHT: g is wrong", out)
+        @test occursin("1 CAUGHT, 0 SURVIVED, 1 UNKNOWN, 0 INVALID, of 2 mutants", out)
+    end
+    @test occursin(M.UNLOADED, cold[2]) && occursin(M.UNLOADED, full[2])
+    @test occursin("the mutated file does not load", warm[2])
+    @test icode == 3 && occursin("UNKNOWN — $(M.UNLOADED)", iout)
+end
+
+@testset "a unit that tests the package in a process of its own still catches a mutant" begin
+    # the test process never loads the package, which loads at its exit
+    child = "using Test\nconst G = read(`\$(Base.julia_cmd()) --startup-file=no " *
+            "--project=\$(Base.active_project()) -e 'using Fixture; print(Fixture.g())'`, String)\n@test G == \"2\"\n"
+    code, out = script(MUTATE, fixture(Changes("test/base/options.jl" => child)),
+        "src/base/options.jl", "g() = 2", "g() = 3", "base/options.jl")
+    @test code == 0
+    @test occursin("\nCAUGHT: ", out)
+end
+
+@testset "a smoke mutant that stops the package from loading does not stop the list" begin
+    dir = mktempdir(mkpath(expanduser("~/Research/.scratch/run-tests-test")))
+    list = joinpath(dir, "mutants.toml")
+    write(list, "[[mutant]]\nname = \"g is wrong\"\nfile = \"src/base/options.jl\"\nfrom = \"g() = 2\"\nto = \"g() = 3\"\n")
+    # the package calls g while it loads
+    pkg = fixture(Changes("src/base/tools.jl" => "h() = 3\nconst G = g()\n"))
+    code, out = script(MUTATE, pkg, "--warm", list, "base/options.jl")
+    @test code == 0
+    @test occursin("smoke: a changed function runs while the package loads", out)
+    @test occursin("CAUGHT: g is wrong", out)
+end
+
 "The files below `dir`, relative to it, sorted."
 files_below(dir) = sort!([relpath(joinpath(r, f), dir) for (r, _, fs) in walkdir(dir) for f in fs])
 

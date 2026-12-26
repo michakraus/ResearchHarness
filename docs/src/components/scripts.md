@@ -78,7 +78,9 @@ julia --startup-file=no run-tests.jl <package> [--jobs <n>] [affected [<base>] |
 A selection runs in one fresh process through `TestEnv`. The log goes to
 `~/Research/.scratch/tests/`. A manifest that another minor version of Julia resolved stays out
 of the run: the run then uses a copy of the package, made by `copy-tree.jl`. Outside the
-convention's layout, only `full` runs.
+convention's layout, only `full` runs. With `RUN_TESTS_STATE=<file>`, the test process of a run
+without `--jobs` records in that file whether the tests began and whether the package loads, which
+exit 1 does not tell; `mutate.jl` and `pins.jl` read it.
 
 The agents `julia-test-runner`, `julia-builder` and `julia-critic`, the skill `build-part` and the
 rules `julia-code` and `julia-tests` use it. `mutate.jl`, `pins.jl`, `gate.jl` and
@@ -129,7 +131,9 @@ julia --startup-file=no mutants.jl <package> <out.toml> [<base>]
 ```
 
 `mutate.jl` runs the mutants. It gives each mutant a verdict: CAUGHT when a unit fails, SURVIVED
-when every unit passes, and also NO-COVERAGE, UNKNOWN and INVALID.
+when every unit passes, and also NO-COVERAGE, UNKNOWN and INVALID. A run in which no test saw the
+code, because the test environment or the mutated package does not load, is UNKNOWN. The copy
+leaves out a manifest in `test/` that git does not track, because `TestEnv` can fail on it.
 
 ```bash
 julia --startup-file=no mutate.jl <package> <file> <from> <to> [<unit> ...]
@@ -171,7 +175,7 @@ runs the units that the diff against `origin/main` reaches.
 
 The script gives one verdict for all units: PINS when every unit passes, FAILS when one fails. For a
 verdict per test file, give one unit per call. An exit of `run-tests.jl` other than 0 or 1 gives
-UNKNOWN.
+UNKNOWN, and so does a run whose test environment or package does not load.
 
 The skill `build-part` and the agents `julia-builder` and `julia-critic` use it.
 `run-tests-test.jl` holds its tests.

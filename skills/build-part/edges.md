@@ -24,10 +24,10 @@ pull request to the harness, as step 6 of the build-part skill says; after the m
 
 ## Every part whose code takes numbers
 
-Two classes recur in every kind of part, and a critic finds them one input per round, each fix
-meeting the next input of the same class. **`plan-parts` decides both at plan time**, in
-*Decided at the edges* of every part whose code takes a number, an array or an element type,
-whatever its kind: one line per input below, with the answer and the test that holds it.
+The first two classes below recur in every kind of part, and a critic finds them one input per
+round, each fix meeting the next input of the same class. **`plan-parts` decides both at plan
+time**, in *Decided at the edges* of every part whose code takes a number, an array or an element
+type, whatever its kind: one line per input below, with the answer and the test that holds it.
 
 - **an element type that is not a concrete floating-point type:** an abstract `T` (`Any`, `Real`,
   `Number`), an `Integer` and a `Bool` input. Decide for each the result type, or the
@@ -42,6 +42,13 @@ whatever its kind: one line per input below, with the answer and the test that h
   where its result does: scale before the product, or call `hypot` or `LinearAlgebra.norm`, not a
   hand-written sum of squares. Test each one at both ends of the scale (SK, DK and CO, *the
   extensions of the solver package*; VC, the solver package; M2, *a particle remapping plan*)
+- **a test that asserts distinct values from `hash`:** run it on the lowest and the newest supported
+  Julia. On 1.12.7, 64 seeds gave 51 and 55 distinct noise vectors; on 1.13.5 all 64 (A, *the
+  redesign of the optimiser package*)
+- **a table of reference results whose rounding-sensitive cells are found by moved starts only:**
+  four `Float32` cells differed on another Julia version or processor, and no moved start flagged
+  them. Add runs with rounding noise inside the solve, and test the content of each perturbed run,
+  not their number (A, *the redesign of the optimiser package*)
 
 ## A part that predicts what another tool reads or does
 
