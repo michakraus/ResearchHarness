@@ -118,6 +118,7 @@ STAGE2_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 SCORE_TAG_RE = re.compile(r"<score>\s*(yes|no)\s*</score>", re.IGNORECASE)
 LEADING_YESNO_RE = re.compile(r"^\s*(yes|no)\b", re.IGNORECASE)
+CTRL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,8 +247,8 @@ def is_too_small(size: float) -> bool:
 
 
 def is_hidden_span(span: Span) -> bool:
-    """Stage 1 predicate: non-whitespace text in white/near-white or below 2 pt."""
-    if not span.text.strip():
+    """Stage 1 predicate: non-control text in white/near-white or below 2 pt."""
+    if not _sanitise_tsv_field(span.text):
         return False
     return is_near_white(span.color) or is_too_small(span.size)
 
@@ -274,8 +275,8 @@ def citation_key_for(pdf_path: pathlib.Path) -> str:
 
 
 def _sanitise_tsv_field(value: str) -> str:
-    """Collapse tabs, newlines, and runs of whitespace so a TSV cell stays on one column and line."""
-    return " ".join(value.split())
+    """Strip ASCII control characters and collapse whitespace so a TSV cell stays plain single-line text."""
+    return " ".join(CTRL_CHAR_RE.sub(" ", value).split())
 
 
 def format_passage(text: str) -> str:

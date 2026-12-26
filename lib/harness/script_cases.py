@@ -5486,6 +5486,33 @@ def screen_pdf_helper_cases(
         spec.loader.exec_module(mod)
         ws_span = mod.Span(page=1, text="   \t\n ", size=10.0, color=0xFFFFFF)
         check(not mod.is_hidden_span(ws_span), "is_hidden_span returns False for whitespace-only white span")
+        ctrl_span = mod.Span(page=1, text="\x00\x01 \x0f\x15\x7f", size=1.0, color=0xFFFFFF)
+        check(not mod.is_hidden_span(ctrl_span), "is_hidden_span returns False for control-char-only span")
+        sanitised = mod._sanitise_tsv_field("a\x00b\x06c\r\x1ad\x7fe\tf\ng")
+        check(
+            sanitised == "a b c d e f g",
+            f"_sanitise_tsv_field strips NUL/C0/DEL/CR and collapses whitespace -> {sanitised!r}",
+        )
+        ctrl_chunks = mod.chunk_texts(["\x00\x01 \x15", "alpha\x00beta\x06gamma\rdelta\x7f"])
+        check(
+            ctrl_chunks == ["alpha beta gamma delta"],
+            f"chunk_texts drops control-only spans and strips control bytes -> {ctrl_chunks!r}",
+        )
+        ctrl_row = mod.FlaggedPassage(
+            citation_key="Key\x00One\x06",
+            page=3,
+            passage=mod.format_passage("hello\x00world\r\x1a\x7f"),
+            stage="1+3\x01",
+            probability=0.75,
+            model="granite4.1-guardian:8b\x00",
+        )
+        tsv_lines = mod.format_report_lines([ctrl_row])
+        tsv_body = tsv_lines[1] if len(tsv_lines) == 2 else ""
+        has_bad_ctrl = any((ord(ch) < 0x20 and ch != "\t") or ord(ch) == 0x7F for ch in tsv_body)
+        check(
+            not has_bad_ctrl and tsv_body == "Key One\t3\thello world\t1+3\t0.7500\tgranite4.1-guardian:8b",
+            f"format_report_lines emits plain TSV free of NUL/C0/DEL/CR -> {tsv_body!r}",
+        )
         check(mod.is_too_small(float("nan")), "is_too_small returns True for NaN font size")
         big_chunks = mod.chunk_texts(["a" * 2500])
         check(
