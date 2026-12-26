@@ -4255,7 +4255,7 @@ def _spec_bundle_grammar_edges(check: Callable[[object, str], None], tmp: pathli
     """Closed-grammar cases for `spec-bundle.py --issues-json`: per-chunk unclosed fence isolation,
     fence closing limits, tilde backtick info, indented code blocks vs continuation lines, strict
     `FILES_HEAD`, symmetric `FIELD_LABEL`, `HEADING.match` stops, `+`/loose lists, parent dir vs
-    glob dir, link labels, `./` vs absolute path, and blank labels."""
+    glob dir, link labels, `./` vs absolute path, blank labels, and nested `--out` directories."""
     # 1. Unclosed fence at end of part section does not swallow §V `#99`.
     unclosed_plan = (
         "# Task\n\n## Parts\n\n"
@@ -4452,6 +4452,109 @@ def _spec_bundle_grammar_edges(check: Callable[[object, str], None], tmp: pathli
         f"spec-bundle.py matches parent/glob dir, link labels, ignores `./` and blank labels -> "
         f"status={m_status} missing={[s for s in m_in if s not in m_text]} "
         f"leaked={[s for s in m_out if s in m_text]} err={m_err.strip()}",
+    )
+
+    # 6. Closed-grammar syntax variants, indented-block state transitions, and nested `--out`
+    # parent-directory creation.
+    variant_cases: list[tuple[str, str, list[dict[str, object]], list[str], list[str]]] = [
+        (
+            "+ **Files:** header",
+            "+ **Files:** `src/p.py`",
+            [{"number": 510, "title": "Plus Files", "labels": [], "body": "`src/p.py`"}],
+            ["**#510**"],
+            [],
+        ),
+        (
+            "**Files**: colon after bold",
+            "**Files**: `src/p.py`",
+            [{"number": 511, "title": "Colon after bold", "labels": [], "body": "`src/p.py`"}],
+            ["**#511**"],
+            [],
+        ),
+        (
+            "**Files**. dot after bold",
+            "**Files**. `src/p.py`",
+            [{"number": 512, "title": "Dot after bold", "labels": [], "body": "`src/p.py`"}],
+            ["**#512**"],
+            [],
+        ),
+        (
+            "+ **Out of scope:** stops Files",
+            "**Files.** `src/a.py`\n+ **Out of scope:** `src/oos.py`",
+            [
+                {"number": 513, "title": "In a", "labels": [], "body": "`src/a.py`"},
+                {"number": 514, "title": "Plus oos", "labels": [], "body": "`src/oos.py`"},
+            ],
+            ["**#513**"],
+            ["**#514**"],
+        ),
+        (
+            "**Out of scope**: colon after bold stops Files",
+            "**Files.** `src/a.py`\n**Out of scope**: `src/oos.py`",
+            [
+                {"number": 515, "title": "In a", "labels": [], "body": "`src/a.py`"},
+                {"number": 516, "title": "Colon after bold oos", "labels": [], "body": "`src/oos.py`"},
+            ],
+            ["**#515**"],
+            ["**#516**"],
+        ),
+        (
+            "**Out of scope.** dot before bold stops Files",
+            "**Files.** `src/a.py`\n**Out of scope.** `src/oos.py`",
+            [
+                {"number": 517, "title": "In a", "labels": [], "body": "`src/a.py`"},
+                {"number": 518, "title": "Dot before bold oos", "labels": [], "body": "`src/oos.py`"},
+            ],
+            ["**#517**"],
+            ["**#518**"],
+        ),
+        (
+            "4-space line after closing fence stripped",
+            "Intro\n```py\nx=1\n```\n    **Files.** `src/ind.py`",
+            [{"number": 519, "title": "Indented after fence", "labels": [], "body": "`src/ind.py`"}],
+            [],
+            ["**#519**"],
+        ),
+        (
+            "Files after indented code resets indented state for continuation",
+            "Intro:\n\n    code\n**Files.** `src/a.py`,\n    `src/cont.py`",
+            [
+                {"number": 520, "title": "In a", "labels": [], "body": "`src/a.py`"},
+                {"number": 521, "title": "In cont", "labels": [], "body": "`src/cont.py`"},
+            ],
+            ["**#520**", "**#521**"],
+            [],
+        ),
+    ]
+    for idx, (label, body, v_issues, v_in, v_out) in enumerate(variant_cases):
+        v_plan = BUNDLE_PLAN.replace(
+            "P-SECTION. **Decided (advisor, 2026-10-20, high):** P-DECISION.",
+            body,
+        )
+        v_json = tmp / f"variant-{idx}.json"
+        v_json.write_text(json.dumps(v_issues), encoding="utf-8")
+        v_text, v_err, v_status = spec_bundle_run(tmp, v_plan, "--issues-json", str(v_json))
+        check(
+            v_status == 0 and all(s in v_text for s in v_in) and all(s not in v_text for s in v_out),
+            f"spec-bundle.py {label} -> status={v_status} "
+            f"missing={[s for s in v_in if s not in v_text]} "
+            f"leaked={[s for s in v_out if s in v_text]} err={v_err.strip()}",
+        )
+
+    nested_out = tmp / "nested" / "sub" / "bundle.md"
+    nested_task = tmp / "nested-plan.md"
+    nested_task.write_text(BUNDLE_PLAN, encoding="utf-8")
+    p_nested = subprocess.run(
+        [sys.executable, str(SPEC_BUNDLE), str(nested_task), "P", "--out", str(nested_out)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    check(
+        p_nested.returncode == 0 and nested_out.is_file() and "P-SECTION." in nested_out.read_text("utf-8"),
+        f"spec-bundle.py --out creates nested parent directories -> "
+        f"rc={p_nested.returncode} err={p_nested.stderr.strip()}",
     )
 
 

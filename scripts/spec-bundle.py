@@ -27,14 +27,14 @@ For `--issues-json`, section text is parsed with a closed Markdown grammar. Code
 runs per section chunk before extraction, removing CommonMark fenced code blocks (backtick or tilde,
 up to 3 leading spaces; backtick info strings hold no backtick, tilde info strings may; closing
 fences match character, length >= opening fence, up to 3 leading spaces, trailing spaces or tabs
-only) and indented code blocks (leading tab or >= 4 leading spaces after a blank line or start of
-chunk). A `**Files**` block begins on a line anchored at `^` with an optional list prefix (`-`, `*`,
-`+`, or `<n>.`) and requires `:` or `.` (`**Files.**`, `**Files:**`, `**Files**.`, `**Files**:`)
-when inline text follows, or bare `**Files**` alone on its line. It ends at a level 1-4 ATX heading
-(`HEADING`), a symmetric bold field label (`**Label:**`, `**Label.**`, `**Label**:`, `**Label**.`,
-or `**Label** —`), or a blank line (except inside a bare `**Files**` list when the next non-blank
-line is a non-label list item). Unpunctuated inline `**Files** <prose>`, `**Files** (<repo>):`, setext
-headings, and blockquotes are ignored.
+only) and indented code blocks (leading tab or >= 4 leading spaces after a blank line, a closing
+fence, or start of chunk). A `**Files**` block begins on a line anchored at `^` with an optional
+list prefix (`-`, `*`, `+`, or `<n>.`) and requires `:` or `.` (`**Files.**`, `**Files:**`,
+`**Files**.`, `**Files**:`) when inline text follows, or bare `**Files**` alone on its line. It ends
+at a level 1-4 ATX heading (`HEADING`), a symmetric bold field label (`**Label:**`, `**Label.**`,
+`**Label**:`, `**Label**.`, or `**Label** —`), or a blank line (except inside a bare `**Files**` list
+when the next non-blank line is a non-label list item). Unpunctuated inline `**Files** <prose>`,
+`**Files** (<repo>):`, setext headings, and blockquotes are ignored.
 
 A section is included once, at its first place. The header gives the task file, the commit of the
 task file's repository, the line range of each section, the size, and a SHA-256 of the body, so a
@@ -697,8 +697,8 @@ def main(argv):
     lines = text.count("\n") + 1
     out = args.out
     if out:
-        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-        with open(out, "w", encoding="utf-8") as f:
+        pathlib.Path(out).absolute().parent.mkdir(parents=True, exist_ok=True)
+        with pathlib.Path(out).open("w", encoding="utf-8") as f:
             f.write(text)
         print(f"{out}\t{lines} lines\tsha256 {digest}")
     else:
