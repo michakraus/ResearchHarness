@@ -15,7 +15,7 @@ that kind of work:
 | `julia-docs.md` | `docs/make.jl`, a file under `docs/src/`, or `docs/Project.toml` |
 | `python-code.md` | any `.py` file |
 | `lean-code.md` | any `.lean` file |
-| `changelog.md` | a `CHANGELOG.md` |
+| `changelog.md` | a changelog entry |
 | `known-issues.md` | a `KNOWN_ISSUES.md` |
 | `generated-hooks-and-workflows.md` | a git hook or a CI workflow |
 | `meta-repository.md` | a directory-scoped `CLAUDE.md` |
