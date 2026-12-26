@@ -1069,7 +1069,7 @@ def _prepare_output_path(out_path: pathlib.Path) -> None:
         raise harness.HarnessError(f"cannot create output directory {out_path.parent}: {exc}") from None
     try:
         if out_path.exists():
-            fd = os.open(out_path, os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK)
+            fd = os.open(out_path, os.O_WRONLY | os.O_NONBLOCK)
             os.close(fd)
         else:
             with tempfile.NamedTemporaryFile(dir=out_path.parent, prefix=".screen-pdf-probe-", delete=True):

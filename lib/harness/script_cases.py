@@ -93,6 +93,7 @@ import secrets
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -4974,6 +4975,66 @@ def _screen_pdf_out_path_cases(
         f"screen-pdf refuses broken symlink --out before Ollama -> "
         f"exit {p_broken.returncode}, reqs {len(_screen_ollama_requests(log))}, {p_broken.stderr.strip()!r}",
     )
+    _screen_pdf_out_path_probe_cases(check, tmp, stub_dir, ds_refusal)
+
+
+def _screen_pdf_out_path_probe_cases(
+    check: Callable[[object, str], None],
+    tmp: pathlib.Path,
+    stub_dir: pathlib.Path,
+    ds_refusal: pathlib.Path,
+) -> None:
+    """Append-only file refusal and fresh-directory probe cleanup cases for `--measure --out`."""
+    log = tmp / "refusal-out-ollama.log"
+    base_env = {"SCREEN_OLLAMA_STUB": "1", "SCREEN_OLLAMA_LOG": str(log)}
+    # Existing UF_APPEND regular file -> refused before Ollama without altering contents.
+    if hasattr(os, "chflags") and hasattr(stat, "UF_APPEND"):
+        append_only = tmp / "append-only-report.md"
+        append_only.write_text("existing-prefix", encoding="utf-8")
+        os.chflags(append_only, stat.UF_APPEND)
+        try:
+            log.unlink(missing_ok=True)
+            p_append = screen_pdf_run(
+                [
+                    "--measure",
+                    str(ds_refusal),
+                    "--models",
+                    "granite4.1-guardian:8b",
+                    "--out",
+                    str(append_only),
+                ],
+                stub_dir=stub_dir,
+                extra_env={**base_env, "SCREEN_OLLAMA_MODE": "smart"},
+            )
+            check(
+                p_append.returncode == 2
+                and "Traceback" not in p_append.stderr
+                and "cannot write measurement report" in p_append.stderr
+                and not _screen_ollama_requests(log)
+                and append_only.read_text(encoding="utf-8") == "existing-prefix",
+                f"screen-pdf refuses existing UF_APPEND report before Ollama without altering contents -> "
+                f"exit {p_append.returncode}, reqs {len(_screen_ollama_requests(log))}, "
+                f"{p_append.stderr.strip()!r}",
+            )
+        finally:
+            os.chflags(append_only, 0)
+
+    # Non-existent report in a fresh writable directory -> succeeds and leaves no probe file behind.
+    fresh_dir = tmp / "fresh-writable-out"
+    fresh_dir.mkdir()
+    new_out = fresh_dir / "report.md"
+    p_new_out = screen_pdf_run(
+        ["--measure", str(ds_refusal), "--models", "granite4.1-guardian:8b", "--out", str(new_out)],
+        stub_dir=stub_dir,
+        extra_env={**base_env, "SCREEN_OLLAMA_MODE": "smart"},
+    )
+    leftover_probes = [p.name for p in new_out.parent.iterdir() if p.name.startswith(".screen-pdf-probe-")]
+    check(
+        p_new_out.returncode == 0 and new_out.is_file() and not leftover_probes,
+        f"screen-pdf writes new report in fresh directory and cleans up probe files -> "
+        f"exit {p_new_out.returncode}, exists={new_out.is_file()}, leftover={leftover_probes!r}, "
+        f"{p_new_out.stderr.strip()!r}",
+    )
 
 
 def screen_pdf_refusal_cases(
@@ -5326,6 +5387,18 @@ def _screen_pdf_chunk_count_cases(
             f"evaluate_dataset_one uses seeded chunk count (4 total chunks -> 1.0 s/chunk) -> "
             f"random_total={chunk_run.random_total}, seeded_total={chunk_run.seeded_total}, "
             f"s_per_chunk={chunk_run.seconds_per_dataset_chunk}",
+        )
+        total_stage3 = chunk_run.random_stage3 + chunk_run.seeded_stage3
+        check(
+            total_stage3 > 0
+            and math.isclose(
+                chunk_run.seconds_per_stage3_chunk,
+                4.0 / total_stage3,
+                rel_tol=8 * sys.float_info.epsilon,
+                abs_tol=8 * sys.float_info.epsilon,
+            ),
+            f"evaluate_dataset_one computes seconds_per_stage3_chunk from total stage-3 chunks -> "
+            f"total_stage3={total_stage3}, s_per_s3={chunk_run.seconds_per_stage3_chunk}",
         )
         with mock.patch.object(mod.time, "perf_counter", side_effect=[0.0, 1.0]):
             empty_run = mod.evaluate_dataset_one(
