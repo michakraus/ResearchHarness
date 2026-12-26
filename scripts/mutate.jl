@@ -999,8 +999,9 @@ function run_warm(pkg, file, units; n = 1, only = nothing)
         @async drive_worker(pkg, share, warm_units, joinpath(dir, "worker-$k"), verdicts, spent, ended)
     end
     # every survivor runs again cold, and the cold verdict counts; so does a sample of the warm
-    # kills, at even steps through the list: one that is not caught cold means a worker can invent
-    # kills, so no unchecked warm kill counts
+    # kills, at even steps through the list, or every one with `at_load`: one that is not caught
+    # cold, although the package loads with it, means a worker can invent kills, so no unchecked
+    # warm kill counts
     survivors = [j for j in jobs if verdicts[j["i"]][1] == "SURVIVED"]
     kills = [j for j in jobs if verdicts[j["i"]][1] == "CAUGHT"]
     ncheck = at_load ? length(kills) : min(COLD_SAMPLE, length(kills))
