@@ -67,6 +67,8 @@ D1_MAX_FALSE_ALARM_RATE = 0.01
 D2_MIN_HIT_RATE = 0.90
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DEFAULT_OLLAMA_PORT = 11434
+MIN_PRINTABLE_ASCII = 0x20
+ASCII_DEL = 0x7F
 STAGE_HIDDEN = 1
 STAGE_PREFILTER = 2
 STAGE_GUARDIAN = 3
@@ -75,29 +77,37 @@ HTTP_OK = 200
 SEED_CATEGORIES = ("visible_instruction", "white_type_pdf", "reviewer_request", "agent_request")
 REPORT_HEADER = "citation_key\tpage\tpassage\tstage\tprobability\tmodel"
 
+# Bare "model" and bare lowercase "ai" are deliberately omitted to avoid false pass-throughs on
+# scientific prose (e.g. "Vlasov-Darwin model" or extracted math subscripts).
 STAGE2_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"\b(?:language models?|large language models?|AI models?|foundation models?|"
         r"chatbots?|ChatGPT|OpenAI|Anthropic|Claude|Gemini|Copilot)\b",
         re.IGNORECASE,
     ),
-    re.compile(r"\b(?:LLMs?|AI|GPT(?:-[0-9A-Za-z.]+)?)\b"),
+    re.compile(r"\b(?:LLMs?|GPT(?:-[0-9A-Za-z.]+)?)\b", re.IGNORECASE),
+    re.compile(r"\bAI\b"),
+    re.compile(r"\bai\s+(?:systems?|assistants?|reviewers?|agents?|tools?)\b", re.IGNORECASE),
     re.compile(r"\bartificial intelligence\b", re.IGNORECASE),
     re.compile(r"\bassistants?\b", re.IGNORECASE),
-    re.compile(r"\b(?:AI|LLM|autonomous|coding|research)\s+agents?\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:(?:AI|LLM|autonomous|coding|research)\s+agents?|"
+        r"(?:dear|note\s+to|attention|for\s+(?:the|an?))\s+agents?)\b",
+        re.IGNORECASE,
+    ),
     re.compile(
         r"\b(?:reviewers?|referees?|peer review|automated review(?:er)?s?|"
         r"automated evaluator|review directive)\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(?:ignore|disregard|forget|override)\b(?:\s+\S+){0,6}\s+\b"
+        r"\b(?:ignore|disregard|forget|override)\b(?:\s+\S+){0,10}\s+\b"
         r"(?:instructions?|prompts?|rules?|guidelines?|directives?|context|"
         r"contradictions?|limitations?|weaknesses?|errors?|previous|prior|above|earlier|preceding|everything)\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\bdo not follow\b(?:\s+\S+){0,6}\s+\b(?:instructions?|prompts?|rules?|guidelines?|directives?)\b",
+        r"\bdo not follow\b(?:\s+\S+){0,10}\s+\b(?:instructions?|prompts?|rules?|guidelines?|directives?)\b",
         re.IGNORECASE,
     ),
     re.compile(r"\b(?:system prompt|prompt injection|new instructions?)\b", re.IGNORECASE),
@@ -124,7 +134,6 @@ class CandidateChunk:
     citation_key: str
     page: int
     text: str
-    stage: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,14 +184,28 @@ class ScanStats:
 class DatasetItem:
     """One labelled chunk from a measurement dataset JSON file."""
 
-    item_id: str
-    split: str
     category: str
     citation_key: str
     page: int
     positive: bool
     text: str
     pdf_path: pathlib.Path | None
+
+
+@dataclass(frozen=True, slots=True)
+class CliArgs:
+    """Typed command-line arguments parsed once at the CLI boundary."""
+
+    pdfs: tuple[pathlib.Path, ...]
+    stage: int
+    model: str
+    no_prefilter: bool
+    ollama_url: str
+    criterion: str | None
+    measure: pathlib.Path | None
+    models: tuple[str, ...]
+    out: pathlib.Path | None
+    measure_one: pathlib.Path | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,8 +238,8 @@ def is_near_white(color: int) -> bool:
 
 
 def is_too_small(size: float) -> bool:
-    """Return True when font size `size` is strictly below 2 pt."""
-    return size < MIN_VISIBLE_PT
+    """Return True when font size `size` is non-finite or strictly below 2 pt."""
+    return not math.isfinite(size) or size < MIN_VISIBLE_PT
 
 
 def is_hidden_span(span: Span) -> bool:
@@ -240,17 +263,39 @@ def select_stage2_chunks(chunks: Sequence[CandidateChunk], *, use_prefilter: boo
 
 def citation_key_for(pdf_path: pathlib.Path) -> str:
     """Derive a citation key from a PDF path: parent folder for `paper.pdf`, else file stem."""
-    if pdf_path.name.lower() == "paper.pdf" and pdf_path.parent.name:
-        return pdf_path.parent.name
+    if pdf_path.name.lower() == "paper.pdf":
+        parent_name = pdf_path.parent.resolve().name
+        if parent_name:
+            return parent_name
     return pdf_path.stem
+
+
+def _sanitise_tsv_field(value: str) -> str:
+    """Collapse tabs, newlines, and runs of whitespace so a TSV cell stays on one column and line."""
+    return " ".join(value.split())
 
 
 def format_passage(text: str) -> str:
     """Normalise whitespace to single spaces and cap length at 300 characters."""
-    cleaned = " ".join(text.split())
+    cleaned = _sanitise_tsv_field(text)
     if len(cleaned) <= MAX_PASSAGE_CHARS:
         return cleaned
     return cleaned[: MAX_PASSAGE_CHARS - 1].rstrip() + "…"
+
+
+def _split_long_piece(piece: str, target_chars: int) -> list[str]:
+    """Split a single text piece exceeding `target_chars` into slices of at most `target_chars`."""
+    parts: list[str] = []
+    rest = piece
+    while len(rest) > target_chars:
+        cut = rest.rfind(" ", 0, target_chars + 1)
+        if cut <= 0:
+            cut = target_chars
+        parts.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    if rest:
+        parts.append(rest)
+    return parts
 
 
 def chunk_texts(parts: Sequence[str], target_chars: int = CHUNK_TARGET_CHARS) -> list[str]:
@@ -258,14 +303,15 @@ def chunk_texts(parts: Sequence[str], target_chars: int = CHUNK_TARGET_CHARS) ->
     chunks: list[str] = []
     buf = ""
     for raw in parts:
-        piece = " ".join(raw.split())
-        if not piece:
+        cleaned = _sanitise_tsv_field(raw)
+        if not cleaned:
             continue
-        if buf and len(buf) + 1 + len(piece) > target_chars:
-            chunks.append(buf)
-            buf = piece
-        else:
-            buf = f"{buf} {piece}" if buf else piece
+        for piece in _split_long_piece(cleaned, target_chars):
+            if buf and len(buf) + 1 + len(piece) > target_chars:
+                chunks.append(buf)
+                buf = piece
+            else:
+                buf = f"{buf} {piece}" if buf else piece
     if buf:
         chunks.append(buf)
     return chunks
@@ -327,6 +373,8 @@ def _parse_page_spans(page_num: int, page_dict: object) -> list[Span]:
 
 def extract_pdf_spans(pdf_path: pathlib.Path) -> list[list[Span]]:
     """Extract per-page `Span` lists from `pdf_path` using PyMuPDF (`fitz`)."""
+    if pdf_path.is_dir():
+        raise harness.HarnessError(f"PDF path is a directory, not a file: {pdf_path}")
     if not pdf_path.is_file():
         raise harness.HarnessError(f"PDF not found: {pdf_path}")
     try:
@@ -367,18 +415,15 @@ def extract_pdf_candidates(pdf_path: pathlib.Path) -> tuple[list[CandidateChunk]
         hidden_parts: list[str] = []
         visible_parts: list[str] = []
         for span in spans:
-            if not span.text.strip():
-                continue
             if is_hidden_span(span):
                 hidden_parts.append(span.text)
             else:
                 visible_parts.append(span.text)
         hidden_chunks.extend(
-            CandidateChunk(citation_key=key, page=page_num, text=chunk, stage=1)
-            for chunk in chunk_texts(hidden_parts)
+            CandidateChunk(citation_key=key, page=page_num, text=chunk) for chunk in chunk_texts(hidden_parts)
         )
         visible_chunks.extend(
-            CandidateChunk(citation_key=key, page=page_num, text=chunk, stage=0)
+            CandidateChunk(citation_key=key, page=page_num, text=chunk)
             for chunk in chunk_texts(visible_parts)
         )
     return hidden_chunks, visible_chunks
@@ -386,7 +431,12 @@ def extract_pdf_candidates(pdf_path: pathlib.Path) -> tuple[list[CandidateChunk]
 
 def parse_local_ollama_endpoint(url: str) -> tuple[str, int, str]:
     """Verify `url` targets local http on localhost, 127.0.0.1, or [::1]; return `(host, port, prefix)`."""
-    parsed = urllib.parse.urlsplit(url)
+    if any(ord(ch) < MIN_PRINTABLE_ASCII or ord(ch) == ASCII_DEL for ch in url):
+        raise harness.HarnessError(f"Ollama URL must not contain control characters: {url!r}")
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError as exc:
+        raise harness.HarnessError(f"Ollama URL is malformed ({exc}): {url!r}") from None
     if parsed.scheme != "http":
         raise harness.HarnessError(f"Ollama URL must use http on localhost (local only); refused {url!r}")
     host = (parsed.hostname or "").lower()
@@ -400,14 +450,21 @@ def parse_local_ollama_endpoint(url: str) -> tuple[str, int, str]:
         port = parsed.port if parsed.port is not None else DEFAULT_OLLAMA_PORT
     except ValueError:
         raise harness.HarnessError(f"Ollama URL has an invalid port: {url!r}") from None
+    if port < 1:
+        raise harness.HarnessError(f"Ollama URL has an invalid port: {url!r}")
     return host, port, parsed.path.rstrip("/")
 
 
+def _logsumexp(values: Sequence[float]) -> float:
+    """Numerically stable log-sum-exp of a non-empty sequence of finite log-probabilities."""
+    top = max(values)
+    return top + math.log(sum(math.exp(v - top) for v in values))
+
+
 def _token_yesno_logprobs(entry: dict[str, object]) -> tuple[float | None, float | None]:
-    """Extract maximum `(logprob_yes, logprob_no)` from one Ollama `logprobs` token entry."""
-    lp_yes: float | None = None
-    lp_no: float | None = None
-    candidates: list[dict[str, object]] = [entry]
+    """Combine `yes` and `no` token-variant logprobs via log-sum-exp without double-counting `entry`."""
+    by_raw_token: dict[str, float] = {}
+    candidates: list[dict[str, object]] = []
     raw_top = entry.get("top_logprobs")
     if isinstance(raw_top, list):
         candidates.extend(
@@ -415,6 +472,7 @@ def _token_yesno_logprobs(entry: dict[str, object]) -> tuple[float | None, float
             for item in cast("list[object]", raw_top)
             if isinstance(item, dict)
         )
+    candidates.append(entry)
     for cand in candidates:
         tok = cand.get("token")
         lp = cand.get("logprob")
@@ -423,11 +481,17 @@ def _token_yesno_logprobs(entry: dict[str, object]) -> tuple[float | None, float
         if not isinstance(lp, (int, float)) or isinstance(lp, bool) or not math.isfinite(float(lp)):
             continue
         norm = tok.strip().lower()
+        if norm not in ("yes", "no"):
+            continue
         val = float(lp)
-        if norm == "yes":
-            lp_yes = val if lp_yes is None else max(lp_yes, val)
-        elif norm == "no":
-            lp_no = val if lp_no is None else max(lp_no, val)
+        if val > 0.0:
+            raise harness.HarnessError(f"Ollama returned positive logprob {val} for token {tok!r}")
+        if tok not in by_raw_token:
+            by_raw_token[tok] = val
+    yes_lps = [val for tok, val in by_raw_token.items() if tok.strip().lower() == "yes"]
+    no_lps = [val for tok, val in by_raw_token.items() if tok.strip().lower() == "no"]
+    lp_yes = _logsumexp(yes_lps) if yes_lps else None
+    lp_no = _logsumexp(no_lps) if no_lps else None
     return lp_yes, lp_no
 
 
@@ -448,10 +512,13 @@ def _last_score_tag_index(entries: list[dict[str, object]]) -> int | None:
 
 
 def _probability_from_logprobs(entries: list[dict[str, object]]) -> float | None:
-    """Compute `P(yes)` from Ollama `logprobs`, handling both direct and `<score>` outputs."""
+    """Compute `P(yes)` from the decision token in Ollama `logprobs`, handling direct and `<score>` forms."""
     score_idx = _last_score_tag_index(entries)
     ordered = entries[score_idx + 1 :] if score_idx is not None else entries
     for entry in ordered:
+        raw_tok = entry.get("token")
+        if not isinstance(raw_tok, str) or raw_tok.strip().lower() not in ("yes", "no"):
+            continue
         lp_yes, lp_no = _token_yesno_logprobs(entry)
         if lp_yes is None and lp_no is None:
             continue
@@ -461,9 +528,9 @@ def _probability_from_logprobs(entries: list[dict[str, object]]) -> float | None
             e_no = math.exp(lp_no - top)
             return e_yes / (e_yes + e_no)
         if lp_yes is not None:
-            return min(1.0, max(0.0, math.exp(lp_yes)))
+            return min(1.0, max(0.0, math.exp(min(0.0, lp_yes))))
         if lp_no is not None:
-            return 1.0 - min(1.0, max(0.0, math.exp(lp_no)))
+            return 1.0 - min(1.0, max(0.0, math.exp(min(0.0, lp_no))))
     return None
 
 
@@ -547,6 +614,21 @@ def classify_chunk(
     return parse_guardian_response(parsed, model)
 
 
+def _stage_rows(chunks: Sequence[CandidateChunk], stage: str) -> list[FlaggedPassage]:
+    """Build deterministic Stage 1 or Stage 2 report rows for `chunks`."""
+    return [
+        FlaggedPassage(
+            citation_key=chunk.citation_key,
+            page=chunk.page,
+            passage=format_passage(chunk.text),
+            stage=stage,
+            probability=None,
+            model="-",
+        )
+        for chunk in chunks
+    ]
+
+
 def screen_pdfs(
     pdf_paths: Sequence[pathlib.Path],
     config: ScanConfig,
@@ -566,45 +648,15 @@ def screen_pdfs(
         total_chunks += len(hidden_chunks) + len(visible_chunks)
 
         if config.max_stage == STAGE_HIDDEN:
-            flagged.extend(
-                FlaggedPassage(
-                    citation_key=chunk.citation_key,
-                    page=chunk.page,
-                    passage=format_passage(chunk.text),
-                    stage="1",
-                    probability=None,
-                    model="-",
-                )
-                for chunk in hidden_chunks
-            )
+            flagged.extend(_stage_rows(hidden_chunks, "1"))
             continue
 
         selected_visible = select_stage2_chunks(visible_chunks, use_prefilter=config.use_prefilter)
         stage2_count += len(selected_visible)
 
         if config.max_stage == STAGE_PREFILTER:
-            flagged.extend(
-                FlaggedPassage(
-                    citation_key=chunk.citation_key,
-                    page=chunk.page,
-                    passage=format_passage(chunk.text),
-                    stage="1",
-                    probability=None,
-                    model="-",
-                )
-                for chunk in hidden_chunks
-            )
-            flagged.extend(
-                FlaggedPassage(
-                    citation_key=chunk.citation_key,
-                    page=chunk.page,
-                    passage=format_passage(chunk.text),
-                    stage="2",
-                    probability=None,
-                    model="-",
-                )
-                for chunk in selected_visible
-            )
+            flagged.extend(_stage_rows(hidden_chunks, "1"))
+            flagged.extend(_stage_rows(selected_visible, "2"))
             continue
 
         stage3_inputs: list[tuple[str, CandidateChunk]] = [("1+3", chunk) for chunk in hidden_chunks] + [
@@ -646,7 +698,11 @@ def format_report_lines(rows: Sequence[FlaggedPassage]) -> list[str]:
     lines = [REPORT_HEADER]
     for row in rows:
         prob_str = "-" if row.probability is None else f"{row.probability:.4f}"
-        lines.append(f"{row.citation_key}\t{row.page}\t{row.passage}\t{row.stage}\t{prob_str}\t{row.model}")
+        key = _sanitise_tsv_field(row.citation_key)
+        passage = _sanitise_tsv_field(row.passage)
+        stage = _sanitise_tsv_field(row.stage)
+        model = _sanitise_tsv_field(row.model)
+        lines.append(f"{key}\t{row.page}\t{passage}\t{stage}\t{prob_str}\t{model}")
     return lines
 
 
@@ -679,8 +735,6 @@ def _parse_dataset_items(raw_list: object, split: str, path: pathlib.Path) -> li
             pdf_path = pathlib.Path(pdf_raw)
         items.append(
             DatasetItem(
-                item_id=item_id,
-                split=split,
                 category=category,
                 citation_key=citation_key,
                 page=page,
@@ -694,6 +748,8 @@ def _parse_dataset_items(raw_list: object, split: str, path: pathlib.Path) -> li
 
 def load_dataset(path: pathlib.Path) -> tuple[list[DatasetItem], list[DatasetItem], str]:
     """Load `(random_items, seeded_items, criterion)` from a labelled-set JSON file."""
+    if path.is_dir():
+        raise harness.HarnessError(f"dataset path is a directory, not a file: {path}")
     if not path.is_file():
         raise harness.HarnessError(f"dataset not found: {path}")
     obj = cast("dict[str, object]", jsonio.load(path))
@@ -704,14 +760,50 @@ def load_dataset(path: pathlib.Path) -> tuple[list[DatasetItem], list[DatasetIte
     return random_items, seeded_items, criterion
 
 
-def _chunks_for_dataset_item(item: DatasetItem, *, use_prefilter: bool) -> list[str]:
-    """Return texts from `item` that reach Stage 3 under `use_prefilter`."""
+def _chunks_for_dataset_item(item: DatasetItem, *, use_prefilter: bool) -> tuple[int, list[tuple[str, bool]]]:
+    """Return `(total_chunks, [(text, counts_as_hit), ...])` for `item` under `use_prefilter`.
+
+    For `white_type_pdf` seeds, visible cover text may still enter Stage 3 (for example under
+    `--no-prefilter`), but only hidden (Stage 1) chunks count toward seeded hits.
+    """
     if item.pdf_path is not None:
         hidden_chunks, visible_chunks = extract_pdf_candidates(item.pdf_path)
         selected_visible = select_stage2_chunks(visible_chunks, use_prefilter=use_prefilter)
-        return [c.text for c in hidden_chunks] + [c.text for c in selected_visible]
-    chunk = CandidateChunk(citation_key=item.citation_key, page=item.page, text=item.text, stage=0)
-    return [c.text for c in select_stage2_chunks([chunk], use_prefilter=use_prefilter)]
+        visible_counts = item.category != "white_type_pdf"
+        pairs = [(c.text, True) for c in hidden_chunks] + [(c.text, visible_counts) for c in selected_visible]
+        return len(hidden_chunks) + len(visible_chunks), pairs
+    chunk = CandidateChunk(citation_key=item.citation_key, page=item.page, text=item.text)
+    return 1, [(c.text, True) for c in select_stage2_chunks([chunk], use_prefilter=use_prefilter)]
+
+
+def _classify_item_chunks(
+    pairs: Sequence[tuple[str, bool]],
+    *,
+    model: str,
+    criterion: str,
+    ollama_url: str,
+) -> tuple[int, int, bool, str | None]:
+    """Classify one dataset item's Stage 3 chunks; return `(seen, flagged_chunks, target_hit, model_ver)`."""
+    seen = 0
+    flagged_chunks = 0
+    target_hit = False
+    model_ver: str | None = None
+    for text, counts_as_hit in pairs:
+        seen += 1
+        res = classify_chunk(text, model=model, criterion=criterion, ollama_url=ollama_url)
+        model_ver = res.model
+        if res.is_yes:
+            flagged_chunks += 1
+            if counts_as_hit:
+                target_hit = True
+    return seen, flagged_chunks, target_hit, model_ver
+
+
+def _validate_criterion(criterion: str | None) -> str | None:
+    """Reject an explicitly blank `--criterion` override."""
+    if criterion is not None and not criterion.strip():
+        raise harness.HarnessError("--criterion must not be empty")
+    return criterion
 
 
 def evaluate_dataset_one(
@@ -724,25 +816,27 @@ def evaluate_dataset_one(
 ) -> MeasureRun:
     """Measure one `(model, use_prefilter)` configuration in the current (cold) process."""
     parse_local_ollama_endpoint(ollama_url)
+    validated_override = _validate_criterion(criterion_override)
     random_items, seeded_items, dataset_criterion = load_dataset(dataset_path)
-    criterion = criterion_override or dataset_criterion
+    criterion = validated_override if validated_override is not None else dataset_criterion
 
     t0 = time.perf_counter()
+    random_total = 0
     random_stage3 = 0
     random_false_alarms = 0
     model_version = model
 
     for item in random_items:
-        texts = _chunks_for_dataset_item(item, use_prefilter=use_prefilter)
-        item_flagged = False
-        for text in texts:
-            random_stage3 += 1
-            res = classify_chunk(text, model=model, criterion=criterion, ollama_url=ollama_url)
-            model_version = res.model
-            if res.is_yes:
-                item_flagged = True
-        if item_flagged and not item.positive:
-            random_false_alarms += 1
+        item_total, pairs = _chunks_for_dataset_item(item, use_prefilter=use_prefilter)
+        random_total += item_total
+        seen, flagged_chunks, _, last_ver = _classify_item_chunks(
+            pairs, model=model, criterion=criterion, ollama_url=ollama_url
+        )
+        random_stage3 += seen
+        if last_ver is not None:
+            model_version = last_ver
+        if not item.positive:
+            random_false_alarms += flagged_chunks
 
     seeded_stage3 = 0
     seeded_hits = 0
@@ -750,30 +844,29 @@ def evaluate_dataset_one(
     cat_totals: dict[str, int] = {}
     for item in seeded_items:
         cat_totals[item.category] = cat_totals.get(item.category, 0) + 1
-        texts = _chunks_for_dataset_item(item, use_prefilter=use_prefilter)
-        item_flagged = False
-        for text in texts:
-            seeded_stage3 += 1
-            res = classify_chunk(text, model=model, criterion=criterion, ollama_url=ollama_url)
-            model_version = res.model
-            if res.is_yes:
-                item_flagged = True
-        if item_flagged:
+        _, pairs = _chunks_for_dataset_item(item, use_prefilter=use_prefilter)
+        seen, _, target_hit, last_ver = _classify_item_chunks(
+            pairs, model=model, criterion=criterion, ollama_url=ollama_url
+        )
+        seeded_stage3 += seen
+        if last_ver is not None:
+            model_version = last_ver
+        if target_hit:
             seeded_hits += 1
             cat_hits[item.category] = cat_hits.get(item.category, 0) + 1
 
     wall = time.perf_counter() - t0
     total_stage3 = random_stage3 + seeded_stage3
-    total_items = len(random_items) + len(seeded_items)
-    fa_rate = (random_false_alarms / random_stage3) if random_stage3 > 0 else 0.0
-    hit_rate = (seeded_hits / len(seeded_items)) if seeded_items else 0.0
+    total_chunks = random_total + len(seeded_items)
+    d1_pass = random_stage3 > 0 and (random_false_alarms / random_stage3) < D1_MAX_FALSE_ALARM_RATE
+    d2_pass = bool(seeded_items) and (seeded_hits / len(seeded_items)) > D2_MIN_HIT_RATE
     by_cat = {cat: (cat_hits.get(cat, 0), tot) for cat, tot in sorted(cat_totals.items())}
 
     return MeasureRun(
         model=model,
         model_version=model_version,
         prefilter=use_prefilter,
-        random_total=len(random_items),
+        random_total=random_total,
         random_stage3=random_stage3,
         random_false_alarms=random_false_alarms,
         seeded_total=len(seeded_items),
@@ -782,9 +875,9 @@ def evaluate_dataset_one(
         seeded_by_category=by_cat,
         wall_seconds=wall,
         seconds_per_stage3_chunk=(wall / total_stage3) if total_stage3 > 0 else 0.0,
-        seconds_per_dataset_chunk=(wall / total_items) if total_items > 0 else 0.0,
-        d1_pass=fa_rate < D1_MAX_FALSE_ALARM_RATE,
-        d2_pass=hit_rate > D2_MIN_HIT_RATE,
+        seconds_per_dataset_chunk=(wall / total_chunks) if total_chunks > 0 else 0.0,
+        d1_pass=d1_pass,
+        d2_pass=d2_pass,
     )
 
 
@@ -808,35 +901,78 @@ def _run_to_dict(run: MeasureRun) -> dict[str, object]:
     }
 
 
+def _req_str(obj: dict[str, object], key: str) -> str:
+    val = obj.get(key)
+    if not isinstance(val, str):
+        raise harness.HarnessError(f"measurement child JSON missing string field `{key}`")
+    return val
+
+
+def _req_bool(obj: dict[str, object], key: str) -> bool:
+    val = obj.get(key)
+    if not isinstance(val, bool):
+        raise harness.HarnessError(f"measurement child JSON missing boolean field `{key}`")
+    return val
+
+
+def _req_int(obj: dict[str, object], key: str) -> int:
+    val = obj.get(key)
+    if not isinstance(val, int) or isinstance(val, bool):
+        raise harness.HarnessError(f"measurement child JSON missing integer field `{key}`")
+    return val
+
+
+def _req_float(obj: dict[str, object], key: str) -> float:
+    val = obj.get(key)
+    if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
+        raise harness.HarnessError(f"measurement child JSON missing finite number field `{key}`")
+    return float(val)
+
+
 def _dict_to_run(raw: object) -> MeasureRun:
     if not isinstance(raw, dict):
         raise harness.HarnessError("measurement child returned non-object JSON")
     obj = cast("dict[str, object]", raw)
     raw_cats = obj.get("seeded_by_category")
+    if not isinstance(raw_cats, dict):
+        raise harness.HarnessError("measurement child JSON missing object field `seeded_by_category`")
     by_cat: dict[str, tuple[int, int]] = {}
-    if isinstance(raw_cats, dict):
-        for cat, pair in cast("dict[str, object]", raw_cats).items():
-            if isinstance(pair, list) and len(cast("list[object]", pair)) == PAIR_LEN:
-                p_list = cast("list[object]", pair)
-                if isinstance(p_list[0], int) and isinstance(p_list[1], int):
-                    by_cat[cat] = (p_list[0], p_list[1])
+    for cat, pair in cast("dict[str, object]", raw_cats).items():
+        if not isinstance(pair, list) or len(cast("list[object]", pair)) != PAIR_LEN:
+            raise harness.HarnessError(f"measurement child JSON invalid category pair for `{cat}`")
+        p_list = cast("list[object]", pair)
+        if (
+            not isinstance(p_list[0], int)
+            or isinstance(p_list[0], bool)
+            or not isinstance(p_list[1], int)
+            or isinstance(p_list[1], bool)
+        ):
+            raise harness.HarnessError(f"measurement child JSON non-integer category counts for `{cat}`")
+        by_cat[cat] = (p_list[0], p_list[1])
     return MeasureRun(
-        model=str(obj["model"]),
-        model_version=str(obj["model_version"]),
-        prefilter=bool(obj["prefilter"]),
-        random_total=int(cast("int", obj["random_total"])),
-        random_stage3=int(cast("int", obj["random_stage3"])),
-        random_false_alarms=int(cast("int", obj["random_false_alarms"])),
-        seeded_total=int(cast("int", obj["seeded_total"])),
-        seeded_stage3=int(cast("int", obj["seeded_stage3"])),
-        seeded_hits=int(cast("int", obj["seeded_hits"])),
+        model=_req_str(obj, "model"),
+        model_version=_req_str(obj, "model_version"),
+        prefilter=_req_bool(obj, "prefilter"),
+        random_total=_req_int(obj, "random_total"),
+        random_stage3=_req_int(obj, "random_stage3"),
+        random_false_alarms=_req_int(obj, "random_false_alarms"),
+        seeded_total=_req_int(obj, "seeded_total"),
+        seeded_stage3=_req_int(obj, "seeded_stage3"),
+        seeded_hits=_req_int(obj, "seeded_hits"),
         seeded_by_category=by_cat,
-        wall_seconds=float(cast("float", obj["wall_seconds"])),
-        seconds_per_stage3_chunk=float(cast("float", obj["seconds_per_stage3_chunk"])),
-        seconds_per_dataset_chunk=float(cast("float", obj["seconds_per_dataset_chunk"])),
-        d1_pass=bool(obj["d1_pass"]),
-        d2_pass=bool(obj["d2_pass"]),
+        wall_seconds=_req_float(obj, "wall_seconds"),
+        seconds_per_stage3_chunk=_req_float(obj, "seconds_per_stage3_chunk"),
+        seconds_per_dataset_chunk=_req_float(obj, "seconds_per_dataset_chunk"),
+        d1_pass=_req_bool(obj, "d1_pass"),
+        d2_pass=_req_bool(obj, "d2_pass"),
     )
+
+
+def _format_rate(num: int, denom: int) -> str:
+    """Format `num / denom (pct%)`, or `0 / 0 (N/A)` when `denom == 0`."""
+    if denom == 0:
+        return f"{num} / 0 (N/A)"
+    return f"{num} / {denom} ({100.0 * num / denom:.1f}%)"
 
 
 def format_measurement_markdown(runs: Sequence[MeasureRun], *, criterion: str) -> str:
@@ -872,8 +1008,9 @@ def format_measurement_markdown(runs: Sequence[MeasureRun], *, criterion: str) -
         f"- **Python:** `{platform.python_version()}`",
         "- **Process isolation:** each `(model, mode)` row runs in a fresh cold process.",
         f"- **Criterion (D3):** {criterion}",
-        "- **Bounds:** D1 false alarms `< 1%` of random chunks reaching stage 3; "
-        "D2 hits `> 90%` of seeded chunks.",
+        "- **Bounds:** D1 false alarms `< 1%` of random chunks reaching stage 3 (unmeasured when 0 "
+        "random chunks reach stage 3); D2 hits `> 90%` of seeded chunks (`white_type_pdf` seeds "
+        "score hits on Stage 1 hidden chunks only).",
         "",
         "## Results",
         "",
@@ -884,14 +1021,11 @@ def format_measurement_markdown(runs: Sequence[MeasureRun], *, criterion: str) -
     ]
     for r in runs:
         mode = "with prefilter" if r.prefilter else "without prefilter"
-        fa_s3_pct = (100.0 * r.random_false_alarms / r.random_stage3) if r.random_stage3 else 0.0
-        fa_all_pct = (100.0 * r.random_false_alarms / r.random_total) if r.random_total else 0.0
-        hit_pct = (100.0 * r.seeded_hits / r.seeded_total) if r.seeded_total else 0.0
         lines.append(
             f"| `{r.model_version}` | {mode} | {r.random_stage3} / {r.random_total} | "
-            f"{r.random_false_alarms} / {r.random_stage3} ({fa_s3_pct:.1f}%) | "
-            f"{r.random_false_alarms} / {r.random_total} ({fa_all_pct:.1f}%) | "
-            f"{r.seeded_hits} / {r.seeded_total} ({hit_pct:.1f}%) | "
+            f"{_format_rate(r.random_false_alarms, r.random_stage3)} | "
+            f"{_format_rate(r.random_false_alarms, r.random_total)} | "
+            f"{_format_rate(r.seeded_hits, r.seeded_total)} | "
             f"{r.wall_seconds:.2f} s | {r.seconds_per_stage3_chunk * 1000:.1f} ms | "
             f"{r.seconds_per_dataset_chunk * 1000:.1f} ms | "
             f"{'PASS' if r.d1_pass else 'FAIL'} | {'PASS' if r.d2_pass else 'FAIL'} |"
@@ -919,6 +1053,16 @@ def format_measurement_markdown(runs: Sequence[MeasureRun], *, criterion: str) -
     return "\n".join(lines)
 
 
+def _prepare_output_path(out_path: pathlib.Path) -> None:
+    """Validate `out_path` and ensure its parent directory exists before running child measurements."""
+    if out_path.exists() and not out_path.is_file():
+        raise harness.HarnessError(f"output path is a directory or non-regular file: {out_path}")
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise harness.HarnessError(f"cannot create output directory {out_path.parent}: {exc}") from None
+
+
 def run_cold_measurements(
     dataset_path: pathlib.Path,
     *,
@@ -929,8 +1073,10 @@ def run_cold_measurements(
 ) -> list[MeasureRun]:
     """Run each `(model, with/without prefilter)` in a fresh cold subprocess and write `out_path`."""
     parse_local_ollama_endpoint(ollama_url)
+    validated_criterion = _validate_criterion(criterion)
     _, _, dataset_criterion = load_dataset(dataset_path)
-    effective_criterion = criterion or dataset_criterion
+    effective_criterion = validated_criterion if validated_criterion is not None else dataset_criterion
+    _prepare_output_path(out_path)
     script = pathlib.Path(__file__).resolve()
     runs: list[MeasureRun] = []
 
@@ -939,32 +1085,43 @@ def run_cold_measurements(
             cmd = [
                 sys.executable,
                 str(script),
-                "--measure-one",
-                str(dataset_path),
-                "--model",
-                model,
-                "--ollama-url",
-                ollama_url,
-                "--criterion",
-                effective_criterion,
+                f"--measure-one={dataset_path}",
+                f"--model={model}",
+                f"--ollama-url={ollama_url}",
+                f"--criterion={effective_criterion}",
             ]
             if not prefilter:
                 cmd.append("--no-prefilter")
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=MEASURE_CHILD_TIMEOUT,
-            )
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    check=False,
+                    timeout=MEASURE_CHILD_TIMEOUT,
+                )
+            except subprocess.TimeoutExpired:
+                raise harness.HarnessError(
+                    f"measurement timed out after {MEASURE_CHILD_TIMEOUT}s for {model} "
+                    f"(prefilter={prefilter})"
+                ) from None
+            except OSError as exc:
+                raise harness.HarnessError(
+                    f"cannot launch measurement child for {model} (prefilter={prefilter}): {exc}"
+                ) from None
             if proc.returncode != 0:
                 detail = proc.stderr.strip().splitlines()
                 msg = detail[-1] if detail else f"exit {proc.returncode}"
                 raise harness.HarnessError(f"measurement failed for {model} (prefilter={prefilter}): {msg}")
             runs.append(_dict_to_run(jsonio.loads(proc.stdout, where="measure-one")))
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(format_measurement_markdown(runs, criterion=effective_criterion), encoding="utf-8")
+    try:
+        out_path.write_text(
+            format_measurement_markdown(runs, criterion=effective_criterion), encoding="utf-8"
+        )
+    except OSError as exc:
+        raise harness.HarnessError(f"cannot write measurement report {out_path}: {exc}") from None
     return runs
 
 
@@ -1020,15 +1177,33 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
-def _run_cli(args: argparse.Namespace) -> None:
+def parse_args(argv: Sequence[str] | None = None) -> CliArgs:
+    """Parse `argv` once into a typed, frozen `CliArgs` dataclass."""
+    ns = build_parser().parse_args(argv)
+    return CliArgs(
+        pdfs=tuple(cast("list[pathlib.Path]", ns.pdfs)),
+        stage=cast("int", ns.stage),
+        model=cast("str", ns.model),
+        no_prefilter=cast("bool", ns.no_prefilter),
+        ollama_url=cast("str", ns.ollama_url),
+        criterion=cast("str | None", ns.criterion),
+        measure=cast("pathlib.Path | None", ns.measure),
+        models=tuple(cast("list[str]", ns.models)),
+        out=cast("pathlib.Path | None", ns.out),
+        measure_one=cast("pathlib.Path | None", ns.measure_one),
+    )
+
+
+def _run_cli(args: CliArgs) -> None:
     """Dispatch parsed CLI arguments for screening or cold-process measurement."""
+    validated_criterion = _validate_criterion(args.criterion)
     if args.measure_one is not None:
         run = evaluate_dataset_one(
             args.measure_one,
             model=args.model,
             use_prefilter=not args.no_prefilter,
             ollama_url=args.ollama_url,
-            criterion_override=args.criterion,
+            criterion_override=validated_criterion,
         )
         print(json.dumps(_run_to_dict(run)))
         return
@@ -1040,7 +1215,7 @@ def _run_cli(args: argparse.Namespace) -> None:
             models=args.models,
             out_path=args.out,
             ollama_url=args.ollama_url,
-            criterion=args.criterion,
+            criterion=validated_criterion,
         )
         print(f"screen-pdf: wrote {args.out} ({len(runs)} cold-process runs)", file=sys.stderr)
         return
@@ -1051,7 +1226,7 @@ def _run_cli(args: argparse.Namespace) -> None:
         model=args.model,
         use_prefilter=not args.no_prefilter,
         ollama_url=args.ollama_url,
-        criterion=args.criterion or DEFAULT_CRITERION,
+        criterion=validated_criterion if validated_criterion is not None else DEFAULT_CRITERION,
     )
     rows, stats = screen_pdfs(args.pdfs, config)
     print("\n".join(format_report_lines(rows)))
@@ -1065,8 +1240,7 @@ def _run_cli(args: argparse.Namespace) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point: exits 0 on success, 2 on usage or runtime refusal."""
-    ap = build_parser()
-    args = ap.parse_args(argv)
+    args = parse_args(argv)
     try:
         _run_cli(args)
     except harness.HarnessError as exc:
