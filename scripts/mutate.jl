@@ -4,6 +4,7 @@
 #   julia --startup-file=no mutate.jl <package> <file> <from> <to> [<unit> ...]
 #       Replace the one occurrence of <from> in <file> (relative to the package) by <to>, and run
 #       the units. CAUGHT: a unit fails. SURVIVED: every unit passes, so no test sees the change.
+#       UNKNOWN: no verdict, because no test ran, or because the mutant passed its time limit.
 #   julia --startup-file=no mutate.jl <package> --list <mutants.toml> [--only <verdict>] [<unit> ...]
 #       Run each mutant of the list, one copy each, and print one verdict line per mutant and the
 #       totals. A mutant is one or more edits, each the one occurrence of `from` in `file`:
@@ -33,10 +34,12 @@
 #   julia --startup-file=no mutate.jl <package> --warm <mutants.toml> [--jobs <n>] [--only <verdict>] [<unit> ...]
 #       Run the list in warm worker processes (mutate-worker.jl), one copy each. `--jobs <n>` deals
 #       the mutants out to n workers and runs the cold runs n at a time; one worker by default.
-#       Every SURVIVED runs again cold, and the cold verdict counts. Warm mode adds two verdicts:
+#       Every SURVIVED runs again cold, and the cold verdict counts. Warm mode adds reasons for
+#       UNKNOWN, and a verdict:
 #         UNKNOWN      the baseline failed after the mutant, the mutant passed its warm time
-#                      limit, a sampled warm kill was not caught cold (then every other warm
-#                      kill), or the smoke mutant was not CAUGHT (then every mutant)
+#                      limit, a sampled warm kill was not caught cold, although the package loads
+#                      with it (then every other warm kill), or the smoke mutant was not CAUGHT,
+#                      although the package loads with it (then every mutant)
 #         NO-COVERAGE  the coverage lists the lines of the mutant, but no unit runs them; a
 #                      finding, as SURVIVED is
 #       The docstring of `run_warm` states the rules of warm mode.
@@ -77,16 +80,26 @@
 # A <unit> is as for run-tests.jl. Without units, the units that the diff against origin/main
 # reaches in the package are run. Each run compiles the copy once; in a large package, choose the
 # units, and run only the mutants that the part's acceptance items name. The copy leaves out a
-# manifest that another Julia resolved, as run-tests.jl does. Each copy compiles into a depot of
-# its own beside it, first in JULIA_DEPOT_PATH (`with_depot`), so no run evicts the cache files
-# of another run or of the shared depot.
+# manifest that another Julia resolved, as run-tests.jl does, and a manifest in test/ that git does
+# not track: TestEnv merges it into the test environment and can fail on it, and no other checkout
+# has it. The tree hash leaves that manifest out too, because no verdict depends on it. Each copy
+# compiles into a depot of its own beside it, first in JULIA_DEPOT_PATH (`with_depot`), so no run
+# evicts the cache files of another run or of the shared depot.
 #
 # A mutant is INVALID, and does not run, when an edit's `from` does not occur exactly once in its
 # file, when a mutated file does not parse (JuliaSyntax), or when it adds an undefined name (the
 # `undefined-name` findings of `fatou lint` on the mutated file that the original file does not
 # have; the rule does not follow `include`, so only the difference counts). Such a mutant would
-# fail to load and read as CAUGHT. The checks need JuliaSyntax 1.0, so Julia 1.12 or later, and
-# `fatou` on the PATH.
+# fail to load, so no test would see it. The checks need JuliaSyntax 1.0, so Julia 1.12 or later,
+# and `fatou` on the PATH.
+#
+# A mutant that passes these checks and still stops the package from loading, such as an `error` at
+# top level, is UNKNOWN, warm and cold. One case differs: a mutant outside every function, such as
+# of a constant that another file reads at load, can be CAUGHT warm where its cold run is UNKNOWN.
+# Every mutant whose test environment does not load is UNKNOWN too. A cold run reads both from the
+# state that its test process records (`state_code` of run-tests.jl), not from the text of an error.
+# A unit that fails for another reason than the mutant, such as a test dependency that does not
+# load, still reads as CAUGHT: run the units unmutated first.
 
 # The harness's Julia environment, which `harness install --apply` instantiates from
 # Project.toml; first in LOAD_PATH, so no caller needs `--project`.
@@ -107,9 +120,15 @@ julia(args...) = `$(Base.julia_cmd()) --startup-file=no $args`
 "Print a line, and flush stdout and stderr: a redirected stdout is an IOStream, which buffers."
 say(xs...) = (println(xs...); flush(stdout); flush(stderr); nothing)
 
-"The first line of a run: the mode, the number of mutants, the parallel jobs and the units."
-announce(mode, count, jobs, units) =
+"""
+The first line of a run: the mode, the number of mutants, the parallel jobs and the units; then the
+manifests that the copies leave out because git does not track them.
+"""
+function announce(pkg, mode, count, jobs, units)
     say("start: $mode mode, $count mutant$(count == 1 ? "" : "s"), $jobs job$(jobs == 1 ? "" : "s"), units: $(join(units, ", "))")
+    absent = untracked_manifests(pkg)
+    isempty(absent) || say("The copies leave out $(join(absent, ", ")), which git does not track.")
+end
 
 "The line for a mutant whose run has ended: the phase, the count, the seconds since `t0`, the verdict and the name."
 progress(phase, k, total, t0, verdict, name) =
@@ -119,11 +138,25 @@ module RunTests
 include(joinpath(@__DIR__, "run-tests.jl"))
 end
 
-"A fresh copy of `pkg` under ~/Research/.scratch/mutants/, without a manifest of another Julia."
+"""
+The manifests in `test/` of `pkg` that git does not track, relative to `pkg`: a copy and the tree
+hash leave them out.
+"""
+function untracked_manifests(pkg)
+    test = joinpath(pkg, "test")
+    isdir(test) || return String[]
+    found = [joinpath("test", f) for f in readdir(test) if occursin(r"^(Julia)?Manifest(-v[\d.]+)?\.toml$", f)]
+    return filter(f -> !success(`git -C $pkg ls-files --error-unmatch -- $f`), found)
+end
+
+"""
+A fresh copy of `pkg` under ~/Research/.scratch/mutants/, without a manifest of another Julia and
+without an untracked manifest in `test/`.
+"""
 function fresh_copy(pkg)
     root = mkpath(expanduser("~/Research/.scratch/mutants"))
     copy = mktempdir(root; prefix = basename(rstrip(pkg, '/')) * "-")
-    RunTests.copy_tree(pkg, copy, RunTests.foreign_manifests(pkg))
+    RunTests.copy_tree(pkg, copy, [RunTests.foreign_manifests(pkg); untracked_manifests(pkg)])
     return copy
 end
 
@@ -335,15 +368,21 @@ kill_group(p) = ccall(:kill, Cint, (Cint, Cint), -getpid(p), Base.SIGKILL)
 const RUNNING = Set{Base.Process}()
 atexit(() -> foreach(p -> process_exited(p) || kill_group(p), RUNNING))
 
+"Why a run whose package does not load gives no verdict."
+const UNLOADED = "no test saw the code: the package does not load"
+
 """
 Run the units on the copy, then remove it. Return the exit code of run-tests.jl, or `nothing` when
-the run passed `limit` seconds and was killed, and its output. With `failfast`, the run stops at
+the run passed `limit` seconds and was killed; its output; and why the run gives no verdict, or
+`nothing` where every unit passed or a test ran and failed. With `failfast`, the run stops at
 its first failing test (`JULIA_TEST_FAILFAST`): a mutant is CAUGHT on one failure, so the units
 after it would spend the time limit on a verdict that is known.
 """
 function run_units(copy, units; quiet = false, limit = cold_limit(), failfast = false)
     out = IOBuffer()
-    cmd = addenv(with_depot(julia(RUNTESTS, copy, units...), copy), "JULIA_TEST_FAILFAST" => string(failfast))
+    state = copy * ".state"
+    cmd = addenv(with_depot(julia(RUNTESTS, copy, units...), copy),
+        "JULIA_TEST_FAILFAST" => string(failfast), "RUN_TESTS_STATE" => state)
     # `detach`: run-tests.jl leads a process group, so that the kill reaches it and its watchdog
     # then kills the julia that it starts
     p = run(pipeline(ignorestatus(detach(cmd));
@@ -353,20 +392,26 @@ function run_units(copy, units; quiet = false, limit = cold_limit(), failfast = 
     timed_out && kill_group(p)
     wait(p)
     delete!(RUNNING, p)
+    came = isfile(state) ? read(state, String) : ""
+    rm(state; force = true)
     remove_copy(copy)
     # a run that a signal ends has exit code 0; 128 + the signal, as a shell reports it
-    return timed_out ? nothing : p.termsignal == 0 ? p.exitcode : 128 + p.termsignal, String(take!(out))
+    code = timed_out ? nothing : p.termsignal == 0 ? p.exitcode : 128 + p.termsignal
+    why = timed_out ? "the time limit of $(round(Int, limit)) s" :
+          !(code in (0, 1)) ? "run-tests.jl exited $code" :
+          code == 0 || came == "began" ? nothing :
+          came == "unloaded" ? UNLOADED : "no test ran: the test environment does not load"
+    return code, String(take!(out)), why
 end
 
 "Run a checked mutant cold, in a copy and a new process of its own: its verdict and the detail."
 function cold(pkg, edits, units)
     copy = fresh_copy(pkg)
     apply!(copy, edits)
-    code, out = run_units(copy, units; quiet = true, failfast = true)
+    code, out, why = run_units(copy, units; quiet = true, failfast = true)
     log = match(r"log: (\S+)", out)
     detail = describe(edits) * (log === nothing ? "" : " — log: $(log.captures[1])")
-    code === nothing && return "UNKNOWN", detail * " — the time limit of $(round(Int, cold_limit())) s"
-    code in (0, 1) || return "UNKNOWN", "run-tests.jl exited $code; " * detail
+    why === nothing || return "UNKNOWN", detail * " — " * why
     return code == 0 ? "SURVIVED" : "CAUGHT", detail
 end
 
@@ -396,14 +441,16 @@ end
 
 """
 The hash of what a verdict depends on: `Project.toml`, `Manifest.toml` and every file under
-`src/`, `ext/` and `test/`, with its path.
+`src/`, `ext/` and `test/`, with its path, except the `untracked_manifests`, which no copy holds.
 """
 function tree_hash(pkg)
+    absent = untracked_manifests(pkg)
     files = [f for f in ("Project.toml", "Manifest.toml") if isfile(joinpath(pkg, f))]
     for dir in ("src", "ext", "test")
         isdir(joinpath(pkg, dir)) || continue
         for (d, _, fs) in walkdir(joinpath(pkg, dir)), f in fs
-            push!(files, relpath(joinpath(d, f), pkg))
+            path = relpath(joinpath(d, f), pkg)
+            path in absent || push!(files, path)
         end
     end
     ctx = SHA.SHA256_CTX()
@@ -482,7 +529,7 @@ function run_list(pkg, file, units; only = nothing)
     list = read_list(file)
     list isa String && (println(stderr, list); return 2)
     t0 = time()
-    announce("list", length(list), 1, units)
+    announce(pkg, "list", length(list), 1, units)
     tree = tree_hash(pkg)
     kept = kept_verdicts(pkg, file, list, sort(units), tree, only)
     why = invalid_all(pkg, list)
@@ -811,7 +858,9 @@ survivor and a sample of the kills again cold, `n` at a time. The rules:
     signature, a top-level statement) runs every unit.
   * Before the mutants, one smoke mutant runs cold: an `error` call at the start of each
     function that a mutant changes. If it is not CAUGHT, the units reach none of those
-    functions, and every mutant is UNKNOWN.
+    functions, and every mutant is UNKNOWN. If the package does not load with it, one of those
+    functions runs at load, so every unit reaches it: the mutants run, and every CAUGHT runs
+    again cold, because a warm include does not load the package again.
   * In a worker, each mutant is included into its module, tested with failfast, fastest unit
     first, and restored. The baseline runs again every 20 mutants and after the last. When it
     fails, every verdict since the last baseline that passed is UNKNOWN.
@@ -819,7 +868,8 @@ survivor and a sample of the kills again cold, `n` at a time. The rules:
     is UNKNOWN, and a new worker goes on. A cold run that passes its time limit, 600 s or
     MUTATE_TIME_LIMIT (`cold_limit`), is UNKNOWN too.
   * Every SURVIVED runs again cold, and the cold verdict counts. So do COLD_SAMPLE (10) of the
-    CAUGHT, at even steps. If one of those is not caught cold, every other warm kill is UNKNOWN.
+    CAUGHT, at even steps. If one of those is not caught cold, although the package loads with
+    it, every other warm kill is UNKNOWN.
   * A mutant of several files, of a file that defines a module, or that deletes a top-level
     statement runs cold, because an include cannot remove a definition. So does one that
     changes a struct, an abstract or primitive type or an @enum, because an include of it makes
@@ -834,7 +884,7 @@ function run_warm(pkg, file, units; n = 1, only = nothing)
     list = read_list(file)
     list isa String && (println(stderr, list); return 2)
     t0 = time()
-    announce("warm", length(list), n, units)
+    announce(pkg, "warm", length(list), n, units)
     # n processes at once: each runs one Julia thread and one BLAS thread
     n > 1 && (ENV["JULIA_NUM_THREADS"] = "1"; ENV["OPENBLAS_NUM_THREADS"] = "1")
     why = invalid_all(pkg, list)
@@ -892,6 +942,7 @@ function run_warm(pkg, file, units; n = 1, only = nothing)
     # the smoke mutant: if the units reach no function that a mutant changes, no verdict means anything
     torun = [[j["i"] for j in jobs]; [c[1] for c in colds]]
     smoke = isempty(torun) ? nothing : smoke_edits(pkg, list, torun)
+    at_load = false
     if !isempty(torun) && smoke === nothing
         say("smoke: none, because no mutant lies inside a function with a body")
     elseif smoke !== nothing
@@ -899,10 +950,15 @@ function run_warm(pkg, file, units; n = 1, only = nothing)
         bad = invalid(pkg, smoke)
         sv, sd = bad === nothing ? cold(pkg, smoke, units) : ("INVALID", bad)
         say("smoke: $sv — `$SMOKE` at the start of $nf functions that the mutants change")
-        if sv != "CAUGHT"
+        at_load = sv == "UNKNOWN" && endswith(sd, UNLOADED)
+        if at_load
+            # every unit reaches a function that runs at load; a mutant of it can stop the load,
+            # which a warm include does not see, so every warm kill runs again cold
+            say("smoke: a changed function runs while the package loads, so every warm kill runs again cold")
+        elseif sv != "CAUGHT"
             # the cause and the log, without the smoke mutant's edits
             log = match(r"log: (\S+)", sd)
-            cause = sv == "INVALID" ? sd : first(split(sd, "; "))
+            cause = sv == "INVALID" ? sd : last(split(sd, " — "))
             reason = (sv == "SURVIVED" ?
                       "the smoke mutant survived: the units reach none of the $nf functions that the mutants change" :
                       "the smoke mutant is $sv: $cause") * (log === nothing ? "" : "; log: $(log.captures[1])")
@@ -943,11 +999,13 @@ function run_warm(pkg, file, units; n = 1, only = nothing)
         @async drive_worker(pkg, share, warm_units, joinpath(dir, "worker-$k"), verdicts, spent, ended)
     end
     # every survivor runs again cold, and the cold verdict counts; so does a sample of the warm
-    # kills, at even steps through the list: one that is not caught cold means a worker can invent
-    # kills, so no unchecked warm kill counts
+    # kills, at even steps through the list, or every one with `at_load`: one that is not caught
+    # cold, although the package loads with it, means a worker can invent kills, so no unchecked
+    # warm kill counts
     survivors = [j for j in jobs if verdicts[j["i"]][1] == "SURVIVED"]
     kills = [j for j in jobs if verdicts[j["i"]][1] == "CAUGHT"]
-    sample = kills[unique(round.(Int, range(1, length(kills); length = min(COLD_SAMPLE, length(kills)))))]
+    ncheck = at_load ? length(kills) : min(COLD_SAMPLE, length(kills))
+    sample = kills[unique(round.(Int, range(1, length(kills); length = ncheck)))]
     append!(colds, [(j["i"], "SURVIVED $(j["warm"]), cold again", false) for j in survivors])
     append!(colds, [(j["i"], "CAUGHT $(j["warm"]), cold again", true) for j in sample])
     wrong = String[]
@@ -956,7 +1014,9 @@ function run_warm(pkg, file, units; n = 1, only = nothing)
         cv, cd = cold(pkg, list[i][2], units)
         verdicts[i] = (cv, cd * " — $note" * (startswith(note, "runs") ? "" : ": $cv"))
         progress("cold ", ncold[] += 1, length(colds), t0, cv, list[i][1])
-        was_kill && cv != "CAUGHT" && push!(wrong, list[i][1])
+        # a warm include does not load the package again, so a mutant that stops the load can be
+        # caught warm; that says nothing about the other warm kills
+        was_kill && cv != "CAUGHT" && !endswith(cd, UNLOADED) && push!(wrong, list[i][1])
     end
     again = length(survivors)
     if !isempty(wrong)
@@ -1024,16 +1084,15 @@ function main(args)
     isempty(units) && (println("No unit to run."); return 2)
     mode == "--list" && return run_list(pkg, args[3], units; only)
     mode == "--warm" && return run_warm(pkg, args[3], units; n, only)
-    announce("edit", 1, 1, units)
+    announce(pkg, "edit", 1, 1, units)
     edits = Edit[(args[2], args[3], args[4], nothing)]
     why = invalid(pkg, edits)
     why === nothing || (say("\nINVALID — $why"); return 3)
     copy = fresh_copy(pkg)
     apply!(copy, edits)
     what = describe(edits)
-    code, _ = run_units(copy, units; failfast = true)
-    code === nothing && (say("\nUNKNOWN — the time limit of $(round(Int, cold_limit())) s, so no verdict: $what"); return 3)
-    code in (0, 1) || (say("\nUNKNOWN — run-tests.jl exited $code, so no verdict: $what"); return 3)
+    code, _, why = run_units(copy, units; failfast = true)
+    why === nothing || (say("\nUNKNOWN — $why, so no verdict: $what"); return 3)
     say("\n", code == 0 ? "SURVIVED — no unit sees the mutant" : "CAUGHT", ": $what")
     return 0
 end

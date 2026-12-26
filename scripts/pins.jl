@@ -7,8 +7,9 @@
 # `src/` and `ext/`. The run is on a copy under ~/Research/.scratch/mutants/: the branch's tree with
 # `src/` and `ext/` of the base. The package itself is never touched. A <unit> is as for
 # run-tests.jl; without units, the units that the diff against origin/main reaches are run. The
-# verdict is one for all units: PINS when every unit passes, FAILS when one fails. For a verdict
-# per test file, run one unit per call.
+# verdict is one for all units: PINS when every unit passes, FAILS when one fails, UNKNOWN when no
+# test ran, because the test environment or the package with the base's code does not load. For a
+# verdict per test file, run one unit per call.
 
 module Mutate
 include(joinpath(@__DIR__, "mutate.jl"))
@@ -43,8 +44,8 @@ function main(args)
     dirs = put_base!(copy, pkg, base)
     what = "$(join(dirs, " and ")) of $base under the branch's tests"
     # the time limit is for a mutant; a run of the branch's tests on the base has none
-    code, _ = Mutate.run_units(copy, units; limit = Inf)
-    code in (0, 1) || (println("\nUNKNOWN — run-tests.jl exited $code, so no verdict: $what"); return 3)
+    code, _, why = Mutate.run_units(copy, units; limit = Inf)
+    why === nothing || (println("\nUNKNOWN — $why, so no verdict: $what"); return 3)
     println("\n", code == 0 ? "PINS — every unit passes on $base" : "FAILS on $base", ": $what")
     return 0
 end

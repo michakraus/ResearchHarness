@@ -52,6 +52,10 @@
 # `julia +1.11 run-tests.jl` on a worktree that 1.13 resolved — the run goes to a copy without that
 # manifest under ~/Research/.scratch/tests/copies/, removed after the run. Pkg would otherwise
 # resolve the manifest again and write it into the package. The selection comes from the package.
+#
+# With RUN_TESTS_STATE=<file>, a path where no file is, the test process records in that file how
+# far it came (`state_code`). Exit 1 alone does not say whether a test ran, so mutate.jl and pins.jl
+# read the file.
 
 include(joinpath(@__DIR__, "test-layout.jl"))
 # copy-tree.jl defines a `main` of its own
@@ -206,6 +210,33 @@ function named(entries, args; groups = GROUP_NAMES)
 end
 
 """
+The code that records in the file `state` how far the test process of `pkg` came. The process runs
+it in the test environment, before the first test:
+
+  * no file: the test environment did not load, so no test ran;
+  * `began`: the tests began. A process that a signal ends leaves this state too;
+  * `unloaded`: the process failed, and the package does not load, so no test saw its code. The
+    callback runs after a load that succeeds. A failing process that never loaded the package, such
+    as one whose units test it in a process of their own, tries the load at its exit, in a new
+    process: a second load of a package whose `__init__` failed gives no error in the same one.
+
+The workers of a `--jobs` run share the file: a worker that starts late keeps an `unloaded`.
+"""
+function state_code(pkg, state)
+    project = TOML.parsefile(joinpath(pkg, "Project.toml"))
+    id = "Base.PkgId(Base.UUID($(repr(project["uuid"]))), $(repr(project["name"])))"
+    return """
+    let loaded = Ref(false), load = `\$(Base.julia_cmd()) --startup-file=no --project=\$(Base.active_project()) -e $(repr("Base.require($id)"))`
+        isfile($(repr(state))) || write($(repr(state)), "began")
+        push!(Base.package_callbacks, key -> (key == $id && (loaded[] = true); nothing))
+        atexit() do code
+            code == 0 || loaded[] || success(load) || write($(repr(state)), "unloaded")
+        end
+    end
+    """
+end
+
+"""
 The script that runs `entries` in one process. As worker `worker` of a `--jobs` run, it runs each
 file whose claim, a directory under `claims`, it makes first, and names itself in the log and in
 each line of `times`. The workers resolve the test environment one at a time, under a lock beside
@@ -225,6 +256,7 @@ function driver(pkg, entries, times; worker = nothing, claims = nothing)
         println(io, "mkpidlock(TestEnv.activate, $(repr(joinpath(dirname(claims), "activate.pid"))); stale_age = 600)")
         println(io, "using Test")
     end
+    haskey(ENV, "RUN_TESTS_STATE") && print(io, state_code(pkg, ENV["RUN_TESTS_STATE"]))
     println(io, "const TIMES = open($(repr(times)), \"w\")")
     println(io, "fresh() = Core.eval(Main, :(module \$(gensym(:Unit)) using Test end))")
     # `mkdir` fails with EEXIST where the directory exists, so exactly one worker claims each
@@ -428,6 +460,11 @@ function main(args)
     end
     if sel === :full
         call = isempty(test_args) ? "Pkg.test()" : "Pkg.test(; test_args = $(repr(test_args)))"
+        if haskey(ENV, "RUN_TESTS_STATE")
+            hook = joinpath(dir, "$name-$stamp-state.jl")
+            write(hook, state_code(root, ENV["RUN_TESTS_STATE"]))
+            call = "Pkg.test(; test_args = $(repr(test_args)), julia_args = $(repr(["--load=$hook"])))"
+        end
         cmd = `$(Base.julia_cmd()) --startup-file=no --project=$root -e "using Pkg; $call"`
         println("$name: full suite, $call — ", join(why, "; "))
         # the files that the rest of the diff reaches: the default units of mutate.jl and pins.jl
