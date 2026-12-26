@@ -29,11 +29,13 @@ import http.client
 import importlib
 import json
 import math
+import os
 import pathlib
 import platform
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 from dataclasses import dataclass
@@ -838,13 +840,15 @@ def evaluate_dataset_one(
         if not item.positive:
             random_false_alarms += flagged_chunks
 
+    seeded_total_chunks = 0
     seeded_stage3 = 0
     seeded_hits = 0
     cat_hits: dict[str, int] = {}
     cat_totals: dict[str, int] = {}
     for item in seeded_items:
         cat_totals[item.category] = cat_totals.get(item.category, 0) + 1
-        _, pairs = _chunks_for_dataset_item(item, use_prefilter=use_prefilter)
+        item_total, pairs = _chunks_for_dataset_item(item, use_prefilter=use_prefilter)
+        seeded_total_chunks += item_total
         seen, _, target_hit, last_ver = _classify_item_chunks(
             pairs, model=model, criterion=criterion, ollama_url=ollama_url
         )
@@ -857,7 +861,7 @@ def evaluate_dataset_one(
 
     wall = time.perf_counter() - t0
     total_stage3 = random_stage3 + seeded_stage3
-    total_chunks = random_total + len(seeded_items)
+    total_chunks = random_total + seeded_total_chunks
     d1_pass = random_stage3 > 0 and (random_false_alarms / random_stage3) < D1_MAX_FALSE_ALARM_RATE
     d2_pass = bool(seeded_items) and (seeded_hits / len(seeded_items)) > D2_MIN_HIT_RATE
     by_cat = {cat: (cat_hits.get(cat, 0), tot) for cat, tot in sorted(cat_totals.items())}
@@ -1054,13 +1058,24 @@ def format_measurement_markdown(runs: Sequence[MeasureRun], *, criterion: str) -
 
 
 def _prepare_output_path(out_path: pathlib.Path) -> None:
-    """Validate `out_path` and ensure its parent directory exists before running child measurements."""
+    """Validate `out_path`, ensure its parent exists, and probe writeability before child runs."""
     if out_path.exists() and not out_path.is_file():
         raise harness.HarnessError(f"output path is a directory or non-regular file: {out_path}")
+    if out_path.is_symlink() and not out_path.exists():
+        raise harness.HarnessError(f"output path is a broken symlink: {out_path}")
     try:
         out_path.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise harness.HarnessError(f"cannot create output directory {out_path.parent}: {exc}") from None
+    try:
+        if out_path.exists():
+            fd = os.open(out_path, os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK)
+            os.close(fd)
+        else:
+            with tempfile.NamedTemporaryFile(dir=out_path.parent, prefix=".screen-pdf-probe-", delete=True):
+                pass
+    except OSError as exc:
+        raise harness.HarnessError(f"cannot write measurement report {out_path}: {exc}") from None
 
 
 def run_cold_measurements(
