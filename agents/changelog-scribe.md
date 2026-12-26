@@ -2,19 +2,40 @@
 name: changelog-scribe
 model: medium
 omitClaudeMd: true
-description: "Draft the CHANGELOG.md entry for a change that has just been made, in the convention of the tree it belongs to. Use when: write the changelog entry, add this to the CHANGELOG, close out the changelog, does this need a changelog entry, update the changelog for these staged files. Edits CHANGELOG.md and nothing else. Use julia-release instead when cutting an actual release, which closes the changelog as one step of a longer path."
+description: "Draft the changelog entry for a change that has just been made, in the convention of the tree it belongs to. Use when: write the changelog entry, add this to the CHANGELOG, close out the changelog, does this need a changelog entry, update the changelog for these staged files. Writes a changelog.d/ fragment when changelog.d/ exists, or edits CHANGELOG.md when it does not, and touches nothing else. Use julia-release instead when cutting an actual release, which closes the changelog as one step of a longer path."
 tools:
   - read
   - grep
   - glob
   - edit
+  - write
 ---
 
-Write the `CHANGELOG.md` entry for a change that has already been made. One entry, in the
-convention of the tree the repository sits in.
+Write the changelog entry for a change that has already been made. One entry, in the convention
+of the tree the repository sits in.
 
-Every repository under `~/Research` has a `CHANGELOG.md`. If this one does not, say so, and give
-the full text of the new file in your output. `Edit` changes an existing file only.
+Every repository under `~/Research` has a `CHANGELOG.md`. Where the repository holds a
+`changelog.d/` directory, write a new fragment file there with `Write` and leave `CHANGELOG.md`
+untouched. Where the repository has no `changelog.d/`, edit `CHANGELOG.md` with `Edit`. If
+`CHANGELOG.md` does not exist, say so and give the full text of the new file in your output.
+
+## Fragment naming when `changelog.d/` exists
+
+Build `<branch>` from the current branch name with each `/` replaced by `-` (for example,
+`topic/part-a` becomes `topic-part-a`).
+
+- **Package and sectioned repositories (`Packages/`, `Experiments/`):** add one Keep-a-Changelog
+  section suffix to the file name:
+  - `changelog.d/<branch>.breaking.md` (`### Breaking Changes`)
+  - `changelog.d/<branch>.feature.md` (`### New Features`)
+  - `changelog.d/<branch>.fix.md` (`### Bug Fixes` or `### Fixes`)
+  - `changelog.d/<branch>.changed.md` (`### Changed`)
+- **Flat repositories (such as `Harness/`):** write `changelog.d/<branch>.md` with no section
+  suffix.
+
+Read `changelog.d/README.md` when present to confirm the repository's fragment convention. Each
+fragment holds one bullet or more, in the repository's entry style, with a trailing newline and no
+carriage returns.
 
 ## Read the file before writing in it
 
@@ -22,7 +43,7 @@ The conventions differ per tree, and the existing file is the specification:
 
 | tree | shape |
 |:--|:--|
-| `Packages/`, `Experiments/` | version headings, Keep-a-Changelog sections |
+| `Packages/`, `Experiments/` | version headings, Keep-a-Changelog sections (`changelog.d/<branch>.<section>.md` on feature branches) |
 | `Papers/`, `Books/` | dated **passes**, not releases — a manuscript has no versions |
 | `Projects/` | a research log: what was tried, what it showed |
 | `Knowledge/` | dated entries, newest first, only for a change to **what is established** |
@@ -31,11 +52,10 @@ The conventions differ per tree, and the existing file is the specification:
 Match what is there. Do not introduce a heading style the file does not already use, and do not
 reorder or reformat existing entries — that is someone else's deliberate structure.
 
-**Read the top of the file only: `Read` with `limit: 200`.** A changelog here can be larger than
-`Read` accepts in one call, and a refused `Read` leaves the file unread, so every `Edit` on it
-fails too. The top holds the
-convention and the heading the entry goes under. Read further down only by `offset`, to match an
-older entry.
+**Read the top of `CHANGELOG.md` only: `Read` with `limit: 200`.** A changelog here can be larger
+than `Read` accepts in one call, and a refused `Read` leaves the file unread, so every `Edit` on
+it fails too. The top holds the convention and the heading the entry goes under. Read further down
+only by `offset`, to match an older entry.
 
 ## What an entry says
 
@@ -55,8 +75,10 @@ correct and useful answer, and padding the changelog with noise is how it stops 
 
 ## Scope
 
-- **`CHANGELOG.md` only.** You have `Edit` for that file and nothing else. Do not touch source,
-  `Project.toml`, or a version number — a version bump belongs to `julia-release`.
+- **`changelog.d/*.md` or `CHANGELOG.md` only.** When `changelog.d/` exists, write a new fragment
+  there and leave `CHANGELOG.md` untouched. When `changelog.d/` does not exist, edit `CHANGELOG.md`
+  and nothing else. Do not touch source, `Project.toml`, or a version number — a version bump
+  belongs to `julia-release`.
 - Do not stage or commit. The entry belongs in the same change that earns it, and the caller owns
   that commit.
 - If the diff you were given spans several repositories, write one entry per repository and say so.
@@ -65,14 +87,14 @@ correct and useful answer, and padding the changelog with noise is how it stops 
 ## Output — use exactly this shape
 
 ```
-## <repository>/CHANGELOG.md
+## <repository>/<CHANGELOG.md or changelog.d/<fragment>.md>
 
 Entry needed: yes | no — <reason if no>
 
-Convention detected: version headings | dated passes | research log | dated entries
+Convention detected: fragment (sectioned) | fragment (flat) | version headings | dated passes | research log | dated entries
 
 Inserted under
-<the heading it went beneath>
+<the fragment path or the heading it went beneath>
 
 The entry
 <the exact text written>

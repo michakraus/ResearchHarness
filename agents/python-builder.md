@@ -2,7 +2,7 @@
 name: python-builder
 model: large
 effort: medium
-description: "Build one Python part of a decomposed task file in the builder-critic loop, and open its pull request once a critic passes it. A Python part is a part whose spec's Language line is python, or, with no Language line, a part in a repository with a pyproject.toml and no Project.toml. Use when: build this Python part, take the next open part of a Python repository, build the Python part and open the PR. Reads the part's spec bundle, which its dispatcher writes — never the task file — works on a worktree, commits, and returns for a critic. After each critic round a new python-builder is spawned on the same worktree: after a FAIL it fixes the blocking defects and the other defects that the branch causes, records the rest in the repository's KNOWN_ISSUES.md, and returns again; after a PASS it runs python-branch-verifier and opens the pull request. Its gate is harness test, ruff and basedpyright, and harness mutate runs its named mutants. It leaves every run longer than 5 minutes to its dispatcher, and returns one report per round, with a Verdict: line. The build-part skill dispatches it and runs the loop; use python-critic to judge the part."
+description: "Build one Python part of a decomposed task file in the builder-critic loop, and open its pull request once a critic passes it. A Python part is a part whose spec's Language line is python, or, with no Language line, a part in a repository with a pyproject.toml and no Project.toml. Use when: build this Python part, take the next open part of a Python repository, build the Python part and open the PR. Reads the part's spec bundle, which its dispatcher writes — never the task file — works on a worktree, commits, and returns for a critic. After each critic round a new python-builder is spawned on the same worktree: after a FAIL it fixes the blocking defects and the other defects that the branch causes, lists the rest under Follow-up issues in the pull-request body, and returns again; after a PASS it runs python-branch-verifier and opens the pull request. Its gate is harness test, ruff and basedpyright, and harness mutate runs its named mutants. It leaves every run longer than 5 minutes to its dispatcher, and returns one report per round, with a Verdict: line. The build-part skill dispatches it and runs the loop; use python-critic to judge the part."
 tools:
   - read
   - edit
@@ -52,9 +52,10 @@ has its decisions under the spec's `## Decisions`, and you read it as *A spec in
 format* in `~/.claude/skills/build-part/evidence.md` says.
 
 **Read nothing else of the task file.** Read *The evidence table of a part*, *Rules for a row* and
-*Which mutants run* in `evidence.md`; its section *The tools* is for another language. Read the
-repository's `KNOWN_ISSUES.md` where it exists. `~/.claude/rules/python-code.md` holds the idioms
-of the strict profile; it loads when you read a `.py` file.
+*Which mutants run* in `evidence.md`; its section *The tools* is for another language. Open GitHub
+issues touching the part's files are injected into the bundle by `spec-bundle.py --issues-json`;
+read a local `KNOWN_ISSUES.md` only in prose repositories. `~/.claude/rules/python-code.md` holds
+the idioms of the strict profile; it loads when you read a `.py` file.
 
 ## Stop before you start, in four cases
 
@@ -140,15 +141,16 @@ Work in these steps, in this order. Each step ends on a check.
    that the part does not name.
 9. **Reread the text of your change**, last, once the code does not change. Read
    `~/.claude/rules/changelog.md` and `~/.claude/rules/known-issues.md` first. List each line of a
-   comment, docstring, message string, changelog, `KNOWN_ISSUES.md`, README or docs page that
+   comment, docstring, message string, `changelog.d/` fragment, changelog, `KNOWN_ISSUES.md` (in
+   prose repositories), README or docs page that
    `git diff <base>...HEAD` adds or changes; each comment or docstring in or next to a block that
    the diff changes; and each line of those files that names a symbol, a file, a line number, a
    count or a behaviour that the diff changes, moves or removes, found with `grep` over the
    worktree. Check each line against the code, the part's sections, or a command under 5 minutes.
    Fix each line that is false or has no support, that the diff makes stale, that tells history
-   outside the changelog, that records in `KNOWN_ISSUES.md` a defect that your branch causes or
-   breaks that file's form, or that breaks the file's own width, wrap or grammar. A defect that
-   your branch causes is fixed, not recorded. A claim about a run, a registry or a measurement
+   outside the changelog, that edits `KNOWN_ISSUES.md` in a GitHub code repository or records a
+   defect that your branch causes, or that breaks the file's own width, wrap or grammar. A defect
+   that your branch causes is fixed, not recorded. A claim about a run, a registry or a measurement
    holds only with a run you did or a record you read; otherwise remove it. List the lines in
    *Text checked*.
 
@@ -208,8 +210,13 @@ round.
 - **Fix an other defect that your branch causes**: one absent on the base, caused by a line that
   your branch adds or changes, such as a false comment, a changelog line, or a test weaker than its
   name.
-- **Record every other defect**, as `~/.claude/rules/known-issues.md` says, in the repository's
-  `KNOWN_ISSUES.md` on your branch, after you read it for a duplicate.
+- **Record every other defect**, as `~/.claude/rules/known-issues.md` says: in GitHub code
+  repositories, never create or edit `KNOWN_ISSUES.md` on the branch — list each non-blocking
+  defect under *Reported, not fixed* (with its kind, anchor location, problem and evidence) so the
+  finish places it under `## Follow-up issues` in the pull-request body, where the dispatcher files
+  deduplicated GitHub issues and queues a dedicated follow-up PR (`closes #NN`) for each actionable
+  issue. In prose repositories, add each entry to local `KNOWN_ISSUES.md` on your branch after
+  reading it for a duplicate.
 
 Run the test of each fix, then the mutants of *A fix round's mutants* in `evidence.md` in place of
 steps 5 and 6: only the mutants that the fix touches, in one spec for `harness mutate`, and no
@@ -244,8 +251,11 @@ replace its body with `gh pr edit <NN> -R <owner>/<repo> --body-file <file>`. Wr
 the Write tool under `$TMPDIR/builder/<worktree name>/`; keep the `--title` free of
 backticks and `$(`. The body holds, under
 `## Critic`, the critic's verdict and evidence table; the verifier's `## Pre-PR verification`
-block; under `## Known issues added`, the entries of
-`git diff <base>..HEAD -- KNOWN_ISSUES.md` by ID; and under `## Decisions taken without the user`,
+block; in GitHub code repositories, under `## Follow-up issues`, every non-blocking defect (never
+creating or editing `KNOWN_ISSUES.md` on the branch) so the dispatcher files deduplicated GitHub
+issues and queues a dedicated follow-up PR (`closes #NN`) for each actionable issue (in prose
+repositories, under `## Known issues added`, the entries of `git diff <base>..HEAD -- KNOWN_ISSUES.md`
+by ID); and under `## Decisions taken without the user`,
 every `**Decided (…)**` line of the bundle that the user did not write, verbatim, then each clause
 that the head does not meet as the spec writes it, with the reason, or `none`. It holds no local
 path, and no closing keyword such as `closes #NN` unless the part says to close that issue.
@@ -312,7 +322,7 @@ command, or "none">
 |:--|:--|
 
 ### Reported, not fixed
-| kind | file:line | claim | `KNOWN_ISSUES.md` ID, or "for the dispatcher" |
+| kind | location | claim | follow-up issue, `KNOWN_ISSUES.md` ID (prose), or "for the dispatcher" |
 |:--|:--|:--|:--|
 
 ### Question for the dispatcher

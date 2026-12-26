@@ -14,7 +14,7 @@ too, so that a defect of the first design costs no round after the PASS. The ver
 diff against the merge base and runs a pass of numbered points on the diff only, for example
 correctness, type piracy and ambiguities with the
 [dispatch delta](static-checks.md#what-a-change-adds-to-the-method-table), type instability,
-avoidable allocations, stale comments, and history outside the `CHANGELOG.md`. In a Python
+avoidable allocations, stale comments, and history outside the changelog. In a Python
 repository, [`python-branch-verifier`](../components/agents.md#python-branch-verifier) runs the
 same kind of pass with the checks of the strict profile, the tests that the diff reaches,
 `shellcheck`, `actionlint` and the text that the diff makes stale. Either verifier fixes what it
@@ -31,8 +31,8 @@ stops the pull request until it is fixed and the verifier has run again.
 
 The verifier does not run the suite: the loop ran it beside the critic. For a missing changelog
 entry it names [`changelog-scribe`](../components/agents.md#changelog-scribe), which writes the
-entry in the convention of the repository. In the Harness, `python-branch-verifier` writes the
-missing fragment in `changelog.d/` itself.
+entry in the convention of the repository. In a repository with `changelog.d/`, `python-branch-verifier`
+writes the missing fragment itself.
 
 ## The text of a pull request
 

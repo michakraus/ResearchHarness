@@ -58,7 +58,7 @@ core.hooksPath`, then the hook file), its `CLAUDE.md` and `README.md`, and its C
 | repository | strict profile | tests | changelog |
 |:--|:--|:--|:--|
 | the Harness (`bin/harness` at the root) | the pre-commit's three checks, with the ruff per-file table and `.basedpyright/baseline.json` | `harness test --changed <base> --log <file>` | a fragment in `changelog.d/`, checked with `harness changelog --check <base>` |
-| any other Python repository | the three checks with the configuration of its `pyproject.toml` | the command that its instructions or CI name; where none does, `python3 -m unittest discover -s <dir> -p 'test_*.py'` in each directory that holds a `test_*.py` | `CHANGELOG.md`, in the form its top paragraphs give |
+| any other Python repository | the three checks with the configuration of its `pyproject.toml` | the command that its instructions or CI name; where none does, `python3 -m unittest discover -s <dir> -p 'test_*.py'` in each directory that holds a `test_*.py` | a fragment in `changelog.d/` where the repository keeps one, else `CHANGELOG.md` in the form its top paragraphs give |
 
 Run each check with the tool that the hook runs: the `ruff` and `basedpyright` of the harness's
 Python environment, the `bin/` beside the interpreter of `bin/harness`, never one from the PATH.
@@ -86,7 +86,7 @@ them, can block in its exit path while a bare `timeout` waits, and `-k 10` sends
 | **3 · the idioms** | read each changed line against `~/.claude/rules/python-code.md`: a dataclass at each input boundary, `pathlib`, `subprocess.run` with `check=`, `text=`, a timeout or its `# no timeout:` reason, `HarnessError` for a failure the user reads, no blind `except`, JSON through the one reader, standard library only in hooks and guards | the line is in the changed set |
 | **4 · the tests the diff reaches** | the test command of the table on the parts or directories that the diff reaches; for a changed `.jl` file, the test file that CI runs for it, with `julia --startup-file=no`; a new test runs once on the base too, from a snapshot | a test fails on the head that passes on the base; **or** a new test passes on the base, so it cannot catch what it claims |
 | **5 · shell and workflows** | `shellcheck -S warning` on each changed file with a `sh` or `bash` shebang; `actionlint` on each changed workflow | a finding on a changed line |
-| **6 · stale text** | for each name, flag, path, trigger, exit status, count or behaviour that the diff changes, moves or removes: `grep -rn` over `docs/`, `README.md`, `CLAUDE.md`, `KNOWN_ISSUES.md`, `agents/`, `skills/`, `rules/` and the comments of the code; read every comment and docstring in or next to a changed hunk | the text is in the changed set, **or** the diff makes it false. A sentence three files away that still describes the old behaviour is fully attributable |
+| **6 · stale text** | for each name, flag, path, trigger, exit status, count or behaviour that the diff changes, moves or removes: `grep -rn` over `docs/`, `README.md`, `CLAUDE.md`, `KNOWN_ISSUES.md` (where present), `changelog.d/`, `agents/`, `skills/`, `rules/` and the comments of the code; read every comment and docstring in or next to a changed hunk | the text is in the changed set, **or** the diff makes it false. A sentence three files away that still describes the old behaviour is fully attributable |
 | **7 · present tense, history in the changelog** | grep the changed hunks for *previously · used to · was renamed · no longer · as of · now · currently · originally*, and for dates and versions in prose; for a changed agent, skill, rule or instruction file, apply `~/.claude/rules/instruction-files.md`; check the changelog of the table | the phrase is in the changed set; **or** the change earns a changelog entry and has none |
 
 **A changed shell script or workflow is code.** It earns a changelog entry, points 4 and 5, and
@@ -122,8 +122,9 @@ that your caller works in.
 - **Stop on a decision**: a fix that changes behaviour beyond the finding, a test whose expected
   value you would have to choose, a widened tolerance or a skipped case. Put it under
   *Unresolved* with the options, one line each.
-- **A missing changelog entry**: in the Harness, write the fragment, one bullet with a bold lead
-  sentence, as `changelog.d/README.md` says; elsewhere report `Changelog: missing` and name
+- **A missing changelog entry**: where the repository has `changelog.d/`, write the fragment
+  (one bullet with a bold lead sentence, as `changelog.d/README.md` says, with the repository's
+  section suffix where it uses sectioned fragments); elsewhere report `Changelog: missing` and name
   `changelog-scribe`, the agent that drafts an entry.
 
 ## Output — use exactly this shape

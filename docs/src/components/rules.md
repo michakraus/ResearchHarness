@@ -61,32 +61,39 @@ ASD-STE100 Simplified Technical English.
 
 ## `changelog`
 
-This rule says how to write an entry in a `CHANGELOG.md`. It loads on the path
-`**/CHANGELOG.md`.
+This rule says how to write a changelog entry. It loads on the paths `**/CHANGELOG.md` and
+`**/changelog.d/*.md`.
 
 Every repository of the research tree has a `CHANGELOG.md`, and the changelog is the one place
-for history. An entry goes in the same change that earns it, and it says what changed and why
-that matters to a user. The rule lists the traps: write the entry from the artefact, not from the
-plan; check a file count against the merge result; and run each new test against `origin/main`
-before the entry says that it fails there. A released entry is never corrected. A later entry
-records the change. An open question is not an entry: a known defect goes to `KNOWN_ISSUES.md`.
-The `changelog-scribe` agent writes an entry in the right form.
+for history. Code repositories use `changelog.d/` fragments on feature pull requests (with
+Keep-a-Changelog section suffixes in package and sectioned repositories, or `<branch>.md` in flat
+repositories) and forbid direct edits to `CHANGELOG.md` on feature branches; `harness changelog
+--root <dir> --apply` folds fragments at release or rollup time. Prose repositories without
+`changelog.d/` edit `CHANGELOG.md` directly. An entry goes in the same change that earns it, and
+it says what changed and why that matters to a user. The rule lists the traps: write the entry from
+the artefact, not from the plan; check a file count against the merge result; and run each new test
+against `origin/main` before the entry says that it fails there. A released entry is never
+corrected. A later entry records the change. An open question is not an entry: in GitHub code
+repositories a known defect goes to GitHub issues, and in prose repositories it goes to local
+`KNOWN_ISSUES.md`. The `changelog-scribe` agent writes an entry in the right form.
 
 ## `known-issues`
 
-This rule says what a repository's `KNOWN_ISSUES.md` holds and the form of an entry. It loads on
-the path `**/KNOWN_ISSUES.md`.
+This rule splits known-issue tracking between GitHub code repositories and prose repositories. It
+loads on the path `**/KNOWN_ISSUES.md`.
 
-The file holds each finding that has evidence and that its pull request does not fix. The
-entries are in the present tense. A defect that the branch itself causes stays out, because the
-branch fixes it. A limit of a form that the plan decided goes in, because a clause of the spec
-prescribes the form; its `found` field names the clause. The file exists only when it has an entry.
-Each entry has a stable ID that is never used again, a heading `### <ID> · <problem>`, and the
-fields `location`, `evidence`, `kind` and `found`. The rule gives the values of `kind`. An entry
-cites a place in the code by the file's path and an anchor, a text that occurs once in the file,
-not by a line number, so that the citation does not move when the file grows. An entry
-leaves the file when its fix merges, and the changelog entry of the fix names its ID. Every agent
-reads the file before it adds an entry.
+In GitHub code repositories, known issues live on GitHub Issues with `kind:` labels and anchor
+citations; feature pull requests never edit `KNOWN_ISSUES.md`, and builders list non-blocking
+defects under `## Follow-up issues` in the pull-request body so the dispatcher files deduplicated
+GitHub issues and queues dedicated follow-up PRs. In prose repositories (including `Reports/` even
+on GitHub), local `KNOWN_ISSUES.md` holds each finding that has evidence and that its change does
+not fix. In both, entries are in the present tense, a defect that the branch itself causes is fixed
+rather than recorded, a plan-decided limit goes in naming the clause, and code citations name a
+file path and an anchor that occurs once in the file rather than a line number. In local
+`KNOWN_ISSUES.md`, the file exists only when it has an entry, each entry has a stable ID that is
+never reused, a heading `### <ID> · <problem>`, and the fields `location`, `evidence`, `kind` and
+`found`; an entry leaves the file when its fix merges, and every agent reads the file before adding
+an entry.
 
 ## `generated-hooks-and-workflows`
 

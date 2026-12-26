@@ -6,6 +6,7 @@ permission:
   edit:
     "*": deny
     "**/CHANGELOG.md": allow
+    "**/changelog.d/*.md": allow
   bash: deny
   task: deny
   webfetch: deny
