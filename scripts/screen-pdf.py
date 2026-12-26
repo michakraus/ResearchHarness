@@ -373,21 +373,33 @@ def _parse_page_spans(page_num: int, page_dict: object) -> list[Span]:
     return spans
 
 
+def _load_pymupdf() -> object:
+    """Import PyMuPDF via `pymupdf`, falling back to legacy `fitz` when absent."""
+    try:
+        return importlib.import_module("pymupdf")
+    except ModuleNotFoundError as exc:
+        if exc.name != "pymupdf":
+            raise harness.HarnessError(
+                f"PyMuPDF failed to import ({exc}); check pymupdf in the active Python environment"
+            ) from None
+    try:
+        return importlib.import_module("fitz")
+    except ImportError as exc:
+        raise harness.HarnessError(
+            f"PyMuPDF is not installed ({exc}); install pymupdf in the active Python environment"
+        ) from None
+
+
 def extract_pdf_spans(pdf_path: pathlib.Path) -> list[list[Span]]:
-    """Extract per-page `Span` lists from `pdf_path` using PyMuPDF (`fitz`)."""
+    """Extract per-page `Span` lists from `pdf_path` using PyMuPDF."""
     if pdf_path.is_dir():
         raise harness.HarnessError(f"PDF path is a directory, not a file: {pdf_path}")
     if not pdf_path.is_file():
         raise harness.HarnessError(f"PDF not found: {pdf_path}")
-    try:
-        fitz_mod = importlib.import_module("fitz")
-    except ImportError as exc:
-        raise harness.HarnessError(
-            f"PyMuPDF (fitz) is not installed ({exc}); install pymupdf in the active Python environment"
-        ) from None
-    open_fn = getattr(fitz_mod, "open", None)
+    pymupdf_mod = _load_pymupdf()
+    open_fn = getattr(pymupdf_mod, "open", None)
     if not callable(open_fn):
-        raise harness.HarnessError("PyMuPDF (fitz) module has no callable `open`")
+        raise harness.HarnessError("PyMuPDF module has no callable `open`")
     try:
         doc = open_fn(str(pdf_path))
     except (OSError, RuntimeError, ValueError) as exc:
@@ -590,6 +602,7 @@ def classify_chunk(
                 {"role": "user", "content": text},
             ],
             "stream": False,
+            "think": False,
             "logprobs": True,
             "top_logprobs": 10,
             "options": {"temperature": 0.0, "num_predict": 512},

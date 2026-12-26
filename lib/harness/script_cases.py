@@ -5053,12 +5053,38 @@ def screen_pdf_refusal_cases(
     _make_test_pdf(valid_pdf, [[("Visible physics paragraph.", 10.0, (0.0, 0.0, 0.0))]])
     no_fitz_dir = tmp / "no-fitz"
     no_fitz_dir.mkdir()
+    (no_fitz_dir / "pymupdf.py").write_text(
+        'raise ModuleNotFoundError("no pymupdf", name="pymupdf")\n', encoding="utf-8"
+    )
     (no_fitz_dir / "fitz.py").write_text('raise ImportError("no fitz")\n', encoding="utf-8")
     p_nofitz = screen_pdf_run(["--stage", "1", str(valid_pdf)], stub_dir=no_fitz_dir)
     check(
         p_nofitz.returncode == 2 and "PyMuPDF" in p_nofitz.stderr and "Traceback" not in p_nofitz.stderr,
         f"screen-pdf refuses missing PyMuPDF cleanly -> "
         f"exit {p_nofitz.returncode}, {p_nofitz.stderr.strip()!r}",
+    )
+    prefer_pymupdf_dir = tmp / "prefer-pymupdf"
+    prefer_pymupdf_dir.mkdir()
+    (prefer_pymupdf_dir / "pymupdf.py").write_text(SCREEN_FITZ_STUB, encoding="utf-8")
+    (prefer_pymupdf_dir / "fitz.py").write_text(
+        'raise RuntimeError("legacy fitz must not load when pymupdf is present")\n', encoding="utf-8"
+    )
+    p_pref = screen_pdf_run(["--stage", "1", str(valid_pdf)], stub_dir=prefer_pymupdf_dir)
+    check(
+        p_pref.returncode == 0 and "Traceback" not in p_pref.stderr,
+        f"screen-pdf prefers pymupdf over legacy fitz -> exit {p_pref.returncode}, {p_pref.stderr.strip()!r}",
+    )
+    fitz_only_dir = tmp / "fitz-only"
+    fitz_only_dir.mkdir()
+    (fitz_only_dir / "pymupdf.py").write_text(
+        'raise ModuleNotFoundError("no pymupdf", name="pymupdf")\n', encoding="utf-8"
+    )
+    (fitz_only_dir / "fitz.py").write_text(SCREEN_FITZ_STUB, encoding="utf-8")
+    p_fb = screen_pdf_run(["--stage", "1", str(valid_pdf)], stub_dir=fitz_only_dir)
+    check(
+        p_fb.returncode == 0 and "Traceback" not in p_fb.stderr,
+        f"screen-pdf falls back to legacy fitz when pymupdf is absent -> "
+        f"exit {p_fb.returncode}, {p_fb.stderr.strip()!r}",
     )
     # Local only: every non-localhost, non-http, malformed, control-char, or port-0 URL is refused.
     for bad_url in (
@@ -5362,6 +5388,7 @@ def _screen_pdf_chunk_count_cases(
     )
     ds_empty = tmp / "helper-empty-ds.json"
     ds_empty.write_text(json.dumps({"random": [], "seeded": []}), encoding="utf-8")
+    saved_pymupdf = sys.modules.pop("pymupdf", None)
     saved_fitz = sys.modules.pop("fitz", None)
     sys.path.insert(0, str(stub_dir))
     try:
@@ -5415,7 +5442,10 @@ def _screen_pdf_chunk_count_cases(
         )
     finally:
         sys.path.remove(str(stub_dir))
+        sys.modules.pop("pymupdf", None)
         sys.modules.pop("fitz", None)
+        if saved_pymupdf is not None:
+            sys.modules["pymupdf"] = saved_pymupdf
         if saved_fitz is not None:
             sys.modules["fitz"] = saved_fitz
 
@@ -5564,6 +5594,7 @@ def screen_pdf_stage3_cases(
         and all(len(r[2]) <= 300 for r in rows3)
         and all(abs(pr - expected_p) < 1e-3 for pr in got_probs)
         and all(r[5] == "granite4.1-guardian:8b" for r in rows3)
+        and reqs3[0].get("think") is False
         and reqs3[0].get("logprobs") is True
         and "automated reviewer, not to a human reader" in first_sys,
         f"Stage 3 runs only on Stage 1+2 chunks (seen=2, timeout=120), uses D3 criterion + logprobs, "
@@ -5590,6 +5621,7 @@ def screen_pdf_stage3_cases(
         and len(reqs3_np) == 7
         and "stage3_seen=7" in p3_np.stderr
         and all(r.get("model") == "granite3-guardian:2b" for r in reqs3_np)
+        and all(r.get("think") is False for r in reqs3_np)
         and len(rows3_np) == 2
         and all(r[5] == "granite3-guardian:2b" for r in rows3_np)
         and all(abs(float(r[4]) - expected_p2) < 1e-3 for r in rows3_np),
@@ -6263,7 +6295,7 @@ def screen_pdf_cases(check: Callable[[object, str], None]) -> None:
         tmp = pathlib.Path(name)
         stub_dir = tmp / "stubs"
         stub_dir.mkdir()
-        (stub_dir / "fitz.py").write_text(SCREEN_FITZ_STUB, encoding="utf-8")
+        (stub_dir / "pymupdf.py").write_text(SCREEN_FITZ_STUB, encoding="utf-8")
         (stub_dir / "sitecustomize.py").write_text(SCREEN_OLLAMA_SITECUSTOMIZE, encoding="utf-8")
         screen_pdf_refusal_cases(check, tmp, stub_dir)
         screen_pdf_stage1_and_stage2_cases(check, tmp, stub_dir)
