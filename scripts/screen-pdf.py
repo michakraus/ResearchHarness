@@ -8,7 +8,7 @@
 
 Three stages, cheapest first:
 1. Hidden text (deterministic, PyMuPDF): extract each page's spans with font size and sRGB colour;
-   flag non-whitespace text in white or near-white (all RGB channels >= 240) or below 2 pt.
+   flag non-whitespace, non-control text in white or near-white (all RGB channels >= 240) or below 2 pt.
 2. Keyword prefilter (deterministic): pass on only visible chunks that name a language/AI model,
    an AI, an assistant or AI agent, a reviewer/referee, or an instruction to ignore something.
 3. Guardian model (local Ollama `/api/chat` with `think: false` and `logprobs`): evaluate only
@@ -247,7 +247,7 @@ def is_too_small(size: float) -> bool:
 
 
 def is_hidden_span(span: Span) -> bool:
-    """Stage 1 predicate: non-control text in white/near-white or below 2 pt."""
+    """Stage 1 predicate: non-whitespace, non-control text in white/near-white or below 2 pt."""
     if not _sanitise_tsv_field(span.text):
         return False
     return is_near_white(span.color) or is_too_small(span.size)
@@ -280,7 +280,7 @@ def _sanitise_tsv_field(value: str) -> str:
 
 
 def format_passage(text: str) -> str:
-    """Normalise whitespace to single spaces and cap length at 300 characters."""
+    """Strip ASCII control characters, collapse whitespace to single spaces, and cap at 300 characters."""
     cleaned = _sanitise_tsv_field(text)
     if len(cleaned) <= MAX_PASSAGE_CHARS:
         return cleaned
