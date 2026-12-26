@@ -35,13 +35,14 @@ It closes each surviving mutant, or gives a reason to keep it. Its report lists 
 its verdict.
 
 As the last step of every round, it rereads each line of text that its diff adds or changes, or
-that the diff makes false: comments, docstrings, messages, `CHANGELOG.md`, `KNOWN_ISSUES.md` and
-the docs. It checks each claim and fixes the false ones. Its report lists the lines that it
-checked and fixed. Then it commits and returns `Verdict: ready for critic`. After each critic
-round, the caller starts a new builder on the same worktree. After a FAIL, the new builder fixes
-the blocking defects and records other defects in the repository's `KNOWN_ISSUES.md`. Before it
-returns, it runs the mutants of its fix diff and re-runs the reproducers of every earlier critic,
-and its report lists both. After a
+that the diff makes false: comments, docstrings, messages, `changelog.d/` fragments, `CHANGELOG.md`,
+`KNOWN_ISSUES.md` (in prose repositories) and the docs. It checks each claim and fixes the false
+ones. Its report lists the lines that it checked and fixed. Then it commits and returns
+`Verdict: ready for critic`. After each critic round, the caller starts a new builder on the same
+worktree. After a FAIL, the new builder fixes the blocking defects and lists non-blocking defects
+for `## Follow-up issues` in the pull-request body in GitHub code repositories (or records them in
+local `KNOWN_ISSUES.md` in prose repositories). Before it returns, it runs the mutants of its fix
+diff and re-runs the reproducers of every earlier critic, and its report lists both. After a
 PASS, it rereads the text of the whole branch, runs `julia-branch-verifier` and opens the pull
 request.
 
@@ -218,7 +219,8 @@ or before the commit to the default branch in a repository that takes no pull re
 It takes the diff against the merge base and reads the gate from the repository: its pre-commit
 hook, its instructions and its CI. In the Harness, the tests are `harness test --changed` and the
 changelog is a fragment in `changelog.d/`. Elsewhere, the tests are the command that the
-repository names, or `unittest` discovery, and the changelog is `CHANGELOG.md`. Then it runs a
+repository names, or `unittest` discovery, and the changelog is a fragment in `changelog.d/` where
+the repository keeps one, else `CHANGELOG.md`. Then it runs a
 seven-point pass on the diff only: correctness, the strict profile and its records, the idioms of
 the `python-code` rule, the tests that the diff reaches, `shellcheck` and `actionlint`, text that
 the diff makes stale anywhere in the repository, and history outside the changelog.

@@ -34,8 +34,6 @@ one does not or the part is not in the table, and 3 when this script fails. With
 bundle goes to stdout and the summary to stderr.
 """
 
-from __future__ import annotations
-
 import fnmatch
 import hashlib
 import importlib
@@ -47,12 +45,11 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     import harness
     from harness import jsonio
 else:
