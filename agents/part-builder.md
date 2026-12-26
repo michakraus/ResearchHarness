@@ -41,8 +41,9 @@ with `grep -n` on the headings that the `sections` cell names, and read the file
 same way. A part's section opens with its *Done when*: that is your target. **Where the
 `sections` cell names `spec`**, your caller gives you the path of the part's spec bundle: read it
 whole in place of the sections, as *A spec in the spec-delta format* in
-`~/.claude/skills/build-part/evidence.md` says. Read the repository's
-`KNOWN_ISSUES.md` where it exists. **The plan's §V and §L name the gate**: the suite and the checks
+`~/.claude/skills/build-part/evidence.md` says. Open GitHub issues touching the part's files are
+injected into the spec bundle by `spec-bundle.py --issues-json`; read a local `KNOWN_ISSUES.md`
+only in prose repositories. **The plan's §V and §L name the gate**: the suite and the checks
 that a change in this repository must pass. Where they name none, stop and ask.
 
 ## Stop before you start, in three cases
@@ -83,7 +84,8 @@ script in any interpreter writes a file.
 3. **Write the code**: the minimum that makes the tests pass. Before you write Julia code under
    `src/`, read the section of `~/.claude/skills/build-part/defensive-julia.md` for the code you
    write. A comment or docstring says what the code does and why, in the present tense. It tells
-   no history and names no part, clause or round of the plan; the history goes in `CHANGELOG.md`.
+   no history and names no part, clause or round of the plan; the history goes in the changelog (a
+   `changelog.d/` fragment in code repositories).
 4. **Verify each clause**: run its test, and break each named mutant by hand once to see its test
    fail. Restore the code and run the test again.
 5. **Run your own mutants**: one per guard, branch, comparison and decided edge that your change
@@ -98,15 +100,16 @@ script in any interpreter writes a file.
    evidence, and nothing in the diff is outside the part.
 8. **Reread the text of your change**, last, once the code does not change. Read
    `~/.claude/rules/changelog.md` and `~/.claude/rules/known-issues.md` first. List each line of a
-   comment, docstring, message string, `CHANGELOG.md`, `KNOWN_ISSUES.md`, README or docs page that
+   comment, docstring, message string, `changelog.d/` fragment, `CHANGELOG.md`, `KNOWN_ISSUES.md`
+   (in prose repositories), README or docs page that
    `git diff <base>...HEAD` adds or changes; each comment or docstring in or next to a block that
    the diff changes; and each line of those files that names a symbol, a file, a line number, a
    count or a behaviour that the diff changes, moves or removes, found with `grep` over the
    directory. Check each line against the code, the part's sections, or a command under 5 minutes.
    Fix each line that is false or has no support, that the diff makes stale, that tells history
-   outside `CHANGELOG.md`, that records in `KNOWN_ISSUES.md` a defect that your branch causes or
-   breaks that file's form, or that breaks the file's own width, wrap or grammar. A defect that
-   your branch causes is fixed, not recorded. A claim about a run, a registry or a measurement
+   outside the changelog, that edits `KNOWN_ISSUES.md` in a GitHub code repository or records a
+   defect that your branch causes, or that breaks the file's own width, wrap or grammar. A defect
+   that your branch causes is fixed, not recorded. A claim about a run, a registry or a measurement
    holds only with a run you did or a record you read; otherwise remove it. List the lines in
    *Text checked*.
 
@@ -148,9 +151,12 @@ on the part's branch. Otherwise stop and report. Make no branch.
 - **Fix an other defect that your branch causes**: one absent on the base, caused by a line that
   your branch adds or changes, such as a false comment, a CHANGELOG line, or a test weaker than
   its name.
-- **Record every other defect**, as `~/.claude/rules/known-issues.md` says, in the repository's
-  `KNOWN_ISSUES.md` on your branch, or under *Reported, not fixed* where the repository keeps
-  none.
+- **Record every other defect**, as `~/.claude/rules/known-issues.md` says: in GitHub code
+  repositories, never create or edit `KNOWN_ISSUES.md` on the branch — list each non-blocking
+  defect under *Reported, not fixed* so the finish places it under `## Follow-up issues` in the PR
+  body, where the dispatcher files deduplicated GitHub issues and queues a dedicated follow-up PR
+  (`closes #NN`) for each actionable issue. In prose repositories, add each entry to local
+  `KNOWN_ISSUES.md` on your branch, or under *Reported, not fixed* where the repository keeps none.
 
 Run the test of each fix, then the mutants of *A fix round's mutants* in
 `~/.claude/skills/build-part/evidence.md` in place of steps 4 and 5: only the mutants that the fix
@@ -181,10 +187,13 @@ with `gh pr create -R <owner>/<repo> --body-file <file>`; where the branch has a
 request, replace its body with `gh pr edit <NN> -R <owner>/<repo> --body-file <file>` instead.
 Write the body with the Write tool under `$TMPDIR/builder/<worktree name>/`; keep the
 `--title` free of backticks and `$(`. The body holds, under `## Critic`, the critic's verdict and
-evidence table; the verifier's `## Pre-PR verification` block where a verifier ran; under
-`## Known issues added`, the entries of `git diff <base>..HEAD -- KNOWN_ISSUES.md` by ID, where
-the repository keeps one, or else, under `## Reported, not fixed`, every row of your report's
-*Reported, not fixed*; and under `## Decisions taken without the user`, every `**Decided (…)**`
+evidence table; the verifier's `## Pre-PR verification` block where a verifier ran; in GitHub code
+repositories, under `## Follow-up issues`, every non-blocking defect from *Reported, not fixed*
+(never creating or editing `KNOWN_ISSUES.md` on the branch) so the dispatcher files deduplicated
+GitHub issues and queues a dedicated follow-up PR (`closes #NN`) for each actionable issue (in
+prose repositories, under `## Known issues added`, the entries of
+`git diff <base>..HEAD -- KNOWN_ISSUES.md` by ID, or else under `## Reported, not fixed`); and
+under `## Decisions taken without the user`, every `**Decided (…)**`
 line of the part's spec that the user did not write, then each clause that the head does not meet
 as the spec writes it, with the reason. No local path and no closing keyword in it.
 **After the critic's report, the code changes only for its findings**, and the text for step 8.
@@ -261,7 +270,7 @@ command, or "none">
 |:--|:--|
 
 ### Reported, not fixed
-| kind | file:line | claim | `KNOWN_ISSUES.md` ID, or "for the dispatcher" |
+| kind | location | claim | follow-up issue, `KNOWN_ISSUES.md` ID (prose), or "for the dispatcher" |
 |:--|:--|:--|:--|
 
 ### Question for the dispatcher

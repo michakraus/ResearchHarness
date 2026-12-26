@@ -1,6 +1,6 @@
 """The spec bundle of a part: every text of a task file that the part's builder and critics read.
 
-    python3 spec-bundle.py "<task file>" <part> [--out <file>]
+    python3 spec-bundle.py "<task file>" <part> [--out <file>] [--issues-json <file>]
 
 A builder or a critic of the builder-critic loop reads one file, not line ranges of the task file.
 The bundle holds, in this order:
@@ -16,7 +16,12 @@ The bundle holds, in this order:
    name: a key (`§6`), a heading in italics (`*Traps*`), or the preamble of a key (`the preamble
    of §10`, the text up to its first subheading). A phrase that starts with "the part's", "its",
    "the publish task" or names no key or heading refers to the cell or to another file, and adds
-   nothing; "nothing more" adds nothing.
+   nothing; "nothing more" adds nothing;
+5. when `--issues-json <file>` is passed and holds open GitHub issues (from
+   `gh issue list --state open --limit 1000 --json number,title,labels,body`), a compact
+   `## Open issues touching these files` section listing only issues whose cited file path overlaps
+   the part's `**Files**` or whose `#<number>` is named in the bundled text. When `--issues-json`
+   is omitted, holds an empty list, or matches no issue, no open-issues section is emitted.
 
 A section is included once, at its first place. The header gives the task file, the commit of the
 task file's repository, the line range of each section, the size, and a SHA-256 of the body, so a
@@ -29,15 +34,31 @@ one does not or the part is not in the table, and 3 when this script fails. With
 bundle goes to stdout and the summary to stderr.
 """
 
+from __future__ import annotations
+
+import fnmatch
 import hashlib
+import importlib
 import importlib.util
 import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
-from typing import cast
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import harness
+    from harness import jsonio
+else:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "lib"))
+    harness = importlib.import_module("harness")
+    jsonio = importlib.import_module("harness.jsonio")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("spec_gate", os.path.join(HERE, "spec-gate.py"))
@@ -58,6 +79,188 @@ STATE = re.compile(
     r"^(open|in progress|waiting for the user|merged|declined|blocked by [^—.;(]*|"
     r"PR (?:\[#\d+\]\([^)]*\)|#\d+) in review)"
 )
+FILES_BLOCK = re.compile(r"\*\*Files[:.]?\*\*:?(.*?)(?=\n\s*\d+\.\s+\*\*|\n\s*\*\*|\n#|\Z)", re.DOTALL)
+BACKTICK = re.compile(r"`([^`\n]+)`")
+ISSUE_REF = re.compile(r"(?<![A-Za-z0-9_/&])#([1-9][0-9]*)\b")
+LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
+GLOB_CHARS = frozenset("*?[")
+STRIP_PUNCT = "`'\"()[]{},.;:"
+
+
+@dataclass(frozen=True)
+class Issue:
+    """One open GitHub issue loaded from `--issues-json`."""
+
+    number: int
+    title: str
+    labels: tuple[str, ...]
+    body: str
+
+
+def normalize_path(raw: str) -> str:
+    """Trim whitespace and any leading `./` segments from `raw`."""
+    path = raw.strip()
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
+def extract_files(text: str) -> list[str]:
+    """Extract normalized file paths, directory prefixes, and globs from `**Files**` blocks."""
+    seen: dict[str, None] = {}
+    for block in FILES_BLOCK.finditer(text):
+        for raw in BACKTICK.findall(block.group(1)):
+            path = normalize_path(raw)
+            if path:
+                seen.setdefault(path, None)
+    return list(seen)
+
+
+def extract_issue_refs(text: str) -> set[int]:
+    """Extract explicitly cited `#<number>` GitHub issue references from `text`."""
+    return {int(m.group(1)) for m in ISSUE_REF.finditer(text)}
+
+
+def issue_cited_paths(issue: Issue) -> set[str]:
+    """Extract candidate normalized file paths cited in `issue`'s title or body."""
+    combined = f"{issue.title}\n{issue.body}"
+    paths: set[str] = set()
+    for span in BACKTICK.findall(combined):
+        candidate = normalize_path(LINE_SUFFIX.sub("", span.strip()))
+        if candidate:
+            paths.add(candidate)
+    for raw in combined.split():
+        token = raw.strip(STRIP_PUNCT)
+        candidate = normalize_path(LINE_SUFFIX.sub("", token))
+        if candidate:
+            paths.add(candidate)
+    return paths
+
+
+def path_overlaps(cited: str, part_file: str) -> bool:
+    """Whether a cited path overlaps one normalized entry of the part's `**Files**`."""
+    if part_file.endswith("/"):
+        return cited == part_file or cited.startswith(part_file)
+    if any(ch in part_file for ch in GLOB_CHARS):
+        return fnmatch.fnmatchcase(cited, part_file)
+    if cited.endswith("/"):
+        return part_file.startswith(cited)
+    return cited == part_file
+
+
+def issue_matches_files(issue: Issue, part_files: Sequence[str]) -> bool:
+    """Whether any path cited in `issue` overlaps an entry of `part_files`."""
+    if not part_files:
+        return False
+    cited_paths = issue_cited_paths(issue)
+    return any(path_overlaps(cited, pf) for cited in cited_paths for pf in part_files)
+
+
+def filter_issues(
+    issues: Sequence[Issue],
+    part_files: Sequence[str],
+    cited_numbers: set[int],
+) -> list[Issue]:
+    """Keep only open issues that overlap `part_files` or are explicitly cited in `cited_numbers`."""
+    return [
+        issue for issue in issues if issue.number in cited_numbers or issue_matches_files(issue, part_files)
+    ]
+
+
+def _parse_labels(raw_labels: object, where: str) -> tuple[str, ...]:
+    """Parse `labels` from either `gh` object entries (`{"name": ...}`) or plain strings."""
+    if not isinstance(raw_labels, list):
+        raise harness.HarnessError(f"{where}: labels must be a list")
+    parsed: list[str] = []
+    for entry in cast("list[object]", raw_labels):
+        if isinstance(entry, str):
+            parsed.append(entry)
+        elif isinstance(entry, dict):
+            name = cast("dict[str, object]", entry).get("name")
+            if not isinstance(name, str):
+                raise harness.HarnessError(f"{where}: label object missing string 'name'")
+            parsed.append(name)
+        else:
+            raise harness.HarnessError(f"{where}: label entry must be a string or object")
+    return tuple(parsed)
+
+
+def load_issues(path: pathlib.Path) -> list[Issue]:
+    """Load and validate open GitHub issues from JSON array at `path` via `harness.jsonio`."""
+    try:
+        regular = stat.S_ISREG(path.stat().st_mode)
+        data = path.read_bytes() if regular else b""
+    except OSError as e:
+        raise harness.HarnessError(f"cannot read {path}: {e.strerror}") from None
+    if not regular:
+        raise harness.HarnessError(f"cannot read {path}: not a regular file")
+    try:
+        raw_text = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise harness.HarnessError(f"{path} is not UTF-8: {e.reason} at byte {e.start}") from None
+    items = jsonio.loads(raw_text, where=str(path), top=list)
+    issues: list[Issue] = []
+    for idx, item in enumerate(items):
+        where = f"{path}[{idx}]"
+        if not isinstance(item, dict):
+            raise harness.HarnessError(f"{where}: expected JSON object")
+        num = item.get("number")
+        title = item.get("title")
+        body = item.get("body")
+        raw_labels = item.get("labels", [])
+        if type(num) is not int or num <= 0:
+            raise harness.HarnessError(f"{where}: 'number' must be a positive integer")
+        if not isinstance(title, str):
+            raise harness.HarnessError(f"{where}: 'title' must be a string")
+        if not isinstance(body, str):
+            raise harness.HarnessError(f"{where}: 'body' must be a string")
+        labels = _parse_labels(raw_labels, where)
+        issues.append(Issue(number=num, title=title, labels=labels, body=body))
+    return issues
+
+
+def render_open_issues(matched: Sequence[Issue]) -> list[str]:
+    """Render a compact Markdown section for matched open GitHub issues."""
+    if not matched:
+        return []
+    out = ["## Open issues touching these files", ""]
+    for issue in matched:
+        title = " ".join(issue.title.split())
+        if issue.labels:
+            label_text = ", ".join(f"`{lbl}`" for lbl in issue.labels)
+            out.append(f"- **#{issue.number}** ({label_text}): {title}")
+        else:
+            out.append(f"- **#{issue.number}**: {title}")
+    out.append("")
+    return out
+
+
+def parse_argv(argv: Sequence[str]) -> tuple[str | None, pathlib.Path | None, list[str]]:
+    """Parse optional `--out` and `--issues-json` flags and return remaining positional args."""
+    out: str | None = None
+    issues_json: pathlib.Path | None = None
+    positional: list[str] = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--out":
+            if out is not None:
+                raise ValueError("duplicate --out")
+            if i + 1 >= len(argv):
+                raise ValueError("--out requires a value")
+            out = argv[i + 1]
+            i += 2
+        elif arg == "--issues-json":
+            if issues_json is not None:
+                raise ValueError("duplicate --issues-json")
+            if i + 1 >= len(argv):
+                raise ValueError("--issues-json requires a value")
+            issues_json = pathlib.Path(argv[i + 1])
+            i += 2
+        else:
+            positional.append(arg)
+            i += 1
+    return out, issues_json, positional
 
 
 def headings(lines):
@@ -236,7 +439,7 @@ def bundle(path, part):
     return (lines, mine + collisions, ranges, labels, sources, skipped), unresolved
 
 
-def render(path, part, lines, rows, ranges, labels, sources, skipped):
+def render(path, part, lines, rows, ranges, labels, sources, skipped, issues: Sequence[Issue] = ()):
     body = []
     for (start, end), label, source in zip(ranges, labels, sources):
         if source:
@@ -246,6 +449,12 @@ def render(path, part, lines, rows, ranges, labels, sources, skipped):
             body.append(f"<!-- {label}: lines {start + 1}–{end} -->")
             body.extend(lines[start:end])
         body.append("")
+    sections_text = "\n".join(cast("list[str]", body))
+    if issues:
+        part_files = extract_files(sections_text)
+        cited_numbers = extract_issue_refs(sections_text)
+        matched = filter_issues(issues, part_files, cited_numbers)
+        cast("list[str]", body).extend(render_open_issues(matched))
     text = "\n".join(body)
     digest = hashlib.sha256(text.encode()).hexdigest()[:16]
     commit = last_commit(cast("str", path))
@@ -278,22 +487,20 @@ def render(path, part, lines, rows, ranges, labels, sources, skipped):
 
 
 def main(argv):
-    out = None
-    if "--out" in argv:
-        k = argv.index("--out")
-        out, argv = argv[k + 1], argv[:k] + argv[k + 2 :]
-    if len(argv) != 2:
+    out, issues_json, positional = parse_argv(cast("Sequence[str]", argv))
+    if len(positional) != 2:
         if __doc__ is None:  # the module has a docstring; `python -OO` drops it
             raise RuntimeError("spec-bundle.py has no docstring: run it without -OO")
         print(__doc__.strip().splitlines()[2].strip(), file=sys.stderr)
         return 3
-    path, part = argv
+    issues: list[Issue] = load_issues(issues_json) if issues_json is not None else []
+    path, part = positional
     parts, unresolved = bundle(path, part)
     for name in unresolved:
         print(f"unresolved: {name}", file=sys.stderr)
     if parts is None:
         return 1
-    text, digest = render(path, part, *parts)
+    text, digest = render(path, part, *parts, issues=issues)
     lines = text.count("\n") + 1
     if out:
         os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
@@ -315,6 +522,7 @@ if __name__ == "__main__":
         ValueError,
         IndexError,
         RuntimeError,
+        harness.HarnessError,
     ) as e:  # the script's own failure, told apart from an unresolved name
         print(f"spec-bundle.py failed: {type(e).__name__}: {e}", file=sys.stderr)
         sys.exit(3)

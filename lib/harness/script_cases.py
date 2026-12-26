@@ -3969,6 +3969,285 @@ def loop_text_cases(check: Callable[[object, str], None]) -> None:
     builder_text_cases(check)
 
 
+def spec_bundle_run(
+    tmp: pathlib.Path,
+    plan: str,
+    *extra_args: str,
+) -> tuple[str, str, int]:
+    """Run spec-bundle.py for part P on `plan` with `extra_args`: (bundle text, stderr, status)."""
+    task = tmp / "plan.md"
+    task.write_text(plan, encoding="utf-8")
+    out = tmp / "bundle.md"
+    if out.exists():
+        out.unlink()
+    p = subprocess.run(
+        [sys.executable, str(SPEC_BUNDLE), str(task), "P", "--out", str(out), *extra_args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    return (out.read_text(encoding="utf-8") if out.exists() else ""), p.stderr, p.returncode
+
+
+def _spec_bundle_issues_refusals(
+    check: Callable[[object, str], None],
+    tmp: pathlib.Path,
+    plan: str,
+    empty_json: pathlib.Path,
+) -> None:
+    """Refusal cases for `spec-bundle.py --issues-json`: non-list JSON, missing file, missing/dup
+    flags, directory/non-UTF-8 input, and invalid issue records."""
+    bad_json = tmp / "bad.json"
+    bad_json.write_text('{"not": "a list"}\n', encoding="utf-8")
+    _, bad_err, bad_status = spec_bundle_run(tmp, plan, "--issues-json", str(bad_json))
+    check(
+        bad_status == 3 and "spec-bundle.py failed:" in bad_err and "JSON array" in bad_err,
+        f"spec-bundle.py --issues-json refuses non-list JSON with exit 3 -> {bad_status} {bad_err.strip()}",
+    )
+
+    missing_json = tmp / "does-not-exist.json"
+    _, miss_err, miss_status = spec_bundle_run(tmp, plan, "--issues-json", str(missing_json))
+    check(
+        miss_status == 3 and "spec-bundle.py failed:" in miss_err,
+        f"spec-bundle.py --issues-json refuses missing file with exit 3 -> {miss_status} {miss_err.strip()}",
+    )
+
+    _, noval_err, noval_status = spec_bundle_run(tmp, plan, "--issues-json")
+    check(
+        noval_status == 3 and "spec-bundle.py failed:" in noval_err and "--issues-json" in noval_err,
+        f"spec-bundle.py --issues-json without a value exits 3 -> {noval_status} {noval_err.strip()}",
+    )
+
+    _, dup_err, dup_status = spec_bundle_run(
+        tmp, plan, "--issues-json", str(empty_json), "--issues-json", str(empty_json)
+    )
+    check(
+        dup_status == 3 and "duplicate --issues-json" in dup_err,
+        f"spec-bundle.py refuses duplicate --issues-json -> {dup_status} {dup_err.strip()}",
+    )
+    _, dup_out_err, dup_out_status = spec_bundle_run(tmp, plan, "--out", str(tmp / "extra.md"))
+    check(
+        dup_out_status == 3 and "duplicate --out" in dup_out_err,
+        f"spec-bundle.py refuses duplicate --out -> {dup_out_status} {dup_out_err.strip()}",
+    )
+    p_no_out = subprocess.run(
+        [sys.executable, str(SPEC_BUNDLE), str(tmp / "plan.md"), "P", "--out"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    check(
+        p_no_out.returncode == 3 and "--out requires a value" in p_no_out.stderr,
+        f"spec-bundle.py refuses --out without value -> {p_no_out.returncode} {p_no_out.stderr.strip()}",
+    )
+
+    _, dir_err, dir_status = spec_bundle_run(tmp, plan, "--issues-json", str(tmp))
+    check(
+        dir_status == 3 and "not a regular file" in dir_err,
+        f"spec-bundle.py refuses directory for --issues-json -> {dir_status} {dir_err.strip()}",
+    )
+    non_utf8 = tmp / "non-utf8.json"
+    non_utf8.write_bytes(b"\xff\xfe")
+    _, utf8_err, utf8_status = spec_bundle_run(tmp, plan, "--issues-json", str(non_utf8))
+    check(
+        utf8_status == 3 and "not UTF-8" in utf8_err,
+        f"spec-bundle.py refuses non-UTF-8 --issues-json -> {utf8_status} {utf8_err.strip()}",
+    )
+
+    invalid_payloads = [
+        ("non-object element", '["not-a-dict"]'),
+        ("bool number", '[{"number": true, "title": "x", "body": ""}]'),
+        ("zero number", '[{"number": 0, "title": "x", "body": ""}]'),
+        ("non-str title", '[{"number": 1, "title": 42, "body": ""}]'),
+        ("non-str body", '[{"number": 1, "title": "x", "body": null}]'),
+        ("non-list labels", '[{"number": 1, "title": "x", "body": "", "labels": "bug"}]'),
+        ("label obj without name", '[{"number": 1, "title": "x", "body": "", "labels": [{}]}]'),
+        ("invalid label entry", '[{"number": 1, "title": "x", "body": "", "labels": [123]}]'),
+    ]
+    for label, payload in invalid_payloads:
+        bad_item = tmp / "bad-item.json"
+        bad_item.write_text(payload, encoding="utf-8")
+        _, err, st = spec_bundle_run(tmp, plan, "--issues-json", str(bad_item))
+        check(
+            st == 3 and "spec-bundle.py failed: HarnessError:" in err,
+            f"spec-bundle.py refuses {label} -> {st} {err.strip()}",
+        )
+
+
+def spec_bundle_issues_cases(check: Callable[[object, str], None]) -> None:
+    """`spec-bundle.py --issues-json`: file overlap (nested, root-level, `./`, directory prefix,
+    glob, legacy `:line`), explicit `#NN` citation, unrelated exclusion, empty/omitted parity, and
+    malformed JSON refusal."""
+    plan = BUNDLE_PLAN.replace(
+        "P-SECTION. **Decided (advisor, 2026-10-20, high):** P-DECISION.",
+        "P-SECTION. **Decided (advisor, 2026-10-20, high):** P-DECISION.\n\n"
+        "Relates to #77 (see also docs/guide.md#88 and &#89; and C#90).\n\n"
+        "**Files.** `./src/answer.jl`, `Project.toml`, `agents/`, `adapters/*/fixtures/*`, "
+        "`scripts/run.py`.",
+    )
+    issues: list[dict[str, object]] = [
+        {
+            "number": 10,
+            "title": "Nested path issue",
+            "labels": [{"name": "kind:defect"}],
+            "body": "**Location:** `src/answer.jl` `def f(`",
+        },
+        {
+            "number": 11,
+            "title": "Root compat bound issue",
+            "labels": [{"name": "kind:defect"}, {"name": "migrated-from-known-issues"}],
+            "body": "**Location:** `./Project.toml` `[compat]`",
+        },
+        {
+            "number": 12,
+            "title": "Directory prefix agent issue",
+            "labels": ["kind:docs"],
+            "body": "**Location:** `agents/julia-builder.md` `## Return`",
+        },
+        {
+            "number": 13,
+            "title": "Glob fixture issue",
+            "labels": [],
+            "body": "Mismatch in `adapters/claude/fixtures/julia-builder.md`.",
+        },
+        {
+            "number": 14,
+            "title": "Legacy file:line issue",
+            "labels": [{"name": "kind:defect"}],
+            "body": "Fails at scripts/run.py:42 when empty.",
+        },
+        {
+            "number": 77,
+            "title": "Explicitly cited issue",
+            "labels": [{"name": "kind:upstream"}],
+            "body": "**Location:** `unrelated/other.jl` `foo`",
+        },
+        {
+            "number": 88,
+            "title": "URL fragment should not match",
+            "labels": [{"name": "kind:docs"}],
+            "body": "**Location:** `unrelated/a.jl`",
+        },
+        {
+            "number": 89,
+            "title": "HTML entity should not match",
+            "labels": [{"name": "kind:docs"}],
+            "body": "**Location:** `unrelated/b.jl`",
+        },
+        {
+            "number": 90,
+            "title": "Word prefix should not match",
+            "labels": [{"name": "kind:docs"}],
+            "body": "**Location:** `unrelated/c.jl`",
+        },
+        {
+            "number": 99,
+            "title": "Unrelated docs manifest and prose word agents",
+            "labels": [{"name": "kind:defect"}],
+            "body": "Check with agents about `docs/Project.toml` before merging.",
+        },
+        {
+            "number": 100,
+            "title": "Completely unrelated issue",
+            "labels": [{"name": "kind:defect"}],
+            "body": "**Location:** `src/other.jl` `bar`",
+        },
+    ]
+    with tempfile.TemporaryDirectory(prefix="harness-spec-bundle-issues-") as name:
+        tmp = pathlib.Path(name)
+        base_text, base_err, base_status = spec_bundle_run(tmp, plan)
+        check(
+            base_status == 0 and "## Open issues touching these files" not in base_text,
+            f"spec-bundle.py without --issues-json emits no open-issues section -> "
+            f"{base_status} {base_err.strip()}",
+        )
+
+        empty_json = tmp / "empty.json"
+        empty_json.write_text("[]\n", encoding="utf-8")
+        empty_text, empty_err, empty_status = spec_bundle_run(tmp, plan, "--issues-json", str(empty_json))
+        check(
+            empty_status == 0 and empty_text == base_text,
+            f"spec-bundle.py with empty --issues-json matches base output -> "
+            f"{empty_status} {empty_err.strip()}",
+        )
+
+        issues_json = tmp / "issues.json"
+        issues_json.write_text(json.dumps(issues), encoding="utf-8")
+        text, stderr, status = spec_bundle_run(tmp, plan, "--issues-json", str(issues_json))
+        want_in = [
+            "## Open issues touching these files",
+            "#10",
+            "Nested path issue",
+            "#11",
+            "Root compat bound issue",
+            "kind:defect",
+            "#12",
+            "Directory prefix agent issue",
+            "kind:docs",
+            "#13",
+            "Glob fixture issue",
+            "#14",
+            "Legacy file:line issue",
+            "#77",
+            "Explicitly cited issue",
+            "kind:upstream",
+        ]
+        want_out = [
+            "URL fragment should not match",
+            "HTML entity should not match",
+            "Word prefix should not match",
+            "Unrelated docs manifest",
+            "Completely unrelated issue",
+            "#99",
+            "#100",
+        ]
+        missing = [s for s in want_in if s not in text]
+        leaked = [s for s in want_out if s in text]
+        check(
+            status == 0 and not missing and not leaked,
+            f"spec-bundle.py --issues-json keeps matching/cited issues and excludes unrelated -> "
+            f"status={status} missing={missing} leaked={leaked} err={stderr.strip()}",
+        )
+
+        unrelated_json = tmp / "unrelated.json"
+        unrelated_json.write_text(json.dumps([issues[-1]]), encoding="utf-8")
+        unrel_text, unrel_err, unrel_status = spec_bundle_run(tmp, plan, "--issues-json", str(unrelated_json))
+        check(
+            unrel_status == 0 and unrel_text == base_text,
+            f"spec-bundle.py --issues-json with only unrelated issues matches base -> "
+            f"{unrel_status} {unrel_err.strip()}",
+        )
+
+        _spec_bundle_issues_refusals(check, tmp, plan, empty_json)
+
+        # Issue citing a directory overlaps a file inside that directory; part without **Files** still
+        # matches explicit #NN and excludes unrelated issues.
+        dir_plan = BUNDLE_PLAN.replace(
+            "P-SECTION. **Decided (advisor, 2026-10-20, high):** P-DECISION.",
+            "P-SECTION.\n\n**Files.** `sub/module.py`.",
+        )
+        dir_issue = tmp / "dir-issue.json"
+        dir_issue.write_text(
+            json.dumps([{"number": 55, "title": "Whole subdir issue", "labels": [], "body": "See `sub/`."}]),
+            encoding="utf-8",
+        )
+        d_text, d_err, d_status = spec_bundle_run(tmp, dir_plan, "--issues-json", str(dir_issue))
+        check(
+            d_status == 0 and "#55" in d_text and "Whole subdir issue" in d_text,
+            f"spec-bundle.py matches issue citing directory over part file -> {d_status} {d_err.strip()}",
+        )
+
+        no_files_plan = BUNDLE_PLAN.replace("P-SECTION.", "P-SECTION (see #77).")
+        nf_text, nf_err, nf_status = spec_bundle_run(tmp, no_files_plan, "--issues-json", str(issues_json))
+        check(
+            nf_status == 0 and "#77" in nf_text and "#10" not in nf_text and "#100" not in nf_text,
+            f"spec-bundle.py without **Files** keeps #NN and skips file-only issues -> "
+            f"{nf_status} {nf_err.strip()}",
+        )
+
+
 def spec_gate_cases(check: Callable[[object, str], None]) -> None:
     """The spec gate refuses a part that spans repositories, the spec bundle holds the part's
     sections and leaves out the rest, and `spec_format` runs the cases of the spec-delta format."""
@@ -4003,6 +4282,7 @@ def spec_gate_cases(check: Callable[[object, str], None]) -> None:
             status == 1 and "unresolved: *Traps*" in stderr,
             f"a name that matches nothing is unresolved, exit 1 -> {status} {stderr.strip()}",
         )
+    spec_bundle_issues_cases(check)
     spec_format(check)
 
 

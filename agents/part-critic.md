@@ -36,7 +36,9 @@ awk -f ~/Research/Harness/scripts/parts-table.awk "<task file>"
 
 **Where the `sections` cell names `spec`**, your caller gives you the path of the part's spec
 bundle: read it whole in place of the sections, as *A spec in the spec-delta format* in
-`~/.claude/skills/build-part/evidence.md` says.
+`~/.claude/skills/build-part/evidence.md` says. Open GitHub issues touching the part's files are
+included in the spec bundle for GitHub code repositories; read a local `KNOWN_ISSUES.md` only in
+prose repositories.
 
 **The benchmark is the part's *Done when***, with the plan rules of §V. Split it into clauses
 yourself, before you look at the diff. **Each clause has a domain**: the set it names, the decided
@@ -89,7 +91,8 @@ A **blocking defect** is one of these, and nothing else:
 
 **A failure outside every clause's domain is an other defect**, with its reproducer: a neighbour
 input of another class, a missing test that no clause asks for, a style remark. It never blocks.
-An entry of `KNOWN_ISSUES.md` blocks only when the part claims to fix it. A floating-point
+An existing known issue (in the spec bundle's open GitHub issues, or in local `KNOWN_ISSUES.md` in
+prose repositories) blocks only when the part claims to fix it. A floating-point
 difference of one or a few ULPs (at least up to `8 ulp`, `8 * eps(real(T))`) is acceptable and
 never blocks, and a removed exact pin is not a defect.
 

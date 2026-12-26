@@ -45,54 +45,54 @@ label = "new bibliography entries"
 [[call]]
 caller = "build-part"
 callee = "julia-builder"
-at = "skills/build-part/SKILL.md:169"
+at = "skills/build-part/SKILL.md:175"
 label = "build, fix, finish"
 
 [[call]]
 caller = "build-part"
 callee = "julia-critic"
-at = "skills/build-part/SKILL.md:224"
+at = "skills/build-part/SKILL.md:230"
 effort = "high"
 label = "round 1"
 
 [[call]]
 caller = "build-part"
 callee = "julia-critic"
-at = "skills/build-part/SKILL.md:118"
+at = "skills/build-part/SKILL.md:124"
 label = "verify round"
 
 [[call]]
 caller = "build-part"
 callee = "python-builder"
-at = "skills/build-part/SKILL.md:169"
+at = "skills/build-part/SKILL.md:175"
 
 [[call]]
 caller = "build-part"
 callee = "python-critic"
-at = "skills/build-part/SKILL.md:224"
+at = "skills/build-part/SKILL.md:230"
 effort = "high"
 
 [[call]]
 caller = "build-part"
 callee = "python-critic"
-at = "skills/build-part/SKILL.md:118"
+at = "skills/build-part/SKILL.md:124"
 
 [[call]]
 caller = "build-part"
 callee = "julia-test-runner"
-at = "skills/build-part/SKILL.md:242"
+at = "skills/build-part/SKILL.md:248"
 label = "full suite"
 
 [[call]]
 caller = "build-part"
 callee = "advisor"
-at = "skills/build-part/SKILL.md:469"
+at = "skills/build-part/SKILL.md:494"
 label = "a question"
 
 [[call]]
 caller = "build-part"
 callee = "arbitrator"
-at = "skills/build-part/SKILL.md:350"
+at = "skills/build-part/SKILL.md:358"
 label = "no convergence"
 
 [[call]]
@@ -116,30 +116,30 @@ label = "a long run"
 [[call]]
 caller = "julia-builder"
 callee = "julia-branch-verifier"
-at = "agents/julia-builder.md:301"
+at = "agents/julia-builder.md:310"
 label = "before the pull request"
 
 [[call]]
 caller = "julia-builder"
 callee = "changelog-scribe"
-at = "agents/julia-builder.md:314"
+at = "agents/julia-builder.md:324"
 label = "a CHANGELOG fix"
 
 [[call]]
 caller = "part-builder"
 callee = "julia-branch-verifier"
-at = "agents/part-builder.md:174"
+at = "agents/part-builder.md:180"
 label = "before the pull request"
 
 [[call]]
 caller = "part-builder"
 callee = "python-branch-verifier"
-at = "agents/part-builder.md:174"
+at = "agents/part-builder.md:180"
 
 [[call]]
 caller = "python-builder"
 callee = "python-branch-verifier"
-at = "agents/python-builder.md:234"
+at = "agents/python-builder.md:241"
 
 [[call]]
 caller = "julia-pr-shepherd"

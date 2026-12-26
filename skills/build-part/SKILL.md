@@ -1,7 +1,7 @@
 ---
 name: build-part
 model: medium
-description: "Run the next part of a decomposed task file through the builder-critic loop. Triggers on: work on this task file, build the next part, take the next open part, build part D, what is next in this task file, which parts can run now, run the open parts. Dispatches the builder to build, and critics beside a full-suite run: in round 1 two critics judge the whole part blind, and in each verify round one critic judges only the fix. After each round a new builder on the same worktree fixes the blocking defects and the defects that the branch causes, and records the rest in KNOWN_ISSUES.md, until a critic passes the part on a green suite; then a builder opens the pull request. A question inside the loop goes to the advisor agent, not to the user. A loop that does not converge goes to the arbitrator agent: the second critic FAIL, a code change after a PASS, or a defect that turns on a rule outside the part. Use the plan-parts skill to write the table, and the julia-pr-shepherd agent to take a pull request to green."
+description: "Run the next part of a decomposed task file through the builder-critic loop. Triggers on: work on this task file, build the next part, take the next open part, build part D, what is next in this task file, which parts can run now, run the open parts. Dispatches the builder to build, and critics beside a full-suite run: in round 1 two critics judge the whole part blind, and in each verify round one critic judges only the fix. After each round a new builder on the same worktree fixes the blocking defects and the defects that the branch causes, and lists the rest as follow-up issues, until a critic passes the part on a green suite; then a builder opens the pull request. A question inside the loop goes to the advisor agent, not to the user. A loop that does not converge goes to the arbitrator agent: the second critic FAIL, a code change after a PASS, or a defect that turns on a rule outside the part. Use the plan-parts skill to write the table, and the julia-pr-shepherd agent to take a pull request to green."
 ---
 
 # Running a part through the builder-critic loop
@@ -50,11 +50,17 @@ skill. Do not decompose it here.
 
 **Every builder and critic reads the part's spec bundle, not the task file.** Write it with
 `spec-bundle.py`, which copies the part's rows, its sections, §V, §L and every section that §L's
-*also reads* lines name into one file:
+*also reads* lines name into one file. For a part in a GitHub code repository, fetch open GitHub
+issues once into a scratch JSON file (always with `--limit 1000`, never omitting `--limit`, which
+defaults to 30) and pass it via `--issues-json` so only open issues touching the part's `Files` or
+named by `#NN` in the spec enter the bundle:
 
 ```bash
-cd ~/Research && python3 Harness/scripts/spec-bundle.py "Tasks/<file>.md" <part> --out ~/Research/.scratch/spec-bundles/<file>/<part>.md
+gh issue list -R <owner>/<repo> --state open --limit 1000 --json number,title,labels,body > ~/Research/.scratch/spec-bundles/<file>/<part>-issues.json
+cd ~/Research && python3 Harness/scripts/spec-bundle.py "Tasks/<file>.md" <part> --out ~/Research/.scratch/spec-bundles/<file>/<part>.md --issues-json ~/Research/.scratch/spec-bundles/<file>/<part>-issues.json
 ```
+
+Omit `--issues-json` for prose repositories that keep a local `KNOWN_ISSUES.md`.
 
 It prints the path, the line count and the body's hash, and one `unresolved: <name>` line on
 stderr for each name of the cell or of §L that matches no heading and no table row; then it exits 1.
@@ -327,8 +333,9 @@ last builder's report as the handoff note. From here on, *the builder* is the on
   suite run with its output, each row of the critics' *Left for the dispatcher* that did not give
   its expected result, with that result, and the reproducer directories of every critic of every earlier
   round, not only the last. The builder fixes the blocking defects and the other defects that its
-  branch causes, records the rest (`~/.claude/rules/known-issues.md`; the builder's agent), runs
-  the mutants of its fix diff, re-runs every earlier reproducer, and rereads the text that its fix
+  branch causes, lists non-blocking defects for `## Follow-up issues` in GitHub code repositories
+  (or records them in local `KNOWN_ISSUES.md` in prose repositories; `~/.claude/rules/known-issues.md`),
+  runs the mutants of its fix diff, re-runs every earlier reproducer, and rereads the text that its fix
   adds, changes or makes false. **A fix report is not ready** without a *Mutants* table of the fix
   diff and a *Reproducers* table with one row per earlier reproducer, each `passes` or `wrong`:
   `SendMessage` the builder the gap, as for round 1. **Add no instruction of your own.** A
@@ -372,8 +379,9 @@ Act on its **Move**:
   on a new branch `<topic>/part-<x>-2`, and run a new loop from round 1. The old branch and its
   worktree stay. A part gets one fresh build, and the new loop stops at its second FAIL.
 - **`rerun`** — repeat the round once the harness is repaired; it does not count.
-- **`known issue`** — the finish builder records the finding in `KNOWN_ISSUES.md` and opens the pull
-  request; the code does not change.
+- **`known issue`** — the finish builder lists the finding under `## Follow-up issues` in the
+  pull-request body in GitHub code repositories (or records it in local `KNOWN_ISSUES.md` in prose
+  repositories) and opens the pull request; the code does not change.
 - **`park`**, or *Parks: yes* — write the decision and the *Recommends* line with
   `**Recommendation**` in place of `**Decided**`, set the state to `waiting for the user — <the
   question>`, and go on with the next available part.
@@ -409,7 +417,24 @@ When you cannot open the pull request, put each line into the part's section and
 report for the user, with the name of its section of `edges.md`. You cannot open it when you work
 in a worktree already, when an agent that you spawned still runs, or when a step above fails.
 
-**7 · Before the merge, each CodeRabbit comment has an answer.** After the builder reports `PR
+**7 · After the pull request opens, file follow-up issues, queue follow-up PRs, and answer
+CodeRabbit.**
+
+In a GitHub code repository, read the pull request body's `## Follow-up issues` section once the
+builder reports `PR open`. In the user's own GitHub organisations (as the tree instructions list
+them; outside those, ask the user first and file nothing until approved):
+
+1. Fetch open issues with
+   `gh issue list -R <owner>/<repo> --state open --limit 1000 --json number,title,body` and skip
+   any item already tracked by an open issue.
+2. File each remaining non-blocking defect via `gh issue create -R <owner>/<repo> --title ...
+   --label <kind:...> --body-file <file>`, using the canonical `kind:` label (`kind:defect`,
+   `kind:missing-test`, `kind:dead-code`, `kind:docs`, `kind:upstream`, `kind:not-verified`,
+   `kind:found-late`) and anchor citations (`~/.claude/rules/known-issues.md`).
+3. Queue a dedicated follow-up PR (`closes #NN`) for every actionable follow-up issue so issues do
+   not accumulate.
+
+Then, before the merge, each CodeRabbit comment has an answer. After the builder reports `PR
 open`, background `gh pr checks <NN> -R <owner>/<repo> --watch --interval 60`, the one waiter of
 the pull request. Its output has a line `CodeRabbit` when CodeRabbit has reviewed; a pull request with no
 such line has nothing to answer. Read the comments with GET calls, each as a Bash call of its own:
@@ -527,8 +552,9 @@ builders in different repositories are spawned one after the other: `cd`, spawn 
 background, `cd`, spawn. The worktree stays after the builder returns; it holds the branch under
 review.
 
-`CHANGELOG.md` collides in almost every table. It is one entry per pull request, so it does not
-serialise the parts; it is the one collision the builders resolve by rebasing.
+Repositories with `changelog.d/` write one disjoint fragment file per branch and do not collide on
+`CHANGELOG.md`. Repositories without `changelog.d/` collide on `CHANGELOG.md`; it is one entry per
+pull request, so it does not serialise the parts, and builders resolve it by rebasing.
 
 **Julia jobs over an overlapping dependency set run together when their `CacheFlags` match**
 (*The concurrency rule* in `julia-test-runner`). The round's own suite and its critic run with the

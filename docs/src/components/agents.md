@@ -408,15 +408,17 @@ scope. For a quick check, use `reader`.
 
 ## `changelog-scribe`
 
-This agent writes the `CHANGELOG.md` entry for a change that is already made. Use it with a
-request such as "write the changelog entry" or "does this need a changelog entry".
-`julia-pr-shepherd` starts it, and `julia-branch-verifier` names it for a missing entry.
+This agent writes the changelog entry for a change that is already made. Use it with a request
+such as "write the changelog entry" or "does this need a changelog entry". `julia-pr-shepherd`
+starts it, and `julia-branch-verifier` names it for a missing entry.
 
-It reads the top of the file first, because the convention differs from tree to tree: version
-headings for a package, dated passes for a paper, a research log for a project. It writes one
-entry in that convention: what changed and why it matters to a user. For a format pass, a typo or
-a rename with no effect, it reports "no entry needed".
+When the target repository has a `changelog.d/` directory, it writes a new fragment file there
+(with a Keep-a-Changelog section suffix in package and sectioned repositories, or `<branch>.md` in
+flat repositories) and leaves `CHANGELOG.md` untouched. Otherwise it reads the top of
+`CHANGELOG.md` first and writes one entry in the tree's convention: version headings for a
+package, dated passes for a paper, a research log for a project. For a format pass, a typo or a
+rename with no effect, it reports "no entry needed".
 
-It edits `CHANGELOG.md` and no other file. Under OpenCode, a path rule limits its edits to that
-file. It does not stage or commit, and it does not change a version number. Use the
-`julia-release` skill for a release.
+It touches `changelog.d/*.md` or `CHANGELOG.md` and no other file. Under OpenCode, path rules
+limit its edits to `**/CHANGELOG.md` and `**/changelog.d/*.md`. It does not stage or commit, and
+it does not change a version number. Use the `julia-release` skill for a release.

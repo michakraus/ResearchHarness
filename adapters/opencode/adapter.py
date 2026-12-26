@@ -121,9 +121,9 @@ FIXTURES = SOURCE / "fixtures"
 SKILL_SECTIONS = SOURCE / "skill-sections"
 
 # Narrower than the tool list can say. OpenCode's `edit` covers edit, write and patch together,
-# so an agent whose Claude body confines it to one file gets that file as a path rule.
+# so an agent whose Claude body confines it to specific paths gets those paths as path rules.
 EDIT_OVERRIDES = {
-    "changelog-scribe": [("*", "deny"), ("**/CHANGELOG.md", "allow")],
+    "changelog-scribe": [("*", "deny"), ("**/CHANGELOG.md", "allow"), ("**/changelog.d/*.md", "allow")],
 }
 
 # The "Under OpenCode" section of the agents: one `## <mechanism>` rule each (preamble).

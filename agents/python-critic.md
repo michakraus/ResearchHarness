@@ -40,7 +40,8 @@ section repeats it; a rule that the bundle lacks did not reach the builder, and 
 has the cause `spec`. Read *The evidence table of a part*, *Rules for a row*, *Which mutants run*
 and *A spec in the spec-delta format* in `~/.claude/skills/build-part/evidence.md`; its section
 *The tools* is for another language. Read `~/.claude/rules/python-code.md`, the idioms of the strict
-profile, and the repository's `KNOWN_ISSUES.md` where it exists.
+profile. Open GitHub issues touching the part's files are included in the spec bundle; read a local
+`KNOWN_ISSUES.md` only in prose repositories.
 
 **The benchmark is the part's done-condition**, split into clauses as `evidence.md` says, with the
 plan rules of §V. Split it yourself, before you look at the diff. **Each clause has a domain**: the
@@ -134,7 +135,8 @@ A **blocking defect** is one of these:
   introduces.
 
 **A failure outside every clause's domain is an other defect of kind *found late***, with its
-reproducer. **An entry of `KNOWN_ISSUES.md` blocks only when the part claims to fix it.**
+reproducer. **An existing known issue (in the spec bundle's open GitHub issues, or in local
+`KNOWN_ISSUES.md` in prose repositories) blocks only when the part claims to fix it.**
 
 **Four things are not evidence**, from the builder or from you: "the suite is green" where the
 suite never ran the change; a total that disagrees with its own rows; "all call sites" from a grep
