@@ -4,7 +4,9 @@
   loads (`RUN_TESTS_STATE`), and the cold runs decide from that record, as the warm mode already
   does for a file that does not load. `pins.jl` reads the same record, so a base that does not load
   is UNKNOWN and no longer FAILS. A smoke mutant that stops the package from loading does not stop
-  the list.
+  the list: every warm kill then runs again cold, because a warm worker does not load the package
+  again. A result file that an earlier version wrote keeps its CAUGHT for a mutant that stops the
+  package from loading: delete the file, which the `result:` line names, and run the list again.
 - **A mutant copy leaves out a manifest in `test/` that git does not track.** `TestEnv` merges
   `test/Manifest.toml` into the test environment and can stop with `can not merge projects`. The
   tree hash leaves the file out too, so a plain run does not keep a verdict that was found beside

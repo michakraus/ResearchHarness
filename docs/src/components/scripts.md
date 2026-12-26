@@ -78,9 +78,9 @@ julia --startup-file=no run-tests.jl <package> [--jobs <n>] [affected [<base>] |
 A selection runs in one fresh process through `TestEnv`. The log goes to
 `~/Research/.scratch/tests/`. A manifest that another minor version of Julia resolved stays out
 of the run: the run then uses a copy of the package, made by `copy-tree.jl`. Outside the
-convention's layout, only `full` runs. With `RUN_TESTS_STATE=<file>`, the test process of a run
-without `--jobs` records in that file whether the tests began and whether the package loads, which
-exit 1 does not tell; `mutate.jl` and `pins.jl` read it.
+convention's layout, only `full` runs. With `RUN_TESTS_STATE=<file>`, the test process
+records in that file whether the tests began and whether the package loads, which exit 1 does not
+tell; `mutate.jl` and `pins.jl` read it.
 
 The agents `julia-test-runner`, `julia-builder` and `julia-critic`, the skill `build-part` and the
 rules `julia-code` and `julia-tests` use it. `mutate.jl`, `pins.jl`, `gate.jl` and

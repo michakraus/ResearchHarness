@@ -37,9 +37,9 @@
 #       Every SURVIVED runs again cold, and the cold verdict counts. Warm mode adds reasons for
 #       UNKNOWN, and a verdict:
 #         UNKNOWN      the baseline failed after the mutant, the mutant passed its warm time
-#                      limit, a sampled warm kill was not caught cold (then every other warm
-#                      kill), or the smoke mutant was not CAUGHT, although the package loads with
-#                      it (then every mutant)
+#                      limit, a sampled warm kill was not caught cold, although the package loads
+#                      with it (then every other warm kill), or the smoke mutant was not CAUGHT,
+#                      although the package loads with it (then every mutant)
 #         NO-COVERAGE  the coverage lists the lines of the mutant, but no unit runs them; a
 #                      finding, as SURVIVED is
 #       The docstring of `run_warm` states the rules of warm mode.
@@ -94,10 +94,12 @@
 # and `fatou` on the PATH.
 #
 # A mutant that passes these checks and still stops the package from loading, such as an `error` at
-# top level, is UNKNOWN, warm and cold. So is every mutant whose test environment does not load. A
-# cold run reads both from the state that its test process records (`state_code` of run-tests.jl),
-# not from the text of an error. A unit that fails for another reason than the mutant, such as a
-# test dependency that does not load, still reads as CAUGHT: run the units unmutated first.
+# top level, is UNKNOWN, warm and cold. One case differs: a mutant outside every function, such as
+# of a constant that another file reads at load, can be CAUGHT warm where its cold run is UNKNOWN.
+# Every mutant whose test environment does not load is UNKNOWN too. A cold run reads both from the
+# state that its test process records (`state_code` of run-tests.jl), not from the text of an error.
+# A unit that fails for another reason than the mutant, such as a test dependency that does not
+# load, still reads as CAUGHT: run the units unmutated first.
 
 # The harness's Julia environment, which `harness install --apply` instantiates from
 # Project.toml; first in LOAD_PATH, so no caller needs `--project`.
@@ -857,7 +859,8 @@ survivor and a sample of the kills again cold, `n` at a time. The rules:
   * Before the mutants, one smoke mutant runs cold: an `error` call at the start of each
     function that a mutant changes. If it is not CAUGHT, the units reach none of those
     functions, and every mutant is UNKNOWN. If the package does not load with it, one of those
-    functions runs at load, so every unit reaches it, and the mutants run.
+    functions runs at load, so every unit reaches it: the mutants run, and every CAUGHT runs
+    again cold, because a warm include does not load the package again.
   * In a worker, each mutant is included into its module, tested with failfast, fastest unit
     first, and restored. The baseline runs again every 20 mutants and after the last. When it
     fails, every verdict since the last baseline that passed is UNKNOWN.
@@ -865,7 +868,8 @@ survivor and a sample of the kills again cold, `n` at a time. The rules:
     is UNKNOWN, and a new worker goes on. A cold run that passes its time limit, 600 s or
     MUTATE_TIME_LIMIT (`cold_limit`), is UNKNOWN too.
   * Every SURVIVED runs again cold, and the cold verdict counts. So do COLD_SAMPLE (10) of the
-    CAUGHT, at even steps. If one of those is not caught cold, every other warm kill is UNKNOWN.
+    CAUGHT, at even steps. If one of those is not caught cold, although the package loads with
+    it, every other warm kill is UNKNOWN.
   * A mutant of several files, of a file that defines a module, or that deletes a top-level
     statement runs cold, because an include cannot remove a definition. So does one that
     changes a struct, an abstract or primitive type or an @enum, because an include of it makes
@@ -938,6 +942,7 @@ function run_warm(pkg, file, units; n = 1, only = nothing)
     # the smoke mutant: if the units reach no function that a mutant changes, no verdict means anything
     torun = [[j["i"] for j in jobs]; [c[1] for c in colds]]
     smoke = isempty(torun) ? nothing : smoke_edits(pkg, list, torun)
+    at_load = false
     if !isempty(torun) && smoke === nothing
         say("smoke: none, because no mutant lies inside a function with a body")
     elseif smoke !== nothing
@@ -945,10 +950,11 @@ function run_warm(pkg, file, units; n = 1, only = nothing)
         bad = invalid(pkg, smoke)
         sv, sd = bad === nothing ? cold(pkg, smoke, units) : ("INVALID", bad)
         say("smoke: $sv — `$SMOKE` at the start of $nf functions that the mutants change")
-        if sv == "UNKNOWN" && endswith(sd, UNLOADED)
-            # a changed function runs when the package loads, so every unit reaches it; each mutant
-            # still gets its own verdict
-            say("smoke: a changed function runs while the package loads, so the list runs without a smoke verdict")
+        at_load = sv == "UNKNOWN" && endswith(sd, UNLOADED)
+        if at_load
+            # every unit reaches a function that runs at load; a mutant of it can stop the load,
+            # which a warm include does not see, so every warm kill runs again cold
+            say("smoke: a changed function runs while the package loads, so every warm kill runs again cold")
         elseif sv != "CAUGHT"
             # the cause and the log, without the smoke mutant's edits
             log = match(r"log: (\S+)", sd)
@@ -997,7 +1003,8 @@ function run_warm(pkg, file, units; n = 1, only = nothing)
     # kills, so no unchecked warm kill counts
     survivors = [j for j in jobs if verdicts[j["i"]][1] == "SURVIVED"]
     kills = [j for j in jobs if verdicts[j["i"]][1] == "CAUGHT"]
-    sample = kills[unique(round.(Int, range(1, length(kills); length = min(COLD_SAMPLE, length(kills)))))]
+    ncheck = at_load ? length(kills) : min(COLD_SAMPLE, length(kills))
+    sample = kills[unique(round.(Int, range(1, length(kills); length = ncheck)))]
     append!(colds, [(j["i"], "SURVIVED $(j["warm"]), cold again", false) for j in survivors])
     append!(colds, [(j["i"], "CAUGHT $(j["warm"]), cold again", true) for j in sample])
     wrong = String[]
@@ -1006,7 +1013,9 @@ function run_warm(pkg, file, units; n = 1, only = nothing)
         cv, cd = cold(pkg, list[i][2], units)
         verdicts[i] = (cv, cd * " — $note" * (startswith(note, "runs") ? "" : ": $cv"))
         progress("cold ", ncold[] += 1, length(colds), t0, cv, list[i][1])
-        was_kill && cv != "CAUGHT" && push!(wrong, list[i][1])
+        # a warm include does not load the package again, so a mutant that stops the load can be
+        # caught warm; that says nothing about the other warm kills
+        was_kill && cv != "CAUGHT" && !endswith(cd, UNLOADED) && push!(wrong, list[i][1])
     end
     again = length(survivors)
     if !isempty(wrong)

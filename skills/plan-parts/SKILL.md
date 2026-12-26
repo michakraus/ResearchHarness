@@ -224,7 +224,7 @@ stays scannable, and a done-condition that fits in a cell is usually too weak.
    its kind in `~/.claude/skills/build-part/edges.md`: for a numerical method `NaN` and `Inf`, a
    subnormal or zero input, an empty or one-element case, a zero-width interval, the scale
    extremes, the other precision, a device array. Every part whose code takes numbers also
-   decides the two classes of *Every part whose code takes numbers* there: non-concrete element
+   decides the first two classes of *Every part whose code takes numbers* there: non-concrete element
    types, and non-finite, empty or extreme-scale inputs. One line per edge, with the answer.
    **An edge left open is found by a critic, one per round, as a new blocking defect**, and the
    loop does not converge until someone decides it. An edge you cannot decide makes the part

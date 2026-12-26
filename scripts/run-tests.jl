@@ -53,9 +53,9 @@
 # manifest under ~/Research/.scratch/tests/copies/, removed after the run. Pkg would otherwise
 # resolve the manifest again and write it into the package. The selection comes from the package.
 #
-# With RUN_TESTS_STATE=<file>, a run in one process, a selection or `full`, records in that file
-# how far its test process came (`state_code`). Exit 1 alone does not say whether a test ran, so
-# mutate.jl and pins.jl read the file.
+# With RUN_TESTS_STATE=<file>, a path where no file is, the test process records in that file how
+# far it came (`state_code`). Exit 1 alone does not say whether a test ran, so mutate.jl and pins.jl
+# read the file.
 
 include(joinpath(@__DIR__, "test-layout.jl"))
 # copy-tree.jl defines a `main` of its own
@@ -219,13 +219,15 @@ it in the test environment, before the first test:
     callback runs after a load that succeeds. A failing process that never loaded the package, such
     as one whose units test it in a process of their own, tries the load at its exit, in a new
     process: a second load of a package whose `__init__` failed gives no error in the same one.
+
+The workers of a `--jobs` run share the file: a worker that starts late keeps an `unloaded`.
 """
 function state_code(pkg, state)
     project = TOML.parsefile(joinpath(pkg, "Project.toml"))
     id = "Base.PkgId(Base.UUID($(repr(project["uuid"]))), $(repr(project["name"])))"
     return """
     let loaded = Ref(false), load = `\$(Base.julia_cmd()) --startup-file=no --project=\$(Base.active_project()) -e $(repr("Base.require($id)"))`
-        write($(repr(state)), "began")
+        isfile($(repr(state))) || write($(repr(state)), "began")
         push!(Base.package_callbacks, key -> (key == $id && (loaded[] = true); nothing))
         atexit() do code
             code == 0 || loaded[] || success(load) || write($(repr(state)), "unloaded")

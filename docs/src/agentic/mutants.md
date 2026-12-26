@@ -66,13 +66,14 @@ the units that the diff against `origin/main` reaches.
 | `CAUGHT` | a unit fails |
 | `SURVIVED` | every unit passes |
 | `NO-COVERAGE` | in warm mode: the coverage lists the mutant's lines, but no unit runs them; a finding, as `SURVIVED` is |
-| `UNKNOWN` | no verdict: the test environment does not load, the package does not load with the mutant, `run-tests.jl` itself failed, or the mutant passed its time limit (MUTATE_TIME_LIMIT seconds, else 600 s for a cold run and max(60 s, 10 × the baseline) for a warm one); in warm mode also a baseline that failed after the mutant, a smoke mutant that was not caught, or a sampled kill that a cold run does not catch |
+| `UNKNOWN` | no verdict: the test environment does not load, the package does not load with the mutant, `run-tests.jl` itself failed, or the mutant passed its time limit (MUTATE_TIME_LIMIT seconds, else 600 s for a cold run and max(60 s, 10 × the baseline) for a warm one); in warm mode also a baseline that failed after the mutant, a smoke mutant that was not caught, although the package loads with it, or a sampled kill that a cold run does not catch, although the package loads with the mutant |
 | `INVALID` | the mutant does not apply, does not parse, or adds an undefined name; it does not run |
 
 The mode `--warm` runs the list in warm worker processes, so each mutant does not pay for a new
 process and a new compilation. It guards its own result: a smoke mutant that must be caught, a
 rerun of the baseline every 20 mutants and after the last, a cold rerun of every survivor, and a
-cold rerun of a sample of 10 kills. The cold verdict counts. A list of 20 mutants or fewer runs
+cold rerun of a sample of 10 kills, or of every kill when a changed function runs while the package
+loads. The cold verdict counts. A list of 20 mutants or fewer runs
 every mutant cold. A cold run stops at its first failing test, so a caught mutant does not spend
 its time limit on the units after it. `--check` validates a list and runs nothing. The script exits 0,
 3 on an `UNKNOWN` or `INVALID` verdict, and 2 on a usage error.

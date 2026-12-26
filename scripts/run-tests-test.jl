@@ -825,6 +825,22 @@ end
     @test occursin("CAUGHT: g is wrong", out)
 end
 
+@testset "a warm kill of a mutant that stops the package from loading is UNKNOWN, and the others count" begin
+    dir = mktempdir(mkpath(expanduser("~/Research/.scratch/run-tests-test")))
+    list = joinpath(dir, "mutants.toml")
+    # the package loads only with an even g, which a warm include does not see. Of 11 kills, the
+    # sample of 10 leaves out the sixth
+    values = [4, 6, 8, 10, 12, 3, 14, 16, 18, 20, 22]
+    write(list, join(("[[mutant]]\nname = \"g is $v\"\nfile = \"src/base/options.jl\"\nfrom = \"g() = 2\"\nto = \"g() = $v\"\n" for v in values), "\n"))
+    pkg = fixture(Changes("src/base/tools.jl" => "h() = 3\nconst G = iseven(g()) || error(\"odd\")\n"))
+    code, out = script(MUTATE, pkg, "--warm", list, "--jobs", "4", "base/options.jl")
+    @test code == 3
+    @test occursin(r"UNKNOWN: g is 3 — [^\n]*the package does not load[^\n]*CAUGHT warm", out)
+    @test occursin("10 CAUGHT, 0 SURVIVED, 1 UNKNOWN", out)
+    @test occursin("0 survivors and 11 kills run again cold", out)
+    @test !occursin("The warm kills are not trusted", out)
+end
+
 "The files below `dir`, relative to it, sorted."
 files_below(dir) = sort!([relpath(joinpath(r, f), dir) for (r, _, fs) in walkdir(dir) for f in fs])
 
