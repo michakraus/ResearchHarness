@@ -23,6 +23,19 @@ The bundle holds, in this order:
    the part's `**Files**` or whose `#<number>` is named in the bundled text. When `--issues-json`
    is omitted, holds an empty list, or matches no issue, no open-issues section is emitted.
 
+For `--issues-json`, section text is parsed with a closed Markdown grammar. Code-block stripping
+runs per section chunk before extraction, removing CommonMark fenced code blocks (backtick or tilde,
+up to 3 leading spaces; backtick info strings hold no backtick, tilde info strings may; closing
+fences match character, length >= opening fence, up to 3 leading spaces, trailing spaces or tabs
+only) and indented code blocks (leading tab or >= 4 leading spaces after a blank line or start of
+chunk). A `**Files**` block begins on a line anchored at `^` with an optional list prefix (`-`, `*`,
+`+`, or `<n>.`) and requires `:` or `.` (`**Files.**`, `**Files:**`, `**Files**.`, `**Files**:`)
+when inline text follows, or bare `**Files**` alone on its line. It ends at a level 1-4 ATX heading
+(`HEADING`), a symmetric bold field label (`**Label:**`, `**Label.**`, `**Label**:`, `**Label**.`,
+or `**Label** —`), or a blank line (except inside a bare `**Files**` list when the next non-blank
+line is a non-label list item). Unpunctuated inline `**Files** <prose>`, `**Files** (<repo>):`, setext
+headings, and blockquotes are ignored.
+
 A section is included once, at its first place. The header gives the task file, the commit of the
 task file's repository, the line range of each section, the size, and a SHA-256 of the body, so a
 report can name the bundle it read. Every decision line of the part (`**Decided (…)**`) is in its
@@ -76,11 +89,15 @@ STATE = re.compile(
     r"^(open|in progress|waiting for the user|merged|declined|blocked by [^—.;(]*|"
     r"PR (?:\[#\d+\]\([^)]*\)|#\d+) in review)"
 )
+MAX_FENCE_INDENT = 3
+INDENTED_CODE_SPACES = 4
+EXPECTED_POSITIONAL_ARGS = 2
 FILES_HEAD = re.compile(
-    r"[ \t]*(?:(?:[-*]|\d+\.)[ \t]+)?\*\*Files(?:[:.]\*\*|\*\*[:.]?)(?:[ \t]+(.*)|[ \t]*)$"
+    r"^[ \t]*(?:(?:[-*+]|\d+\.)[ \t]+)?\*\*Files"
+    r"(?:(?:[:.]\*\*|\*\*[:.])(?:[ \t]+(.*))?|\*\*[ \t]*)$"
 )
-FIELD_LABEL = re.compile(r"^[ \t]*(?:(?:[-*]|\d+\.)[ \t]+)?\*\*[^*\n]+?(?:[:.]\*\*|\*\*:)")
-LIST_ITEM = re.compile(r"^[ \t]*(?:[-*]|\d+\.)[ \t]+")
+FIELD_LABEL = re.compile(r"^[ \t]*(?:(?:[-*+]|\d+\.)[ \t]+)?\*\*[^*\n]+?(?:[:.]\*\*|\*\*(?:[:.]|[ \t]+—))")
+LIST_ITEM = re.compile(r"^[ \t]*(?:[-*+]|\d+\.)[ \t]+")
 FENCE_OPEN = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
 BACKTICK = re.compile(r"`([^`\n]+)`")
 MD_LINK = re.compile(r"\[([^\]\n]+)\]\(([^)\s]+)\)")
@@ -109,24 +126,53 @@ class CliArgs:
     positional: tuple[str, ...]
 
 
-def strip_fenced_code_blocks(text: str) -> str:
-    """Replace CommonMark fenced code blocks (backtick or tilde) with blank lines."""
+@dataclass(frozen=True)
+class BundleParts:
+    """Sections and rows collected by `bundle()` for `render()`."""
+
+    lines: list[str]
+    rows: list[str]
+    ranges: list[tuple[int, int]]
+    labels: list[str]
+    sources: list[str | None]
+    skipped: list[str]
+    part_sections: int
+
+
+def strip_code_blocks(text: str) -> str:
+    """Replace fenced and blank-preceded indented code blocks with blank lines."""
     out: list[str] = []
     fence_char = ""
     fence_len = 0
+    in_indented = False
+    prev_blank = True
     for line in text.splitlines():
         if fence_char:
             stripped = line.lstrip(" ")
             leading = len(line) - len(stripped)
             if (
-                leading <= 3
+                leading <= MAX_FENCE_INDENT
                 and stripped.startswith(fence_char * fence_len)
                 and not stripped.lstrip(fence_char).strip(" \t")
             ):
                 fence_char = ""
                 fence_len = 0
+                prev_blank = True
             out.append("")
             continue
+        if not line.strip():
+            in_indented = False
+            prev_blank = True
+            out.append("")
+            continue
+        if (prev_blank or in_indented) and (
+            line.startswith("\t") or len(line) - len(line.lstrip(" ")) >= INDENTED_CODE_SPACES
+        ):
+            in_indented = True
+            prev_blank = False
+            out.append("")
+            continue
+        in_indented = False
         m = FENCE_OPEN.match(line)
         if m:
             fence, info = m.group(1), m.group(2)
@@ -135,6 +181,7 @@ def strip_fenced_code_blocks(text: str) -> str:
                 fence_len = len(fence)
                 out.append("")
                 continue
+        prev_blank = False
         out.append(line)
     return "\n".join(out)
 
@@ -152,9 +199,20 @@ def normalize_path(raw: str) -> str:
     return ("/" if leading else "") + "/".join(parts) + ("/" if trailing else "")
 
 
+def _next_list_item(lines: Sequence[str], start: int) -> int | None:
+    """Return the index of the next non-blank line from `start` if it starts a list item."""
+    j = start
+    while j < len(lines) and not lines[j].strip():
+        j += 1
+    if j < len(lines) and LIST_ITEM.match(lines[j]):
+        return j
+    return None
+
+
 def extract_files(text: str) -> list[str]:
-    """Extract normalized file paths, directory prefixes, and globs from `**Files**` blocks."""
-    lines = strip_fenced_code_blocks(text).splitlines()
+    """Extract normalized file paths, directory prefixes, and globs from `**Files**` blocks in
+    code-stripped text."""
+    lines = text.splitlines()
     seen: dict[str, None] = {}
     i = 0
     while i < len(lines):
@@ -165,15 +223,21 @@ def extract_files(text: str) -> list[str]:
         rest = (m.group(1) or "").strip()
         block_lines = [rest] if rest else []
         i += 1
+        in_list = False
         if not rest:
-            j = i
-            while j < len(lines) and not lines[j].strip():
-                j += 1
-            if j < len(lines) and LIST_ITEM.match(lines[j]):
-                i = j
+            nxt = _next_list_item(lines, i)
+            if nxt is not None:
+                i = nxt
+                in_list = True
         while i < len(lines):
             line = lines[i]
-            if not line.strip() or line.startswith("#") or FIELD_LABEL.match(line):
+            if not line.strip():
+                nxt = _next_list_item(lines, i) if in_list else None
+                if nxt is not None:
+                    i = nxt
+                    continue
+                break
+            if HEADING.match(line) or FIELD_LABEL.match(line):
                 break
             block_lines.append(line)
             i += 1
@@ -185,8 +249,8 @@ def extract_files(text: str) -> list[str]:
 
 
 def extract_issue_refs(text: str) -> set[int]:
-    """Extract explicitly cited `#<number>` GitHub issue references outside fenced code blocks."""
-    return {int(m.group(1)) for m in ISSUE_REF.finditer(strip_fenced_code_blocks(text))}
+    """Extract explicitly cited `#<number>` GitHub issue references from code-stripped text."""
+    return {int(m.group(1)) for m in ISSUE_REF.finditer(text)}
 
 
 def issue_cited_paths(issue: Issue) -> set[str]:
@@ -212,13 +276,13 @@ def issue_cited_paths(issue: Issue) -> set[str]:
 
 def path_overlaps(cited: str, part_file: str) -> bool:
     """Whether a cited path overlaps one normalized entry of the part's `**Files**`."""
+    if cited.endswith("/") and part_file.startswith(cited):
+        return True
     has_glob = any(ch in part_file for ch in GLOB_CHARS)
     if part_file.endswith("/"):
         if has_glob:
-            return fnmatch.fnmatchcase(cited, part_file) or fnmatch.fnmatchcase(cited, f"{part_file}*")
-        return cited == part_file or cited.startswith(part_file)
-    if cited.endswith("/") and part_file.startswith(cited):
-        return True
+            return fnmatch.fnmatchcase(cited, f"{part_file}*")
+        return cited.startswith(part_file)
     if has_glob:
         return fnmatch.fnmatchcase(cited, part_file)
     return cited == part_file
@@ -314,9 +378,9 @@ def render_open_issues(matched: Sequence[Issue]) -> list[str]:
     out = ["## Open issues touching these files", ""]
     for issue in matched:
         title = " ".join(issue.title.split())
-        if issue.labels:
-            label_text = ", ".join(_code_span(lbl) for lbl in issue.labels)
-            out.append(f"- **#{issue.number}** ({label_text}): {title}")
+        labels = [_code_span(lbl) for lbl in issue.labels if lbl.strip()]
+        if labels:
+            out.append(f"- **#{issue.number}** ({', '.join(labels)}): {title}")
         else:
             out.append(f"- **#{issue.number}**: {title}")
     out.append("")
@@ -534,48 +598,54 @@ def bundle(path, part):
         elif not section(name, preamble=(kind == "preamble")):
             unresolved.append(f"§{name} (§L)")
     return (
-        lines,
-        mine + collisions,
-        ranges,
-        labels,
-        sources,
-        cast("list[str]", skipped),
-        part_sections,
-    ), unresolved
+        BundleParts(
+            lines=lines,
+            rows=mine + collisions,
+            ranges=ranges,
+            labels=labels,
+            sources=sources,
+            skipped=cast("list[str]", skipped),
+            part_sections=part_sections,
+        ),
+        unresolved,
+    )
 
 
 def render(
     path: str,
     part: str,
-    lines: list[str],
-    rows: list[str],
-    ranges: list[tuple[int, int]],
-    labels: list[str],
-    sources: list[str | None],
-    skipped: list[str],
-    part_sections: int | None = None,
+    parts: BundleParts,
     *,
     issues: Sequence[Issue] = (),
 ) -> tuple[str, str]:
+    lines = parts.lines
+    rows = parts.rows
+    ranges = parts.ranges
+    labels = parts.labels
+    sources = parts.sources
+    skipped = parts.skipped
     body: list[str] = []
-    part_body: list[str] = []
-    own_count = len(ranges) if part_sections is None else part_sections
-    for idx, ((start, end), label, source) in enumerate(zip(ranges, labels, sources)):
-        chunk: list[str] = []
+    part_files: list[str] = []
+    seen_files: set[str] = set()
+    cited_numbers: set[int] = set()
+    for idx, ((start, end), label, source) in enumerate(zip(ranges, labels, sources, strict=True)):
         if source:
-            chunk.append(f"<!-- {label}: {source} -->")
-            chunk.extend(open(source, encoding="utf-8").read().split("\n")[start:end])
+            body.append(f"<!-- {label}: {source} -->")
+            raw_lines = pathlib.Path(source).read_text(encoding="utf-8").split("\n")[start:end]
         else:
-            chunk.append(f"<!-- {label}: lines {start + 1}–{end} -->")
-            chunk.extend(lines[start:end])
-        chunk.append("")
-        body.extend(chunk)
-        if idx < own_count:
-            part_body.extend(chunk)
-    sections_text = "\n".join(body)
+            body.append(f"<!-- {label}: lines {start + 1}–{end} -->")
+            raw_lines = lines[start:end]
+        body.extend(raw_lines)
+        body.append("")
+        if issues:
+            stripped = strip_code_blocks("\n".join(raw_lines))
+            cited_numbers.update(extract_issue_refs(stripped))
+            if idx < parts.part_sections:
+                for pf in extract_files(stripped):
+                    if pf not in seen_files:
+                        seen_files.add(pf)
+                        part_files.append(pf)
     if issues:
-        part_files = extract_files("\n".join(part_body))
-        cited_numbers = extract_issue_refs(sections_text)
         matched = filter_issues(issues, part_files, cited_numbers)
         body.extend(render_open_issues(matched))
     text = "\n".join(body)
@@ -611,7 +681,7 @@ def render(
 
 def main(argv):
     args = parse_argv(cast("Sequence[str]", argv))
-    if len(args.positional) != 2:
+    if len(args.positional) != EXPECTED_POSITIONAL_ARGS:
         if __doc__ is None:  # the module has a docstring; `python -OO` drops it
             raise RuntimeError("spec-bundle.py has no docstring: run it without -OO")
         print(__doc__.strip().splitlines()[2].strip(), file=sys.stderr)
@@ -623,13 +693,14 @@ def main(argv):
         print(f"unresolved: {name}", file=sys.stderr)
     if parts is None:
         return 1
-    text, digest = render(path, part, *parts, issues=issues)
+    text, digest = render(path, part, parts, issues=issues)
     lines = text.count("\n") + 1
-    if args.out:
-        os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-        with open(args.out, "w", encoding="utf-8") as f:
+    out = args.out
+    if out:
+        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+        with open(out, "w", encoding="utf-8") as f:
             f.write(text)
-        print(f"{args.out}\t{lines} lines\tsha256 {digest}")
+        print(f"{out}\t{lines} lines\tsha256 {digest}")
     else:
         sys.stdout.write(text)
         print(f"{lines} lines\tsha256 {digest}", file=sys.stderr)

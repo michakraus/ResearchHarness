@@ -4248,6 +4248,211 @@ def spec_bundle_issues_cases(check: Callable[[object, str], None]) -> None:
         )
 
         _spec_bundle_issues_edges(check, tmp)
+        _spec_bundle_grammar_edges(check, tmp)
+
+
+def _spec_bundle_grammar_edges(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """Closed-grammar cases for `spec-bundle.py --issues-json`: per-chunk unclosed fence isolation,
+    fence closing limits, tilde backtick info, indented code blocks vs continuation lines, strict
+    `FILES_HEAD`, symmetric `FIELD_LABEL`, `HEADING.match` stops, `+`/loose lists, parent dir vs
+    glob dir, link labels, `./` vs absolute path, and blank labels."""
+    # 1. Unclosed fence at end of part section does not swallow §V `#99`.
+    unclosed_plan = (
+        "# Task\n\n## Parts\n\n"
+        "| Part | Repo | Sections | Tier | State |\n"
+        "|:--|:--|:--|:--|:--|\n"
+        "| P | Harness | §1, §V, §L | build | open |\n\n"
+        "## §V · Verify\n\nSee #99.\n\n"
+        "## §L · Loop\n\n- **The builder also reads:** nothing more.\n"
+        "- **The critic also reads:** nothing more.\n\n"
+        "## §1 · Part P\n\n```python\nx = 1\n"
+    )
+    unclosed_json = tmp / "unclosed.json"
+    unclosed_json.write_text(
+        json.dumps([{"number": 99, "title": "After unclosed fence", "labels": [], "body": "x"}]),
+        encoding="utf-8",
+    )
+    u_text, u_err, u_status = spec_bundle_run(tmp, unclosed_plan, "--issues-json", str(unclosed_json))
+    check(
+        u_status == 0 and "**#99**" in u_text,
+        f"spec-bundle.py isolates unclosed fence per chunk -> status={u_status} err={u_err.strip()}",
+    )
+
+    # 2. Chunk starting with indented code block (`prev_blank = True` at start of chunk).
+    spec_dir = tmp / "Evidence" / "plan" / "P"
+    spec_dir.mkdir(parents=True, exist_ok=True)
+    (spec_dir / "spec.md").write_text(
+        "    **Files.** `src/start_ind.py`\n\n**Files.** `src/spec_ok.py`.\n",
+        encoding="utf-8",
+    )
+    spec_plan = (
+        "# Task\n\n## Parts\n\n"
+        "| Part | Repo | Sections | Tier | State |\n"
+        "|:--|:--|:--|:--|:--|\n"
+        "| P | Harness | spec, §V, §L | build | open |\n\n"
+        "## §V · Verify\n\nVerify.\n\n"
+        "## §L · Loop\n\n- **The builder also reads:** nothing more.\n"
+        "- **The critic also reads:** nothing more.\n"
+    )
+    start_ind_json = tmp / "start-ind.json"
+    start_ind_json.write_text(
+        json.dumps(
+            [
+                {"number": 400, "title": "Start indented", "labels": [], "body": "`src/start_ind.py`"},
+                {"number": 401, "title": "Spec ok", "labels": [], "body": "`src/spec_ok.py`"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    si_text, si_err, si_status = spec_bundle_run(tmp, spec_plan, "--issues-json", str(start_ind_json))
+    check(
+        si_status == 0 and "**#401**" in si_text and "**#400**" not in si_text,
+        f"spec-bundle.py strips indented code at start of chunk -> status={si_status} err={si_err.strip()}",
+    )
+
+    # 3. Fence closing leading-space limit (4 spaces does not close, 3 spaces + trailing ws closes),
+    # tilde info with backtick opens fence, and indented code (4 spaces, tab) vs 3-space/continuation.
+    code_plan = BUNDLE_PLAN.replace(
+        "P-SECTION. **Decided (advisor, 2026-10-20, high):** P-DECISION.",
+        " ```markdown\n"
+        "    ```\n"
+        "**Files.** `src/still_fenced.py`.\n"
+        "   ``` \t\n"
+        "**Files.** `src/after_3sp_close.py`.\n\n"
+        "~~~foo`bar\n"
+        "**Files.** `src/tilde_bt.py`.\n"
+        "~~~\n\n"
+        "Example:\n\n"
+        "    **Files.** `src/indented.py`\n"
+        "    #414\n\n"
+        "\t**Files.** `src/tab.py`\n\n"
+        "   **Files.** `src/in.py`.\n\n"
+        "**Files.** `src/a.py`,\n"
+        "    `src/cont.py`.",
+    )
+    code_issues: list[dict[str, object]] = [
+        {"number": 402, "title": "Still fenced", "labels": [], "body": "`src/still_fenced.py`"},
+        {"number": 403, "title": "After 3sp close", "labels": [], "body": "`src/after_3sp_close.py`"},
+        {"number": 404, "title": "Tilde backtick info", "labels": [], "body": "`src/tilde_bt.py`"},
+        {"number": 410, "title": "Indented 4sp", "labels": [], "body": "`src/indented.py`"},
+        {"number": 411, "title": "Indented tab", "labels": [], "body": "`src/tab.py`"},
+        {"number": 412, "title": "Three space Files", "labels": [], "body": "`src/in.py`"},
+        {"number": 413, "title": "Main Files a", "labels": [], "body": "`src/a.py`"},
+        {"number": 414, "title": "Indented ref", "labels": [], "body": "unrelated"},
+        {"number": 415, "title": "4sp continuation", "labels": [], "body": "`src/cont.py`"},
+    ]
+    code_json = tmp / "code-edges.json"
+    code_json.write_text(json.dumps(code_issues), encoding="utf-8")
+    c_text, c_err, c_status = spec_bundle_run(tmp, code_plan, "--issues-json", str(code_json))
+    c_in = ["**#403**", "**#412**", "**#413**", "**#415**"]
+    c_out = ["**#402**", "**#404**", "**#410**", "**#411**", "**#414**"]
+    check(
+        c_status == 0 and all(s in c_text for s in c_in) and all(s not in c_text for s in c_out),
+        f"spec-bundle.py strips fenced/indented blocks and keeps continuations -> status={c_status} "
+        f"missing={[s for s in c_in if s not in c_text]} "
+        f"leaked={[s for s in c_out if s in c_text]} err={c_err.strip()}",
+    )
+
+    # 4. Strict FILES_HEAD, symmetric FIELD_LABEL, HEADING.match stops, `+` and loose lists.
+    grammar_plan = BUNDLE_PLAN.replace(
+        "P-SECTION. **Decided (advisor, 2026-10-20, high):** P-DECISION.",
+        "The tool parses\n"
+        "**Files** and `tests/leaked.py`.\n\n"
+        "**Files** (Harness): `tests/repo_qual.py`.\n\n"
+        "**Files.** `src/in_a.py`,\n"
+        "**not** `src/bold_wrap.py`.\n"
+        "**Out of scope**. `src/out_dot.py`.\n\n"
+        "**Files.** `src/in_b.py`.\n"
+        "**Out of scope** — `src/out_dash.py`.\n\n"
+        "**Files.** `src/ha.py`,\n"
+        "#423 `src/hb.py`\n\n"
+        "**Files.**\n\n"
+        "+ `src/p1.py`\n\n"
+        "+ `src/p2.py`\n\n"
+        "**Files**\n\n"
+        "- `src/l1.py`\n\n"
+        "- `src/l2.py`\n\n"
+        "- **Out of scope:** `src/oos_loose.py`\n\n"
+        "**Files.**\n\n"
+        "- `src/l3.py`\n\n"
+        "Do not edit `src/after.py`.\n\n"
+        "**Files.** `src/inline_only.py`.\n\n"
+        "- `src/after_inline_blank.py`",
+    )
+    grammar_issues: list[dict[str, object]] = [
+        {"number": 420, "title": "Wrapped Files prose", "labels": [], "body": "`tests/leaked.py`"},
+        {"number": 421, "title": "Repo qual Files", "labels": [], "body": "`tests/repo_qual.py`"},
+        {"number": 422, "title": "In a", "labels": [], "body": "`src/in_a.py`"},
+        {"number": 423, "title": "Hash ref line start", "labels": [], "body": "unrelated"},
+        {"number": 424, "title": "Bold wrap", "labels": [], "body": "`src/bold_wrap.py`"},
+        {"number": 425, "title": "Out dot", "labels": [], "body": "`src/out_dot.py`"},
+        {"number": 426, "title": "In b", "labels": [], "body": "`src/in_b.py`"},
+        {"number": 427, "title": "Out dash", "labels": [], "body": "`src/out_dash.py`"},
+        {"number": 428, "title": "Hash a", "labels": [], "body": "`src/ha.py`"},
+        {"number": 429, "title": "Hash b", "labels": [], "body": "`src/hb.py`"},
+        {"number": 430, "title": "Plus p1", "labels": [], "body": "`src/p1.py`"},
+        {"number": 431, "title": "Plus p2", "labels": [], "body": "`src/p2.py`"},
+        {"number": 432, "title": "Loose l1", "labels": [], "body": "`src/l1.py`"},
+        {"number": 433, "title": "Loose l2", "labels": [], "body": "`src/l2.py`"},
+        {"number": 434, "title": "Loose oos", "labels": [], "body": "`src/oos_loose.py`"},
+        {"number": 435, "title": "Loose l3", "labels": [], "body": "`src/l3.py`"},
+        {"number": 436, "title": "After loose list", "labels": [], "body": "`src/after.py`"},
+        {"number": 437, "title": "Inline only", "labels": [], "body": "`src/inline_only.py`"},
+        {"number": 438, "title": "After inline blank", "labels": [], "body": "`src/after_inline_blank.py`"},
+    ]
+    grammar_json = tmp / "grammar-edges.json"
+    grammar_json.write_text(json.dumps(grammar_issues), encoding="utf-8")
+    g_text, g_err, g_status = spec_bundle_run(tmp, grammar_plan, "--issues-json", str(grammar_json))
+    g_in = [f"**#{n}**" for n in (422, 423, 424, 426, 428, 429, 430, 431, 432, 433, 435, 437)]
+    g_out = [f"**#{n}**" for n in (420, 421, 425, 427, 434, 436, 438)]
+    check(
+        g_status == 0 and all(s in g_text for s in g_in) and all(s not in g_text for s in g_out),
+        f"spec-bundle.py enforces closed Files/label/list grammar -> status={g_status} "
+        f"missing={[s for s in g_in if s not in g_text]} "
+        f"leaked={[s for s in g_out if s in g_text]} err={g_err.strip()}",
+    )
+
+    # 5. Parent dir vs glob dir, link label only vs URL negative, `./` vs abs path, and blank labels.
+    match_plan = BUNDLE_PLAN.replace(
+        "P-SECTION. **Decided (advisor, 2026-10-20, high):** P-DECISION.",
+        "**Files.** `adapters/*/`, `scripts/label_only.py`, `src/x.py`, `/abs/x.py`.",
+    )
+    match_issues: list[dict[str, object]] = [
+        {"number": 501, "title": "Parent dir vs glob dir", "labels": [], "body": "Refactor `adapters/`."},
+        {
+            "number": 502,
+            "title": "Link label match",
+            "labels": [],
+            "body": "See [scripts/label_only.py](https://example.com/issue).",
+        },
+        {
+            "number": 503,
+            "title": "Link url negative",
+            "labels": [],
+            "body": "See [x](https://example.com/src/x.py).",
+        },
+        {"number": 504, "title": "Dot slash vs abs", "labels": [], "body": "See `./`."},
+        {
+            "number": 505,
+            "title": "Blank labels only",
+            "labels": [{"name": ""}, {"name": "   "}],
+            "body": "`src/x.py`",
+        },
+    ]
+    match_json = tmp / "match-edges.json"
+    match_json.write_text(json.dumps(match_issues), encoding="utf-8")
+    m_text, m_err, m_status = spec_bundle_run(tmp, match_plan, "--issues-json", str(match_json))
+    m_in = ["**#501**", "**#502**"]
+    m_out = ["**#503**", "**#504**"]
+    check(
+        m_status == 0
+        and all(s in m_text for s in m_in)
+        and all(s not in m_text for s in m_out)
+        and "- **#505**: Blank labels only" in m_text.splitlines(),
+        f"spec-bundle.py matches parent/glob dir, link labels, ignores `./` and blank labels -> "
+        f"status={m_status} missing={[s for s in m_in if s not in m_text]} "
+        f"leaked={[s for s in m_out if s in m_text]} err={m_err.strip()}",
+    )
 
 
 def _spec_bundle_issues_edges(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
