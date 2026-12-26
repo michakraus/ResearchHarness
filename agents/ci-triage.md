@@ -32,6 +32,9 @@ defects:
   `gh issue list -R <owner>/<repo> --state open --limit 1000 --json number,title,labels` for one
   repository, or batched GraphQL `issues(states: OPEN, first: 100)` via
   `gh api graphql -F query=@<file>` across many repositories (obeying the nested-`gh` trap below).
+  GraphQL `first: 100` caps at 100 open issues per repository: request
+  `pageInfo { hasNextPage endCursor }` and paginate, or run `gh issue list --limit 1000`, whenever
+  a repository has more than 100 open issues.
 - In prose repositories, or where a repository keeps `KNOWN_ISSUES.md` on `origin/main`, read it
   with `git show origin/main:KNOWN_ISSUES.md` after a `git fetch` in the checkout, or with
   `gh api -H "Accept: application/vnd.github.raw" repos/<owner>/<repo>/contents/KNOWN_ISSUES.md`.

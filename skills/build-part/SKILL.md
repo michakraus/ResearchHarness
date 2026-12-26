@@ -56,8 +56,8 @@ defaults to 30) and pass it via `--issues-json` so only open issues touching the
 named by `#NN` in the spec enter the bundle:
 
 ```bash
-gh issue list -R <owner>/<repo> --state open --limit 1000 --json number,title,labels,body > ~/Research/.scratch/spec-bundles/<file>/<part>-issues.json
-cd ~/Research && python3 Harness/scripts/spec-bundle.py "Tasks/<file>.md" <part> --out ~/Research/.scratch/spec-bundles/<file>/<part>.md --issues-json ~/Research/.scratch/spec-bundles/<file>/<part>-issues.json
+mkdir -p ~/Research/.scratch/spec-bundles/"<file>" && gh issue list -R <owner>/<repo> --state open --limit 1000 --json number,title,labels,body > ~/Research/.scratch/spec-bundles/"<file>"/<part>-issues.json
+cd ~/Research && python3 Harness/scripts/spec-bundle.py "Tasks/<file>.md" <part> --out ~/Research/.scratch/spec-bundles/"<file>"/<part>.md --issues-json ~/Research/.scratch/spec-bundles/"<file>"/<part>-issues.json
 ```
 
 Omit `--issues-json` for prose repositories that keep a local `KNOWN_ISSUES.md`.

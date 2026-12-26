@@ -39,10 +39,10 @@ fragment under `changelog.d/` with a Keep-a-Changelog section suffix (`.breaking
 harness changelog --root <package-dir> --apply
 ```
 
-This folds every `changelog.d/*.md` fragment into the `## [Unreleased]` section of `CHANGELOG.md`
-under its matching subsection heading and deletes the folded fragment files. Then update the
-`## [Unreleased]` (or `## [Unreleased] — targeting X.Y.Z`) heading to `## X.Y.Z`. What is
-known-broken is tracked as open GitHub issues, not in the changelog.
+This folds every `changelog.d/*.md` fragment (except `README.md`) into the `## [Unreleased]`
+section of `CHANGELOG.md` under its matching subsection heading and deletes the folded fragment
+files. Then update the `## [Unreleased]` (or `## [Unreleased] — targeting X.Y.Z`) heading to
+`## X.Y.Z`. What is known-broken is tracked as open GitHub issues, not in the changelog.
 
 Read the section's headline paragraphs against `Project.toml`'s `[compat]` floors and against the
 section's own entries. No branch rewrites the headline, so it is where a stale claim survives.

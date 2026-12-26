@@ -4247,6 +4247,182 @@ def spec_bundle_issues_cases(check: Callable[[object, str], None]) -> None:
             f"{nf_status} {nf_err.strip()}",
         )
 
+        _spec_bundle_issues_edges(check, tmp)
+
+
+def _spec_bundle_issues_edges(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """Boundary cases for `spec-bundle.py --issues-json`: `**Files**` termination, fenced blocks,
+    `#NN` lookbehind, spaced `:line` backticks, path normalisation, label fencing, and error lines."""
+    # 1. Bulleted **Files:** stops at **Out of scope:**, inline `**Files**` is ignored, blank line
+    # ends paragraph, fenced **Files.** (backtick and tilde) are ignored, inline 4-backtick span
+    # does not open a fence, bare **Files.** followed by a bullet list keeps list items, wrapped
+    # bold word **not** does not truncate, and **Files.** in §V is ignored.
+    files_plan = BUNDLE_PLAN.replace(
+        "P-SECTION. **Decided (advisor, 2026-10-20, high):** P-DECISION.",
+        "The tool ran without parsing `**Files**`, and tests live in\n"
+        "`tests/unrelated.py`. The spec mentions **Files** and\n"
+        "`tests/unrelated_bold.py`.\n\n"
+        " ```markdown\n"
+        " ``` not_a_close\n"
+        "**Files.** `src/fenced_bt.py`.\n"
+        "  ```\n\n"
+        " ````markdown\n"
+        " ```\n"
+        "**Files.** `src/fenced_nested.py`.\n"
+        " ````\n\n"
+        "~~~markdown\n"
+        "**Files.** `src/fenced_tilde.py`.\n"
+        "~~~\n\n"
+        " ````inline ``` span````\n\n"
+        "- **Files:** `src/in_scope.py`\n"
+        "- **Out of scope:** `src/out_of_scope.py`\n\n"
+        "**Files.** `src/para_in.py`,\n"
+        "**not** `src/bold_wrap.py`.\n"
+        "#### Subheading\n"
+        "`src/under_heading.py`.\n\n"
+        "**Files.** `src/para2.py`.\n\n"
+        "Read `docs/unrelated.md` for background only.\n\n"
+        "**Files.**\n\n"
+        "- **Out of scope:** `src/bare_oos.py`\n\n"
+        "**Files.**\n\n"
+        "- `src/list_item.py`\n\n"
+        "Do not edit `src/after_list.py`.",
+    ).replace(
+        "V-RULE.",
+        "V-RULE.\n\n**Files.** `src/v_only.py`.",
+    )
+    files_issues: list[dict[str, object]] = [
+        {"number": 201, "title": "In scope bullet", "labels": [], "body": "`src/in_scope.py`"},
+        {"number": 202, "title": "Out of scope bullet", "labels": [], "body": "`src/out_of_scope.py`"},
+        {"number": 203, "title": "Inline prose mention", "labels": [], "body": "`tests/unrelated.py`"},
+        {"number": 204, "title": "After blank line", "labels": [], "body": "`docs/unrelated.md`"},
+        {"number": 205, "title": "List item under Files", "labels": [], "body": "`src/list_item.py`"},
+        {"number": 206, "title": "After list blank line", "labels": [], "body": "`src/after_list.py`"},
+        {"number": 207, "title": "After bold mid-wrap", "labels": [], "body": "`src/bold_wrap.py`"},
+        {"number": 208, "title": "Backtick fenced", "labels": [], "body": "`src/fenced_bt.py`"},
+        {"number": 209, "title": "Tilde fenced", "labels": [], "body": "`src/fenced_tilde.py`"},
+        {"number": 210, "title": "Para in scope", "labels": [], "body": "`src/para_in.py`"},
+        {"number": 211, "title": "Section V Files", "labels": [], "body": "`src/v_only.py`"},
+        {"number": 212, "title": "Nested 4-bt fenced", "labels": [], "body": "`src/fenced_nested.py`"},
+        {"number": 213, "title": "Under subheading", "labels": [], "body": "`src/under_heading.py`"},
+        {"number": 214, "title": "Bare Files before OOS", "labels": [], "body": "`src/bare_oos.py`"},
+        {"number": 215, "title": "Second para in scope", "labels": [], "body": "`src/para2.py`"},
+        {
+            "number": 216,
+            "title": "Inline bold Files mention",
+            "labels": [],
+            "body": "`tests/unrelated_bold.py`",
+        },
+    ]
+    files_json = tmp / "files-edges.json"
+    files_json.write_text(json.dumps(files_issues), encoding="utf-8")
+    f_text, f_err, f_status = spec_bundle_run(tmp, files_plan, "--issues-json", str(files_json))
+    want_in = ["#201", "#205", "#207", "#210", "#215"]
+    want_out = ["#202", "#203", "#204", "#206", "#208", "#209", "#211", "#212", "#213", "#214", "#216"]
+    check(
+        f_status == 0 and all(s in f_text for s in want_in) and all(s not in f_text for s in want_out),
+        f"spec-bundle.py **Files** boundaries and fence/§V isolation -> status={f_status} "
+        f"missing={[s for s in want_in if s not in f_text]} "
+        f"leaked={[s for s in want_out if s in f_text]} err={f_err.strip()}",
+    )
+
+    # 2. ISSUE_REF skips hyphen/dot prefixes and fenced code comments, keeps backticked `#NN`.
+    ref_plan = BUNDLE_PLAN.replace(
+        "P-SECTION. **Decided (advisor, 2026-10-20, high):** P-DECISION.",
+        "Notes: foo-#12, foo.#13, and `#16`.\n\n```python\n#14\n```\n\n~~~python\n#15\n~~~",
+    )
+    ref_issues: list[dict[str, object]] = [
+        {"number": 12, "title": "After hyphen", "labels": [], "body": "x"},
+        {"number": 13, "title": "After dot", "labels": [], "body": "x"},
+        {"number": 14, "title": "In backtick fence", "labels": [], "body": "x"},
+        {"number": 15, "title": "In tilde fence", "labels": [], "body": "x"},
+        {"number": 16, "title": "Backticked ref", "labels": [], "body": "x"},
+    ]
+    ref_json = tmp / "ref-edges.json"
+    ref_json.write_text(json.dumps(ref_issues), encoding="utf-8")
+    r_text, r_err, r_status = spec_bundle_run(tmp, ref_plan, "--issues-json", str(ref_json))
+    check(
+        r_status == 0 and "**#16**" in r_text and all(f"**#{n}**" not in r_text for n in (12, 13, 14, 15)),
+        f"spec-bundle.py ISSUE_REF skips hyphen/dot/fenced refs and keeps backticked ref -> "
+        f"status={r_status} err={r_err.strip()}",
+    )
+
+    # 3. Spaced backtick `:line`, `:line:col`, `#L<line>`, Markdown links, `./`/`//`, trailing `?`,
+    # bare `/` refusal, glob directories, and cited-dir vs glob overlap.
+    path_plan = BUNDLE_PLAN.replace(
+        "P-SECTION. **Decided (advisor, 2026-10-20, high):** P-DECISION.",
+        "**Files.** `docs/my file.md`, `scripts/run.py`, `src/a.py`, `src/b.py`, "
+        "`scripts/link.py`, `src/inner.py`, `src/dbl.py`, `Project.toml`, `/abs/x.py`, "
+        "`adapters/*/`, `agents/*.md`.",
+    )
+    path_issues: list[dict[str, object]] = [
+        {"number": 301, "title": "Spaced backtick line", "labels": [], "body": "At `docs/my file.md:42`."},
+        {"number": 302, "title": "Line and col", "labels": [], "body": "At scripts/run.py:42:5 here."},
+        {"number": 303, "title": "GitHub line anchor", "labels": [], "body": "See `src/a.py#L42`."},
+        {"number": 304, "title": "GitHub range anchor", "labels": [], "body": "See src/b.py#L42-L50."},
+        {"number": 305, "title": "Markdown link", "labels": [], "body": "See [run](scripts/link.py#L9)."},
+        {"number": 306, "title": "Inner dot slash", "labels": [], "body": "See `src/./inner.py`."},
+        {"number": 307, "title": "Double slash", "labels": [], "body": "See `src//dbl.py`."},
+        {"number": 308, "title": "Trailing question", "labels": [], "body": "Is Project.toml?"},
+        {"number": 309, "title": "Bare slash prose", "labels": [], "body": "Either a / b works."},
+        {"number": 310, "title": "Glob directory match", "labels": [], "body": "See `adapters/x/y.md`."},
+        {"number": 311, "title": "Cited dir vs glob", "labels": [], "body": "Whole `agents/` fails."},
+        {"number": 312, "title": "Rel vs abs path", "labels": [], "body": "See `abs/x.py`."},
+    ]
+    path_json = tmp / "path-edges.json"
+    path_json.write_text(json.dumps(path_issues), encoding="utf-8")
+    p_text, p_err, p_status = spec_bundle_run(tmp, path_plan, "--issues-json", str(path_json))
+    p_want = [f"**#{n}**" for n in (301, 302, 303, 304, 305, 306, 307, 308, 310, 311)]
+    check(
+        p_status == 0
+        and all(s in p_text for s in p_want)
+        and "**#309**" not in p_text
+        and "**#312**" not in p_text,
+        f"spec-bundle.py normalises paths, citations, links, and glob dirs -> status={p_status} "
+        f"missing={[s for s in p_want if s not in p_text]} "
+        f"leaked={[s for s in ('**#309**', '**#312**') if s in p_text]} err={p_err.strip()}",
+    )
+
+    # 4. Label with backticks/newlines renders on one line safely; newline path error is one line.
+    fmt_issues: list[dict[str, object]] = [
+        {
+            "number": 320,
+            "title": "Line1\nLine2\tLine3",
+            "labels": [{"name": "bad`lbl\nnext"}, {"name": "`edge`"}],
+            "body": "`src/a.py`",
+        },
+    ]
+    fmt_json = tmp / "fmt-edges.json"
+    fmt_json.write_text(json.dumps(fmt_issues), encoding="utf-8")
+    fmt_text, fmt_err, fmt_status = spec_bundle_run(tmp, path_plan, "--issues-json", str(fmt_json))
+    want_line = "- **#320** (``bad`lbl next``, `` `edge` ``): Line1 Line2 Line3"
+    check(
+        fmt_status == 0 and want_line in fmt_text.splitlines(),
+        f"spec-bundle.py fences labels with backticks and collapses newlines -> status={fmt_status} "
+        f"err={fmt_err.strip()}",
+    )
+
+    _, nl_err, nl_status = spec_bundle_run(tmp, path_plan, "--issues-json", "bad\nname.json")
+    check(
+        nl_status == 3 and len(nl_err.strip().splitlines()) == 1 and "bad\\nname.json" in nl_err,
+        f"spec-bundle.py keeps newline-path error on one line -> {nl_status} {nl_err!r}",
+    )
+
+    spec = importlib.util.spec_from_file_location("spec_bundle_under_test", SPEC_BUNDLE)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load module spec for {SPEC_BUNDLE}")
+    sb_mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = sb_mod
+    spec.loader.exec_module(sb_mod)
+    try:
+        sb_mod.load_issues(pathlib.Path("bad\x00name.json"))
+        nul_ok = False
+        nul_msg = "accepted"
+    except HarnessError as e:
+        nul_msg = str(e)
+        nul_ok = "cannot read" in nul_msg and "\n" not in nul_msg
+    check(nul_ok, f"spec-bundle.py load_issues refuses NUL byte with HarnessError -> {nul_msg!r}")
+
 
 def spec_gate_cases(check: Callable[[object, str], None]) -> None:
     """The spec gate refuses a part that spans repositories, the spec bundle holds the part's
