@@ -47,7 +47,7 @@ TOKEN = re.compile(
 )
 # Decodes the key of an object, which the parser has read.
 DECODER = json.JSONDecoder()
-# The types that the `top` of `loads` names, with the kind of the top level that each takes.
+# The types that the `top` of `loads` and `load` names, with the kind of the top level that each takes.
 TOPS: dict[type[object], str] = {
     dict: "a JSON object",
     list: "a JSON array",

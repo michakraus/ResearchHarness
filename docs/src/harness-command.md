@@ -2051,11 +2051,11 @@ curated skill of `skills/`.
 
 The reader of JSON text. It has no subcommand. Its cases run in `harness test`.
 
-`loads(text, *, where, top=dict)` returns the top-level object of `text`, and `load(path)` the one
-of a UTF-8 file. With `top=list` or `top=str`, `loads` returns a top-level array or string, and
-with `top=object` a value of any type. Python's `json` keeps the last value of a key that occurs
-twice, and reads `NaN`, `Infinity`, `-Infinity` and a number that overflows, such as `1e400`.
-These readers refuse each of them with a `HarnessError` that names `where`, or the path, and the
+`loads(text, *, where, top=dict)` returns the top-level object of `text`, and
+`load(path, *, top=dict)` the one of a UTF-8 file. With `top=list` or `top=str`, both return a
+top-level array or string, and with `top=object` a value of any type. Python's `json` keeps the
+last value of a key that occurs twice, and reads `NaN`, `Infinity`, `-Infinity` and a number that
+overflows, such as `1e400`. These readers refuse each of them with a `HarnessError` that names `where`, or the path, and the
 line. They also refuse a nesting deeper than 200, where the top-level value is depth 1, with its
 line, and an empty text, a byte order mark and a top level of another type than `top` names. A
 path that cannot be read, is not a regular file or holds bytes that are not UTF-8 is refused with
