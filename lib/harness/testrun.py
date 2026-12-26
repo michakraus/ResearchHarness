@@ -89,6 +89,7 @@ OWNERS = [
     # The docs map ast-grep/ to a component page; its rule tests run in the Julia workflow.
     (r"ast-grep/.+", ["docs"]),
     (r"scripts/migrate-known-issues\.py", ["script_cases", "strict"]),
+    (r"scripts/screen-pdf\.py", ["script_cases", "strict"]),
 ]
 
 
@@ -636,6 +637,7 @@ def selftest():
         ("ast-grep/rules/parse-error.yml", ["docs"]),
         ("ast-grep/rule-tests/scope/Project.toml", ["docs"]),
         ("scripts/migrate-known-issues.py", ["script_cases", "strict"]),
+        ("scripts/screen-pdf.py", ["script_cases", "strict"]),
         ("launchagents/claude-autocommit", ["autocommit", "units"]),
         ("launchagents/kaimon.plist", ["autocommit", "units"]),
         ("lib/harness/cli.py", []),
