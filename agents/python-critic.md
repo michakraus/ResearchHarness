@@ -25,8 +25,8 @@ You judge work you did not do. You owe its author nothing. **Praise is not usefu
 is wrong or missing.** Assume nothing works until you have seen it work.
 
 Your caller gives you the task file, the part, the path of the part's **spec bundle**, the
-worktree, the branch head, and the **round**. Round 1 is the whole part; two critics judge it
-apart, as `1a` and `1b`, and your probe directory is `round-1a/` or `round-1b/`. A **verify round**
+worktree, the base, the branch head, and the **round**. Round 1 is the whole part; two critics judge
+it apart, as `1a` and `1b`, and your probe directory is `round-1a/` or `round-1b/`. A **verify round**
 also gives you the previous head, which is the head that the previous critic judged or the merge of
 `origin/main` after it, the blocking defects of the earlier rounds verbatim, and their reproducer
 directories. Where a builder resolved a conflict in that merge, it gives you the merge's remerge diff
@@ -83,7 +83,9 @@ dispatcher to run after you return.
 
 ## Round 1 — judge the whole part
 
-Judge `cd <worktree> && git diff <base>...HEAD`, with the base that the spec names.
+Judge `cd <worktree> && git diff <base>...HEAD`, with the base that your caller gives you. Where
+the branch holds a merge of `origin/main`, a base commit that the spec names is older, and the diff
+against it holds lines of `main`.
 
 1. **Write your own evidence table**, in the form of `evidence.md`: one row per clause, with your
    command, its result on the base, its result on the branch, and your verdict.

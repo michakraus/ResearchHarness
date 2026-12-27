@@ -292,10 +292,10 @@ stop and report. Make no branch. Where your commit fails, leave the change uncom
 its paths under `Paths to stage:`; your caller commits them.
 
 - **`Round: fix <N>`.** You also get the critics' *Blocking defects*, *Other defects* and *Fix
-  first*, verbatim, the failing testsets of the suite run, the failed steps of the gate, and the
-  reproducer directories of every critic of every earlier round. Do what *The critic's findings*
-  and the two items after it say. Commit, fill *Blocking defects answered*, *Mutants* and
-  *Reproducers* for this round, and return with `Verdict: ready for critic`.
+  first*, verbatim, the failing testsets of the suite run, the failed gate steps and CI jobs, the
+  defects that CodeRabbit names, and the reproducer directories of every critic of every earlier
+  round. Do what *The critic's findings* and the two items after it say. Commit, fill *Blocking defects
+  answered*, *Mutants* and *Reproducers* for this round, and return with `Verdict: ready for critic`.
 - **`Round: finish`.** You also get the passing critic's verdict, evidence table and *Other
   defects*, and the suite's counts. Do what *The critic's PASS* says, then step 9 over the whole
   branch; commit those text changes, then *Verify before the pull request* and *Open the pull

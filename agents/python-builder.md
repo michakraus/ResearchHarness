@@ -199,8 +199,8 @@ report. Make no branch. Where a commit fails, return the paths under `Paths to s
 ### `Round: fix <N>`
 
 You also get the critics' *Blocking defects*, *Other defects* and *Fix first*, verbatim, the
-failing parts of the suite run, and the reproducer directories of every critic of every earlier
-round.
+failing parts of the suite run, the failed CI jobs, the defects that CodeRabbit names, and the
+reproducer directories of every critic of every earlier round.
 
 - **Fix every blocking defect.** Each names a reproducer: make it a test that fails before your
   fix. Where you are sure a blocking defect is wrong, leave the code and show the evidence. A fix

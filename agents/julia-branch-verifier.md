@@ -49,8 +49,8 @@ git status --short                         # what is here that is not yours
   base, not against the current tip of `main`.
 - **Not `gh pr view --json files`.** It caps at **100 entries with no truncation indicator**. On a
   110-file PR here that made `test/runtests.jl` look absent while 23 files it `include`d were
-  being deleted — which reads as an obvious bug and was an artifact. Carry the trap even though no
-  PR exists yet; you will be run on branches that already have one.
+  being deleted — which reads as an obvious bug and was an artifact. Carry the trap even where no
+  PR exists yet; you also run on a branch with a draft or an open PR.
 - If `origin/HEAD` is unset, try `origin/main` then `origin/master`, and **say which you used**.
 - **Run these in the repository you were spawned in.** To read another repository, run
   `cd <path> && git <read> …` in one call — your `cd` does not persist to the next call. Never use

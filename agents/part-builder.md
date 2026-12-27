@@ -137,7 +137,8 @@ on the part's branch. Otherwise stop and report. Make no branch.
 - **`Round: build`**: you also get a decision written into the part's section, or the verdict of a
   run left for the dispatcher. Go on as *Build to the Done when* says, and return with
   `Verdict: ready for critic`.
-- **`Round: fix`**: you also get the critic's report. Do what *The critic's findings* says.
+- **`Round: fix`**: you also get the critic's report, the failed CI jobs, or the defects that
+  CodeRabbit names. Do what *The critic's findings* says.
 - **`Round: finish`**: you also get the critic's verdict, evidence table and *Other defects*. Do
   what *The finish* says.
 

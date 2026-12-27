@@ -3,7 +3,7 @@ name: julia-pr-shepherd
 model: large
 effort: high
 cacheTtl: 1h
-description: "Take a pull request on a Julia package from review to a pushed fix: review it, post the review, fix the findings, push, and name the CI runs of the push and the required checks. Use when: review and fix PR #NN, take PR #NN all the way, address the review comments and push, fix the review findings and get CI green, shepherd this PR. It never merges, and it does not wait for CI: its report names the runs, and its caller waits for them. It runs its sub-agents in the foreground and returns one report, with a Verdict: line. Spawn it from a working directory inside the package's checkout. Use julia-pr-reviewer when only a review is wanted and nothing is to be fixed, and julia-branch-verifier before the PR exists."
+description: "Take a pull request on a Julia package from review to a pushed fix: review it, post the review, fix the findings, push, and name the CI runs of the push and the required checks. Use when: review and fix PR #NN, take PR #NN all the way, address the review comments and push, fix the review findings and get CI green, shepherd this PR. It never merges, and it does not wait for CI: its report names the runs, and its caller waits for them. It runs its sub-agents in the foreground and returns one report, with a Verdict: line. Spawn it from a working directory inside the package's checkout. Use julia-pr-reviewer when only a review is wanted and nothing is to be fixed, and julia-branch-verifier before the PR is ready for review."
 tools:
   - agent
   - read

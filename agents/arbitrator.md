@@ -38,7 +38,7 @@ stop and say which.
 | trigger | the question |
 |:--|:--|
 | `second FAIL` | the part's second critic round has failed — verify 2, or a later verify round after a PASS reopened the loop: does another round run, and with which approach? |
-| `stop after PASS` | the passed head is to change in code: is that a fix, a new part, or a known issue? |
+| `stop after PASS` | the passed head is to change in code, or the suite, the gate or CI fails on a head after the PASS: is that a fix, a new part, or a known issue? |
 | `sibling class` | a defect class of this round already failed another part of the plan: is the cause in the plan or in a rule? |
 | `blocked` | the loop has ended without a PASS: what do you recommend to the user? |
 
@@ -52,9 +52,11 @@ awk -f ~/Research/Harness/scripts/parts-table.awk "<task file>"
 grep -n -E "Decided|Recommendation|arbitrator|What the loop measured|Verify [0-9]|verify [0-9]" "<task file>"
 ```
 
-Read the diffs, not the claims about them: `cd <worktree> && git diff <base>..<head1>` for the first
-design, and `git diff <head N-1>..<head N>` for each fix. Re-run a reproducer where a diagnosis
-rests on it. Your `cd` does not persist: put it in each call. Never `git -C`.
+Read the diffs, not the claims about them: `cd <worktree> && git diff <base>...<head1>` for the first
+design, and `git diff <head N-1>..<head N>` for each fix. Where a merge of `origin/main` follows
+head N-1, start from that merge: `git log --merges --first-parent <head N-1>..<head N>` names it.
+Re-run a reproducer where a diagnosis rests on it. Your `cd` does not persist: put it in each call.
+Never `git -C`.
 
 Read `~/.claude/skills/build-part/edges.md` and, in prose repositories, the repository's
 `KNOWN_ISSUES.md`; in GitHub code repositories, open issues touching the part's files are included
