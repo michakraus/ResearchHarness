@@ -416,9 +416,9 @@ worktree isolation, the `Agent` tool, the shell tool, the write tool, or a body 
 pull request. A Kaimon tool needs no section: the body names it by oh-my-pi's name. `bash` says
 that Claude Code's sandbox does not hold the session, as OpenCode's does, and has a sub-agent
 return a command that needs approval to its caller; `write` forbids a write to another agent; `pr`
-has the builder return `gh pr create` to its caller. In
-`skills`, `{skills}` becomes the names of the agent's skills. An agent that uses none of these
-mechanisms gets no section.
+has the builder return `gh pr edit` to its caller where the branch has a pull request, a draft or an
+open one, and `gh pr create` where it has none. In `skills`, `{skills}` becomes the names of the
+agent's skills. An agent that uses none of these mechanisms gets no section.
 
 Edit this file to change what every ported agent reads under oh-my-pi. When a section that the
 adapter needs is missing, the install exits with status 2.

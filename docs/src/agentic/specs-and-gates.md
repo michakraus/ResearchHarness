@@ -90,7 +90,7 @@ A gate is a command with an exit status. The loop moves on only when the gate pa
 | [`gate.jl`](../components/scripts.md#gate-jl-and-gate-test-jl) | beside each critic round of a Julia part, run by the dispatcher of `build-part` with `--no-sweep` | the affected tests, the named mutants, the generated mutants, the [dispatch delta](static-checks.md#what-a-change-adds-to-the-method-table), the format | 0 pass, 1 fail, 2 bad arguments, 3 no verdict |
 | [`harness test`](../harness-command.md#test) | every round of a part in the harness itself | the whole Python suite, the hook probe and the verb sweep | 0 when every case passes |
 | the test suite | beside each critic round | the full suite of the repository, run by `julia-test-runner` | the suite's own |
-| CI | each critic round of each part with a pull request, which is a draft from round 1 on | every job of the repository's workflows | the job conclusions |
+| CI | each critic round of each `build` part with a pull request, which is a draft from round 1 on, and of a `reviewed` part with a spec-delta spec | every job of the repository's workflows | the job conclusions |
 
 A round passes only when the critic says PASS and the suite is green, for a Julia part also when
 `gate.jl` exits 0, for a spec-delta part also when every check passes, and for a part with a pull

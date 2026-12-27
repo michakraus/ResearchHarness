@@ -32,8 +32,8 @@ Every part runs through the builder-critic loop of the `build-part` skill.
 - **The builder also reads:** <keys such as §6, headings in italics such as *Traps*, or "nothing
   more">.
 - **The critic also reads:** <the same, the preamble of §<n>, or "nothing more">.
-- **This plan changes the loop:** <a draft pull request in place of a pull request, for example,
-  or "not at all">.
+- **This plan changes the loop:** <a push to the default branch in place of a pull request, for
+  example, or "not at all">.
 - **Generated mutants:** <"none" | "a sweep of the diff before round 1", for a part whose tests are
   its main deliverable. It adds about 20 minutes per 800 mutants in a package with a one-minute
   suite, and a fix round for its survivors (`~/.claude/skills/build-part/evidence.md`, *Which

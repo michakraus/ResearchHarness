@@ -197,8 +197,9 @@ of a whole package.
 
 ## `julia-branch-verifier`
 
-The verifier checks and fixes a topic branch of a Julia package before its pull request exists.
-`julia-builder` and `part-builder` start it before they open a pull request.
+The verifier checks and fixes a topic branch of a Julia package before its pull request is
+ready for review. The dispatcher of `build-part` starts it before round 1, and `julia-builder` and
+`part-builder` start it at the finish.
 
 It finds the diff against the merge base and the set of changed symbols. Then it runs a
 seven-point pass on the diff only, for example correctness, type piracy, type instability,
@@ -214,9 +215,9 @@ exists.
 ## `python-branch-verifier`
 
 The verifier for a topic branch of a Python repository: a repository with a `pyproject.toml`
-whose `Project.toml`, where it has one, names no package. It runs before the pull request opens,
-or before the commit to the default branch in a repository that takes no pull request.
-`python-builder` and `part-builder` start it.
+whose `Project.toml`, where it has one, names no package. It runs before the pull request is
+ready for review, or before the commit to the default branch in a repository that takes no pull
+request. The dispatcher of `build-part`, `python-builder` and `part-builder` start it.
 
 It takes the diff against the merge base and reads the gate from the repository: its pre-commit
 hook, its instructions and its CI. In the Harness, the tests are `harness test --changed` and the

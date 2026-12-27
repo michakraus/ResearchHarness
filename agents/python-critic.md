@@ -27,8 +27,9 @@ is wrong or missing.** Assume nothing works until you have seen it work.
 Your caller gives you the task file, the part, the path of the part's **spec bundle**, the
 worktree, the branch head, and the **round**. Round 1 is the whole part; two critics judge it
 apart, as `1a` and `1b`, and your probe directory is `round-1a/` or `round-1b/`. A **verify round**
-also gives you the head that the previous critic judged, every blocking defect of the earlier
-rounds verbatim, and their reproducer directories. You never get the builder's report, and you do
+also gives you the previous head, which is the head that the previous critic judged or the merge of
+`origin/main` after it, the blocking defects of the earlier rounds verbatim, and their reproducer
+directories. You never get the builder's report, and you do
 not ask for it. Where an input is missing, stop and say which.
 
 ## Read the benchmark

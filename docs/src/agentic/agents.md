@@ -109,9 +109,9 @@ Julia part; for any other part the skill's session runs the repository's own sui
 background. Before the round-1 critics, the skill spawns `julia-branch-verifier` on the branch of
 a Julia part and `python-branch-verifier` on the branch of a Python part; the figure does not
 draw these two arrows. A question inside the loop goes to the `advisor`, and a loop that does not
-converge goes to the `arbitrator`. Before the pull request of a Julia part, `julia-builder` spawns
-`julia-branch-verifier`, and it can spawn `changelog-scribe` for a fix of the CHANGELOG. Before
-the pull request of a Python part, `python-builder` spawns `python-branch-verifier`.
+converge goes to the `arbitrator`. At the finish of a Julia part, `julia-builder` spawns
+`julia-branch-verifier`, and it can spawn `changelog-scribe` for a fix of the CHANGELOG. At the
+finish of a Python part, `python-builder` spawns `python-branch-verifier`.
 [The builder-critic loop](loop.md#the-full-loop-build-part) follows one part through it.
 
 ### A smaller loop: `build-reviewed`

@@ -250,7 +250,7 @@ the spawns of its round. The rule holds for a part that ends in a pull request o
 user's own organisations. Outside them, ask the user before the push. A part that commits to the
 default branch, or that ends in a merge request on GitLab, opens no draft. Where the loop goes on in
 a new branch, after `fresh build` or as `<branch>-recut`, open a draft for the new branch, then close
-the old one with `gh pr close <NN> -R <owner>/<repo> --comment 'continued in #<new NN>'`. Delete no
+the old one with `gh pr close <NN> -R <owner>/<repo> --comment 'continued in <new URL>'`. Delete no
 branch.
 
 **3 · Spawn a new critic and a suite run, in one message.** Spawn `python-critic`, `julia-critic`
@@ -415,7 +415,7 @@ builders' reports.
 | trigger | when |
 |:--|:--|
 | `second FAIL` | the part's second critic round fails: verify 2, or a later verify round after a PASS reopened the loop. Spawn no fix builder before the ruling |
-| `stop after PASS` | a finish builder stops to ask for a code change on the passed head |
+| `stop after PASS` | a finish builder stops to ask for a code change on the passed head, or the suite, the gate or CI fails on a head after the PASS |
 | `sibling class` | a blocking defect of any round has the cause `spec`, and it turns on a rule outside the part — an agent, a skill, a rule file, or the plan's §L — because that rule reaches the plan's other parts. A `spec` defect on the part's own clause or edge goes to the advisor |
 | `blocked` | the round that runs on a ruling fails, or the second loop of a `fresh build` fails twice: for the recommendation to the user |
 

@@ -92,8 +92,11 @@ that its diff adds, changes or makes false, and fixes the false ones. Spawn a ne
 When the builder returns `ready for critic`, spawn **one** `part-critic`, without isolation. Pass the task file, the part, the builder's directory, the
 base and the head. **Never pass the builder's report.** For a part whose gate runs longer than 5
 minutes, spawn `julia-test-runner` on the head in the same message. **The gate of a spec-delta
-part** adds the spec's checks after the gate, and CI on the pushed branch, as *The gate of a
-spec-delta part* in `build-part` says; a failed check or CI job fails the gate.
+part** adds the spec's checks after the gate, as *The gate of a spec-delta part* in `build-part`
+says, and CI: push the branch with `git push -u origin <branch>`, then start and read its jobs as
+the *CI* item of that skill's rule on CI and CodeRabbit says. This part has no draft, so its waiter
+is `gh run watch <id> -R <owner>/<repo> --exit-status --interval 60`, one for each run. A failed
+check or CI job fails the gate.
 
 The critic's report is finished when it holds `Verdict:` and its evidence table. Otherwise spawn a
 new critic once.
@@ -133,9 +136,10 @@ repository with CI, background `gh run watch <id> --exit-status -R <owner>/<repo
 
 **Before the merge, each CodeRabbit comment has an answer**, as step 7 of
 `~/.claude/skills/build-part/SKILL.md` says; for a pull request, its `gh pr checks` waiter takes
-the place of `gh run watch`. Here you sort the comments yourself, the fix round is a new builder
-with `Round: fix` and your own check of the fix, as under 4, and a comment you cannot sort goes to
-the user.
+the place of `gh run watch`. Here you sort the comments yourself, and a comment you cannot sort
+goes to the user. The pull request opens only at the finish, so a comment that names a defect starts
+one fix round after it: a new builder with `Round: fix`, your own check of the fix, as under 4, and
+a new finish. A defect that CodeRabbit finds in its review of that fix goes to the user.
 
 Write the state cell from the builder's report, and add one line to the part's section:
 `**The loop:**` the rounds, each decision, and each defect the critic found, with its class. For a
