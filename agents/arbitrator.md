@@ -30,10 +30,10 @@ the last defect.
 
 ## What your caller gives you
 
-The task file, the part, the worktree, the base, each round's head, the **trigger**, and verbatim:
-every builder's report, every critic's report, every suite run's failures, every advisor and
-arbitrator line of the part's section, and the reproducer directories. Where an item is missing,
-stop and say which.
+The task file, the part, the worktree, the base, each round's head, each later head on which the
+suite, the gate or CI failed, the **trigger**, and verbatim: every builder's report, every critic's
+report, every failure of the suite, the gate and CI, every advisor and arbitrator line of the part's
+section, and the reproducer directories. Where an item is missing, stop and say which.
 
 | trigger | the question |
 |:--|:--|

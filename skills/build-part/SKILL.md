@@ -328,9 +328,11 @@ of step 7. In each round:
   for the head, start each workflow that runs on a pull request:
   `gh workflow run <workflow> -R <owner>/<repo> --ref <branch>`. Read each job with
   `gh run view <id> -R <owner>/<repo> --json jobs`, not only the run's conclusion. A job that a manual
-  run skips has not passed: the run of the pull request on the same head decides it. A job that also
-  fails on the latest run of `main` is not the part's only when you quote the same failing test or
-  error from both runs in the round's record.
+  run skips has not passed: the run of the pull request on the same head decides it. Where no such run
+  has started 10 minutes after the push, set the state to
+  `waiting for the user — no pull-request run on <head>: <the jobs>`, and go on with the next
+  available part. A job that also fails on the latest run of `main` is not the part's only when you
+  quote the same failing test or error from both runs in the round's record.
 - **CodeRabbit.** Read its comments with the GET calls of step 7. A comment that names a defect fails
   the round, and goes to the round's fix builder beside the critics' defects. Where the review read an
   earlier head, a comment counts only when it still holds on the head of the round. Reject a comment
@@ -356,11 +358,12 @@ of step 7. In each round:
   end the wait. At its end, stop the waiter, write `CodeRabbit: none` with the reason into the
   round's record, and do not fail the round for it.
 - **The wake-up.** No notification arrives when one of these waits ends, so set one timer with the
-  scheduler of your frontend, in Claude Code a one-shot `CronCreate`: at the end of the wait after
-  CI, at the N minutes of the limit, or at the end of the longest wait before the finish. Set none
-  while the critics or the suite still run past that time, because their return wakes you. In a
-  frontend with no scheduler, each wait ends when the critics, the suite and CI have returned, with
-  the same record of no review. Never wait with a background `sleep`.
+  scheduler of your frontend, in Claude Code a one-shot `CronCreate`: at the end of the 10 minutes
+  for a run of the pull request, at the end of the wait after CI, at the N minutes of the limit, or
+  at the end of the longest wait before the finish. Set none while the critics or the suite still run
+  past that time, because their return wakes you. In a frontend with no scheduler, each wait ends
+  when the critics, the suite and CI have returned, with the same record of no review. Never wait
+  with a background `sleep`.
 
 **4 · Read the verdicts.** The round passes only when the critic says PASS and the suite is green,
 for a part of the Julia pair the gate exits 0, every row of the critics' *Left for the dispatcher*
@@ -425,10 +428,10 @@ repaired, and run the same round again.
 
 **5 · Two rounds without a PASS go to the arbitrator, not to a third round.** Two fix attempts
 that did not close mean the approach changes, or the loop stops. Spawn `arbitrator` with the
-trigger, the task file, the part, the worktree, the base, each round's head, and verbatim: every
-builder's report, every critic's report, every suite run's failures, every advisor and arbitrator
-line of the part's section, and the reproducer directories. Unlike the advisor, it reads the
-builders' reports.
+trigger, the task file, the part, the worktree, the base, each round's head, each later head on which
+the suite, the gate or CI failed, and verbatim: every builder's report, every critic's report, every
+failure of the suite, the gate and CI, every advisor and arbitrator line of the part's section, and
+the reproducer directories. Unlike the advisor, it reads the builders' reports.
 
 | trigger | when |
 |:--|:--|
