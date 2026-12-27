@@ -163,8 +163,10 @@ assertions*).
 **Round 1 runs the full set**: every named mutant, and an own mutant for each guard, branch,
 comparison and decided edge of the whole change. **A fix round runs only the mutants that its fix
 touches.** The fix diff is `git diff <judged head>` in the worktree, with the head that the critic
-judged; it holds the round's commits and its uncommitted changes. The builder of a fix round runs
-these mutants and no others:
+judged, or the merge of `origin/main` where one follows it; it holds the round's commits after that
+point and its uncommitted changes. Where a builder resolved a conflict in that merge, the fix diff
+also holds the output of `git show --remerge-diff <merge>`. The builder of a fix round runs these
+mutants and no others:
 
 1. **Own**: one per guard, branch, comparison and decided edge that the fix diff adds or changes.
 2. **Function**: each mutant of an earlier round — named, own or a critic's — whose `from` lies in

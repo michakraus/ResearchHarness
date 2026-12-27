@@ -108,5 +108,5 @@ A provider error ends an agent's run on its own model: rerun that agent, never o
 unfinished, placeholder or empty report and where a skill says to `SendMessage`. Never write to
 `agent://`: it wakes a parked agent, which returns stale output.
 
-**Run a command that a sub-agent returns for approval**, such as the finish builder's
-`gh pr create`, or give it to the user.
+**Run a command that a sub-agent returns for approval**, such as a builder's
+`gh pr edit` or `create`, or give it to the user.

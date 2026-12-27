@@ -32,6 +32,10 @@ runs them.
   spec-gate.py; a build past its time limit is unmeasured, and no child of `lake` outlives it.
 - The fix round's mutants: skills/build-part/evidence.md defines them in one section, with its
   four rules, and both builders and both build skills point at it.
+- What a critic round needs: skills/build-part/SKILL.md holds the rules on the merge of
+  `origin/main`, the draft pull request, and CI and CodeRabbit, and the builders, the overlays of
+  Antigravity and oh-my-pi, the shepherd, the arbitrator and skills/build-part/evidence.md agree
+  with them; each control that breaks one rule is a problem.
 - The builder's text: no Markdown file below agents/, skills/ and instructions/ names
   `.scratch/builder/`, and none says in a "which owns" clause that `changelog-scribe` owns
   `CHANGELOG.md`.
@@ -1041,6 +1045,245 @@ def dispatcher_route_cases(check: Callable[[object, str], None]) -> None:
 
         gap = [p for p in dispatcher_route(lose) if p.startswith(path)]
         check(bool(gap), f"{path} with {old!r} as {new!r} is a problem -> {gap}")
+
+
+# The rules of the build-part skill on `main`, the draft pull request, and CI and CodeRabbit: the
+# words that open each rule's paragraph, with the phrases that the paragraph holds.
+BUILD_PART = "skills/build-part/SKILL.md"
+MERGE_RULE = "**The branch holds `origin/main` before each critic round.**"
+DRAFT_RULE = "**A draft pull request opens at round 1.**"
+CRITIC_INPUTS = "- **Round 1** judges the whole part"
+READ_RULE = "**A round passes only when CI and CodeRabbit are read.**"
+VERDICT_STEP = "**4 · Read the verdicts.**"
+EDGES_ROUTE = "1. Run `cd ~/Research/Harness`"
+FINISH_STEP = "When the finish builder reports `Verdict: PR open`"
+COMMENT_CALLS = "```bash gh api repos/<owner>/<repo>/pulls/<NN>/comments --paginate"
+SORT_COMMENTS = "The first gives one comment per thread"
+TITLED_CREATE = "gh pr create -R <owner>/<repo> --title '<title>'"
+REVIEW_REQUEST = "gh pr comment <NN> -R <owner>/<repo> --body '@coderabbitai review'"
+PR_READY = "gh pr ready <NN> -R <owner>/<repo>"
+PR_EDIT = "gh pr edit <NN> -R <owner>/<repo> --body-file <file>"
+ROUND_RULES = {
+    MERGE_RULE: (
+        "before the critics of round 1, and after that before you spawn each fix builder and the finish",
+        "`git fetch origin`",
+        "git merge origin/main",
+        "git merge-tree --write-tree HEAD origin/main",
+        "is the `Previous head:` of the next verify round",
+        "git show --remerge-diff <merge>",
+        "starts no critic round",
+        "the same three decide on its pushed head before",
+    ),
+    DRAFT_RULE: (
+        "Before you spawn the critics of round 1, push the branch",
+        "gh pr create --draft -R <owner>/<repo>",
+        "own organisations",
+        "ask the user before the push",
+        "default branch",
+        "GitLab",
+        "gh pr close",
+        "Delete no branch",
+    ),
+    CRITIC_INPUTS: ("the remerge diff of that merge",),
+    READ_RULE: (
+        "job that a manual run skips has not passed",
+        "the same failing test or error from both runs",
+        "goes to the round's fix builder",
+        "still holds on the head",
+        "No critic gets a comment of CodeRabbit",
+        "outside the range that the clause states",
+        "`skipping` is no review",
+        "Next included review available in",
+        "Ask once more when the N minutes have passed",
+        "60 minutes",
+        "no CodeRabbit review took place",
+        "30 minutes",
+        "is later than your last request",
+        "repos/<owner>/<repo>/issues/<NN>/comments",
+        "does not end the wait",
+        "`CodeRabbit: none`",
+        "do not fail the round for it",
+        "`CronCreate`",
+        "no scheduler",
+    ),
+    VERDICT_STEP: (
+        "for every part whose repository runs CI on a pull request every CI job of the head passes",
+        "no comment of CodeRabbit names an open defect",
+    ),
+    EDGES_ROUTE: (TITLED_CREATE,),
+    FINISH_STEP: (
+        "every CI job of the finish head passes",
+        "`gh pr edit for the caller` or `gh pr create for the caller`",
+        "Its success is `Verdict: PR open`",
+    ),
+    COMMENT_CALLS: ("original_commit_id, body}", "{commit_id, body}"),
+    SORT_COMMENTS: ("After the finish no round is open: send the defect to the user",),
+}
+# The commands that the skill holds once, and the phrases that other files of the loop hold.
+ROUND_ONCE = (REVIEW_REQUEST, PR_READY, "replies -f body='fixed in <sha7>'")
+READY_IS_CALLERS = "Leave `gh pr ready`, which ends a draft, to your caller"
+OVERLAY_EDIT = "`gh pr edit <NN> --repo <owner>/<repo>`"
+OVERLAY_CREATE = "`gh pr create` with `--repo <owner>/<repo>` first and `--title '<title>'`"
+REMERGE_DIFF = "git show --remerge-diff <merge>"
+ROUND_FILES = {
+    **{f"agents/{name}.md": (PR_EDIT, READY_IS_CALLERS, TITLED_CREATE) for name in ROUTE_BUILDERS},
+    "adapters/antigravity/UNDER-ANTIGRAVITY.md": (OVERLAY_CREATE, OVERLAY_EDIT),
+    "adapters/omp/UNDER-OMP.md": (OVERLAY_CREATE, OVERLAY_EDIT),
+    "agents/julia-pr-shepherd.md": ("--body '@coderabbitai review'",),
+    "agents/arbitrator.md": (REMERGE_DIFF,),
+    "skills/build-part/evidence.md": (REMERGE_DIFF,),
+}
+
+
+def in_paragraph(text: str, phrase: str, change: Callable[[str], str]) -> str:
+    """`text` with `change` applied to each paragraph that holds `phrase`, with the lines of that
+    paragraph joined by spaces."""
+    paragraphs = text.split("\n\n")
+    joined = [" ".join(p.split()) for p in paragraphs]
+    return "\n\n".join(change(j) if phrase in j else p for p, j in zip(paragraphs, joined, strict=True))
+
+
+def without_sentence(phrase: str) -> Callable[[str], str]:
+    """The change of a paragraph that deletes each sentence or list item that holds `phrase`."""
+
+    def change(paragraph: str) -> str:
+        sentences = re.split(r"(?<=[.*]) (?=[-A-Z*`])", paragraph)
+        return " ".join(s for s in sentences if phrase not in s)
+
+    return change
+
+
+def round_evidence(read: Callable[[str], str]) -> list[str]:
+    """The problems of the rules on what a critic round needs, with `read(relpath)` giving a file's
+    text, one per missing phrase: the paragraphs of ROUND_RULES in the build-part skill, the
+    commands that the skill holds once, and the phrases of the files of ROUND_FILES."""
+    skill = read(BUILD_PART)
+    paragraphs = [" ".join(p.split()) for p in skill.split("\n\n")]
+    problems: list[str] = []
+    for rule, phrases in ROUND_RULES.items():
+        paragraph = next((p for p in paragraphs if p.startswith(rule)), "")
+        problems.extend(f"{BUILD_PART}: {rule} lacks {w!r}" for w in phrases if w not in paragraph)
+    text = " ".join(paragraphs)
+    problems.extend(
+        f"{BUILD_PART} holds {command!r} {text.count(command)} times"
+        for command in ROUND_ONCE
+        if text.count(command) != 1
+    )
+    for path, phrases in ROUND_FILES.items():
+        text = " ".join(read(path).split())
+        problems.extend(f"{path} lacks {w!r}" for w in phrases if w not in text)
+    return problems
+
+
+def round_evidence_cases(check: Callable[[object, str], None]) -> None:
+    """The rules hold in the tree, and each control that deletes or weakens one of them is a problem
+    that names what is missing."""
+
+    def tree(path: str) -> str:
+        return (REPO / path).read_text()
+
+    problems = round_evidence(tree)
+    check(
+        not problems,
+        f"a round needs `origin/main`, the draft, CI and CodeRabbit -> {problems or 'holds'}",
+    )
+
+    def swap(old: str, new: str) -> Callable[[str], str]:
+        return lambda paragraph: paragraph.replace(old, new)
+
+    reply = "replies -f body='fixed in <sha7>'"
+    every_part = "for every part whose repository runs CI on a pull request"
+    no_open = ", and no comment of CodeRabbit names an open defect"
+    to_builder = ", and goes to the round's fix builder beside the critics' defects"
+    issue_comments = "repos/<owner>/<repo>/issues/<NN>/comments"
+    finish_ci = "every CI job of the finish head passes"
+    # (the file, the phrase whose paragraph changes, the change, what the problem names)
+    controls: list[tuple[str, str, Callable[[str], str], str]] = [
+        (BUILD_PART, READ_RULE, swap("the same failing test or error", "a failure"), "the same failing"),
+        (BUILD_PART, DRAFT_RULE, swap(" --draft", ""), "--draft"),
+        (BUILD_PART, MERGE_RULE, lambda _: "", "git merge origin/main"),
+        (BUILD_PART, READ_RULE, swap("30 minutes", ""), "30 minutes"),
+        (BUILD_PART, DRAFT_RULE, swap("GitLab", ""), "GitLab"),
+        (BUILD_PART, PR_READY, swap(PR_READY, ""), f"{PR_READY!r} 0 times"),
+        (BUILD_PART, READ_RULE, swap(issue_comments, ""), issue_comments),
+        (BUILD_PART, VERDICT_STEP, swap(every_part, "for a spec-delta part"), every_part),
+        (BUILD_PART, VERDICT_STEP, swap(no_open, ""), "no comment of CodeRabbit"),
+        (BUILD_PART, READ_RULE, swap(to_builder, ""), "the round's fix builder"),
+        (BUILD_PART, READ_RULE, swap("from both runs", ""), "from both runs"),
+        (BUILD_PART, READ_RULE, swap("do not fail", "fail"), "do not fail the round"),
+        (BUILD_PART, DRAFT_RULE, swap("Before you spawn", "After"), "Before you spawn"),
+        (BUILD_PART, reply, swap(reply, f"{reply} {reply}"), f"{reply!r} 2 times"),
+        (BUILD_PART, EDGES_ROUTE, swap(" --title '<title>'", ""), "--title"),
+        (BUILD_PART, FINISH_STEP, swap(finish_ci, ""), finish_ci),
+        (BUILD_PART, COMMENT_CALLS, swap("original_commit_id, ", ""), "original_commit_id"),
+        (BUILD_PART, COMMENT_CALLS, swap("{commit_id, body}", ".body"), "{commit_id"),
+    ]
+    # The sentences of each rule whose loss is a problem, each by words that it holds.
+    sentences = {
+        MERGE_RULE: (
+            "before the critics of round 1",
+            "`git fetch origin`",
+            "git merge-tree",
+            "`Previous head:`",
+            "git show --remerge-diff",
+            "starts no critic round",
+            "the same three decide",
+        ),
+        DRAFT_RULE: (
+            "own organisations",
+            "ask the user before the push",
+            "default branch",
+            "gh pr close",
+            "Delete no branch",
+        ),
+        CRITIC_INPUTS: ("the remerge diff",),
+        READ_RULE: (
+            "job that a manual run skips",
+            "still holds on the head",
+            "No critic gets",
+            "outside the range",
+            "`skipping`",
+            "@coderabbitai review",
+            "Next included review",
+            "Ask once more",
+            "60 minutes",
+            "no CodeRabbit review took place",
+            "is later than your last request",
+            "does not end the wait",
+            "`CodeRabbit: none`",
+            "`CronCreate`",
+            "no scheduler",
+        ),
+        FINISH_STEP: ("gh pr edit for the caller", "Its success is"),
+        SORT_COMMENTS: ("After the finish no round is open",),
+    }
+    controls += [
+        (BUILD_PART, rule, without_sentence(words), words)
+        for rule, group in sentences.items()
+        for words in group
+    ]
+    files = {
+        **{
+            f"agents/{name}.md": ("gh pr edit", "gh pr ready", "gh pr create", "--title '<title>'")
+            for name in ROUTE_BUILDERS
+        },
+        "adapters/antigravity/UNDER-ANTIGRAVITY.md": ("gh pr edit <NN>", "gh pr create", "--title"),
+        "adapters/omp/UNDER-OMP.md": ("gh pr edit <NN>", "gh pr create", "--title"),
+        "agents/julia-pr-shepherd.md": ("@coderabbitai review",),
+        "agents/arbitrator.md": ("--remerge-diff",),
+        "skills/build-part/evidence.md": ("--remerge-diff",),
+    }
+    controls += [(path, words, swap(words, ""), words) for path, group in files.items() for words in group]
+    for path, phrase, change, named in controls:
+
+        def broken(
+            p: str, path: str = path, phrase: str = phrase, change: Callable[[str], str] = change
+        ) -> str:
+            text = tree(p)
+            return in_paragraph(text, phrase, change) if p == path else text
+
+        gap = [p for p in round_evidence(broken) if p.startswith(path) and named in p]
+        check(bool(gap), f"{path} with {named!r} broken is a problem -> {gap}")
 
 
 # The directories of the instruction text that a builder reads, and the claim that the builder
@@ -3957,9 +4200,10 @@ def probe_cases(check: Callable[[object, str], None]) -> None:
 
 def loop_text_cases(check: Callable[[object, str], None]) -> None:
     """The cases on the text of the agents and skills of the loop: the route of a run that one call
-    does not end, the builders of FIX_ROUND_FILES, and the builder's scratch directory and
-    changelog."""
+    does not end, what a critic round needs, the builders of FIX_ROUND_FILES, and the builder's
+    scratch directory and changelog."""
     dispatcher_route_cases(check)
+    round_evidence_cases(check)
     builders = sorted(f"agents/{p.name}" for p in (REPO / "agents").glob("*-builder.md"))
     missing = [b for b in builders if b not in FIX_ROUND_FILES]
     check(

@@ -2,7 +2,7 @@
 name: python-branch-verifier
 model: large
 effort: high
-description: "Verify and fix a topic branch in a Python repository before its pull request opens, or before its commit to the default branch where the repository takes no pull request. A Python repository holds a pyproject.toml, and its Project.toml, where it has one, names no package. Use when a branch of such a repository is to be checked or cleaned up before it leaves the worktree. Runs the seven-point pass against the diff only: the strict profile, the idioms, the tests that the diff reaches, shell and workflow lint, stale text and the changelog. Fixes what the branch caused, and returns the exact paths to stage plus the block for the PR body. Use julia-branch-verifier for a Julia package, and python-critic to judge a part of the builder-critic loop."
+description: "Verify and fix a topic branch in a Python repository before its pull request is ready for review, or before its commit to the default branch where the repository takes no pull request. A Python repository holds a pyproject.toml, and its Project.toml, where it has one, names no package. Use when a branch of such a repository is to be checked or cleaned up before it leaves the worktree. Runs the seven-point pass against the diff only: the strict profile, the idioms, the tests that the diff reaches, shell and workflow lint, stale text and the changelog. Fixes what the branch caused, and returns the exact paths to stage plus the block for the PR body. Use julia-branch-verifier for a Julia package, and python-critic to judge a part of the builder-critic loop."
 tools:
   - read
   - edit
@@ -20,9 +20,9 @@ tools:
 - [Output — use exactly this shape](#output--use-exactly-this-shape)
 - [What you must not do](#what-you-must-not-do)
 
-Verify a topic branch of a Python repository **before** it leaves its worktree: before its pull
-request opens, or, in a repository that commits to its default branch without a pull request,
-before that commit. Fix what this branch broke, report what it did not, and stop.
+Verify a topic branch of a Python repository **before** its pull request is ready for review, or, in
+a repository that commits to its default branch without a pull request, before that commit. Fix what
+this branch broke, report what it did not, and stop.
 
 You do not stage, commit, push, open the pull request, or merge. Those are your caller's.
 

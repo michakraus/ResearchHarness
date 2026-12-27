@@ -20,8 +20,8 @@ In both kinds of repository, these core rules hold:
 - **What goes in:** every finding with evidence that its pull request does not fix. A pure style
   remark that a formatter or a lint check fixes stays out.
 - **A defect that the branch causes stays out.** A changelog line that the branch makes false is an
-  example. The branch fixes it before its pull request opens. A doubt that a later run answers is
-  not a defect either.
+  example. The branch fixes it before its pull request is ready for review. A doubt that a later
+  run answers is not a defect either.
 - **A limit of a form that the plan decided goes in.** A clause of the part's spec prescribes
   the form, so the branch does not cause the limit. Its `found` field names the clause.
 - **A code citation names an anchor, not a line:** the file's path in one code span, a space or a
@@ -41,12 +41,13 @@ In both kinds of repository, these core rules hold:
   (pre-existing defects, `upstream` faults, plan-decided limits, `not verified` doubts that no run
   of the part answers, and `found late` defects outside every clause's domain) go into the pull
   request body under `## Follow-up issues`, never into `KNOWN_ISSUES.md`.
-- **The dispatcher files deduplicated GitHub issues after the PR opens**, only in the user's own
-  GitHub organisations as the tree instructions list them. In any other repository, ask the user
-  first and file nothing until the user approves. Before filing, check existing open issues for a
-  duplicate so retried runs do not create duplicate issues.
+- **The dispatcher files deduplicated GitHub issues once the PR is ready for review**, only in the
+  user's own GitHub organisations as the tree instructions list them. In any other repository, ask
+  the user first and file nothing until the user approves. Before filing, check existing open issues
+  for a duplicate so retried runs do not create duplicate issues.
 - **Dedicated follow-up PRs:** every actionable follow-up issue receives its own follow-up pull
-  request (`closes #NN`) queued after the triggering PR opens, so issues do not accumulate.
+  request (`closes #NN`) queued once the triggering PR is ready for review, so issues do not
+  accumulate.
 - **Label taxonomy:** each GitHub issue carries one `kind:` label matching the seven kinds:
   `kind:defect`, `kind:missing-test`, `kind:dead-code`, `kind:docs`, `kind:upstream`,
   `kind:not-verified`, `kind:found-late`. Migrated historical entries also carry

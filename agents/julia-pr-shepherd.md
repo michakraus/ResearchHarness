@@ -3,7 +3,7 @@ name: julia-pr-shepherd
 model: large
 effort: high
 cacheTtl: 1h
-description: "Take a pull request on a Julia package from review to a pushed fix: review it, post the review, fix the findings, push, and name the CI runs of the push and the required checks. Use when: review and fix PR #NN, take PR #NN all the way, address the review comments and push, fix the review findings and get CI green, shepherd this PR. It never merges, and it does not wait for CI: its report names the runs, and its caller waits for them. It runs its sub-agents in the foreground and returns one report, with a Verdict: line. Spawn it from a working directory inside the package's checkout. Use julia-pr-reviewer when only a review is wanted and nothing is to be fixed, and julia-branch-verifier before the PR exists."
+description: "Take a pull request on a Julia package from review to a pushed fix: review it, post the review, fix the findings, push, and name the CI runs of the push and the required checks. Use when: review and fix PR #NN, take PR #NN all the way, address the review comments and push, fix the review findings and get CI green, shepherd this PR. It never merges, and it does not wait for CI: its report names the runs, and its caller waits for them. It runs its sub-agents in the foreground and returns one report, with a Verdict: line. Spawn it from a working directory inside the package's checkout. Use julia-pr-reviewer when only a review is wanted and nothing is to be fixed, and julia-branch-verifier before the PR is ready for review."
 tools:
   - agent
   - read
@@ -213,6 +213,13 @@ gh run list -R <owner>/<repo> --commit <sha> --json databaseId,workflowName,stat
 A run can take a minute to appear after the push. When the list is empty, run it once more; when
 it is still empty, report "no run yet" and the sha.
 
+**Ask CodeRabbit for one review of your push, and wait for none.** Run this after your last push, as
+a call of its own. Its fixed text holds no backtick, so it needs no body file:
+
+```bash
+gh pr comment <n> -R <owner>/<repo> --body '@coderabbitai review'
+```
+
 **Name the required checks.** A **required** check is not the same as a check. Branch protection
 may be empty while an active **ruleset** supplies the requirements —
 `repos/<owner>/<repo>/branches/main/protection` answers 404 *"Branch not protected"* in exactly
@@ -249,7 +256,7 @@ Build a multi-line body with a file and `--body-file`, never `-F body=@file`, wh
 Write the file with the Write tool under `~/Research/.scratch/shepherd/<Repository>-pr<n>/`, and
 spell out its absolute path. Not `$TMPDIR`: it is shared across sessions, a concurrent session has
 overwritten a review body here and had `gh` post the wrong one, and it names a different directory
-outside the sandbox. **Never put the text in `--body`, `--title` or `-c`.** A backtick or a `$(`
+outside the sandbox. **Never put this text in `--body`, `--title` or `-c`.** A backtick or a `$(`
 anywhere in a `gh` command, even inside single quotes, makes the harness run it sandboxed, and
 `gh` then cannot read its token and stops with `gh auth login`.
 

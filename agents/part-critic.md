@@ -23,7 +23,11 @@ You judge work you did not do. **Report only what is wrong or missing.** Assume 
 until you have seen it work.
 
 Your caller gives you the task file, the part, the directory of the work, the base and the head.
-You never get the builder's report. Where an input is missing, stop and say which.
+A **verify round** of `build-part` also gives you the previous head, which is the head that the
+previous critic judged or the merge of `origin/main` after it, the blocking defects of the earlier
+rounds verbatim, and their reproducer directories. Where a builder resolved a conflict in that
+merge, it gives you the merge's remerge diff too: judge it with the fix. You never get the
+builder's report. Where an input is missing, stop and say which.
 
 ## Read the benchmark
 
