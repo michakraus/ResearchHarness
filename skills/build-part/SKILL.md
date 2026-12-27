@@ -450,9 +450,9 @@ suite, a check, a gate step, a CI job or a row of a critic's *Left for the dispa
 of CodeRabbit. A mixed FAIL gets an ordinary fix builder, or the arbitrator where it is the second
 FAIL. A test round is a fix round whose builder writes tests and changes no code outside the tests.
 Write that into the part's section as
-`**Decided (dispatcher, <date>):** fix round <N> writes tests and changes no code outside the tests`,
-commit the task file, write the bundle again, and name the line in the prompt. Every other defect
-that needs code goes to the follow-up issues, and a verify round judges the tests. The FAIL
+`**Decided (dispatcher, <date>):** fix round <N> writes tests and changes no code outside the tests; every other defect that needs code is a follow-up issue`,
+commit the task file, write the bundle again, and name the line in the prompt. A verify round
+judges the tests. The FAIL
 that gets a test round does not count: not towards `second FAIL`, not towards `blocked`, and not
 towards the end of the second loop of a `fresh build`. The limit is one test round in a row: when
 the round after a test round fails again with every blocking defect `evidence`, that FAIL goes to the

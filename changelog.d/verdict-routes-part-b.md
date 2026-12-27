@@ -8,8 +8,8 @@
   clause and the branch causes it. Every other listed defect in code stays a follow-up issue.
 - **The `arbitrator` narrows a numerical range itself.** It does so where the failing case overflows,
   underflows or is subnormal, the plan names no application that reaches that magnitude, and the
-  behaviour on `NaN` and `Inf` stays. The decision names the old and the new range, and the pull request lists it.
-  Every other narrower clause still waits for the user.
+  behaviour on `NaN` and `Inf` stays. The decision names the old and the new range, and the pull
+  request lists it. Every other narrower clause still waits for the user.
 - **A numerical clause states the range of magnitudes at which it holds.** `plan-parts` asks for it,
   and the edge catalogue, the *Hostile inputs* of `evidence.md` and the probes of the `advisor` and
   the `arbitrator` stay inside it. Where a clause states no range, a critic probes at ordinary

@@ -77,8 +77,8 @@ for OpenCode and oh-my-pi.
    loop and chooses one move: continue, redesign, decide, a test round, a fresh build, a rerun, a
    known issue, or park the part for you. It narrows the range of magnitudes of a numerical clause
    itself, where the failing case overflows, underflows or is subnormal and the plan names no
-   application that reaches it; every other narrower clause is yours to decide. A FAIL of the round after its ruling stops the loop, and the skill
-   reports to you.
+   application that reaches it; every other narrower clause is yours to decide. A FAIL of the round
+   after its ruling stops the loop, and the skill reports to you.
 
    A FAIL whose every blocking defect has the cause `evidence` is the exception. It gets a *test
    round* at once: a builder writes tests and changes no code outside the tests. Such a FAIL does
