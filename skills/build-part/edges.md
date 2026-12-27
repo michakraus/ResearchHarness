@@ -468,6 +468,11 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   same plan)
 - a minimiser near an end of the bracket, where a safeguard on the interpolated step falls back to
   bisection (K13, round 5 of the loop benchmark)
+- a bracket a few ulps wide, where the interpolated or bisected step rounds to a step already
+  tried: the search evaluates one step twice, in 2 of 20 000 random `Float32` lines and in none in
+  `Float64`; one of them took 21 trials at 20 distinct steps. Decide whether a repeated step ends
+  the search, and probe merits that oscillate below their round-off (C round 1b, *Redesign the
+  optimiser package*)
 - a near-quadratic merit, where the cubic coefficient of an interpolation is round-off and the root
   formula cancels (K7, round 5)
 - a merit equal to `φ(0)` at two trials, and a merit that is not monotone, with `φ(α) = φ(0)` at a
@@ -1016,6 +1021,12 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
 - the precision of a device: Metal has `Float32` only, and a `Float64` array or scalar raises an
   error. Query `KernelAbstractions.supports_float64(backend)`; do not hardcode a default. Metal has
   no `qr` and no `svd` on an `MtlArray` (the solver package's capability spike)
+- **an option, off by default, stored as a `Bool` field of a struct that a device kernel takes:**
+  the kernel then holds the code of the option also where it is off. In the solver package a large
+  `ComplexF32` kernel stopped compiling with the default options, with an internal error of
+  Apple's compiler in 4 of 4 runs, where the base compiled in 7 of 7. No host test can see this.
+  Carry the option as a type parameter, and run the existing device tests on a real device before
+  the critic, not only the new one (C before round 1, *Redesign the optimiser package*)
 - a mutable static array offered as an iterate: `x + α * d` and `map` on an `MVector` or an
   `MMatrix` return a new mutable array, which the heap holds, so no method makes it `isbits` or
   allocation-free while the type stays (L-a round 1, *Design the solver package*). A plan that lists
