@@ -79,8 +79,8 @@ Other guards of git and `gh`:
 - [The `gh pr create` check](guard-hooks.md#the-gh-pr-create-check) refuses a pull request that
   names no repository with `-R`, and asks for one outside your own organisations.
 - [The `gh api` check](guard-hooks.md#the-gh-api-check) refuses a DELETE, passes a review, a
-  comment or the update of a pull request in your own organisations, and asks for most other
-  writes, such as a merge or a `PATCH` of a ref.
+  comment or the update of a pull request's branch in your own organisations, and asks for most
+  other writes, such as a merge or a `PATCH` of a ref.
 - [The archive check](guard-hooks.md#the-archive-check) asks for a `git archive` that writes its
   file with `-o`.
 - [The sandbox check](guard-hooks.md#the-sandbox-check) refuses the forms that fail in the sandbox
