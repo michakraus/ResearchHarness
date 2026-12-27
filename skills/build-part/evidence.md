@@ -293,6 +293,10 @@ file write.
 
 ## Hostile inputs
 
+**An entry on a magnitude applies inside the range that the clause states.** `NaN` and
+`Inf` apply always, and so does a zero. Where the clause states no range, take the magnitudes that
+the head of `edges.md` gives.
+
 Probe a numeric argument on this set, in each precision the part claims (`Float32`, `Float64`, and
 `BigFloat` where the code is generic): `zero(T)`, `-zero(T)`, `nextfloat(zero(T))`,
 `floatmin(T)`, `eps(T)`, `one(T)`, `floatmax(T) / 2`, `floatmax(T)`, `T(Inf)`, `-T(Inf)`,

@@ -36,7 +36,8 @@ The plan gives each part a tier. The tier chooses how much review the part gets:
 *From a task to a pull request with build-part.* The `plan-parts` skill writes the parts table,
 the list of the parts of a plan, and `build-part` runs one part. In the first critic round, two
 critics judge the work at high effort beside a run of the full suite. After a FAIL, a new builder
-fixes the work, and one critic judges the fix. The second FAIL goes to the arbitrator. After a
+fixes the work, and one critic judges the fix. The second FAIL goes to the arbitrator, but a FAIL
+that only lacks evidence gets a test round and does not count. After a
 PASS, a new builder finishes the part and its pull request, a draft since round 1. The figure shows
 the default models of Claude Code. Your `models.toml` can add a council of critics on other models
 for OpenCode and oh-my-pi.
@@ -74,13 +75,22 @@ for OpenCode and oh-my-pi.
 5. **The arbitrator.** The second FAIL goes to the `arbitrator`, not to a third round. Two fix
    attempts that did not close mean that the approach must change. The arbitrator reads the whole
    loop and chooses one move: continue, redesign, decide, a test round, a fresh build, a rerun, a
-   known issue, or park the part for you. A FAIL of the round after its ruling stops the loop, and
-   the skill reports to you.
+   known issue, or park the part for you. It narrows the range of magnitudes of a numerical clause
+   itself, where the failing case overflows, underflows or is subnormal and the plan names no
+   application that reaches it; every other narrower clause is yours to decide. A FAIL of the round after its ruling stops the loop, and the skill
+   reports to you.
+
+   A FAIL whose every blocking defect has the cause `evidence` is the exception. It gets a *test
+   round* at once: a builder writes tests and changes no code outside the tests. Such a FAIL does
+   not count towards the second FAIL or towards the end of the loop. A second one in a row goes to
+   the arbitrator.
 6. **The finish.** After a PASS on a green suite and green CI, a new builder rereads the text of the
    whole branch, runs [the verifier of its language](review.md#before-the-pull-request) and replaces
    the body of the draft. When CI passes on the finished head, the skill marks the pull request
    ready. The code does not change after the PASS, except for a merge of `origin/main`, the
-   verifier's fixes and fixes of text.
+   verifier's fixes and fixes of text. One more case comes before the finish: a defect that the
+   passing critic lists without blocking on it gets a fix round and a verify round when a reproducer
+   shows a wrong result inside the range of a clause and the branch causes it.
 7. **After the loop.** The skill records the rounds, the decisions and the rulings in the part's
    section of the task file. Each defect that a critic found late, in a class that the
    [edge catalogue](edges.md) does not hold, becomes a new line of that catalogue.
@@ -103,10 +113,10 @@ cause:
 
 An other defect is real, but outside every clause; the builder fixes it when its branch causes it,
 and records it otherwise. The causes decide the next move. A round whose every blocking defect is
-`harness` does not count. A `spec` defect on a rule outside the part goes to the arbitrator,
-because the same rule reaches the other parts of the plan. When the arbitrator rules, the cause
-that dominates picks its move: `neighbour` or `fix regression` asks for a redesign, `evidence` for
-a round that writes only tests.
+`harness` does not count, and one whose every blocking defect is `evidence` gets a test round. A
+`spec` defect on a rule outside the part goes to the arbitrator, because the same rule reaches the
+other parts of the plan. When the arbitrator rules, the cause that dominates picks its move:
+`neighbour` or `fix regression` asks for a redesign, `evidence` for a round that writes only tests.
 
 ### Questions inside the loop
 

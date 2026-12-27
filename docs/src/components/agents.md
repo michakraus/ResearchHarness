@@ -117,13 +117,18 @@ not converge.
 The arbitrator rules on the course of a builder-critic loop that does not converge. The dispatcher
 of the `build-part` skill calls it on one of four triggers: a second FAIL, a stop after a PASS
 for a code change or for a failed suite, gate or CI job, a defect class that already failed another
-part, or a blocked loop.
+part, or a blocked loop. A FAIL that only lacks evidence gets a test round first, with no
+arbitrator, and does not count as a FAIL; a second one in a row goes to the arbitrator.
 
 It reads the whole loop: every builder's and critic's report, the diffs of each round, each failure
 of the suite, the gate and CI, and the decisions. It gives each blocking defect a cause and
 measures the progress from round to round. Then it chooses one move from a fixed list, for example
 `continue`, `redesign`, `test round`, `fresh build` or `park`. It returns the move, the decision
-text for the task file, a confidence, and whether the move parks the part for the user.
+text for the task file, a confidence, and whether the move parks the part for the user. A weaker or
+narrower clause parks, with one exception: with the move `decide`, the arbitrator narrows the range
+of magnitudes of a numerical clause where the failing case overflows, underflows or is subnormal and
+the plan names no application that reaches it. The decision states the old and the new range, and
+the pull request lists it.
 
 It edits nothing and does not ask the user. Use `advisor` for one question in a loop that
 converges.

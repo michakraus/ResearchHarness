@@ -219,13 +219,16 @@ stays scannable, and a done-condition that fits in a cell is usually too weak.
    critic split the clauses and fill the evidence table; write for that. **A clause with *every*,
    *each* or *one … per* names its finite set** — the repositories of a table, the example of a
    section, the decided edges, the named mutants — because the critic blocks only on a failure in
-   that set.
+   that set. **A numerical clause states its range**: the range of magnitudes at which it holds, in
+   each precision, taken from an application or from the tests of the package. "Avoids overflow"
+   with no range gives the critics a new input in every round.
 2. **Decided at the edges** — what the code does at each edge the part reaches, from the list for
-   its kind in `~/.claude/skills/build-part/edges.md`: for a numerical method `NaN` and `Inf`, a
-   subnormal or zero input, an empty or one-element case, a zero-width interval, the scale
-   extremes, the other precision, a device array. Every part whose code takes numbers also
+   its kind in `~/.claude/skills/build-part/edges.md`: for a numerical method `NaN` and `Inf`,
+   a zero input, an empty or one-element case, a zero-width interval, both ends of the clause's
+   range, the other precision, a device array. Every part whose code takes numbers also
    decides the first two classes of *Every part whose code takes numbers* there: non-concrete element
-   types, and non-finite, empty or extreme-scale inputs. One line per edge, with the answer.
+   types, and non-finite inputs, empty inputs and the ends of the range. Outside the range, decide
+   only the behaviour on `NaN` and `Inf`. One line per edge, with the answer.
    **An edge left open is found by a critic, one per round, as a new blocking defect**, and the
    loop does not converge until someone decides it. An edge you cannot decide makes the part
    `decision`. A part whose code predicts what another tool reads or does also takes the edges of

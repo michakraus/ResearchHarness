@@ -36,6 +36,11 @@ runs them.
   `origin/main`, the draft pull request, and CI and CodeRabbit, and the builders, the overlays of
   Antigravity and oh-my-pi, the shepherd, the arbitrator and skills/build-part/evidence.md agree
   with them; each control that breaks one rule is a problem.
+- The route of a verdict: skills/build-part/SKILL.md gives a FAIL that only lacks evidence a test
+  round and fixes a reproduced defect that a passing critic lists, the arbitrator narrows a
+  numerical range itself, and the plan skill, the advisor, the edge catalogue and
+  skills/build-part/evidence.md take the ends of the range that a clause states; each control that
+  breaks one rule is a problem.
 - The builder's text: no Markdown file below agents/, skills/ and instructions/ names
   `.scratch/builder/`, and none says in a "which owns" clause that `changelog-scribe` owns
   `CHANGELOG.md`.
@@ -1346,6 +1351,170 @@ def round_evidence_cases(check: Callable[[object, str], None]) -> None:
 
         gap = [p for p in round_evidence(broken) if p.startswith(path) and named in p]
         check(bool(gap), f"{path} with {named!r} broken is a problem -> {gap}")
+
+
+# The rules on the route of a verdict and on the range of a numerical clause: the file, the place in
+# it, as `text_at` reads one, and the phrases that the place holds.
+ARBITRATOR = "agents/arbitrator.md"
+PLAN_PARTS = "skills/plan-parts/SKILL.md"
+EDGE_CATALOGUE = "skills/build-part/edges.md"
+EVIDENCE_RULES = "skills/build-part/evidence.md"
+WHOLE = "the file"
+HEAD = "the head"
+TEST_ROUND = "**A FAIL whose every blocking defect is `evidence` gets a test round, not the arbitrator.**"
+LATE_DEFECT = "**A reproduced defect that a passing critic lists is fixed before the finish.**"
+NARROW_RANGE = "**You narrow a numerical range yourself.**"
+NUMBERS = "## Every part whose code takes numbers"
+HOSTILE = "## Hostile inputs"
+INSIDE_RANGE = "inside the range that the clause states"
+RANGE_ENDS = "both ends of the range that the clause states"
+OLD_NEW_RANGE = "the old range, the new range"
+MAGNITUDES = "the range of magnitudes"
+REDESIGN_RANGE = (
+    " Where the defects are overflow or underflow of a clause that states no range, narrow the"
+    " numerical range first, with `decide`"
+)
+VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        BUILD_PART,
+        TEST_ROUND,
+        (
+            "of both critics",
+            "makes the FAIL mixed",
+            "no code outside the tests",
+            "follow-up issue",
+            "in a row",
+            "does not count",
+            "the code is wrong",
+        ),
+    ),
+    (BUILD_PART, "| `second FAIL` |", ("a test round does not count",)),
+    (BUILD_PART, "| `blocked` |", ("a test round does not count",)),
+    (
+        BUILD_PART,
+        "- **`continue`, `redesign`, `decide`, `test round`**",
+        ("the last critic round, except where its FAIL gets a test round", "its second FAIL that counts"),
+    ),
+    (BUILD_PART, "**A FAIL of the round that runs on a ruling stops the loop", ("gets a test round",)),
+    (
+        BUILD_PART,
+        LATE_DEFECT,
+        (
+            "a reproducer that fails",
+            "inside the range of a clause",
+            "the branch causes it",
+            "with no arbitrator",
+            "follow-up issue",
+        ),
+    ),
+    (ARBITRATOR, "| `second FAIL` |", ("a test round does not count",)),
+    (ARBITRATOR, "| `redesign` |", (REDESIGN_RANGE.strip(),)),
+    (ARBITRATOR, "| `decide` |", ("numerical range",)),
+    (ARBITRATOR, "| `test round` |", ("changes no source",)),
+    (ARBITRATOR, "| `park` |", ("a weaker or narrower clause", "numerical range")),
+    (
+        ARBITRATOR,
+        NARROW_RANGE,
+        (
+            "`decide`",
+            "subnormal",
+            "application",
+            "`NaN` and `Inf`",
+            OLD_NEW_RANGE,
+            "element type",
+        ),
+    ),
+    (ARBITRATOR, WHOLE, (RANGE_ENDS,)),
+    ("agents/advisor.md", WHOLE, (RANGE_ENDS,)),
+    (PLAN_PARTS, WHOLE, (MAGNITUDES, "only the behaviour on `NaN` and `Inf`", "a zero input")),
+    (EDGE_CATALOGUE, HEAD, (INSIDE_RANGE, "`NaN` and `Inf` apply always", "states no range")),
+    (EDGE_CATALOGUE, NUMBERS, (RANGE_ENDS,)),
+    (EVIDENCE_RULES, HOSTILE, (INSIDE_RANGE, "`NaN` and `Inf` apply always")),
+)
+
+
+def text_at(text: str, place: str) -> str:
+    """The text at `place` of a Markdown file, on one line, or "" where the file has no such place:
+    WHOLE, HEAD (the text before the first `## ` heading), a section by its `## ` heading, a table
+    row by the `| ` that opens it, or a paragraph by the words that open it."""
+    if place == WHOLE:
+        found = text
+    elif place == HEAD:
+        found = text.partition("\n## ")[0]
+    elif place.startswith("## "):
+        found = text.partition(f"\n{place}\n")[2].partition("\n## ")[0]
+    elif place.startswith("| "):
+        found = next((line for line in text.splitlines() if line.startswith(place)), "")
+    else:
+        paragraphs = (" ".join(p.split()) for p in text.split("\n\n"))
+        found = next((p for p in paragraphs if p.startswith(place)), "")
+    return " ".join(found.split())
+
+
+def verdict_route(read: Callable[[str], str]) -> list[str]:
+    """The problems of the route of a verdict, with `read(relpath)` giving a file's text, one per
+    missing phrase of VERDICT_RULES: the test round after a FAIL that only lacks evidence, the fix
+    of a reproduced defect that a passing critic lists, the numerical range that the arbitrator
+    narrows, and the range that limits each list of extreme inputs."""
+    return [
+        f"{path}: {place} lacks {phrase!r}"
+        for path, place, phrases in VERDICT_RULES
+        for phrase in phrases
+        if phrase not in text_at(read(path), place)
+    ]
+
+
+def verdict_route_cases(check: Callable[[object, str], None]) -> None:
+    """The rules hold in the tree, and each control that deletes a paragraph, a sentence or a phrase
+    of them, or moves a rule out of its place, is a problem that names what is missing."""
+
+    def tree(path: str) -> str:
+        return (REPO / path).read_text()
+
+    problems = verdict_route(tree)
+    check(not problems, f"the route of a verdict and the range of a clause -> {problems or 'holds'}")
+
+    def cut(old: str, new: str = "") -> Callable[[str], str]:
+        return lambda text: text.replace(old, new)
+
+    def at(phrase: str, change: Callable[[str], str]) -> Callable[[str], str]:
+        return lambda text: in_paragraph(text, phrase, change)
+
+    # (the file, the change of its text, the place and the phrase that the problem names)
+    controls: list[tuple[str, Callable[[str], str], str, str]] = [
+        (BUILD_PART, at(TEST_ROUND, lambda _: ""), TEST_ROUND, "no code outside the tests"),
+        (BUILD_PART, at(TEST_ROUND, cut("of both critics")), TEST_ROUND, "of both critics"),
+        (BUILD_PART, at(TEST_ROUND, without_sentence("the code is wrong")), TEST_ROUND, "the code is wrong"),
+        (BUILD_PART, at(TEST_ROUND, without_sentence("does not count")), TEST_ROUND, "does not count"),
+        (BUILD_PART, at(LATE_DEFECT, lambda _: ""), LATE_DEFECT, "a reproducer that fails"),
+        (ARBITRATOR, at(NARROW_RANGE, lambda _: ""), NARROW_RANGE, "subnormal"),
+        (ARBITRATOR, at(NARROW_RANGE, without_sentence("element type")), NARROW_RANGE, "element type"),
+        (ARBITRATOR, at(NARROW_RANGE, cut(OLD_NEW_RANGE)), NARROW_RANGE, OLD_NEW_RANGE),
+        (ARBITRATOR, cut(REDESIGN_RANGE), "| `redesign` |", REDESIGN_RANGE.strip()),
+        (PLAN_PARTS, at(MAGNITUDES, cut(MAGNITUDES)), WHOLE, MAGNITUDES),
+        (EDGE_CATALOGUE, at(INSIDE_RANGE, without_sentence(INSIDE_RANGE)), HEAD, INSIDE_RANGE),
+        (EDGE_CATALOGUE, at(INSIDE_RANGE, without_sentence("states no range")), HEAD, "states no range"),
+        # A rule that stands in another section does not count.
+        (EDGE_CATALOGUE, at(INSIDE_RANGE, lambda p: f"## Other\n\n{p}"), HEAD, INSIDE_RANGE),
+        (EDGE_CATALOGUE, cut(NUMBERS, f"{NUMBERS}\n\n## Other"), NUMBERS, RANGE_ENDS),
+        (EVIDENCE_RULES, at(INSIDE_RANGE, lambda p: f"## Other\n\n{p}"), HOSTILE, INSIDE_RANGE),
+    ]
+
+    def gone(phrase: str) -> Callable[[str], str]:
+        return lambda text: at(phrase, cut(phrase))(cut(phrase)(text))
+
+    # Each phrase on its own, deleted from every paragraph and table row that holds it.
+    controls += [
+        (path, gone(phrase), place, phrase) for path, place, phrases in VERDICT_RULES for phrase in phrases
+    ]
+    for path, change, place, phrase in controls:
+
+        def broken(p: str, path: str = path, change: Callable[[str], str] = change) -> str:
+            return change(tree(p)) if p == path else tree(p)
+
+        gap = verdict_route(broken)
+        named = f"{path}: {place} lacks {phrase!r}"
+        check(named in gap, f"a broken rule is a problem: {named} -> {len(gap)}")
 
 
 # The directories of the instruction text that a builder reads, and the claim that the builder
@@ -4262,10 +4431,11 @@ def probe_cases(check: Callable[[object, str], None]) -> None:
 
 def loop_text_cases(check: Callable[[object, str], None]) -> None:
     """The cases on the text of the agents and skills of the loop: the route of a run that one call
-    does not end, what a critic round needs, the builders of FIX_ROUND_FILES, and the builder's
-    scratch directory and changelog."""
+    does not end, what a critic round needs, the route of a verdict, the builders of
+    FIX_ROUND_FILES, and the builder's scratch directory and changelog."""
     dispatcher_route_cases(check)
     round_evidence_cases(check)
+    verdict_route_cases(check)
     builders = sorted(f"agents/{p.name}" for p in (REPO / "agents").glob("*-builder.md"))
     missing = [b for b in builders if b not in FIX_ROUND_FILES]
     check(

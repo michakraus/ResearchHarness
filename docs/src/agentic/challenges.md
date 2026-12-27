@@ -20,7 +20,7 @@ answers one by one.
 | **[Rules](../concepts.md#rule) that are not read** | an instruction works only when the agent reads it and acts on it | [static checks](static-checks.md) and gates: a command fires every time |
 | **A full context** | test output and file dumps fill the context, and the agent loses the task | [sub-agents](agents.md#sub-agents) for long, wide and bounded work |
 | **Forgetting** | a [session](../concepts.md#session) ends, and the next one starts from nothing | a [task file](tasks.md) that holds the plan, the decisions and the state |
-| **Loops that do not close** | each fix brings a new defect in the next round | an [arbitrator](loop.md#the-full-loop-build-part) after the second FAIL, and a part parked for you |
+| **Loops that do not close** | each fix brings a new defect in the next round | an [arbitrator](loop.md#the-full-loop-build-part) after the second FAIL, a test round after a FAIL that only lacks evidence, and a part parked for you |
 | **Harm outside the task** | a command deletes files, sends a secret, or pushes to the wrong place | the [safeguards](../safeguards/risks.md) |
 
 ## From a task to a merge

@@ -5,6 +5,11 @@ at the edges* from this list, one line per edge with its answer. The round-1 cri
 `julia-critic`, `python-critic` or `part-critic`, probes every edge of the part's kind that the
 section does not decide.
 
+**An entry on a magnitude applies inside the range that the clause states.** Such an entry names an
+extreme scale, a subnormal input, an overflow or an underflow. `NaN` and `Inf` apply always, and so
+do a zero, an empty and a one-element input. Where a clause states no range, probe it at ordinary
+magnitudes and at `1e±8`, and at no subnormal or overflowing input.
+
 **An edge that a later round finds joins this list.** After a loop, the dispatcher adds each class
 of a *found late* defect that is not here yet, in one line, with the part that found it, through a
 pull request to the harness, as step 6 of the build-part skill says; after the merge, the user's
@@ -35,12 +40,12 @@ type, whatever its kind: one line per input below, with the answer and the test 
   type predicted from `T`, such as `typeof(one(T) / 1)` or storage of type `Matrix{T}`, fails for
   an abstract `T` where the base promoted (T, *a Runge–Kutta diagnostics plan*; the entry in *A
   type or an interface*)
-- **a non-finite, an empty or an extreme-scale input:** `NaN` and `Inf`, an empty and a
-  one-element array, and a scale of `1e±8` and near `floatmax` and `floatmin`, by a factor that
-  is not a power of 2, in each precision the part claims. Decide for each whether the code returns
-  a value, a status or an error. Form each product, square and norm so that it overflows only
-  where its result does: scale before the product, or call `hypot` or `LinearAlgebra.norm`, not a
-  hand-written sum of squares. Test each one at both ends of the scale (SK, DK and CO, *the
+- **a non-finite or an empty input, and an input at an end of the range:** `NaN` and `Inf`, an empty
+  and a one-element array, and a scale at both ends of the range that the clause states, by a factor
+  that is not a power of 2, in each precision the part claims. Decide for each whether the code
+  returns a value, a status or an error. Form each product, square and norm so that it overflows
+  only where its result does: scale before the product, or call `hypot` or `LinearAlgebra.norm`,
+  not a hand-written sum of squares. Test each one at both ends of the range (SK, DK and CO, *the
   extensions of the solver package*; VC, the solver package; M2, *a particle remapping plan*)
 - **a test that asserts distinct values from `hash`:** run it on the lowest and the newest supported
   Julia. On 1.12.7, 64 seeds gave 51 and 55 distinct noise vectors; on 1.13.5 all 64 (A, *the

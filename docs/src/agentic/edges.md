@@ -12,8 +12,12 @@ decides each one before the build. This page describes the catalogue and how it 
 The catalogue is one file of the harness, `skills/build-part/edges.md`. It has about 400 entries,
 one bullet each, in eight sections, one for each kind of part. A first section opens with two
 classes that every part whose code takes numbers decides at plan time, whatever its kind: element
-types that are not concrete, and non-finite, empty or extreme-scale inputs. Two edges of numerical
-tests follow them.
+types that are not concrete, and non-finite inputs, empty inputs and the ends of the range. Two
+edges of numerical tests follow them.
+
+An entry on a magnitude, such as a subnormal input or an overflow, applies only inside the
+range that the clause states. `NaN` and `Inf` apply always. Where a clause states no range, a
+critic probes at ordinary magnitudes and at `1e±8`.
 
 | kind of part | entries |
 |:--|--:|
