@@ -959,6 +959,19 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   (`Float32`) while the domain endpoint stays `O(1)`. Probe every mesh-geometry guard on a graded
   non-uniform mesh before removing it, and keep a graded-mesh test beside uniform-mesh cases (S12
   rounds 1a and 1b, an MHD package's audit plan)
+- **a quantity held in a converted form and converted back, in place of a fresh evaluation:** a step
+  reused the held gradient for the slope of a line search. The gradient was held as a lift, and the
+  way back to the tangent vector amplified round-off, where the spec said that both slopes carry the
+  same error. Against a `BigFloat` pairing, the held slope had a median relative error of `3.5e-4`
+  and the evaluated one `7.6e-6`, in `Float32`, for one method on ill-conditioned points, while the
+  test at well-conditioned points agreed to `100 eps`. Measure both forms against a higher precision
+  on ill-conditioned inputs before the spec calls the difference round-off, and decide the accepted
+  loss there (B, before round 1, the optimiser package)
+- **a record of evaluated points keyed by the step length along the present direction, and cleared
+  when the direction changes:** where the new direction is a multiple of the old one, the same
+  points come again under other step lengths, and up to three were evaluated twice. Decide in the
+  spec whether "no repeated evaluation" means per step length or per point, and probe a direction
+  that is shortened after a non-finite value and then rejected (B round 1b, the optimiser package)
 
 ## A type or an interface
 

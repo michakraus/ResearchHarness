@@ -18,7 +18,7 @@ tests follow them.
 | kind of part | entries |
 |:--|--:|
 | a part that predicts what another tool reads or does | 64 |
-| a numerical method | 116 |
+| a numerical method | 118 |
 | a type or an interface | 55 |
 | a tool that reads files or a tree | 79 |
 | a step that runs a user's script | 20 |
