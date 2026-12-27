@@ -187,7 +187,7 @@ commit them, and push the branch with `git push -u origin <branch>`. Where the b
 request, a draft or an open one, open no second one: replace its body with
 `gh pr edit <NN> -R <owner>/<repo> --body-file <file>`. Leave `gh pr ready`, which ends a draft, to
 your caller. Where the branch has none, open the pull request with
-`gh pr create -R <owner>/<repo> --body-file <file>`.
+`gh pr create -R <owner>/<repo> --title '<title>' --body-file <file>`.
 Write the body with the Write tool under `$TMPDIR/builder/<worktree name>/`; keep the
 `--title` free of backticks and `$(`. The body holds, under `## Critic`, the critic's verdict and
 evidence table; the verifier's `## Pre-PR verification` block where a verifier ran; in GitHub code

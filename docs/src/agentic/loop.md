@@ -78,8 +78,9 @@ for OpenCode and oh-my-pi.
    the skill reports to you.
 6. **The finish.** After a PASS on a green suite and green CI, a new builder rereads the text of the
    whole branch, runs [the verifier of its language](review.md#before-the-pull-request) and replaces
-   the body of the draft. Then the skill marks the pull request ready. The code does not change
-   after the PASS, except for a merge of `origin/main`, the verifier's fixes and fixes of text.
+   the body of the draft. When CI passes on the finished head, the skill marks the pull request
+   ready. The code does not change after the PASS, except for a merge of `origin/main`, the
+   verifier's fixes and fixes of text.
 7. **After the loop.** The skill records the rounds, the decisions and the rulings in the part's
    section of the task file. Each defect that a critic found late, in a class that the
    [edge catalogue](edges.md) does not hold, becomes a new line of that catalogue.

@@ -367,7 +367,7 @@ Seven rules for the pull-request text:
 **A branch with a pull request, a draft or an open one, gets no second one.** Push it, and replace the
 body with `gh pr edit <NN> -R <owner>/<repo> --body-file <file>`. Leave `gh pr ready`, which ends a
 draft, to your caller. Where the branch has none, open it with
-`gh pr create -R <owner>/<repo> --body-file <file>`.
+`gh pr create -R <owner>/<repo> --title '<title>' --body-file <file>`.
 
 **A part outside `Packages/` and `Experiments/` is not a pull request.** `Projects/`, `Papers/`,
 `Tasks/` and the rest commit to `main` directly. Then there is no branch and no worktree, and your

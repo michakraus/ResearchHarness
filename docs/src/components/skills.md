@@ -82,10 +82,10 @@ CI jobs, and reads the comments of CodeRabbit; a failed CI job or a comment that
 blocks the round. For a part whose spec is in the spec-delta format, each round also runs every
 `check:` of the delta with `spec-validate.py --head`, and a failed check blocks the round. At the
 end, a builder replaces the body of the draft with one that lists every decision taken without the
-user and every clause the head does not meet as written, and the skill marks the pull request ready.
-In the task file, the skill writes only the `state` cell and the lines that record the loop. Each
-class of a found-late defect that `edges.md` does not hold goes to the harness in a pull request
-of its own, which the skill opens from a worktree and never merges.
+user and every clause the head does not meet as written, and the skill marks the pull request ready
+once CI passes on that head. In the task file, the skill writes only the `state` cell and the lines
+that record the loop. Each class of a found-late defect that `edges.md` does not hold goes to the
+harness in a pull request of its own, which the skill opens from a worktree and never merges.
 
 Three other files belong to the skill. `edges.md` is the catalogue of edge cases by kind of part.
 `defensive-julia.md` is the catalogue of how a builder writes Julia code that holds against the

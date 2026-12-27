@@ -327,14 +327,16 @@ of step 7. In each round:
 - **CI.** List the runs with `gh run list -R <owner>/<repo> --commit <head>`. Where no run started
   for the head, start each workflow that runs on a pull request:
   `gh workflow run <workflow> -R <owner>/<repo> --ref <branch>`. Read each job with
-  `gh run view <id> -R <owner>/<repo> --json jobs`, not only the run's conclusion. A job that also
+  `gh run view <id> -R <owner>/<repo> --json jobs`, not only the run's conclusion. A job that a manual
+  run skips has not passed: the run of the pull request on the same head decides it. A job that also
   fails on the latest run of `main` is not the part's only when you quote the same failing test or
   error from both runs in the round's record.
 - **CodeRabbit.** Read its comments with the GET calls of step 7. A comment that names a defect fails
-  the round, and goes to the round's fix builder beside the critics' defects. Reject a comment on a
-  rounding, overflow or underflow case outside the range that the clause states, with that reason,
-  and start no fix round for it. Sort, answer and resolve every other comment as step 7 says. No
-  critic gets a comment of CodeRabbit.
+  the round, and goes to the round's fix builder beside the critics' defects. Where the review read an
+  earlier head, a comment counts only when it still holds on the head of the round. Reject a comment
+  on a rounding, overflow or underflow case outside the range that the clause states, with that
+  reason, and start no fix round for it. Sort, answer and resolve every other comment as step 7 says.
+  No critic gets a comment of CodeRabbit.
 - **The request.** After the last push of the round, where the head has neither a review nor a
   pending check of CodeRabbit, ask for one review, once per round:
   `gh pr comment <NN> -R <owner>/<repo> --body '@coderabbitai review'`. In the output of
@@ -476,9 +478,9 @@ an uncommitted edit in its main checkout blocks the user's `harness update --app
    that `changelog.d/README.md` names for the branch.
 3. Run `python-branch-verifier` on the branch. On `clear to open`, commit `edges.md`, the
    fragment and each path that the verifier returns, and push the branch. Open the pull request
-   with `gh pr create -R <owner>/<repo>`, the repository from `git remote get-url origin`, and
-   the verifier's block in its body. Never merge it: the user merges it, and the user's
-   `harness update --apply` installs the lines.
+   with `gh pr create -R <owner>/<repo> --title '<title>' --body-file <file>`, the repository from
+   `git remote get-url origin`, and the verifier's block in its body. Never merge it: the user
+   merges it, and the user's `harness update --apply` installs the lines.
 4. Call `ExitWorktree` with `keep`, and write the pull request's URL into the part's section.
 
 When you cannot open the pull request, put each line into the part's section and into your
@@ -489,8 +491,13 @@ in a worktree already, when an agent that you spawned still runs, or when a step
 answer CodeRabbit.**
 
 When the finish builder reports `Verdict: PR open`, with its text commits pushed, and the pull
-request is a draft, run `gh pr ready <NN> -R <owner>/<repo>` as a Bash call of its own. Where that
-builder resolved a conflict with `origin/main`, the suite, the gate and CI pass on its head first.
+request is a draft, wait until every CI job of the finish head passes or is not the part's, as the
+rule on CI says; where that builder resolved a conflict with `origin/main`, the suite and the gate
+pass on that head too. Then run `gh pr ready <NN> -R <owner>/<repo>` as a Bash call of its own. A
+finish builder of Antigravity or oh-my-pi names `gh pr edit for the caller` or `gh pr create for the
+caller` as its blocker, and returns the command: run it as a Bash call of its own. Its success is
+`Verdict: PR open`: a draft then waits for CI and becomes ready as above. On a failure, leave the
+pull request as it is and write the reason into the state cell.
 
 In a GitHub code repository, read the pull request body's `## Follow-up issues` section once the
 builder reports `PR open`. In the user's own GitHub organisations (as the tree instructions list
@@ -513,17 +520,19 @@ pull request that CodeRabbit has never reviewed has nothing to answer. Read the 
 calls, each as a Bash call of its own:
 
 ```bash
-gh api repos/<owner>/<repo>/pulls/<NN>/comments --paginate --jq '.[] | select(.user.login == "coderabbitai[bot]" and .in_reply_to_id == null) | {id, path, line, body}'
-gh api repos/<owner>/<repo>/pulls/<NN>/reviews --paginate --jq '.[] | select(.user.login == "coderabbitai[bot]") | .body'
+gh api repos/<owner>/<repo>/pulls/<NN>/comments --paginate --jq '.[] | select(.user.login == "coderabbitai[bot]" and .in_reply_to_id == null) | {id, path, line, original_commit_id, body}'
+gh api repos/<owner>/<repo>/pulls/<NN>/reviews --paginate --jq '.[] | select(.user.login == "coderabbitai[bot]") | {commit_id, body}'
 ```
 
 The first gives one comment per thread; the review bodies hold the comments outside the diff and
-the nitpicks. A comment that names a defect — a wrong result, a missed edge, a false line of text
-— is a blocking defect of the round that is open, and goes verbatim to its fix builder. After the
-finish no round is open: send the defect to the user as `waiting for the user — CodeRabbit: <defect>`.
-Reject a comment that is wrong or asks for a matter of taste, with the reason. A comment you cannot
-sort goes to the advisor. Then answer each comment in its thread, one with a fix after the push of
-that fix, each reply as a call of its own:
+the nitpicks. The reviewed head is the `original_commit_id` of a comment, because GitHub moves a
+comment's `commit_id` to a later head, and the `commit_id` of a review. A comment that names a
+defect — a wrong result, a missed edge, a false line of text — is a blocking defect of the round
+that is open, and goes verbatim to its fix builder. After the finish no round is open: send the
+defect to the user as `waiting for the user — CodeRabbit: <defect>`. Reject a comment that is wrong
+or asks for a matter of taste, with the reason. A comment you cannot sort goes to the advisor. Then
+answer each comment in its thread, one with a fix after the push of that fix, each reply as a call
+of its own:
 
 ```bash
 gh api repos/<owner>/<repo>/pulls/<NN>/comments/<id>/replies -f body='fixed in <sha7>'

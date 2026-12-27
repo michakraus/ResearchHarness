@@ -50,10 +50,10 @@ critics, the suite and CI have returned.
 Before each round the branch holds `origin/main`, so the critics and CI judge the change on the `main`
 that it merges into. A builder resolves a conflict of that merge, and the critic of the next verify
 round judges the resolution with the fix. After the PASS, the finish builder replaces the
-body of the draft, and the skill marks the pull request ready with `gh pr ready`. A part outside your
-own organisations gets a draft only after your yes. A part that commits to the default branch, or
-that ends in a merge request on GitLab, gets none. `build-reviewed` opens no draft: its finish opens
-the pull request.
+body of the draft. When every CI job of the finished head passes, the skill marks the pull request
+ready with `gh pr ready`. A part outside your own organisations gets a draft only after your yes. A
+part that commits to the default branch, or that ends in a merge request on GitLab, gets none.
+`build-reviewed` opens no draft: its finish opens the pull request.
 
 ## The text of a pull request
 
@@ -88,8 +88,9 @@ minutes must write its whole context to the cache again.
 
 Where CodeRabbit reviews the pull request, `build-part` answers each of its comments before the
 merge. A comment that names a defect goes to the fix builder of the round, like a critic's blocking
-defect. A comment that is wrong, a matter of taste, or about a rounding or overflow case outside the
-range that the spec states is rejected with the reason. An inline comment gets its answer in its
+defect. A comment on an earlier head counts only when it still holds on the head of the round. A
+comment that is wrong, a matter of taste, or about a rounding or overflow case outside the range
+that the spec states is rejected with the reason. An inline comment gets its answer in its
 thread, `fixed in <sha>` or `rejected: <reason>`; the comments of a review body get one comment on
 the pull request. A defect that CodeRabbit finds after the finish goes to you, not to another fix
 round.

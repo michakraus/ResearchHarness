@@ -55,8 +55,9 @@ grep -n -E "Decided|Recommendation|arbitrator|What the loop measured|Verify [0-9
 Read the diffs, not the claims about them: `cd <worktree> && git diff <base>...<head1>` for the first
 design, and `git diff <head N-1>..<head N>` for each fix. Where a merge of `origin/main` follows
 head N-1, start from that merge: `git log --merges --first-parent <head N-1>..<head N>` names it.
-Re-run a reproducer where a diagnosis rests on it. Your `cd` does not persist: put it in each call.
-Never `git -C`.
+Where a builder resolved a conflict in that merge, `git show --remerge-diff <merge>` is part of the
+fix too. Re-run a reproducer where a diagnosis rests on it. Your `cd` does not persist: put it in
+each call. Never `git -C`.
 
 Read `~/.claude/skills/build-part/edges.md` and, in prose repositories, the repository's
 `KNOWN_ISSUES.md`; in GitHub code repositories, open issues touching the part's files are included

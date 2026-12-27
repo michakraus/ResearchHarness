@@ -20,7 +20,7 @@ const ROW = 56
 const H2 = cardHeight(2)
 const PANEL_H = BAND + INNER + H2 + INNER
 const CARD_W = 260
-const LOOP_X = 150
+const LOOP_X = 110
 
 /** A card of the centre column at the height y. */
 const centre = (c: Card, y: number) => ({ ...c, x: CX - CARD_W / 2, y, w: CARD_W, h: H2 })
@@ -34,13 +34,14 @@ const below = (b: Box) => b.y + b.h + ROW
 const task = centre({ title: 'A task file', icon: 'paper', lines: ['the goal and', 'the done condition'] }, 0)
 const spec = centre({ title: 'The spec', icon: 'rule', lines: ['Done when, edges,', 'named mutants'] }, below(task))
 const builder = centre({ title: 'A builder', icon: 'agent', lines: ['writes the tests,', 'then the code'] }, below(spec))
-const gates = panel(CX - 310, below(builder), 620, [
+const gates = panel(CX - 390, below(builder), 780, [
   { title: 'Pre-commit', icon: 'code', lines: ['format, NFC,', 'package load'] },
   { title: 'The tests', icon: 'check', lines: ['the affected tests,', 'the full suite'] },
-  { title: 'Named mutants', icon: 'warning', lines: ['each one caught', 'by a kept test'] }
+  { title: 'Named mutants', icon: 'warning', lines: ['each one caught', 'by a kept test'] },
+  { title: 'CI', icon: 'workflow', lines: ['and CodeRabbit,', 'on a draft'] }
 ])
 const critic = centre({ title: 'Blind critics', icon: 'verdict', lines: ['two in round 1, then', 'one per verify round'] }, below(gates))
-const pr = centre({ title: 'A pull request', icon: 'pull-request', lines: ['the verifier,', 'then CI'] }, below(critic))
+const pr = centre({ title: 'A pull request', icon: 'pull-request', lines: ['the finish, the verifier,', 'then CI on its head'] }, below(critic))
 const merge = centre({ title: 'You merge', icon: 'user', lines: ['when the required', 'checks pass'] }, below(pr))
 const catalogue = { title: 'Edge catalogue', icon: 'library', lines: ['one line for each', 'class found late'], x: WIDTH - 210, y: critic.y, w: 210, h: H2 }
 const HEIGHT = merge.y + merge.h
@@ -56,8 +57,8 @@ const ARROWS: { from: string, to: string, points: Point[], label?: string, label
   down(task.title, spec.title, task, spec, 'plan-parts'),
   down(spec.title, builder.title, spec, builder, 'the spec bundle'),
   down(builder.title, GATES, builder, gates, 'each round'),
-  down(GATES, critic.title, gates, critic, 'all pass'),
-  down(critic.title, pr.title, critic, pr, 'PASS'),
+  down(GATES, critic.title, gates, critic, 'the same head'),
+  down(critic.title, pr.title, critic, pr, 'PASS, and the gates pass'),
   down(pr.title, merge.title, pr, merge, 'review'),
   {
     from: critic.title, to: builder.title, label: 'FAIL',
@@ -83,7 +84,7 @@ const ARROWS: { from: string, to: string, points: Point[], label?: string, label
     :width="WIDTH"
     :height="HEIGHT"
     title="From a task to a merge"
-    desc="A task file holds the goal and the done condition. The skill plan-parts writes the spec of each part: the Done when, the decided edges and the named mutants. A builder gets the spec bundle and writes the tests, then the code. In each round the gates run: the pre-commit hook with the format, the Unicode normal form and the package load, the tests and the named mutants. When they all pass, blind critics read the spec and the branch only: two in round 1, then one per verify round. A FAIL goes back to a new builder. After a PASS a new builder finishes the pull request, which the verifier and CI check, and you merge it when the required checks pass. A defect of a new class goes into the edge catalogue, which the next spec reads."
+    desc="A task file holds the goal and the done condition. The skill plan-parts writes the spec of each part: the Done when, the decided edges and the named mutants. A builder gets the spec bundle and writes the tests, then the code. In each round the gates run: the pre-commit hook with the format, the Unicode normal form and the package load, the tests, the named mutants and, in a part with a draft pull request, CI and CodeRabbit. On the same head, blind critics read the spec and the branch only: two in round 1, then one per verify round. The round passes only when the critics and the gates pass; a FAIL goes back to a new builder. After a PASS a new builder finishes the pull request, the verifier checks the branch, and CI checks the finished head. A change of code that the finish needs, or a failed check, goes to the arbitrator. Otherwise the pull request is ready, and you merge it when the required checks pass. A defect of a new class goes into the edge catalogue, which the next spec reads."
   >
     <FigCard v-bind="task" accent="slate" />
     <FigCard v-bind="spec" accent="violet" />

@@ -250,14 +250,14 @@ Then push the branch, `git push -u origin <branch>`. Where the branch has a pull
 an open one, open no second one: replace its body with
 `gh pr edit <NN> -R <owner>/<repo> --body-file <file>`. Leave `gh pr ready`, which ends a draft, to
 your caller. Where the branch has none, open the pull request with
-`gh pr create -R <owner>/<repo> --body-file <file>`. Write the body with the Write tool under
-`$TMPDIR/builder/<worktree name>/`; keep the `--title` free of backticks and `$(`. The body holds,
-under `## Critic`, the critic's verdict and evidence table; the verifier's `## Pre-PR verification`
-block; in GitHub code repositories, under `## Follow-up issues`, every non-blocking defect (never
-creating or editing `KNOWN_ISSUES.md` on the branch) so the dispatcher files deduplicated GitHub
-issues and queues a dedicated follow-up PR (`closes #NN`) for each actionable issue (in prose
-repositories, under `## Known issues added`, the entries of `git diff <base>..HEAD -- KNOWN_ISSUES.md`
-by ID); and under `## Decisions taken without the user`,
+`gh pr create -R <owner>/<repo> --title '<title>' --body-file <file>`. Write the body with the Write
+tool under `$TMPDIR/builder/<worktree name>/`; keep the `--title` free of backticks and `$(`. The
+body holds, under `## Critic`, the critic's verdict and evidence table; the verifier's
+`## Pre-PR verification` block; in GitHub code repositories, under `## Follow-up issues`, every
+non-blocking defect (never creating or editing `KNOWN_ISSUES.md` on the branch) so the dispatcher
+files deduplicated GitHub issues and queues a dedicated follow-up PR (`closes #NN`) for each
+actionable issue (in prose repositories, under `## Known issues added`, the entries of
+`git diff <base>..HEAD -- KNOWN_ISSUES.md` by ID); and under `## Decisions taken without the user`,
 every `**Decided (…)**` line of the bundle that the user did not write, verbatim, then each clause
 that the head does not meet as the spec writes it, with the reason, or `none`. It holds no local
 path, and no closing keyword such as `closes #NN` unless the part says to close that issue.
