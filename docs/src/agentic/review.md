@@ -43,7 +43,8 @@ that also fails on `main` is excused only when both runs show the same failing t
 skill reads the comments of CodeRabbit in each round too, and no critic gets one. A round does not
 wait for CodeRabbit without end: 30 minutes after the last CI job, or when CodeRabbit says
 that it is paused, limited or skips the pull request, the round goes on and records that there was no
-review.
+review. A timer of the frontend's scheduler wakes the skill at the end of the wait. In a frontend with
+no scheduler, the wait ends when the critics, the suite and CI have returned.
 
 Before each round the branch holds `origin/main`, so the critics and CI judge the change on the `main`
 that it merges into. After the PASS, the finish builder replaces the body of the draft, and the skill

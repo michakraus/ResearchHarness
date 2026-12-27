@@ -344,6 +344,12 @@ of step 7. In each round:
   last CI job of the head ended, or since the push where the repository runs no CI, or when
   CodeRabbit says that it is paused, limited or skips the pull request. Stop the waiter, write
   `CodeRabbit: none` with the reason into the round's record, and do not fail the round for it.
+- **The wake-up.** No notification arrives when one of these waits ends, so set one timer with the
+  scheduler of your frontend, in Claude Code a one-shot `CronCreate`: at the end of the wait after
+  CI, at the N minutes of the limit, or at the end of the longest wait before the finish. Set none
+  while the critics or the suite still run past that time, because their return wakes you. In a
+  frontend with no scheduler, each wait ends when the critics, the suite and CI have returned, with
+  the same record of no review. Never wait with a background `sleep`.
 
 **4 · Read the verdicts.** The round passes only when the critic says PASS and the suite is green,
 for a part of the Julia pair the gate exits 0, every row of the critics' *Left for the dispatcher*

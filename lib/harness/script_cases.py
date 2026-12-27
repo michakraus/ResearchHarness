@@ -1079,6 +1079,8 @@ ROUND_RULES = {
         "60 minutes",
         "30 minutes",
         "CodeRabbit: none",
+        "`CronCreate`",
+        "no scheduler",
     ),
 }
 # The commands that the skill holds once, and the phrases that other files of the loop hold.
@@ -1168,6 +1170,8 @@ def round_evidence_cases(check: Callable[[object, str], None]) -> None:
         (BUILD_PART, MERGE_RULE, without_sentence("starts no critic round"), "starts no critic round"),
         (BUILD_PART, DRAFT_RULE, without_sentence("gh pr close"), "gh pr close"),
         (BUILD_PART, READ_RULE, without_sentence("60 minutes"), "60 minutes"),
+        (BUILD_PART, READ_RULE, without_sentence("no scheduler"), "no scheduler"),
+        (BUILD_PART, READ_RULE, without_sentence("`CronCreate`"), "`CronCreate`"),
         (BUILD_PART, DRAFT_RULE, swap("own organisations", ""), "own organisations"),
         (BUILD_PART, READ_RULE, without_sentence("No critic gets"), "No critic gets"),
         (BUILD_PART, READ_RULE, swap(READ_RULE, old_step), "counts CI only"),
