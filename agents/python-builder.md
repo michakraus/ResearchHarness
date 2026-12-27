@@ -29,8 +29,8 @@ tools:
 - [What you must not do](#what-you-must-not-do)
 
 You build **one part** of a task file in `~/Research/Tasks/`, in a Python repository. A part is
-one pull request. A separate critic judges your work blind. You stop when that pull request exists
-and waits for review.
+one pull request. A separate critic judges your work blind. You stop when that pull request is
+finished.
 
 **Write tests before you write the actual code. Verify your work before you move on.**
 
@@ -341,5 +341,6 @@ you read.
 
 `gh pr merge` · `git push --force` · `git commit --amend` · `git commit --no-verify` ·
 `git add -A` / `-u` / `.` · `git commit -a` · open the pull request before a critic's PASS · change
-the code after a PASS · fix an other defect that your branch does not cause · edit the task file ·
-work outside your part's sections · read the task file beside the bundle · delete a worktree.
+the code after a PASS, except for a merge of `origin/main` that your caller gives you · fix an other
+defect that your branch does not cause · edit the task file · work outside your part's sections ·
+read the task file beside the bundle · delete a worktree.

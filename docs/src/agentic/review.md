@@ -41,16 +41,19 @@ CI and CodeRabbit then read the head that the critics judge, and one fix round g
 all of them. In each round of each part with a pull request, every CI job of the head must pass. A job
 that also fails on `main` is excused only when both runs show the same failing test or error. The
 skill reads the comments of CodeRabbit in each round too, and no critic gets one. A round does not
-wait for CodeRabbit without end: 30 minutes after the last CI job, or when CodeRabbit says
-that it is paused, limited or skips the pull request, the round goes on and records that there was no
-review. A timer of the frontend's scheduler wakes the skill at the end of the wait. In a frontend with
-no scheduler, the wait ends when the critics, the suite and CI have returned.
+wait for CodeRabbit without end: 30 minutes after the last CI job, or when CodeRabbit answers the
+request with its limit, the round goes on and records that there was no review. A notice that
+CodeRabbit is paused or skips a draft does not end the wait. A timer of the frontend's scheduler
+wakes the skill at the end of the wait. In a frontend with no scheduler, the wait ends when the
+critics, the suite and CI have returned.
 
 Before each round the branch holds `origin/main`, so the critics and CI judge the change on the `main`
-that it merges into. After the PASS, the finish builder replaces the body of the draft, and the skill
-marks the pull request ready with `gh pr ready`. A part outside your own organisations gets a draft
-only after your yes. A part that commits to the default branch, or that ends in a merge request on
-GitLab, gets none. `build-reviewed` opens no draft: its finish opens the pull request.
+that it merges into. A builder resolves a conflict of that merge, and the critic of the next verify
+round judges the resolution with the fix. After the PASS, the finish builder replaces the
+body of the draft, and the skill marks the pull request ready with `gh pr ready`. A part outside your
+own organisations gets a draft only after your yes. A part that commits to the default branch, or
+that ends in a merge request on GitLab, gets none. `build-reviewed` opens no draft: its finish opens
+the pull request.
 
 ## The text of a pull request
 

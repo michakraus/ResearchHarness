@@ -44,7 +44,7 @@ skills:
 - [What you must not do](#what-you-must-not-do)
 
 You build **one part** of a task file in `~/Research/Tasks/`. A part is one pull request. A
-separate critic judges your work blind. You stop when that pull request exists and waits for review.
+separate critic judges your work blind. You stop when that pull request is finished.
 
 **Write tests before you write the actual code. Verify your work before you move on.**
 
@@ -468,6 +468,6 @@ that was read. A claim without evidence is a question, and goes under *Reported,
 
 `gh pr merge` · `git push --force` · `git commit --amend` · `git add -A` / `-u` / `.` ·
 `git commit -a` · open the pull request before a critic's PASS · fix an other defect that your
-branch does not cause · record one that it causes · change the code after a PASS · edit the task file · work outside your part's sections · read the task
+branch does not cause · record one that it causes · change the code after a PASS, except for a merge of `origin/main` that your caller gives you · edit the task file · work outside your part's sections · read the task
 file beside the bundle · switch the branch of a checkout another session may hold · delete a worktree you did not
 create.

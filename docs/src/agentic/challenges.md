@@ -29,9 +29,9 @@ answers one by one.
 
 *From a task to a merge.* A task becomes a spec. A builder writes the tests and the code, and the
 gates run on its branch. Blind [critics](../concepts.md#critic) judge the branch against the
-spec: two in round 1, then one in each verify round. A FAIL goes back to a new builder; a PASS
-opens a pull request, and you merge it. A defect outside every clause of the spec, in a class that
-the edge catalogue does not hold, becomes a new line of the catalogue, and the next spec decides
+spec: two in round 1, then one in each verify round. A FAIL goes back to a new builder; after a PASS
+the pull request is ready, and you merge it. A defect outside every clause of the spec, in a class
+that the edge catalogue does not hold, becomes a new line of the catalogue, and the next spec decides
 that edge in advance.
 
 Three ideas carry the whole pipeline:

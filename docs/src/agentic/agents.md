@@ -36,7 +36,7 @@ context. A reader changes nothing; a worker does one fully specified change.
 | advisor | `advisor` | decides one question inside the loop, in place of the user | the builder stops less often, and the critic stays blind |
 | arbitrator | `arbitrator` | rules on a loop that does not converge | a third round of the same approach seldom closes |
 | test runner | `julia-test-runner` | runs a long suite and returns the verdict | the large contexts do not wait on a slow suite |
-| verifier | `julia-branch-verifier`, `python-branch-verifier` | checks and fixes the diff of a branch before its pull request, or before its commit where the repository takes none | a fixed list of checks, on the diff only |
+| verifier | `julia-branch-verifier`, `python-branch-verifier` | checks and fixes the diff of a branch before its pull request is ready for review, or before its commit where the repository takes none | a fixed list of checks, on the diff only |
 | reviewer | `julia-pr-reviewer` | reviews a pull request and posts the review | the review comes from a context that has not decided how to fix anything |
 | shepherd | `julia-pr-shepherd` | has the review done, fixes the findings and pushes | it takes a pull request from review to green CI |
 | specialists | `julia-load-doctor`, `julia-perf-analyst`, `ci-triage`, `changelog-scribe`, `exhaustive-auditor`, `literature-scout`, `latex-verifier`, `editor`, `writer` | one bounded kind of work each | each returns a short, fixed verdict |

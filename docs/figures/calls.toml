@@ -51,7 +51,7 @@ label = "build, fix, finish"
 [[call]]
 caller = "build-part"
 callee = "julia-critic"
-at = "skills/build-part/SKILL.md:256"
+at = "skills/build-part/SKILL.md:259"
 effort = "high"
 label = "round 1"
 
@@ -69,7 +69,7 @@ at = "skills/build-part/SKILL.md:175"
 [[call]]
 caller = "build-part"
 callee = "python-critic"
-at = "skills/build-part/SKILL.md:256"
+at = "skills/build-part/SKILL.md:259"
 effort = "high"
 
 [[call]]
@@ -80,19 +80,19 @@ at = "skills/build-part/SKILL.md:124"
 [[call]]
 caller = "build-part"
 callee = "julia-test-runner"
-at = "skills/build-part/SKILL.md:275"
+at = "skills/build-part/SKILL.md:278"
 label = "full suite"
 
 [[call]]
 caller = "build-part"
 callee = "advisor"
-at = "skills/build-part/SKILL.md:554"
+at = "skills/build-part/SKILL.md:565"
 label = "a question"
 
 [[call]]
 caller = "build-part"
 callee = "arbitrator"
-at = "skills/build-part/SKILL.md:415"
+at = "skills/build-part/SKILL.md:425"
 label = "no convergence"
 
 [[call]]
@@ -129,7 +129,7 @@ label = "a changelog fix"
 caller = "part-builder"
 callee = "julia-branch-verifier"
 at = "agents/part-builder.md:180"
-label = "before the pull request"
+label = "at the finish"
 
 [[call]]
 caller = "part-builder"

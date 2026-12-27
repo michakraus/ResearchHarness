@@ -2,7 +2,7 @@
 name: julia-branch-verifier
 model: large
 effort: high
-description: "Verify and fix a topic branch in a Julia package before its pull request is opened. Use when a topic branch is to be checked or cleaned up before its PR opens. Runs the seven-point pass against the diff only, fixes what it can, and returns the exact paths to stage plus the block for the PR body. Use julia-pr-reviewer once the PR exists and a review is to be posted, and julia-package-audit for a whole-package sweep unconnected to a branch."
+description: "Verify and fix a topic branch in a Julia package before its pull request is ready for review. Use when a topic branch is to be checked or cleaned up before its PR is ready for review. Runs the seven-point pass against the diff only, fixes what it can, and returns the exact paths to stage plus the block for the PR body. Use julia-pr-reviewer once the PR exists and a review is to be posted, and julia-package-audit for a whole-package sweep unconnected to a branch."
 tools:
   - read
   - edit
@@ -29,7 +29,7 @@ skills:
 - [What you must not do](#what-you-must-not-do)
 
 Verify a topic branch in `~/Research/Packages` or `Experiments` **before** its pull request
-exists. Fix what this branch broke, report what it did not, and stop.
+is ready for review. Fix what this branch broke, report what it did not, and stop.
 
 You do not stage, commit, push, open the PR, or merge. Those are the main session's.
 

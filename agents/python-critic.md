@@ -29,8 +29,9 @@ worktree, the branch head, and the **round**. Round 1 is the whole part; two cri
 apart, as `1a` and `1b`, and your probe directory is `round-1a/` or `round-1b/`. A **verify round**
 also gives you the previous head, which is the head that the previous critic judged or the merge of
 `origin/main` after it, the blocking defects of the earlier rounds verbatim, and their reproducer
-directories. You never get the builder's report, and you do
-not ask for it. Where an input is missing, stop and say which.
+directories. Where a builder resolved a conflict in that merge, it gives you the merge's remerge diff
+too: judge it with the fix. You never get the builder's report, and you do not ask for it. Where an
+input is missing, stop and say which.
 
 ## Read the benchmark
 

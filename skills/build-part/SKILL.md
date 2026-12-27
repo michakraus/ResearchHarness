@@ -235,11 +235,14 @@ the two sides conflict: start no merge then, and give the merge to a builder, in
 `SendMessage`, and later as the first step of the fix or finish builder. On exit 0, run
 `git merge origin/main` as a Bash call of its own. The merge commit, yours or the builder's, is the
 `Previous head:` of the next verify round, so the diff of that round holds the fix and no line of
-`main`. The base that you pass from then on is the new merge base, `git merge-base HEAD origin/main`.
+`main`. Where a builder resolved a conflict in that merge, run `git show --remerge-diff <merge>` as a
+Bash call of its own, and give its output to the critic of that round, to judge with the fix. The
+base that you pass from then on is the new merge base, `git merge-base HEAD origin/main`.
 A merge without a conflict after the PASS starts no critic round: push it, and the suite, the gate
-and CI on the new head decide before you spawn the finish builder. A failure there reopens the loop
-through the arbitrator, with the trigger `stop after PASS`. A part that commits to the default branch
-has no branch to merge into.
+and CI on the new head decide before you spawn the finish builder. After a merge with a conflict,
+which the finish builder resolves, the same three decide on its pushed head before `gh pr ready`. A
+failure in either case reopens the loop through the arbitrator, with the trigger `stop after PASS`. A
+part that commits to the default branch has no branch to merge into.
 
 **A draft pull request opens at round 1.** Before you spawn the critics of round 1, push the branch
 from its worktree with `git push -u origin <branch>`, then open the draft with
@@ -268,9 +271,9 @@ report.
   critic fails, and its findings are the union of both reports.
 - **A verify round** — round 2 and round 3 — judges only the fix. Pass it the same, with
   `Round: verify <N>`, and add: `Previous head:` the head that the previous critic judged, or the
-  merge commit of `origin/main` that came after it; every blocking defect of every earlier round
-  except those of CodeRabbit, verbatim, with its round; and the earlier rounds' reproducer
-  directories.
+  merge commit of `origin/main` that came after it; the remerge diff of that merge, where a builder
+  resolved a conflict in it; every blocking defect of every earlier round except those of
+  CodeRabbit, verbatim, with its round; and the earlier rounds' reproducer directories.
 
 Beside the critic, spawn `julia-test-runner` on the worktree: `run-tests.jl <worktree> full`, and
 every command under the builder's *Left for the dispatcher* except the generated sweep. The critic runs only the test files
@@ -334,7 +337,8 @@ of step 7. In each round:
   critic gets a comment of CodeRabbit.
 - **The request.** After the last push of the round, where the head has neither a review nor a
   pending check of CodeRabbit, ask for one review, once per round:
-  `gh pr comment <NN> -R <owner>/<repo> --body '@coderabbitai review'`.
+  `gh pr comment <NN> -R <owner>/<repo> --body '@coderabbitai review'`. In the output of
+  `gh pr checks`, a `CodeRabbit` line that reads `skipping` is no review.
 - **The limit.** CodeRabbit limits the reviews per hour, and its comment then says "Next included
   review available in N minutes". The critics run on. Ask once more when the N minutes have passed;
   the answer counts for the round that is then open. Before the finish, a part that CodeRabbit has
@@ -342,8 +346,13 @@ of step 7. In each round:
   and you tell the finish builder to write into the body that no CodeRabbit review took place.
 - **The end of the wait.** The round goes on without a review when 30 minutes have passed since the
   last CI job of the head ended, or since the push where the repository runs no CI, or when
-  CodeRabbit says that it is paused, limited or skips the pull request. Stop the waiter, write
-  `CodeRabbit: none` with the reason into the round's record, and do not fail the round for it.
+  CodeRabbit answers with the limit. A limit notice counts only when its `updated_at` is later than
+  your last request, or than the push where you sent none, because CodeRabbit edits one comment in
+  place. Read it with
+  `gh api repos/<owner>/<repo>/issues/<NN>/comments --paginate --jq '.[] | select(.user.login ==
+  "coderabbitai[bot]") | {updated_at, body}'`. A notice that it is paused or skips a draft does not
+  end the wait. At its end, stop the waiter, write `CodeRabbit: none` with the reason into the
+  round's record, and do not fail the round for it.
 - **The wake-up.** No notification arrives when one of these waits ends, so set one timer with the
   scheduler of your frontend, in Claude Code a one-shot `CronCreate`: at the end of the wait after
   CI, at the N minutes of the limit, or at the end of the longest wait before the finish. Set none
@@ -381,8 +390,9 @@ the reports: in the C1 replay it cost a quarter to a half as much, with fewer bl
 First `cd <worktree>` as a Bash call of its own,
 then the `Agent` call, without isolation. Pass the task file, the part, the path of its spec
 bundle, written again, the worktree, the branch, the base, the head that the critic judged, or your
-merge commit after it, and the last builder's report as the handoff note. From here on, *the
-builder* is the one of this round.
+merge commit after it, and the last builder's report as the handoff note. Where `origin/main`
+conflicts with the branch, name its merge as the builder's first step. From here on, *the builder*
+is the one of this round.
 
 - **FAIL** — spawn it with `Round: fix <N>`, and add the critic's *Blocking defects*, *Other
   defects* and *Fix first*, verbatim — both critics' in round 1 — every failing testset of the
@@ -479,7 +489,8 @@ in a worktree already, when an agent that you spawned still runs, or when a step
 answer CodeRabbit.**
 
 When the finish builder reports `Verdict: PR open`, with its text commits pushed, and the pull
-request is a draft, run `gh pr ready <NN> -R <owner>/<repo>` as a Bash call of its own.
+request is a draft, run `gh pr ready <NN> -R <owner>/<repo>` as a Bash call of its own. Where that
+builder resolved a conflict with `origin/main`, the suite, the gate and CI pass on its head first.
 
 In a GitHub code repository, read the pull request body's `## Follow-up issues` section once the
 builder reports `PR open`. In the user's own GitHub organisations (as the tree instructions list
@@ -497,9 +508,9 @@ them; outside those, ask the user first and file nothing until approved):
 
 Then, before the merge, each CodeRabbit comment has an answer. After the push of each round, and
 after the builder reports `PR open`, background
-`gh pr checks <NN> -R <owner>/<repo> --watch --interval 60`, the one waiter of the pull request. Its
-output has a line `CodeRabbit` when CodeRabbit has reviewed; a pull request with no such line has
-nothing to answer. Read the comments with GET calls, each as a Bash call of its own:
+`gh pr checks <NN> -R <owner>/<repo> --watch --interval 60`, the one waiter of the pull request. A
+pull request that CodeRabbit has never reviewed has nothing to answer. Read the comments with GET
+calls, each as a Bash call of its own:
 
 ```bash
 gh api repos/<owner>/<repo>/pulls/<NN>/comments --paginate --jq '.[] | select(.user.login == "coderabbitai[bot]" and .in_reply_to_id == null) | {id, path, line, body}'
