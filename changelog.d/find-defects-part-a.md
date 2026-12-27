@@ -3,8 +3,9 @@
   defect goes to the fix builder beside the critics' defects, not to a loop that reopens after the
   PASS. This holds for each part that ends in a pull request, not only for a part with a spec-delta
   spec. A job that also fails on `main` is left out only when both runs show the same failing test or
-  error. The wait for CodeRabbit ends 30 minutes after the last CI job, and at its hourly limit the
-  skill asks for the review once more.
+  error. The wait for CodeRabbit ends 30 minutes after the last CI job, when a timer of the
+  frontend's scheduler wakes the skill; in a frontend with no scheduler it ends with the critics, the
+  suite and CI. At CodeRabbit's hourly limit the skill asks for the review once more.
 - **`build-part` merges `origin/main` into the branch before each critic round**, where the branch
   lacks a commit of it. A merge with a conflict goes to a builder.
 - **The builders finish a draft pull request.** `julia-builder`, `python-builder` and `part-builder`
