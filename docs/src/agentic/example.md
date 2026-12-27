@@ -124,8 +124,8 @@ reaches, and MU1 and MU2. The suite and CI are green, and the critic says `PASS`
 
 **The finish.** A new builder rereads the text of the branch, runs `julia-branch-verifier`, stages
 the paths that the verifier names, pushes, and replaces the body of the draft with `gh pr edit`.
-`build-part` marks the pull request ready with `gh pr ready`, writes `PR #12 in review` into the parts table, and records the rounds: two critic
-rounds, no advisor decision, no ruling.
+`build-part` marks the pull request ready with `gh pr ready`, writes `PR #12 in review` into the
+parts table, and records the rounds: two critic rounds, no advisor decision, no ruling.
 
 The defect of round 1 is inside the domain of a decided edge, so it adds nothing to the edge
 catalogue. Had the critic found a failure outside every clause, for example on an error estimate
@@ -139,8 +139,8 @@ tolerance. The session writes the decision into the task file with your name and
 the spec of part B in the spec-delta format, sets its `sections` cell to `spec, §V, §L`, and, with
 your yes, gives it the tier `reviewed`, because nothing in it is open any more.
 
-CI has run on each pushed head of the pull request of part A: the tests on Julia `min` and `1` on Ubuntu, then on Julia
-`1` on macOS and Windows, and the doctests
+CI has run on each pushed head of the pull request of part A: the tests on Julia `min` and `1` on
+Ubuntu, then on Julia `1` on macOS and Windows, and the doctests
 ([Tests and CI](tests-and-ci.md#the-ci-of-a-package)). You read the diff and the evidence table
 of the critic, and merge on GitHub.
 

@@ -74,14 +74,16 @@ push to the pull request.
    verifier runs the [dispatch delta](static-checks.md#what-a-change-adds-to-the-method-table). A
    [draft pull request](review.md#the-draft-pull-request) opens at round 1, and the CI jobs of the
    head count in each round of each part with a pull request. For a part with a spec-delta spec,
-   each round also runs the spec's checks on the head. [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl) runs these checks of a Julia
-   package as one command; the dispatcher runs it beside each critic round of a Julia part.
+   each round also runs the spec's checks on the head.
+   [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl) runs the affected tests, the named mutants and
+   the dispatch delta of a Julia package as one command; the dispatcher runs it beside each critic
+   round of a Julia part.
 3. **CI**, on every push to an open pull request, on a merge group, on a push to `main` or `master`,
    and weekly: the workflow `CI.yml` below.
 
 The shared pre-push hook runs `Pkg.test` on a push to `main` or `master` only; a push of another
-branch passes at once, and CI tests it once its pull request is open, as a draft too. **Known issue (K133):** the
-hook tests the working tree, not the commit that it pushes.
+branch passes at once, and CI tests it once its pull request is open, as a draft too. **Known
+issue (K133):** the hook tests the working tree, not the commit that it pushes.
 
 ## The CI of a package
 

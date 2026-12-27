@@ -39,8 +39,7 @@ writes the missing fragment itself.
 `build-part` opens the pull request as a draft before the critics of round 1 start, with a short body.
 CI and CodeRabbit then read the head that the critics judge, and one fix round gets the findings of
 all of them. In each round of each part with a pull request, every CI job of the head must pass. A job
-that also fails on `main` does not count against the part only when both runs show the same failing
-test or error. The skill reads the comments of CodeRabbit in each round too, and no critic gets one.
+that also fails on `main` is excused only when both runs show the same failing test or error. The skill reads the comments of CodeRabbit in each round too, and no critic gets one.
 A round does not wait for CodeRabbit without end: 30 minutes after the last CI job, or when
 CodeRabbit says that it is paused, limited or skips the pull request, the round goes on and records
 that there was no review.

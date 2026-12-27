@@ -233,8 +233,8 @@ the gate of step 7, and step 9 for the text that the fix adds, changes or makes 
 You also get the passing critic's verdict, evidence table and *Other defects*, and the suite's
 counts. **After a PASS the code does not change**, except for a merge of `origin/main` that your
 caller gives you as the first step. An other defect of the passing critic that your branch causes
-and that is text only you fix; one in code goes to your caller under *Question for the dispatcher*. Record every other one as *`Round: fix <N>`* says; an earlier round may have
-recorded it already. Then run step 9 over the whole branch: it fixes text only, and a false line
+and that is text only you fix; one in code goes to your caller under *Question for the dispatcher*.
+Record every other one as *`Round: fix <N>`* says; an earlier round may have recorded it already. Then run step 9 over the whole branch: it fixes text only, and a false line
 whose fix needs a change of code goes to your caller under *Question for the dispatcher*.
 Where you changed a file, run the gate of step 7 again and commit.
 

@@ -83,8 +83,7 @@ blocks the round. For a part whose spec is in the spec-delta format, each round 
 `check:` of the delta with `spec-validate.py --head`, and a failed check blocks the round. At the
 end, a builder replaces the body of the draft with one that lists every decision taken without the
 user and every clause the head does not meet as written, and the skill marks the pull request ready.
-In
-the task file, the skill writes only the `state` cell and the lines that record the loop. Each
+In the task file, the skill writes only the `state` cell and the lines that record the loop. Each
 class of a found-late defect that `edges.md` does not hold goes to the harness in a pull request
 of its own, which the skill opens from a worktree and never merges.
 

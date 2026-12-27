@@ -172,9 +172,9 @@ It checks first that the pull request is open, is not a draft, and accepts a pus
 `julia-pr-reviewer`, which posts the review. It fixes the findings of severity `blocker`, `bug`
 and `correctness-risk`, and starts `changelog-scribe` for a changelog entry. It commits the paths
 by name, pushes, asks CodeRabbit for one review, and posts one comment that answers each finding.
-It does not wait for CI: its report names the runs of the push and the `gh run watch` command for each, and its caller waits.
-The prompt cache of a sub-agent expires after 5 minutes, so a sub-agent that waits for CI must
-write its whole context to the cache again.
+It does not wait for CI: its report names the runs of the push and the `gh run watch` command for
+each, and its caller waits. The prompt cache of a sub-agent expires after 5 minutes, so a sub-agent
+that waits for CI must write its whole context to the cache again.
 
 It never merges and never approves. It makes one fix round only, and it stops on a design
 decision. Use `julia-pr-reviewer` when you want only a review.

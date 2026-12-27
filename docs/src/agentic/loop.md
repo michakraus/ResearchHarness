@@ -38,8 +38,8 @@ the list of the parts of a plan, and `build-part` runs one part. In the first cr
 critics judge the work at high effort beside a run of the full suite. After a FAIL, a new builder
 fixes the work, and one critic judges the fix. The second FAIL goes to the arbitrator. After a
 PASS, a new builder finishes the part and its pull request, a draft since round 1. The figure shows
-the default models of Claude Code. Your `models.toml` can add a council of critics on other models for
-OpenCode and oh-my-pi.
+the default models of Claude Code. Your `models.toml` can add a council of critics on other models
+for OpenCode and oh-my-pi.
 
 1. **The spec gate.** A `build` part starts only when its spec holds the sections
    *Decided at the edges* and *Tests catch*. The script `spec-gate.py` checks this. Where a section
@@ -61,8 +61,9 @@ OpenCode and oh-my-pi.
    verdict on the named mutants. The round fails when either
    critic fails, and its findings are the union of both reports. In each round of a part with a
    pull request, a failed CI job or a comment of CodeRabbit that names a defect fails the round too,
-   and goes to the fix builder beside the critics' defects; no critic sees such a comment. One draw of a critic misses defects
-   that a second one finds, and round 1 is the one broad search of the loop.
+   and goes to the fix builder beside the critics' defects; no critic sees such a comment. One draw
+   of a critic misses defects that a second one finds, and round 1 is the one broad search of the
+   loop.
 4. **A fix and a verify round.** After a FAIL, a new builder fixes each blocking defect and the
    other defects that its branch causes, and lists non-blocking defects for `## Follow-up issues`
    in the pull-request body in GitHub code repositories (or records them in local `KNOWN_ISSUES.md`
