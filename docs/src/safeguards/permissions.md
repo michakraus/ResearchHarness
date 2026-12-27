@@ -40,11 +40,11 @@ The `ask` list holds the steps that you decide: a merge, a release, the creation
 a repository, a deletion on a remote (`git push --delete`; the guard asks before a push of
 `:<ref>`), a local tag
 deleted or moved (`git tag -d`, `-f`), `git revert`, the `git -C` forms of these,
-`git archive -o`, the `gh issue create` forms with `-R` after other arguments and the `gh`
-comments that name two repositories or a URL, and an edit of a skill that does not come from the
-harness. A `gh` write outside your own organisations matches no `allow` rule and runs outside the
-sandbox, so it asks too. A prompt is a real control: you see the exact call, and nothing runs
-until you answer.
+`git archive -o`, the `gh issue create` forms with `-R` after other arguments, the `gh`
+comments, `gh pr ready` and `gh pr reopen` calls that name two repositories after the number, or a
+URL, and an edit of a skill that does not come from the harness. A `gh` write outside your own
+organisations matches no `allow` rule and runs outside the sandbox, so it asks too. A prompt is a
+real control: you see the exact call, and nothing runs until you answer.
 
 ### Deny
 

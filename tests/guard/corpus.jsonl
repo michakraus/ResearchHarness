@@ -228,6 +228,30 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api repos/other-org/r/pulls -f title=t -f head=topic -f base=main"}}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api --hostname example.com repos/own-org/r/issues -f title=t"}}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls -f title=t"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT repos/own-org/r/pulls/3/update-branch"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT repos/Own-Org/r/pulls/3/update-branch -f expected_head_sha=a"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT repos/other/r/pulls/3/update-branch"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT repos/{owner}/{repo}/pulls/3/update-branch"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT repos/own-org%2Fr/x/pulls/3/update-branch"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api --hostname h.example -X PUT repos/own-org/r/pulls/3/update-branch"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT repos/own-org/r/pulls/x/update-branch"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X POST repos/own-org/r/pulls/3/update-branch"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT repos/own-org/r/pulls/3/update-branch/x"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X POST repos/own-org/r/actions/runs/5/force-cancel"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X POST repos/other/r/actions/runs/5/force-cancel"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api --hostname h.example -X POST repos/own-org/r/actions/runs/5/force-cancel"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X POST repos/own-org/r/actions/runs/x/force-cancel"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT repos/own-org/r/actions/runs/5/force-cancel"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X POST repos/own-org/r/actions/runs/5/force-cancel/x"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X POST repos/own-org/r/actions/runs/5/rerun"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api markdown --input /x.json"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api --hostname h.example markdown --input /x.json"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT markdown --input /x.json"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api markdown/raw --input /x.md"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT repos/own-org/r/pulls/3/merge"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT repos/own-org/r/pulls/3/reviews/7/dismissals -f message=m"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT repos/own-org/r/rulesets/9 --input /x.json"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X POST repos/own-org/r/pages -f build_type=workflow"}}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api graphql -f query='query { search(query:\"is:pr\", type: ISSUE, first: 5) { issueCount } }'"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api graphql -f query='{ search(query:\"mutation\", type: ISSUE, first: 1) { issueCount } }'"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api graphql -F owner=o -f query='query($owner:String!){ repository(owner:$owner, name:\"r\"){ id } }'"}}, "decision": "pass"}
@@ -1255,6 +1279,7 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh api -X POST repos/a/b/issues"}, "decision": "force_ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh api repos/Own-Org/r/git/refs -f ref=refs/heads/topic -f sha=s"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh api -X PUT repos/own-org/r/pulls/3/update-branch"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh api repos/other-org/r/git/refs -f ref=refs/heads/topic -f sha=s"}, "decision": "force_ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh api -X PATCH repos/own-org/r/git/refs/heads/main -f sha=s"}, "decision": "force_ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "gh api repos/own-org/r/git/refs -f ref=refs/heads/topic -f sha=s"}, "profile": "@@FIXTURE@@/profiles/missing.toml", "decision": "force_ask", "bypass": true}
@@ -1526,6 +1551,7 @@
 {"frontend": "omp", "tool": "write", "input": {"path": "notes.md", "content": "x"}, "covers": ["writePath"], "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api -X POST repos/a/b/issues"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/Own-Org/r/git/refs -f ref=refs/heads/topic -f sha=s"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api -X PUT repos/own-org/r/pulls/3/update-branch"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/other-org/r/git/refs -f ref=refs/heads/topic -f sha=s"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api -X PATCH repos/own-org/r/git/refs/heads/main -f sha=s"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/git/refs -f ref=refs/heads/topic -f sha=s"}, "profile": "@@FIXTURE@@/profiles/missing.toml", "decision": "ask"}
@@ -1732,6 +1758,7 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "ls", "workdir": "../.ssh"}, "directory": "@@OCHOME@@/proj", "decision": "deny", "differs": "The guard resolves a relative workdir against the session's directory and reads below it; the plugin read only a workdir that named a home or user-data path."}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api -X POST repos/o/r/issues"}, "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api repos/Own-Org/r/git/refs -f ref=refs/heads/topic -f sha=s"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh api -X PUT repos/own-org/r/pulls/3/update-branch"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api repos/other-org/r/git/refs -f ref=refs/heads/topic -f sha=s"}, "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api -X PATCH repos/own-org/r/git/refs/heads/main -f sha=s"}, "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api repos/own-org/r/git/refs -f ref=refs/heads/topic -f sha=s"}, "profile": "@@FIXTURE@@/profiles/missing.toml", "decision": "ask"}
