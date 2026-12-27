@@ -47,7 +47,7 @@ TOKEN = re.compile(
 )
 # Decodes the key of an object, which the parser has read.
 DECODER = json.JSONDecoder()
-# The types that the `top` of `loads` names, with the kind of the top level that each takes.
+# The types that the `top` of `loads` and `load` names, with the kind of the top level that each takes.
 TOPS: dict[type[object], str] = {
     dict: "a JSON object",
     list: "a JSON array",
@@ -196,8 +196,17 @@ def loads(text: str, *, where: str, top: type[object] = dict) -> JsonValue:
     return cast("JsonValue", value)
 
 
-def load(path: str | os.PathLike[str]) -> dict[str, JsonValue]:
-    """The JSON object of the UTF-8 file at `path`; a refusal names the path."""
+@overload
+def load(path: str | os.PathLike[str], *, top: type[dict[str, object]] = ...) -> dict[str, JsonValue]: ...
+@overload
+def load(path: str | os.PathLike[str], *, top: type[list[object]]) -> list[JsonValue]: ...
+@overload
+def load(path: str | os.PathLike[str], *, top: type[str]) -> str: ...
+@overload
+def load(path: str | os.PathLike[str], *, top: type[object]) -> JsonValue: ...
+def load(path: str | os.PathLike[str], *, top: type[object] = dict) -> JsonValue:
+    """The JSON value of the UTF-8 file at `path`, whose top level is of the type `top` (an
+    object by default; `list`, `str`, or `object` for any value); a refusal names the path."""
     p = pathlib.Path(path)
     try:
         # A read of a FIFO or a device can block, so only a regular file is read.
@@ -213,7 +222,7 @@ def load(path: str | os.PathLike[str]) -> dict[str, JsonValue]:
         text = data.decode("utf-8")
     except UnicodeDecodeError as e:
         raise HarnessError(f"{p} is not UTF-8: {e.reason} at byte {e.start}") from None
-    return loads(text, where=str(p))
+    return loads(text, where=str(p), top=top)
 
 
 # The cases. Every fixture of a refusal puts its offence on line 7, and no other 7 is in it.
@@ -242,10 +251,10 @@ def refusal(text: str) -> str:
     return "accepted"
 
 
-def load_refusal(path: pathlib.Path) -> str:
-    """The message of the HarnessError that `load(path)` raises, or `accepted`."""
+def load_refusal(path: pathlib.Path, *, top: type[object] = dict) -> str:
+    """The message of the HarnessError that `load(path, top=top)` raises, or `accepted`."""
     try:
-        load(path)
+        load(path, top=top)
     except HarnessError as e:
         return str(e)
     return "accepted"
@@ -410,6 +419,26 @@ def file_cases(case: Case, root: pathlib.Path) -> None:
     path.write_bytes(b'{"a": [1, 2.5, "x", true, null], "b": {"c": "\xc3\xa9"}}')
     got = load(path)
     case(f"load reads a file -> {got}", ok=got == {"a": [1, 2.5, "x", True, None], "b": {"c": "é"}})
+    message = load_refusal(path, top=list)
+    case(
+        f"load(top=list): refuses a JSON object and names path -> {message}",
+        ok=str(path) in message and TOPS[list] in message,
+    )
+    path.write_bytes(b'[1, {"b": null}]')
+    got_list = load(path, top=list)
+    case(f"load(top=list) reads an array -> {got_list}", ok=got_list == [1, {"b": None}])
+    message = load_refusal(path)
+    case(
+        f"load(top=dict): refuses a JSON array and names path -> {message}",
+        ok=str(path) in message and TOPS[dict] in message,
+    )
+    path.write_bytes(b'"s"')
+    got_str = load(path, top=str)
+    case(f"load(top=str) reads a string -> {got_str!r}", ok=got_str == "s")
+    want_any: JsonValue = 2.5
+    path.write_bytes(b"2.5")
+    got_any = load(path, top=object)
+    case(f"load(top=object) reads any value -> {got_any!r}", ok=got_any == want_any)
     path.write_bytes(DUPLICATE.encode())
     message = load_refusal(path)
     case(f"load: a key twice on line 7 -> {message}", ok=on_line_seven(message, str(path)))
