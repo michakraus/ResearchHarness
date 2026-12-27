@@ -95,7 +95,8 @@ minutes, spawn `julia-test-runner` on the head in the same message. **The gate o
 part** adds the spec's checks after the gate, as *The gate of a spec-delta part* in `build-part`
 says, and CI: push the branch with `git push -u origin <branch>`, then start and read its jobs as
 the *CI* item of that skill's rule on CI and CodeRabbit says. This part has no draft, so its waiter
-is `gh run watch <id> -R <owner>/<repo> --exit-status --interval 60`, one for each run. A failed
+is `gh run watch <id> -R <owner>/<repo> --exit-status --interval 60`, one for each run. A job that
+runs only for a pull request waits for the pull request of the finish, not for the user. A failed
 check or CI job fails the gate.
 
 The critic's report is finished when it holds `Verdict:` and its evidence table. Otherwise spawn a
@@ -132,9 +133,10 @@ read is the last check, not a second critic: a doubt you can show with a command
 builder as a blocking defect, under 4. Then spawn a new builder with `Round: finish` and the
 critic's verdict, evidence table and *Other defects*. It finishes as the plan's §L says: a
 pull request in `Packages/` and `Experiments/`, else a push to `main`. A finish builder of
-Antigravity or oh-my-pi returns the blocker `gh pr create for the caller`: run that command as step 7
-of `~/.claude/skills/build-part/SKILL.md` says. After a push to a
-repository with CI, background `gh run watch <id> --exit-status -R <owner>/<repo> --interval 60`.
+Antigravity or oh-my-pi returns a command and the blocker `gh pr create for the caller`, or `gh pr
+edit for the caller` where the pull request is open: run that command as step 7 of
+`~/.claude/skills/build-part/SKILL.md` says. After a push to a repository with CI, background
+`gh run watch <id> --exit-status -R <owner>/<repo> --interval 60`.
 
 **Before the merge, each CodeRabbit comment has an answer**, as step 7 of
 `~/.claude/skills/build-part/SKILL.md` says; for a pull request, its `gh pr checks` waiter takes

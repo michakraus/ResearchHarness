@@ -362,7 +362,7 @@ of step 7. In each round:
   for a run of the pull request, at the end of the wait after CI, at the N minutes of the limit, or
   at the end of the longest wait before the finish. Set none while the critics or the suite still run
   past that time, because their return wakes you. In a frontend with no scheduler, each wait ends
-  when the critics, the suite and CI have returned, with the same record of no review. Never wait
+  when the critics, the suite and CI have returned, with the same record or state. Never wait
   with a background `sleep`.
 
 **4 · Read the verdicts.** The round passes only when the critic says PASS and the suite is green,

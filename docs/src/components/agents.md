@@ -120,10 +120,10 @@ for a code change or for a failed suite, gate or CI job, a defect class that alr
 part, or a blocked loop.
 
 It reads the whole loop: every builder's and critic's report, the diffs of each round, each failure
-of the suite, the gate and CI, and the decisions. It gives each blocking defect a cause and measures the progress from round
-to round. Then it chooses one move from a fixed list, for example `continue`, `redesign`,
-`test round`, `fresh build` or `park`. It returns the move, the decision text for the task file,
-a confidence, and whether the move parks the part for the user.
+of the suite, the gate and CI, and the decisions. It gives each blocking defect a cause and
+measures the progress from round to round. Then it chooses one move from a fixed list, for example
+`continue`, `redesign`, `test round`, `fresh build` or `park`. It returns the move, the decision
+text for the task file, a confidence, and whether the move parks the part for the user.
 
 It edits nothing and does not ask the user. Use `advisor` for one question in a loop that
 converges.

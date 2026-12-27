@@ -1096,7 +1096,8 @@ ROUND_RULES = {
         "job that a manual run skips has not passed",
         "the run of the pull request on the same head decides it",
         "no such run has started 10 minutes after the push",
-        "`waiting for the user — no pull-request run on <head>: <the jobs>`",
+        "`waiting for the user — no pull-request run on <head>: <the jobs>`, and go on with the next",
+        "at the end of the 10 minutes for a run of the pull request",
         "the same failing test or error from both runs",
         "goes to the round's fix builder",
         "still holds on the head",
@@ -1151,7 +1152,11 @@ ROUND_FILES = {
     "agents/julia-pr-shepherd.md": ("--body '@coderabbitai review'",),
     "agents/arbitrator.md": (REMERGE_DIFF, *ARBITRATOR_INPUTS),
     "skills/build-part/evidence.md": (REMERGE_DIFF,),
-    "skills/build-reviewed/SKILL.md": ("`gh pr create for the caller`: run that command as step 7",),
+    "skills/build-reviewed/SKILL.md": (
+        "runs only for a pull request waits for the pull request of the finish",
+        "`gh pr create for the caller`, or `gh pr edit for the caller`",
+        "run that command as step 7",
+    ),
 }
 
 
@@ -1222,6 +1227,8 @@ def round_evidence_cases(check: Callable[[object, str], None]) -> None:
         READ_RULE: (
             "the run of the pull request on the same head decides it",
             "10 minutes after the push",
+            "and go on with the next",
+            "at the end of the 10 minutes for a run of the pull request",
             "or when CodeRabbit answers with the limit",
         ),
         FINISH_STEP: (
@@ -1312,7 +1319,11 @@ def round_evidence_cases(check: Callable[[object, str], None]) -> None:
         "agents/julia-pr-shepherd.md": ("@coderabbitai review",),
         "agents/arbitrator.md": ("--remerge-diff", *ARBITRATOR_INPUTS),
         "skills/build-part/evidence.md": ("--remerge-diff",),
-        "skills/build-reviewed/SKILL.md": ("run that command as step 7",),
+        "skills/build-reviewed/SKILL.md": (
+            "waits for the pull request of the finish",
+            "gh pr edit for the caller",
+            "run that command as step 7",
+        ),
     }
     controls += [(path, words, swap(words, ""), words) for path, group in files.items() for words in group]
     for path, phrase, change, named in controls:
