@@ -18,8 +18,8 @@ tests follow them.
 | kind of part | entries |
 |:--|--:|
 | a part that predicts what another tool reads or does | 64 |
-| a numerical method | 115 |
-| a type or an interface | 54 |
+| a numerical method | 116 |
+| a type or an interface | 55 |
 | a tool that reads files or a tree | 79 |
 | a step that runs a user's script | 20 |
 | a lint cleanup | 5 |
