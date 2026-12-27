@@ -4,7 +4,8 @@ other writes below; refuse a `gh api` or `glab api` DELETE.
 The check finds each `gh api` and `glab api` call as a simple command of its own
 (`shell.commands`), also behind `env`, an assignment, `rtk` or `sudo`, and works out the HTTP
 method the way `gh` does: `-X`/`--method` when given, else POST when a body flag is present, else
-GET.
+GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXPUT` are `-i -X PUT`
+(`short_option`); one with a letter that the check does not know asks, unless the call is a DELETE.
 
   * **GET, HEAD, `search/…`**: pass. The search API has no write.
   * **DELETE, from `gh api` or `glab api`**: deny.
@@ -86,34 +87,40 @@ TAKES_VALUE = frozenset(
         "--preview",
     }
 )
+# The letters of the one-letter flags that take no value: `-i`, and `-h`, which prints the help.
+SWITCHES = "ih"
+# The option of a word of one-letter flags that holds a letter outside TAKES_VALUE and SWITCHES.
+UNREAD = "unread"
 BODY = frozenset({"-f", "--raw-field", "-F", "--field", "--input"})
 # The body flags whose value `gh` reads as a file when it starts with `@`.
 TYPED = frozenset({"-F", "--field"})
 # The commands that move the working directory of the parts after them.
 MOVES = frozenset({"cd", "pushd", "popd"})
 
-REPO = r"repos/[^/]+/[^/]+"
+# One segment of an endpoint; `gh` refuses an endpoint that holds a newline.
+PART = r"[^/\n]+"
+REPO = rf"repos/{PART}/{PART}"
 
 # The writes a review needs, with a comment edit, a new pull request or issue, the update of a pull
-# request's branch and the force-cancel of a run, as (methods, endpoint); each passes only in an own
-# organisation (`own_review_write`).
+# request's branch and the force-cancel of a run, as (methods, whole endpoint); each passes only in
+# an own organisation (`own_review_write`).
 REVIEW_WRITES = (
-    (frozenset({"POST"}), re.compile(rf"^{REPO}/pulls/[^/]+/reviews$")),
-    (frozenset({"POST", "PUT"}), re.compile(rf"^{REPO}/pulls/[^/]+/reviews/[^/]+(/events)?$")),
-    (frozenset({"POST"}), re.compile(rf"^{REPO}/pulls/[^/]+/comments$")),
-    (frozenset({"POST"}), re.compile(rf"^{REPO}/pulls/[^/]+/comments/[^/]+/replies$")),
-    (frozenset({"POST"}), re.compile(rf"^{REPO}/issues/[^/]+/comments$")),
-    (frozenset({"POST"}), re.compile(rf"^{REPO}/commits/[^/]+/comments$")),
-    (frozenset({"PATCH"}), re.compile(rf"^{REPO}/(?:pulls|issues)/comments/[^/]+$")),
-    (frozenset({"POST"}), re.compile(rf"^{REPO}/(?:pulls|issues)$")),
-    (frozenset({"PUT"}), re.compile(rf"^{REPO}/pulls/[0-9]+/update-branch$")),
-    (frozenset({"POST"}), re.compile(rf"^{REPO}/actions/runs/[0-9]+/force-cancel$")),
+    (frozenset({"POST"}), re.compile(rf"{REPO}/pulls/{PART}/reviews")),
+    (frozenset({"POST", "PUT"}), re.compile(rf"{REPO}/pulls/{PART}/reviews/{PART}(/events)?")),
+    (frozenset({"POST"}), re.compile(rf"{REPO}/pulls/{PART}/comments")),
+    (frozenset({"POST"}), re.compile(rf"{REPO}/pulls/{PART}/comments/{PART}/replies")),
+    (frozenset({"POST"}), re.compile(rf"{REPO}/issues/{PART}/comments")),
+    (frozenset({"POST"}), re.compile(rf"{REPO}/commits/{PART}/comments")),
+    (frozenset({"PATCH"}), re.compile(rf"{REPO}/(?:pulls|issues)/comments/{PART}")),
+    (frozenset({"POST"}), re.compile(rf"{REPO}/(?:pulls|issues)")),
+    (frozenset({"PUT"}), re.compile(rf"{REPO}/pulls/[0-9]+/update-branch")),
+    (frozenset({"POST"}), re.compile(rf"{REPO}/actions/runs/[0-9]+/force-cancel")),
 )
 
 # The Git Data writes that build a new branch, POST only, with the owner as group 1. An owner and a
 # repository are of the characters that GitHub allows in their names, so that no `%2F` or `..` in
 # the path names another repository.
-GIT_WRITE = re.compile(r"^repos/([A-Za-z0-9-]+)/(?!\.\.?/)[A-Za-z0-9._-]+/git/(?:blobs|trees|commits|refs)$")
+GIT_WRITE = re.compile(r"repos/([A-Za-z0-9-]+)/(?!\.\.?/)[A-Za-z0-9._-]+/git/(?:blobs|trees|commits|refs)")
 # The owner of a write of REVIEW_WRITES as group 1, of the same characters as in GIT_WRITE.
 OWNER = re.compile(r"^repos/([A-Za-z0-9-]+)/(?!\.\.?/)[A-Za-z0-9._-]+/")
 
@@ -161,33 +168,61 @@ FOREIGN_MESSAGE = (
     "owner or a repository that is no plain name, such as a {{owner}} placeholder, or a --hostname."
 )
 
+UNREAD_MESSAGE = (
+    "{tool} api {flags} holds a one-letter flag that the check does not know, so the check cannot read "
+    "the method and the endpoint of the call: give each flag as a word of its own."
+)
+
 
 def option(arguments: list[str], index: int) -> tuple[str | None, str, int]:
     """(the option of `arguments[index]`, its value, the index after them); the option is None for
-    an argument that is no option of `TAKES_VALUE`, whose value is then the argument itself."""
+    an argument that is no option of `TAKES_VALUE`, whose value is then the argument itself, and
+    UNREAD for one that `short_option` cannot read."""
     argument = arguments[index]
-    flag, _, attached = argument.partition("=")
-    if argument.startswith("-X") and argument != "-X":
-        return "-X", argument[2:], index + 1
-    if flag in ("--method", "--raw-field", "--field", "--input") and attached:
-        return flag, attached, index + 1
-    if argument[:2] in ("-f", "-F") and argument not in ("-f", "-F"):
-        return argument[:2], argument[2:], index + 1
-    if argument in TAKES_VALUE:
-        return argument, arguments[index + 1] if index + 1 < len(arguments) else "", index + 2
-    return None, argument, index + 1
+    name: str | None = None
+    attached = ""
+    if argument.startswith("--"):
+        flag, _, value = argument.partition("=")
+        if argument in TAKES_VALUE:
+            name = argument
+        elif flag in ("--method", "--raw-field", "--field", "--input") and value:
+            name, attached = flag, value
+    elif argument.startswith("-"):
+        name, attached = short_option(argument)
+    if name in TAKES_VALUE and not attached:
+        return name, arguments[index + 1] if index + 1 < len(arguments) else "", index + 2
+    return name, attached or argument, index + 1
+
+
+def short_option(argument: str) -> tuple[str | None, str]:
+    """(the option, its attached value) of a word of one-letter flags such as `-iXPUT`, read as `gh`
+    reads it: the word ends at its first letter that takes a value, whose value is the rest of the
+    word, after one `=`, or the next word when the rest is empty. The option is None when every
+    letter is one of SWITCHES, and UNREAD at any other letter."""
+    for at, letter in enumerate(argument[1:], start=2):
+        rest = argument[at:]
+        assigned = len(rest) > 1 and rest.startswith("=")
+        if f"-{letter}" in TAKES_VALUE:
+            return f"-{letter}", rest[1:] if assigned else rest
+        if letter not in SWITCHES:
+            return UNREAD, ""
+        if assigned:  # `-i=false`: the rest of the word is the value of the switch.
+            break
+    return None, ""
 
 
 @dataclass(frozen=True, slots=True)
 class Request:
     """One `gh api` call: its method, its endpoint, each body field as (flag, `key=value`), the
-    path of its `--input` or None, and whether it names a `--hostname`."""
+    path of its `--input` or None, whether it names a `--hostname`, and the word of one-letter flags
+    that the check cannot read, or None."""
 
     method: str
     endpoint: str
     fields: tuple[tuple[str, str], ...]
     input: str | None
     hosted: bool
+    unread: str | None
 
 
 def request(arguments: list[str]) -> Request:
@@ -197,10 +232,13 @@ def request(arguments: list[str]) -> Request:
     fields: list[tuple[str, str]] = []
     source: str | None = None
     hosted = False
+    unread: str | None = None
     index = 0
     while index < len(arguments):
         name, value, index = option(arguments, index)
-        if name in ("-X", "--method"):
+        if name == UNREAD:
+            unread = value
+        elif name in ("-X", "--method"):
             method = value
         elif name == "--hostname" or (name is None and value.startswith("--hostname=")):
             hosted = True
@@ -213,7 +251,7 @@ def request(arguments: list[str]) -> Request:
     if method is None:
         method = "POST" if fields or source is not None else "GET"
     endpoint = (endpoint or "").lstrip("/").split("?", 1)[0]
-    return Request(method.upper(), endpoint, tuple(fields), source, hosted)
+    return Request(method.upper(), endpoint, tuple(fields), source, hosted, unread)
 
 
 @functools.cache
@@ -237,7 +275,7 @@ def own_organisations() -> frozenset[str]:
 
 def own_git_write(method: str, endpoint: str, *, hosted: bool) -> bool:
     """Whether the call is a POST of GIT_WRITE to a repository of an own organisation on GitHub."""
-    found = GIT_WRITE.match(endpoint)
+    found = GIT_WRITE.fullmatch(endpoint)
     return (
         method == "POST"
         and not hosted
@@ -344,10 +382,11 @@ def graphql(call: Request, cwd: str | None, others: tuple[str, ...]) -> str | No
 
 
 def decide(call: Request, cwd: str | None, others: tuple[str, ...], *, tool: str) -> str | None:
-    """None to pass, 'deny', 'ask', or 'foreign' for a write of REVIEW_WRITES that is no
-    `own_review_write`, before the own Git Data writes (`own_git_write`)."""
-    if call.method == "DELETE":
-        return "deny"
+    """None to pass, 'deny', 'ask', 'unread' for a call with a flag that the check cannot read, or
+    'foreign' for a write of REVIEW_WRITES that is no `own_review_write`, before the own Git Data
+    writes (`own_git_write`)."""
+    if call.method == "DELETE" or call.unread is not None:
+        return "deny" if call.method == "DELETE" else "unread"
     if tool == "glab":
         return None
     if call.endpoint == "graphql":
@@ -357,7 +396,7 @@ def decide(call: Request, cwd: str | None, others: tuple[str, ...], *, tool: str
     if renders or call.method in ("GET", "HEAD") or call.endpoint.startswith("search/"):
         return None
     for methods, pattern in REVIEW_WRITES:
-        if call.method in methods and pattern.match(call.endpoint):
+        if call.method in methods and pattern.fullmatch(call.endpoint):
             return None if own_review_write(call.endpoint, hosted=call.hosted) else "foreign"
     return "ask"
 
@@ -380,6 +419,8 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
             found = None
         if found == "deny":
             verdict = Verdict("deny", DELETE_MESSAGE.format(tool=tool, endpoint=api.endpoint))
+        elif found == "unread":
+            verdict = Verdict("ask", UNREAD_MESSAGE.format(tool=tool, flags=api.unread))
         elif found == "ask" and api.endpoint == "graphql":
             verdict = Verdict("ask", GRAPHQL_MESSAGE)
         elif found == "foreign":
