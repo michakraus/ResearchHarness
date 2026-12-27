@@ -71,15 +71,19 @@ The part's language picks the builder and the critic: the `**Language:**` line o
 first, then the repository's manifests. A Python part gets `python-builder` and `python-critic`, a
 Julia part `julia-builder` and `julia-critic`, and a repository with both a `pyproject.toml` and a
 `Project.toml` the Julia pair. A repository with neither gets `part-builder` and `part-critic`.
-Before round 1, the verifier of the repository checks and fixes the branch. In round 1, the first
+Before round 1, the verifier of the repository checks and fixes the branch, and the skill opens a
+draft pull request. The branch holds `origin/main` before each critic round. In round 1, the first
 critic round, two critics judge the part beside a full-suite run and, for a Julia part,
 `scripts/gate.jl`, whose exit status is the verdict on the named mutants. After each
 round, a fresh builder fixes the blocking defects. A question inside the
 loop goes to the `advisor` agent, not to the user. A loop that does not converge goes to the
-`arbitrator` agent. For a part whose spec is in the spec-delta format, each round also pushes the
-branch, waits for its CI jobs, and runs every `check:` of the delta with `spec-validate.py --head`;
-a failed check or CI job blocks the round. At the end, a builder opens the pull request, whose body
-lists every decision taken without the user and every clause the head does not meet as written. In
+`arbitrator` agent. Each round of each part with a pull request also pushes the branch, waits for its
+CI jobs, and reads the comments of CodeRabbit; a failed CI job or a comment that names a defect
+blocks the round. For a part whose spec is in the spec-delta format, each round also runs every
+`check:` of the delta with `spec-validate.py --head`, and a failed check blocks the round. At the
+end, a builder replaces the body of the draft with one that lists every decision taken without the
+user and every clause the head does not meet as written, and the skill marks the pull request ready.
+In
 the task file, the skill writes only the `state` cell and the lines that record the loop. Each
 class of a found-late defect that `edges.md` does not hold goes to the harness in a pull request
 of its own, which the skill opens from a worktree and never merges.

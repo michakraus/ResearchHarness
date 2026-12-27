@@ -70,16 +70,17 @@ push to the pull request.
    ([`pre-commit`](../components/githooks.md#pre-commit-pre-commit-jl-and-pre-commit-test-jl)).
 2. **The builder-critic loop**: in each round the builder runs `run-tests.jl affected` and the
    [named mutants](mutants.md), the round-1 critics run the named mutants again, and
-   `julia-test-runner` runs the full suite beside the critic. Before the pull request, the verifier
-   runs the [dispatch delta](static-checks.md#what-a-change-adds-to-the-method-table). For a part
-   with a spec-delta spec, each round also runs the spec's checks on the head and pushes the branch
-   for CI. [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl) runs these checks of a Julia
+   `julia-test-runner` runs the full suite beside the critic. Before round 1 and at the finish, the
+   verifier runs the [dispatch delta](static-checks.md#what-a-change-adds-to-the-method-table). A
+   [draft pull request](review.md#the-draft-pull-request) opens at round 1, and the CI jobs of the
+   head count in each round of each part with a pull request. For a part with a spec-delta spec,
+   each round also runs the spec's checks on the head. [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl) runs these checks of a Julia
    package as one command; the dispatcher runs it beside each critic round of a Julia part.
 3. **CI**, on every push to an open pull request, on a merge group, on a push to `main` or `master`,
    and weekly: the workflow `CI.yml` below.
 
 The shared pre-push hook runs `Pkg.test` on a push to `main` or `master` only; a push of another
-branch passes at once, and CI tests it once its pull request is open. **Known issue (K133):** the
+branch passes at once, and CI tests it once its pull request is open, as a draft too. **Known issue (K133):** the
 hook tests the working tree, not the commit that it pushes.
 
 ## The CI of a package

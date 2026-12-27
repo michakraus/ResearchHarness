@@ -37,8 +37,8 @@ The plan gives each part a tier. The tier chooses how much review the part gets:
 the list of the parts of a plan, and `build-part` runs one part. In the first critic round, two
 critics judge the work at high effort beside a run of the full suite. After a FAIL, a new builder
 fixes the work, and one critic judges the fix. The second FAIL goes to the arbitrator. After a
-PASS, a new builder finishes the part and opens the pull request. The figure shows the default
-models of Claude Code. Your `models.toml` can add a council of critics on other models for
+PASS, a new builder finishes the part and its pull request, a draft since round 1. The figure shows
+the default models of Claude Code. Your `models.toml` can add a council of critics on other models for
 OpenCode and oh-my-pi.
 
 1. **The spec gate.** A `build` part starts only when its spec holds the sections
@@ -51,12 +51,17 @@ OpenCode and oh-my-pi.
    [mutants](mutants.md) of the spec and its own. It returns `ready for critic` with a table of its
    mutants and a table of the text lines it checked. A report with an open survivor is not ready.
    Then the skill runs [the verifier of its language](review.md#before-the-pull-request) on the
-   branch, commits its fixes, and sends the builder each finding that it leaves.
+   branch, commits its fixes, and sends the builder each finding that it leaves. Last, it merges
+   `origin/main` into the branch where the branch lacks a commit of it, and opens a
+   [draft pull request](review.md#the-draft-pull-request), so that CI and CodeRabbit read the same
+   head as the critics.
 3. **Round 1.** Two critics judge the whole part at high effort, each blind to the other and to
    the builder. Beside them, `julia-test-runner` runs the full suite, and for a Julia part the
    skill runs [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl), whose exit status is the
    verdict on the named mutants. The round fails when either
-   critic fails, and its findings are the union of both reports. One draw of a critic misses defects
+   critic fails, and its findings are the union of both reports. In each round of a part with a
+   pull request, a failed CI job or a comment of CodeRabbit that names a defect fails the round too,
+   and goes to the fix builder beside the critics' defects; no critic sees such a comment. One draw of a critic misses defects
    that a second one finds, and round 1 is the one broad search of the loop.
 4. **A fix and a verify round.** After a FAIL, a new builder fixes each blocking defect and the
    other defects that its branch causes, and lists non-blocking defects for `## Follow-up issues`
@@ -70,10 +75,10 @@ OpenCode and oh-my-pi.
    loop and chooses one move: continue, redesign, decide, a test round, a fresh build, a rerun, a
    known issue, or park the part for you. A FAIL of the round after its ruling stops the loop, and
    the skill reports to you.
-6. **The finish.** After a PASS on a green suite, a new builder rereads the text of the whole
-   branch, runs [the verifier of its language](review.md#before-the-pull-request) and opens the
-   pull request. The code does not change after the PASS, except for the verifier's fixes and
-   fixes of text.
+6. **The finish.** After a PASS on a green suite and green CI, a new builder rereads the text of the
+   whole branch, runs [the verifier of its language](review.md#before-the-pull-request) and replaces
+   the body of the draft. Then the skill marks the pull request ready. The code does not change
+   after the PASS, except for a merge of `origin/main`, the verifier's fixes and fixes of text.
 7. **After the loop.** The skill records the rounds, the decisions and the rulings in the part's
    section of the task file. Each defect that a critic found late, in a class that the
    [edge catalogue](edges.md) does not hold, becomes a new line of that catalogue.

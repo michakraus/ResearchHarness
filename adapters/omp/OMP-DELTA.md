@@ -109,4 +109,4 @@ unfinished, placeholder or empty report and where a skill says to `SendMessage`.
 `agent://`: it wakes a parked agent, which returns stale output.
 
 **Run a command that a sub-agent returns for approval**, such as the finish builder's
-`gh pr create`, or give it to the user.
+`gh pr edit` or `gh pr create`, or give it to the user.

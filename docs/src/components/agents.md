@@ -43,8 +43,10 @@ worktree. After a FAIL, the new builder fixes the blocking defects and lists non
 for `## Follow-up issues` in the pull-request body in GitHub code repositories (or records them in
 local `KNOWN_ISSUES.md` in prose repositories). Before it returns, it runs the mutants of its fix
 diff and re-runs the reproducers of every earlier critic, and its report lists both. After a
-PASS, it rereads the text of the whole branch, runs `julia-branch-verifier` and opens the pull
-request.
+PASS, it rereads the text of the whole branch and runs `julia-branch-verifier`. The dispatcher opens
+a draft pull request at round 1, whose CI counts in each round of each part with a pull request. The
+builder then replaces the body of the draft and leaves `gh pr ready` to the dispatcher; where the
+branch has no pull request, it opens one.
 
 It runs no command longer than 5 minutes, and no run that one Bash call does not end. Such a run
 goes to its caller under *Left for the dispatcher*. The dispatcher is the session that runs the
@@ -83,7 +85,7 @@ parts that a change reaches while it edits and, a few parts per call, before it 
 lines that it adds or changes meet the strict profile with the generated records removed. It runs
 the named mutants and its own with `harness mutate`, and breaks a file that is not Python by hand.
 After a PASS it rereads the text of the whole branch, runs `python-branch-verifier`, pushes the
-branch and opens the pull request.
+branch and finishes the pull request as `julia-builder` does.
 
 ## `python-critic`
 
@@ -129,8 +131,8 @@ converges.
 
 The builder for a part whose part-tier cell is `reviewed`, in any language. The `build-reviewed`
 skill starts it, and starts a new one for each later round: the fix after the critic, and the
-finish, the last builder round, which opens the pull request. Each new builder gets the last
-builder's report as the handoff note.
+finish, the last builder round, which opens the pull request or, where the branch has a draft,
+replaces its body. Each new builder gets the last builder's report as the handoff note.
 
 It reads its part's sections and the plan's §V and §L, the plan's verification and loop sections,
 which name the gate: the suite and the checks that the change must pass. It writes the tests
@@ -139,8 +141,8 @@ guard, branch, comparison and decided edge case of its change, and lists each on
 verdict. It also rereads the text of its change as the last step of every round. It commits and
 returns `Verdict: ready for critic`. After the critic's report, it fixes the blocking defects and
 records other defects. On `Round: finish` it does what §L says. It runs `julia-branch-verifier`
-in a Julia repository and `python-branch-verifier` in a Python repository, then opens the pull
-request, or returns the paths for the commit where §L commits to the default branch.
+in a Julia repository and `python-branch-verifier` in a Python repository, then opens or finishes
+the pull request, or returns the paths for the commit where §L commits to the default branch.
 
 It runs no command longer than 5 minutes and does not edit the task file. Use `julia-builder` or
 `python-builder` for a part of part tier `build`, and `worker` for a task with no part and no
@@ -169,8 +171,8 @@ in the package's checkout; it then works in a worktree of its own.
 It checks first that the pull request is open, is not a draft, and accepts a push. Then it starts
 `julia-pr-reviewer`, which posts the review. It fixes the findings of severity `blocker`, `bug`
 and `correctness-risk`, and starts `changelog-scribe` for a changelog entry. It commits the paths
-by name, pushes, and posts one comment that answers each finding. It does not wait for CI: its
-report names the runs of the push and the `gh run watch` command for each, and its caller waits.
+by name, pushes, asks CodeRabbit for one review, and posts one comment that answers each finding.
+It does not wait for CI: its report names the runs of the push and the `gh run watch` command for each, and its caller waits.
 The prompt cache of a sub-agent expires after 5 minutes, so a sub-agent that waits for CI must
 write its whole context to the cache again.
 

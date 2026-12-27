@@ -98,10 +98,12 @@ Verdict: ready for critic
 Mutants: MU1 CAUGHT, MU2 CAUGHT; own: 6 CAUGHT, 0 SURVIVED
 ```
 
-**Round 1.** Two `julia-critic` agents judge the branch at high effort, each blind to the other and
-to the builder, while `julia-test-runner` runs the full suite. Because part A has a spec in the
-spec-delta format, the round also runs the spec's checks on the head and pushes the branch for CI. One critic passes. The other fails
-the part with one blocking defect:
+**Round 1.** `build-part` pushes the branch and opens the draft pull request #12 with
+`gh pr create --draft -R <owner>/Pendulum`, so that CI runs in this round and in each later one. Two
+`julia-critic` agents judge the branch at high effort, each blind to the other and to the builder,
+while `julia-test-runner` runs the full suite. Because part A has a spec in the spec-delta format,
+the round also runs the spec's checks on the head. CI is green and CodeRabbit has no comment. One
+critic passes. The other fails the part with one blocking defect:
 
 ```text
 Verdict: FAIL
@@ -118,11 +120,11 @@ touches, and returns `ready for critic`.
 
 **The verify round.** One new critic judges only the fix: it gets the earlier blocking defect and
 its reproducer, never the builder's report. It reruns the reproducer, the tests that the fix
-reaches, and MU1 and MU2. The suite is green, and the critic says `PASS`.
+reaches, and MU1 and MU2. The suite and CI are green, and the critic says `PASS`.
 
 **The finish.** A new builder rereads the text of the branch, runs `julia-branch-verifier`, stages
-the paths that the verifier names, and opens the pull request with `gh pr create -R <owner>/Pendulum`.
-`build-part` writes `PR #12 in review` into the parts table, and records the rounds: two critic
+the paths that the verifier names, pushes, and replaces the body of the draft with `gh pr edit`.
+`build-part` marks the pull request ready with `gh pr ready`, writes `PR #12 in review` into the parts table, and records the rounds: two critic
 rounds, no advisor decision, no ruling.
 
 The defect of round 1 is inside the domain of a decided edge, so it adds nothing to the edge
@@ -137,7 +139,7 @@ tolerance. The session writes the decision into the task file with your name and
 the spec of part B in the spec-delta format, sets its `sections` cell to `spec, §V, §L`, and, with
 your yes, gives it the tier `reviewed`, because nothing in it is open any more.
 
-CI runs on the pull request of part A: the tests on Julia `min` and `1` on Ubuntu, then on Julia
+CI has run on each pushed head of the pull request of part A: the tests on Julia `min` and `1` on Ubuntu, then on Julia
 `1` on macOS and Windows, and the doctests
 ([Tests and CI](tests-and-ci.md#the-ci-of-a-package)). You read the diff and the evidence table
 of the critic, and merge on GitHub.

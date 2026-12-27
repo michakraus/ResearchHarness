@@ -7,7 +7,7 @@ agents of each step, and the rule of who merges.
 
 ## Before the pull request
 
-A builder that has a PASS does not open the pull request at once. It first runs
+A builder that has a PASS does not finish the pull request at once. It first runs
 [`julia-branch-verifier`](../components/agents.md#julia-branch-verifier) on the branch of a Julia
 repository. The dispatcher of `build-part` runs the same verifier once before the round-1 critics
 too, so that a defect of the first design costs no round after the PASS. The verifier finds the
@@ -33,6 +33,23 @@ The verifier does not run the suite: the loop ran it beside the critic. For a mi
 entry it names [`changelog-scribe`](../components/agents.md#changelog-scribe), which writes the
 entry in the convention of the repository. In a repository with `changelog.d/`, `python-branch-verifier`
 writes the missing fragment itself.
+
+## The draft pull request
+
+`build-part` opens the pull request as a draft before the critics of round 1 start, with a short body.
+CI and CodeRabbit then read the head that the critics judge, and one fix round gets the findings of
+all of them. In each round of each part with a pull request, every CI job of the head must pass. A job
+that also fails on `main` does not count against the part only when both runs show the same failing
+test or error. The skill reads the comments of CodeRabbit in each round too, and no critic gets one.
+A round does not wait for CodeRabbit without end: 30 minutes after the last CI job, or when
+CodeRabbit says that it is paused, limited or skips the pull request, the round goes on and records
+that there was no review.
+
+Before each round the branch holds `origin/main`, so the critics and CI judge the change on the `main`
+that it merges into. After the PASS, the finish builder replaces the body of the draft, and the skill
+marks the pull request ready with `gh pr ready`. A part outside your own organisations gets a draft
+only after your yes. A part that commits to the default branch, or that ends in a merge request on
+GitLab, gets none. `build-reviewed` opens no draft: its finish opens the pull request.
 
 ## The text of a pull request
 
@@ -66,11 +83,17 @@ minutes must write its whole context to the cache again.
 ### Comments of a review bot
 
 Where CodeRabbit reviews the pull request, `build-part` answers each of its comments before the
-merge. A comment that names a defect goes to a fix round, like a critic's blocking defect. A
-comment that is wrong, or a matter of taste, is rejected with the reason. An inline comment gets
-its answer in its thread, `fixed in <sha>` or `rejected: <reason>`; the comments of a review body
-get one comment on the pull request. A defect that CodeRabbit finds in its review of the fix goes
-to you, not to another fix round.
+merge. A comment that names a defect goes to the fix builder of the round, like a critic's blocking
+defect. A comment that is wrong, a matter of taste, or about a rounding or overflow case outside the
+range that the spec states is rejected with the reason. An inline comment gets its answer in its
+thread, `fixed in <sha>` or `rejected: <reason>`; the comments of a review body get one comment on
+the pull request. A defect that CodeRabbit finds after the finish goes to you, not to another fix
+round.
+
+CodeRabbit limits its reviews per hour. `build-part` asks for one review per round, with the comment
+`@coderabbitai review`, where the head has none, and once more when a limit has passed. A part that
+CodeRabbit has never reviewed waits before the finish for one reset of the limit, 60 minutes at most.
+`julia-pr-shepherd` asks for one review after its last push.
 
 After its answer, `build-part` resolves the thread. The ruleset that
 [`harness ci-protection`](../harness-command.md#ci-protection) writes blocks the merge while a

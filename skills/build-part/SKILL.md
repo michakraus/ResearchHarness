@@ -1,7 +1,7 @@
 ---
 name: build-part
 model: medium
-description: "Run the next part of a decomposed task file through the builder-critic loop. Triggers on: work on this task file, build the next part, take the next open part, build part D, what is next in this task file, which parts can run now, run the open parts. Dispatches the builder to build, and critics beside a full-suite run: in round 1 two critics judge the whole part blind, and in each verify round one critic judges only the fix. After each round a new builder on the same worktree fixes the blocking defects and the defects that the branch causes, and lists the rest as follow-up issues, until a critic passes the part on a green suite; then a builder opens the pull request. A question inside the loop goes to the advisor agent, not to the user. A loop that does not converge goes to the arbitrator agent: the second critic FAIL, a code change after a PASS, or a defect that turns on a rule outside the part. Use the plan-parts skill to write the table, and the julia-pr-shepherd agent to take a pull request to green."
+description: "Run the next part of a decomposed task file through the builder-critic loop. Triggers on: work on this task file, build the next part, take the next open part, build part D, what is next in this task file, which parts can run now, run the open parts. Dispatches the builder to build, and critics beside a full-suite run: in round 1 two critics judge the whole part blind, and in each verify round one critic judges only the fix. A draft pull request opens at round 1. After each round a new builder on the same worktree fixes the blocking defects and those that the branch causes, and lists the rest as issues, until a critic passes the part on a green suite and CI; then a builder finishes it. A question goes to the advisor agent, not to the user. A loop that does not converge goes to the arbitrator agent: the second critic FAIL, a code change after a PASS, or a defect that turns on a rule outside the part. Use the plan-parts skill to write the table, and the julia-pr-shepherd agent to take a pull request to green."
 ---
 
 # Running a part through the builder-critic loop
@@ -71,7 +71,7 @@ into the task file since the last spawn is in it. Pass its path on the spawn.
 `Tasks/Evidence/<file>/<part>/spec.md`, and the bundle holds it whole. For such a part, *the part's
 section* in this skill is that spec's `## Decisions`, below its four sections: write every decision
 and the loop's record there, and commit it with the task file. The state cell stays in the task
-file. Its gate adds the spec's checks and CI (*The gate of a spec-delta part*, in the loop).
+file. Its gate adds the spec's checks (*The gate of a spec-delta part*, in the loop).
 
 ## Choose the part
 
@@ -227,6 +227,32 @@ nothing else; when it returns `ready for critic` again, go to 3. A defect of the
 the verifier finds after the PASS reopens the loop through the arbitrator; found here, it costs no
 critic round. The verifier runs again at the finish, on the whole branch.
 
+**The branch holds `origin/main` before each critic round.** Merge it before the critics of round 1,
+and after that before you spawn each fix builder and the finish builder. First `cd <worktree>`, then
+`git fetch origin`, then `git log --oneline HEAD..origin/main`, each as a Bash call of its own; an
+empty log needs no merge. Then run `git merge-tree --write-tree HEAD origin/main`, which exits 1 when
+the two sides conflict: start no merge then, and give the merge to a builder, in round 1 with
+`SendMessage`, and later as the first step of the fix or finish builder. On exit 0, run
+`git merge origin/main` as a Bash call of its own. The merge commit, yours or the builder's, is the
+`Previous head:` of the next verify round, so the diff of that round holds the fix and no line of
+`main`. The base that you pass from then on is the new merge base, `git merge-base HEAD origin/main`.
+A merge without a conflict after the PASS starts no critic round: push it, and the suite, the gate
+and CI on the new head decide before you spawn the finish builder. A failure there reopens the loop
+through the arbitrator, with the trigger `stop after PASS`. A part that commits to the default branch
+has no branch to merge into.
+
+**A draft pull request opens at round 1.** Before you spawn the critics of round 1, push the branch
+from its worktree with `git push -u origin <branch>`, then open the draft with
+`gh pr create --draft -R <owner>/<repo> --title '<title>' --body-file <file>`, each as a Bash call of
+its own. The body is short: what the change does, and that a review runs. It holds no local path, no
+name of a part and no closing keyword; the finish builder replaces it. Push each later head before
+the spawns of its round. The rule holds for a part that ends in a pull request on GitHub in the
+user's own organisations. Outside them, ask the user before the push. A part that commits to the
+default branch, or that ends in a merge request on GitLab, opens no draft. Where the loop goes on in
+a new branch, after `fresh build` or as `<branch>-recut`, open a draft for the new branch, then close
+the old one with `gh pr close <NN> -R <owner>/<repo> --comment 'continued in #<new NN>'`. Delete no
+branch.
+
 **3 · Spawn a new critic and a suite run, in one message.** Spawn `python-critic`, `julia-critic`
 or `part-critic`, the critic of the part's pair, without isolation: with `effort: "high"` on the
 `Agent` call in round 1, and with no `effort` in a verify round, so that its frontmatter's
@@ -241,9 +267,10 @@ report.
   and `Round: 1a` or `Round: 1b`. Neither sees the other's report. The round fails when either
   critic fails, and its findings are the union of both reports.
 - **A verify round** — round 2 and round 3 — judges only the fix. Pass it the same, with
-  `Round: verify <N>`, and add: `Previous head:` the head that the previous critic judged; every
-  blocking defect of every earlier round, verbatim, with its round; and the earlier rounds'
-  reproducer directories.
+  `Round: verify <N>`, and add: `Previous head:` the head that the previous critic judged, or the
+  merge commit of `origin/main` that came after it; every blocking defect of every earlier round
+  except those of CodeRabbit, verbatim, with its round; and the earlier rounds' reproducer
+  directories.
 
 Beside the critic, spawn `julia-test-runner` on the worktree: `run-tests.jl <worktree> full`, and
 every command under the builder's *Left for the dispatcher* except the generated sweep. The critic runs only the test files
@@ -274,7 +301,7 @@ a pass: read the step in `gate.md`, and repair the harness or run the gate again
 leaves the generated sweep to §L, as above.
 
 **The gate of a spec-delta part.** For a part whose cell names `spec`, each round also runs the
-spec's checks and CI, so that a mechanical failure blocks the round whatever the critic finds:
+spec's checks, so that a mechanical failure blocks the round whatever the critic finds:
 
 - **The checks.** Whoever runs the suite, `julia-test-runner` or you, also runs, after the suite
   and never beside it,
@@ -286,25 +313,47 @@ spec's checks and CI, so that a mechanical failure blocks the round whatever the
   run there and makes the run `UNMEASURED`: run the same command with `--devices metal` from a
   Kaimon session yourself (`spec-format.md`, *A device check runs from a Kaimon session*). A
   device check counts only from that run.
-- **CI.** Before the spawns of step 3, `cd <worktree>` as a Bash call of its own and push the
-  branch: `git push -u origin <branch>`. Outside the user's own organisations the push needs the
-  user's approval, as a builder's does. Then `gh run list -R <owner>/<repo> --commit <head>`. Where
-  no run started for the head, start each workflow that runs on a pull request:
-  `gh workflow run <workflow> -R <owner>/<repo> --ref <branch>`. Background
-  `gh run watch <id> -R <owner>/<repo> --exit-status --interval 60` for each run, and read each
-  job with `gh run view <id> -R <owner>/<repo> --json jobs`, not only the run's conclusion. A job
-  that also fails on the latest run of `main` is not the part's: name it in the round's record.
+- **CI.** It counts as for every other part, by the rule on CI and CodeRabbit below.
 
 The force-push is denied, so a branch whose history the fix rewrites goes to a new branch,
-`<branch>-recut`, and the old one stays.
+`<branch>-recut`, with a draft of its own, and the old branch stays.
+
+**A round passes only when CI and CodeRabbit are read.** The rule holds for every part with a draft.
+After the push of the round, background the one waiter of the pull request, the `gh pr checks` call
+of step 7. In each round:
+- **CI.** List the runs with `gh run list -R <owner>/<repo> --commit <head>`. Where no run started
+  for the head, start each workflow that runs on a pull request:
+  `gh workflow run <workflow> -R <owner>/<repo> --ref <branch>`. Read each job with
+  `gh run view <id> -R <owner>/<repo> --json jobs`, not only the run's conclusion. A job that also
+  fails on the latest run of `main` is not the part's only when you quote the same failing test or
+  error from both runs in the round's record.
+- **CodeRabbit.** Read its comments with the GET calls of step 7. A comment that names a defect fails
+  the round, and goes to the round's fix builder beside the critics' defects. Reject a comment on a
+  rounding, overflow or underflow case outside the range that the clause states, with that reason,
+  and start no fix round for it. Sort, answer and resolve every other comment as step 7 says. No
+  critic gets a comment of CodeRabbit.
+- **The request.** After the last push of the round, where the head has neither a review nor a
+  pending check of CodeRabbit, ask for one review, once per round:
+  `gh pr comment <NN> -R <owner>/<repo> --body '@coderabbitai review'`.
+- **The limit.** CodeRabbit limits the reviews per hour, and its comment then says "Next included
+  review available in N minutes". The critics run on. Ask once more when the N minutes have passed;
+  the answer counts for the round that is then open. Before the finish, a part that CodeRabbit has
+  never reviewed waits for one reset of the limit, 60 minutes at most. After that the finish goes on,
+  and you tell the finish builder to write into the body that no CodeRabbit review took place.
+- **The end of the wait.** The round goes on without a review when 30 minutes have passed since the
+  last CI job of the head ended, or since the push where the repository runs no CI, or when
+  CodeRabbit says that it is paused, limited or skips the pull request. Stop the waiter, write
+  `CodeRabbit: none` with the reason into the round's record, and do not fail the round for it.
 
 **4 · Read the verdicts.** The round passes only when the critic says PASS and the suite is green,
 for a part of the Julia pair the gate exits 0, every row of the critics' *Left for the dispatcher*
-gives its expected result, and, for a spec-delta part, every check passes and every CI job of the
-head passes. A failed gate step, with its row and detail from `gate.md`, a failed check and a
-failed CI job go to the fix builder as blocking defects of the round, verbatim, beside the critics'
-defects. Where the finish builder commits a change of code after the PASS, run the gate again on
-the pull request's head; a failure goes to the arbitrator with the trigger `stop after PASS`.
+gives its expected result, for a spec-delta part every check passes, for every part whose repository
+runs CI on a pull request every CI job of the head passes or is not the part's, as the rule above
+says, and no comment of CodeRabbit names an open defect. A failed gate step, with its row and detail
+from `gate.md`, a failed check, a failed CI job and a defect that CodeRabbit names go to the fix
+builder as blocking defects of the round, verbatim, beside the critics' defects. Where the finish
+builder commits a change of code after the PASS, run the gate again on the pull request's head; a
+failure goes to the arbitrator with the trigger `stop after PASS`.
 
 **Run every row of each critic's list.** Once the critics return, run each row of each critic's
 *Left for the dispatcher* in a context with no call limit: for the Julia pair, spawn
@@ -325,8 +374,9 @@ resumed builder writes its whole context again (456–458 k tokens in round 4), 
 the reports: in the C1 replay it cost a quarter to a half as much, with fewer blocking defects left.
 First `cd <worktree>` as a Bash call of its own,
 then the `Agent` call, without isolation. Pass the task file, the part, the path of its spec
-bundle, written again, the worktree, the branch, the base, the head that the critic judged, and the
-last builder's report as the handoff note. From here on, *the builder* is the one of this round.
+bundle, written again, the worktree, the branch, the base, the head that the critic judged, or your
+merge commit after it, and the last builder's report as the handoff note. From here on, *the
+builder* is the one of this round.
 
 - **FAIL** — spawn it with `Round: fix <N>`, and add the critic's *Blocking defects*, *Other
   defects* and *Fix first*, verbatim — both critics' in round 1 — every failing testset of the
@@ -346,10 +396,11 @@ last builder's report as the handoff note. From here on, *the builder* is the on
   spawn: step 5 can send the round to the arbitrator first.
 - **PASS** — spawn it with `Round: finish`, and add the critic's verdict and evidence table
   verbatim for the PR body, each passing critic's *Other defects*, and the suite's counts. The
-  builder rereads the text of the whole branch, runs the verifier and opens the pull request.
-  After a PASS the code does not change, except for the verifier's fixes and the text-only fixes
-  of the reread and of an other defect that the branch causes. **A finish builder that stops to
-  ask for a code change** goes to the arbitrator, with the trigger `stop after PASS`.
+  builder rereads the text of the whole branch, runs the verifier, pushes, and replaces the body of
+  the draft; where the branch has no pull request, it opens one.
+  After a PASS the code does not change, except for a merge of `origin/main`, the verifier's fixes
+  and the text-only fixes of the reread and of an other defect that the branch causes. **A finish
+  builder that stops to ask for a code change** goes to the arbitrator, with the trigger `stop after PASS`.
 
 **A round whose every blocking defect is `harness` does not count.** Repair the harness, or have it
 repaired, and run the same round again.
@@ -376,12 +427,13 @@ Act on its **Move**:
   fix round. With *Plan-wide: yes*, write the *Plan-wide* line into §L in the same form. The
   verify round after it is the last critic round.
 - **`fresh build`** — write the decision as above. Spawn a new builder as in 1, from the base,
-  on a new branch `<topic>/part-<x>-2`, and run a new loop from round 1. The old branch and its
-  worktree stay. A part gets one fresh build, and the new loop stops at its second FAIL.
+  on a new branch `<topic>/part-<x>-2`, and run a new loop from round 1, with a draft of its own. The
+  old branch and its worktree stay, and its draft closes. A part gets one fresh build, and the new
+  loop stops at its second FAIL.
 - **`rerun`** — repeat the round once the harness is repaired; it does not count.
 - **`known issue`** — the finish builder lists the finding under `## Follow-up issues` in the
   pull-request body in GitHub code repositories (or records it in local `KNOWN_ISSUES.md` in prose
-  repositories) and opens the pull request; the code does not change.
+  repositories) and finishes the pull request as after a PASS; the code does not change.
 - **`park`**, or *Parks: yes* — write the decision and the *Recommends* line with
   `**Recommendation**` in place of `**Decided**`, set the state to `waiting for the user — <the
   question>`, and go on with the next available part.
@@ -417,8 +469,11 @@ When you cannot open the pull request, put each line into the part's section and
 report for the user, with the name of its section of `edges.md`. You cannot open it when you work
 in a worktree already, when an agent that you spawned still runs, or when a step above fails.
 
-**7 · After the pull request opens, file follow-up issues, queue follow-up PRs, and answer
-CodeRabbit.**
+**7 · After the finish, mark the pull request ready, file follow-up issues, queue follow-up PRs, and
+answer CodeRabbit.**
+
+When the finish builder reports `Verdict: PR open`, with its text commits pushed, and the pull
+request is a draft, run `gh pr ready <NN> -R <owner>/<repo>` as a Bash call of its own.
 
 In a GitHub code repository, read the pull request body's `## Follow-up issues` section once the
 builder reports `PR open`. In the user's own GitHub organisations (as the tree instructions list
@@ -434,10 +489,11 @@ them; outside those, ask the user first and file nothing until approved):
 3. Queue a dedicated follow-up PR (`closes #NN`) for every actionable follow-up issue so issues do
    not accumulate.
 
-Then, before the merge, each CodeRabbit comment has an answer. After the builder reports `PR
-open`, background `gh pr checks <NN> -R <owner>/<repo> --watch --interval 60`, the one waiter of
-the pull request. Its output has a line `CodeRabbit` when CodeRabbit has reviewed; a pull request with no
-such line has nothing to answer. Read the comments with GET calls, each as a Bash call of its own:
+Then, before the merge, each CodeRabbit comment has an answer. After the push of each round, and
+after the builder reports `PR open`, background
+`gh pr checks <NN> -R <owner>/<repo> --watch --interval 60`, the one waiter of the pull request. Its
+output has a line `CodeRabbit` when CodeRabbit has reviewed; a pull request with no such line has
+nothing to answer. Read the comments with GET calls, each as a Bash call of its own:
 
 ```bash
 gh api repos/<owner>/<repo>/pulls/<NN>/comments --paginate --jq '.[] | select(.user.login == "coderabbitai[bot]" and .in_reply_to_id == null) | {id, path, line, body}'
@@ -446,11 +502,11 @@ gh api repos/<owner>/<repo>/pulls/<NN>/reviews --paginate --jq '.[] | select(.us
 
 The first gives one comment per thread; the review bodies hold the comments outside the diff and
 the nitpicks. A comment that names a defect — a wrong result, a missed edge, a false line of text
-— is a blocking defect of a fix round: spawn a new builder with `Round: fix <N>` and those
-comments verbatim, and go on from 3 to a PASS and a finish, which pushes the branch and replaces the
-body of the open pull request. Reject a comment
-that is wrong or asks for a matter of taste, with the reason. A comment you cannot sort goes to the
-advisor. Then answer each comment in its thread, each reply as a call of its own:
+— is a blocking defect of the round that is open, and goes verbatim to its fix builder. After the
+finish no round is open: send the defect to the user as `waiting for the user — CodeRabbit: <defect>`.
+Reject a comment that is wrong or asks for a matter of taste, with the reason. A comment you cannot
+sort goes to the advisor. Then answer each comment in its thread, one with a fix after the push of
+that fix, each reply as a call of its own:
 
 ```bash
 gh api repos/<owner>/<repo>/pulls/<NN>/comments/<id>/replies -f body='fixed in <sha7>'
@@ -469,12 +525,10 @@ gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "<id>"
 `comment` is the `id` of the first GET call above, so resolve only the threads that you answered.
 The guard lets a review-thread reply and a resolve through. A comment of a review body has no
 thread: answer those in one `gh pr comment <NN> -R <owner>/<repo> --body-file <file>`. Keep each
-reply free of backticks and `$(`. CodeRabbit reviews the fix too: answer and resolve its new
-comments the same way, and send
-a defect in them to the user as `waiting for the user — CodeRabbit: <defect>`, not to another fix
-round.
+reply free of backticks and `$(`.
 
-**The builder is the only one who writes in its worktree.** A critic edits nothing. Each round has
+**The builder is the only one who writes in its worktree, except for your merge of `origin/main`
+without a conflict.** Merge only while no agent runs there. A critic edits nothing. Each round has
 one builder, and you spawn the next one only after the last one has returned.
 
 **Before every `SendMessage` to a builder, and before you spawn a non-isolated builder, `cd

@@ -1,8 +1,9 @@
 # The walk-through of a Julia part of tier build, from a task to the pull request with the skills
 # plan-parts and build-part: the builder, round 1 with two critics and the suite, the verdict, a
-# fix and a verify round, the arbitrator at the second FAIL, a ruling, the PASS, the finish and the
-# pull request. After each round the skill spawns a new julia-builder, so the builder of the fix
-# rounds and of the finish has a box of its own. The keys are those of walkthrough-install.toml.
+# fix and a verify round, the arbitrator at the second FAIL, a ruling, the PASS, and the finish,
+# which replaces the body of the draft pull request that the skill opens at round 1. After each
+# round the skill spawns a new julia-builder, so the builder of the fix rounds and of the finish has
+# a box of its own. The keys are those of walkthrough-install.toml.
 
 title = "From a task to a pull request with build-part"
 subtitle = "Each critic judges the work blind, a new builder fixes each round, and the arbitrator rules at the second FAIL."
@@ -157,32 +158,32 @@ at = "skills/build-part/SKILL.md:175"
 from = "builder"
 to = "round-1"
 route = ["left", "right"]
-at = "skills/build-part/SKILL.md:230"
+at = "skills/build-part/SKILL.md:256"
 
 [[edge]]
 from = "round-1"
 to = "verdict-1"
 route = ["left", "right"]
-at = "skills/build-part/SKILL.md:301"
+at = "skills/build-part/SKILL.md:348"
 
 [[edge]]
 from = "verdict-1"
 to = "fixer"
 route = ["bottom", "top"]
 label = "FAIL: a fix round"
-at = "skills/build-part/SKILL.md:331"
+at = "skills/build-part/SKILL.md:381"
 
 [[edge]]
 from = "fixer"
 to = "verify"
 route = ["right", "left"]
-at = "skills/build-part/SKILL.md:243"
+at = "skills/build-part/SKILL.md:269"
 
 [[edge]]
 from = "verify"
 to = "verdict-2"
 route = ["right", "left"]
-at = "skills/build-part/SKILL.md:301"
+at = "skills/build-part/SKILL.md:348"
 
 [[edge]]
 from = "verdict-2"
@@ -190,25 +191,25 @@ to = "arbitrator"
 route = ["left+20", "x 1.5", "y 3", "right"]
 label = "second FAIL"
 label_at = 0.6
-at = "skills/build-part/SKILL.md:357"
+at = "skills/build-part/SKILL.md:408"
 
 [[edge]]
 from = "arbitrator"
 to = "fixer"
 route = ["left", "x 0", "bottom"]
 label = "a ruling, then a fix"
-at = "skills/build-part/SKILL.md:373"
+at = "skills/build-part/SKILL.md:424"
 
 [[edge]]
 from = "verdict-2"
 to = "finisher"
 route = ["bottom", "top"]
 label = "PASS: the finish"
-at = "skills/build-part/SKILL.md:347"
+at = "skills/build-part/SKILL.md:397"
 
 [[edge]]
 from = "finisher"
 to = "pr"
 route = ["bottom", "top"]
-label = "the pull request"
-at = "skills/build-part/SKILL.md:349"
+label = "finishes the draft"
+at = "skills/build-part/SKILL.md:399"

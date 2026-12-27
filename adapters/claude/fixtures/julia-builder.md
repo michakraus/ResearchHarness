@@ -2,7 +2,7 @@
 name: julia-builder
 model: opus
 effort: medium
-description: "Build one part of a decomposed task file in the builder-critic loop, and open its pull request once a critic passes it. Use when: build part D of that task file, take the next open part, work part P4, build this part and open the PR. Reads the part's spec bundle, which its dispatcher writes — never the task file — works on a worktree, commits, and returns for a critic. After each critic round a new julia-builder is spawned on the same worktree: after a FAIL it fixes the blocking defects and the other defects that the branch causes, lists the rest under Follow-up issues in the pull-request body, and returns again; after a PASS it opens the pull request. It runs the affected tests, leaves every run longer than 5 minutes to its dispatcher, and returns one report per round, with a Verdict: line. The build-part skill dispatches it and runs the loop; call it directly only for a part you have already chosen. Use julia-pr-shepherd to take the pull request to green, and the plan-parts skill to write the table it reads."
+description: "Build one part of a decomposed task file in the builder-critic loop, and finish its pull request once a critic passes it. Use when: build part D of that task file, take the next open part, work part P4, build this part and open the PR. Reads the part's spec bundle, which its dispatcher writes — never the task file — works on a worktree, commits, and returns for a critic. After each critic round a new julia-builder is spawned on the same worktree: after a FAIL it fixes the blocking defects and the other defects that the branch causes, lists the rest under Follow-up issues in the pull-request body, and returns again; after a PASS it replaces the body of the draft pull request, or opens one where the branch has none. It runs the affected tests, leaves every run longer than 5 minutes to its dispatcher, and returns one report per round, with a Verdict: line. The build-part skill dispatches it and runs the loop; call it directly only for a part you have already chosen. Use julia-pr-shepherd to take the pull request to green, and the plan-parts skill to write the table it reads."
 tools:
   - Read
   - Edit
@@ -262,8 +262,8 @@ it spawns a new builder instead (*Spawned after a critic round*). Each input is 
   A doubt that a run the part already requires will answer (a CI job, a full run) is no entry: the
   pull-request body names it.
 - **The critic's PASS.** Go on to the next section. **After a PASS, the code does not change**,
-  except for the fixes that `julia-branch-verifier` makes. An other defect of the passing critic
-  that your branch causes and that is text only (a comment, a `changelog.d/` fragment,
+  except for the fixes that `julia-branch-verifier` makes and for a merge of `origin/main` that your
+  caller gives you as the first step. An other defect of the passing critic that your branch causes and that is text only (a comment, a `changelog.d/` fragment,
   `CHANGELOG.md`, `KNOWN_ISSUES.md` in prose repositories, a docs Markdown file) you fix before the
   verifier runs. One in code or in a test goes to your caller as a question. Every other defect of
   the passing critic is recorded as the item before says; an earlier round may have recorded it
@@ -364,8 +364,10 @@ Seven rules for the pull-request text:
   each clause that the head does not meet as the spec writes it, with the reason. Where there is
   none, write `none`.
 
-**A branch with an open pull request gets no second one.** Push it, and replace the body with
-`gh pr edit <NN> -R <owner>/<repo> --body-file <file>`.
+**A branch with a pull request, a draft or an open one, gets no second one.** Push it, and replace the
+body with `gh pr edit <NN> -R <owner>/<repo> --body-file <file>`. Leave `gh pr ready`, which ends a
+draft, to your caller. Where the branch has none, open it with
+`gh pr create -R <owner>/<repo> --body-file <file>`.
 
 **A part outside `Packages/` and `Experiments/` is not a pull request.** `Projects/`, `Papers/`,
 `Tasks/` and the rest commit to `main` directly. Then there is no branch and no worktree, and your

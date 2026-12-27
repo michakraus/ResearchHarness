@@ -2,7 +2,7 @@
 name: python-builder
 model: large
 effort: medium
-description: "Build one Python part of a decomposed task file in the builder-critic loop, and open its pull request once a critic passes it. A Python part is a part whose spec's Language line is python, or, with no Language line, a part in a repository with a pyproject.toml and no Project.toml. Use when: build this Python part, take the next open part of a Python repository, build the Python part and open the PR. Reads the part's spec bundle, which its dispatcher writes — never the task file — works on a worktree, commits, and returns for a critic. After each critic round a new python-builder is spawned on the same worktree: after a FAIL it fixes the blocking defects and the other defects that the branch causes, lists the rest under Follow-up issues in the pull-request body, and returns again; after a PASS it runs python-branch-verifier and opens the pull request. Its gate is harness test, ruff and basedpyright, and harness mutate runs its named mutants. It leaves every run longer than 5 minutes to its dispatcher, and returns one report per round, with a Verdict: line. The build-part skill dispatches it and runs the loop; use python-critic to judge the part."
+description: "Build one Python part of a decomposed task file in the builder-critic loop, and finish its pull request once a critic passes it. A Python part is a part whose spec's Language line is python, or, with no Language line, a part in a repository with a pyproject.toml and no Project.toml. Use when: build this Python part, take the next open part of a Python repository, build the Python part and open the PR. Reads the part's spec bundle, which its dispatcher writes — never the task file — works on a worktree, commits, and returns for a critic. After each critic round a new python-builder is spawned on the same worktree: after a FAIL it fixes the blocking defects and the other defects that the branch causes, lists the rest under Follow-up issues in the pull-request body, and returns again; after a PASS it runs python-branch-verifier and replaces the body of the draft pull request, or opens one where the branch has none. Its gate is harness test, ruff and basedpyright, and harness mutate runs its named mutants. It leaves every run longer than 5 minutes to its dispatcher, and returns one report per round, with a Verdict: line. The build-part skill dispatches it and runs the loop; use python-critic to judge the part."
 tools:
   - read
   - edit
@@ -231,9 +231,9 @@ the gate of step 7, and step 9 for the text that the fix adds, changes or makes 
 ### `Round: finish`
 
 You also get the passing critic's verdict, evidence table and *Other defects*, and the suite's
-counts. **After a PASS the code does not change.** An other defect of the passing critic that your
-branch causes and that is text only you fix; one in code goes to your caller under *Question for
-the dispatcher*. Record every other one as *`Round: fix <N>`* says; an earlier round may have
+counts. **After a PASS the code does not change**, except for a merge of `origin/main` that your
+caller gives you as the first step. An other defect of the passing critic that your branch causes
+and that is text only you fix; one in code goes to your caller under *Question for the dispatcher*. Record every other one as *`Round: fix <N>`* says; an earlier round may have
 recorded it already. Then run step 9 over the whole branch: it fixes text only, and a false line
 whose fix needs a change of code goes to your caller under *Question for the dispatcher*.
 Where you changed a file, run the gate of step 7 again and commit.
@@ -245,12 +245,13 @@ in text is yours to fix, as step 9 says; a finding that needs a change of code g
 under *Question for the dispatcher*, and the pull request waits. Its wait is the one longer than
 5 minutes that is yours, and it comes once.
 
-Then push the branch, `git push -u origin <branch>`, and open the pull request with
-`gh pr create -R <owner>/<repo> --body-file <file>`; where the branch has an open pull request,
-replace its body with `gh pr edit <NN> -R <owner>/<repo> --body-file <file>`. Write the body with
-the Write tool under `$TMPDIR/builder/<worktree name>/`; keep the `--title` free of
-backticks and `$(`. The body holds, under
-`## Critic`, the critic's verdict and evidence table; the verifier's `## Pre-PR verification`
+Then push the branch, `git push -u origin <branch>`. Where the branch has a pull request, a draft or
+an open one, open no second one: replace its body with
+`gh pr edit <NN> -R <owner>/<repo> --body-file <file>`. Leave `gh pr ready`, which ends a draft, to
+your caller. Where the branch has none, open the pull request with
+`gh pr create -R <owner>/<repo> --body-file <file>`. Write the body with the Write tool under
+`$TMPDIR/builder/<worktree name>/`; keep the `--title` free of backticks and `$(`. The body holds,
+under `## Critic`, the critic's verdict and evidence table; the verifier's `## Pre-PR verification`
 block; in GitHub code repositories, under `## Follow-up issues`, every non-blocking defect (never
 creating or editing `KNOWN_ISSUES.md` on the branch) so the dispatcher files deduplicated GitHub
 issues and queues a dedicated follow-up PR (`closes #NN`) for each actionable issue (in prose

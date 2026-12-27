@@ -51,7 +51,7 @@ label = "build, fix, finish"
 [[call]]
 caller = "build-part"
 callee = "julia-critic"
-at = "skills/build-part/SKILL.md:230"
+at = "skills/build-part/SKILL.md:256"
 effort = "high"
 label = "round 1"
 
@@ -69,7 +69,7 @@ at = "skills/build-part/SKILL.md:175"
 [[call]]
 caller = "build-part"
 callee = "python-critic"
-at = "skills/build-part/SKILL.md:230"
+at = "skills/build-part/SKILL.md:256"
 effort = "high"
 
 [[call]]
@@ -80,19 +80,19 @@ at = "skills/build-part/SKILL.md:124"
 [[call]]
 caller = "build-part"
 callee = "julia-test-runner"
-at = "skills/build-part/SKILL.md:248"
+at = "skills/build-part/SKILL.md:275"
 label = "full suite"
 
 [[call]]
 caller = "build-part"
 callee = "advisor"
-at = "skills/build-part/SKILL.md:494"
+at = "skills/build-part/SKILL.md:548"
 label = "a question"
 
 [[call]]
 caller = "build-part"
 callee = "arbitrator"
-at = "skills/build-part/SKILL.md:358"
+at = "skills/build-part/SKILL.md:409"
 label = "no convergence"
 
 [[call]]
@@ -156,5 +156,5 @@ label = "the entry"
 [[call]]
 caller = "julia-pr-shepherd"
 callee = "ci-triage"
-at = "agents/julia-pr-shepherd.md:224"
+at = "agents/julia-pr-shepherd.md:231"
 label = "red CI"

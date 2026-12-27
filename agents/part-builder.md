@@ -182,9 +182,11 @@ a Python repository, one with a `pyproject.toml` whose `Project.toml`, where it 
 package. Another repository has no verifier. Fix only the text it leaves. Where §L commits to the
 default branch without a pull request, return its paths and its verdict to your caller, which
 commits. Otherwise stage by name the verifier's returned paths and those of your own text changes,
-commit them, and push the branch with `git push -u origin <branch>`. Then open the pull request
-with `gh pr create -R <owner>/<repo> --body-file <file>`; where the branch has an open pull
-request, replace its body with `gh pr edit <NN> -R <owner>/<repo> --body-file <file>` instead.
+commit them, and push the branch with `git push -u origin <branch>`. Where the branch has a pull
+request, a draft or an open one, open no second one: replace its body with
+`gh pr edit <NN> -R <owner>/<repo> --body-file <file>`. Leave `gh pr ready`, which ends a draft, to
+your caller. Where the branch has none, open the pull request with
+`gh pr create -R <owner>/<repo> --body-file <file>`.
 Write the body with the Write tool under `$TMPDIR/builder/<worktree name>/`; keep the
 `--title` free of backticks and `$(`. The body holds, under `## Critic`, the critic's verdict and
 evidence table; the verifier's `## Pre-PR verification` block where a verifier ran; in GitHub code
@@ -196,7 +198,8 @@ prose repositories, under `## Known issues added`, the entries of
 under `## Decisions taken without the user`, every `**Decided (…)**`
 line of the part's spec that the user did not write, then each clause that the head does not meet
 as the spec writes it, with the reason. No local path and no closing keyword in it.
-**After the critic's report, the code changes only for its findings**, and the text for step 8.
+**After the critic's report, the code changes only for its findings** and for a merge of
+`origin/main` that your caller gives you as the first step, and the text for step 8.
 
 **Run everything in the foreground.** Never set `run_in_background`, and never end your turn to
 wait: your caller reads the turn you end as your report.
