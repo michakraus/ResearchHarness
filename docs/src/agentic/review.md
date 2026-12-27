@@ -55,7 +55,8 @@ round judges the resolution with the fix. After the PASS, the finish builder rep
 body of the draft. When every CI job of the finished head passes, the skill marks the pull request
 ready with `gh pr ready`. A part outside your own organisations gets a draft only after your yes. A
 part that commits to the default branch, or that ends in a merge request on GitLab, gets none.
-`build-reviewed` opens no draft: its finish opens the pull request.
+`build-reviewed` opens no draft: its finish opens the pull request. A CI job that fails there, or a
+comment of CodeRabbit that names a defect, starts one fix round; a failure after it goes to you.
 
 ## The text of a pull request
 

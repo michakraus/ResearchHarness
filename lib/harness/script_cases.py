@@ -1154,8 +1154,13 @@ ROUND_FILES = {
     "skills/build-part/evidence.md": (REMERGE_DIFF,),
     "skills/build-reviewed/SKILL.md": (
         "runs only for a pull request waits for the pull request of the finish",
+        "does not hold the finish back",
+        "Where the finish pushes to `main`, name the job in your report as not run",
         "`gh pr create for the caller`, or `gh pr edit for the caller`",
         "run that command as step 7",
+        "a failed CI job that is the part's starts one fix round",
+        "A CI job that fails after that fix",
+        "from the result of the command where you ran one",
     ),
 }
 
@@ -1321,8 +1326,13 @@ def round_evidence_cases(check: Callable[[object, str], None]) -> None:
         "skills/build-part/evidence.md": ("--remerge-diff",),
         "skills/build-reviewed/SKILL.md": (
             "waits for the pull request of the finish",
+            "does not hold the finish back",
+            "name the job in your report as not run",
             "gh pr edit for the caller",
             "run that command as step 7",
+            "a failed CI job that is the part's",
+            "A CI job that fails after that fix",
+            "from the result of the command where you ran one",
         ),
     }
     controls += [(path, words, swap(words, ""), words) for path, group in files.items() for words in group]
