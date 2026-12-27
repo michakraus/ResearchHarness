@@ -1,5 +1,5 @@
-"""Ask before a `gh api` write, except a review or a comment in an own organisation; refuse a
-`gh api` or `glab api` DELETE.
+"""Ask before a `gh api` write, except a review or a comment in an own organisation and the few
+other writes below; refuse a `gh api` or `glab api` DELETE.
 
 The check finds each `gh api` and `glab api` call as a simple command of its own
 (`shell.commands`), also behind `env`, an assignment, `rtk` or `sudo`, and works out the HTTP
@@ -18,6 +18,12 @@ GET.
     one whose owner or repository holds a character that GitHub allows in no such name, such as
     the placeholder `{owner}` or a `%`, or whose repository is `.` or `..`: the check cannot read
     the repository it goes to.
+  * **The update of a pull request's branch and the force-cancel of a run in an own organisation**:
+    pass under the same conditions for a PUT of `…/pulls/<n>/update-branch`, which merges the base
+    branch as `gh pr update-branch` does, and a POST of `…/actions/runs/<id>/force-cancel`, as
+    `gh run cancel --force` does, where `<n>` and `<id>` are digits.
+  * **The rendering of Markdown**: pass for a POST of `markdown` with no `--hostname`, which returns
+    HTML and stores nothing.
   * **A Git Data write in an own organisation**: pass for POST to `repos/<owner>/<repo>/git/blobs`,
     `…/git/trees`, `…/git/commits` and `…/git/refs`, which builds a new branch as a `git push` of
     it does: the refs endpoint only creates a ref, and a PATCH of `…/git/refs/<ref>`, which can
@@ -88,9 +94,9 @@ MOVES = frozenset({"cd", "pushd", "popd"})
 
 REPO = r"repos/[^/]+/[^/]+"
 
-# The writes a review needs, with a comment edit and a new pull request or issue, as (methods,
-# endpoint); each passes only in an own organisation
-# (`own_review_write`). Everything else asks.
+# The writes a review needs, with a comment edit, a new pull request or issue, the update of a pull
+# request's branch and the force-cancel of a run, as (methods, endpoint); each passes only in an own
+# organisation (`own_review_write`).
 REVIEW_WRITES = (
     (frozenset({"POST"}), re.compile(rf"^{REPO}/pulls/[^/]+/reviews$")),
     (frozenset({"POST", "PUT"}), re.compile(rf"^{REPO}/pulls/[^/]+/reviews/[^/]+(/events)?$")),
@@ -100,13 +106,15 @@ REVIEW_WRITES = (
     (frozenset({"POST"}), re.compile(rf"^{REPO}/commits/[^/]+/comments$")),
     (frozenset({"PATCH"}), re.compile(rf"^{REPO}/(?:pulls|issues)/comments/[^/]+$")),
     (frozenset({"POST"}), re.compile(rf"^{REPO}/(?:pulls|issues)$")),
+    (frozenset({"PUT"}), re.compile(rf"^{REPO}/pulls/[0-9]+/update-branch$")),
+    (frozenset({"POST"}), re.compile(rf"^{REPO}/actions/runs/[0-9]+/force-cancel$")),
 )
 
 # The Git Data writes that build a new branch, POST only, with the owner as group 1. An owner and a
 # repository are of the characters that GitHub allows in their names, so that no `%2F` or `..` in
 # the path names another repository.
 GIT_WRITE = re.compile(r"^repos/([A-Za-z0-9-]+)/(?!\.\.?/)[A-Za-z0-9._-]+/git/(?:blobs|trees|commits|refs)$")
-# The owner of a review or comment write as group 1, of the same characters as in GIT_WRITE.
+# The owner of a write of REVIEW_WRITES as group 1, of the same characters as in GIT_WRITE.
 OWNER = re.compile(r"^repos/([A-Za-z0-9-]+)/(?!\.\.?/)[A-Za-z0-9._-]+/")
 
 # The profile without `$RESEARCH_HARNESS_PROFILE`, below the home directory.
@@ -148,9 +156,9 @@ GRAPHQL_MESSAGE = (
 )
 
 FOREIGN_MESSAGE = (
-    "gh api {method} {endpoint} writes a review or a comment, and the check reads no repository of "
-    "an own organisation in it: an owner outside the `org` list of the profile, an owner or a "
-    "repository that is no plain name, such as a {{owner}} placeholder, or a --hostname."
+    "gh api {method} {endpoint} is a write that passes only in a repository of an own organisation, "
+    "and the check reads no such repository in it: an owner outside the `org` list of the profile, an "
+    "owner or a repository that is no plain name, such as a {{owner}} placeholder, or a --hostname."
 )
 
 
@@ -239,7 +247,7 @@ def own_git_write(method: str, endpoint: str, *, hosted: bool) -> bool:
 
 
 def own_review_write(endpoint: str, *, hosted: bool) -> bool:
-    """Whether a review or comment write goes to a repository of an own organisation on GitHub: an
+    """Whether a write of REVIEW_WRITES goes to a repository of an own organisation on GitHub: an
     owner of OWNER that the profile names, compared without case, and no `--hostname`."""
     found = OWNER.match(endpoint)
     return not hosted and found is not None and found.group(1).lower() in own_organisations()
@@ -336,7 +344,7 @@ def graphql(call: Request, cwd: str | None, others: tuple[str, ...]) -> str | No
 
 
 def decide(call: Request, cwd: str | None, others: tuple[str, ...], *, tool: str) -> str | None:
-    """None to pass, 'deny', 'ask', or 'foreign' for a review or comment write that is no
+    """None to pass, 'deny', 'ask', or 'foreign' for a write of REVIEW_WRITES that is no
     `own_review_write`, before the own Git Data writes (`own_git_write`)."""
     if call.method == "DELETE":
         return "deny"
@@ -344,7 +352,9 @@ def decide(call: Request, cwd: str | None, others: tuple[str, ...], *, tool: str
         return None
     if call.endpoint == "graphql":
         return graphql(call, cwd, others)
-    if call.method in ("GET", "HEAD") or call.endpoint.startswith("search/"):
+    # GitHub renders the text of `markdown` to HTML and stores nothing.
+    renders = call.method == "POST" and call.endpoint == "markdown" and not call.hosted
+    if renders or call.method in ("GET", "HEAD") or call.endpoint.startswith("search/"):
         return None
     for methods, pattern in REVIEW_WRITES:
         if call.method in methods and pattern.match(call.endpoint):
@@ -376,7 +386,9 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
             verdict = Verdict("ask", FOREIGN_MESSAGE.format(method=api.method, endpoint=api.endpoint))
         elif found == "ask":
             verdict = Verdict(
-                "ask", f"gh api {api.method} {api.endpoint} writes outside the review and comment endpoints."
+                "ask",
+                f"gh api {api.method} {api.endpoint} writes outside the review and comment endpoints and "
+                "the few other writes that pass, such as the update of a pull request's branch.",
             )
         else:
             verdict = PASS

@@ -1,0 +1,7 @@
+- **The update of a pull request in an own organisation runs without a dialog.** The `gh api` check
+  passes a PUT of `pulls/<n>/update-branch` and a POST of `actions/runs/<id>/force-cancel` in a
+  repository of an own organisation, as the `allow` rules pass `gh pr update-branch` and
+  `gh run cancel`, and a POST of `markdown`, which stores nothing. The settings template allows
+  `gh pr ready` and `gh pr reopen` with a `-R` or `--repo` that names an own organisation, and asks
+  when the call names a second repository or a URL. A merge, a PATCH of a pull request, the
+  dismissal of a review, and an update or a force-cancel in another repository still ask.

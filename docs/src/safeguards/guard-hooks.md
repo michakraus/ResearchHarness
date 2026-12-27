@@ -223,8 +223,8 @@ git there cannot read `~/.gitconfig`. The reason names `git -C <repository> …`
 
 ### The `gh api` check
 
-`gh_api_writes.py` asks before a `gh api` write that is not a review or a comment in an own
-organisation, and refuses a remote delete, on each shell call of every frontend.
+`gh_api_writes.py` asks before a `gh api` write that is not a review, a comment or one of the few
+other writes below, and refuses a remote delete, on each shell call of every frontend.
 
 It finds each `gh api` and `glab api` call as a simple command, also behind `env`, an assignment,
 `rtk` or `sudo`, and determines the HTTP method in the same
@@ -243,8 +243,16 @@ a repository name with a character that GitHub does not allow in it, such as a `
 repository `.` or `..`. The check reads the endpoint as `gh` gets it, without percent-decoding. A
 GraphQL query passes when it holds no mutation, or when each mutation is a review or comment
 operation, in any repository: its node IDs name no repository that the check can read. Every
-other write gets an `ask` decision, and the user sees a prompt. An edit of a comment outside an own
-organisation also asks, because the token can edit other people's comments there.
+write that this section does not pass gets an `ask` decision, and the user sees a prompt. An edit
+of a comment outside an own organisation also asks, because the token can edit other people's
+comments there.
+
+Two more writes pass in a repository of an own organisation, under the same conditions: a PUT of
+`…/pulls/<n>/update-branch`, which merges the base branch into the pull request as
+`gh pr update-branch` does, and a POST of `…/actions/runs/<id>/force-cancel`, as
+`gh run cancel --force` does. `<n>` and `<id>` must be digits. A POST of `markdown` passes with no
+`--hostname`: GitHub returns the text as HTML and stores nothing. A merge, a PATCH of a pull
+request and the dismissal of a review still ask.
 
 The check reads a GraphQL query where `gh` reads it: the text of `-f query=…`, which `gh` sends as
 it is; the file of `-F query=@<path>`; and the string `query` of the JSON object in the file of
