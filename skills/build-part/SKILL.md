@@ -428,10 +428,13 @@ is the one of this round.
 defect of any kind that the critic lists without blocking on it, when the defect has a reproducer
 that fails on the passed head, gives a wrong result inside the range of a clause, and the branch
 causes it. Spawn a fix builder with the defect as a blocking defect, then run a verify round, with
-no arbitrator before them. Spawn the finish builder only after the PASS of that round. Every other
-defect in code that the passing critic lists starts no round: one that the critic did not reproduce,
-one outside the range of every clause, and one that the branch does not cause. Pass each to the
-finish builder as a follow-up issue.
+no arbitrator before them. Spawn the finish builder only after the PASS of that round. Three kinds
+of defect in code start no round, and you pass each to the finish builder as a follow-up issue: one
+that the critic did not reproduce, which is a `not verified` doubt; one that the branch does not
+cause; and one at a magnitude outside the range that a clause states, which is a limit that the
+plan decided. Every other reproduced defect in code or in a test that the branch causes, also one
+outside every clause, stays with the finish builder: it asks for the change of code, and the
+question goes to the arbitrator with the trigger `stop after PASS`.
 
 **A round whose every blocking defect is `harness` does not count.** Repair the harness, or have it
 repaired, and run the same round again.
@@ -452,13 +455,12 @@ FAIL. A test round is a fix round whose builder writes tests and changes no code
 Write that into the part's section as
 `**Decided (dispatcher, <date>):** fix round <N> writes tests and changes no code outside the tests; every other defect that needs code is a follow-up issue`,
 commit the task file, write the bundle again, and name the line in the prompt. A verify round
-judges the tests. The FAIL
-that gets a test round does not count: not towards `second FAIL`, not towards `blocked`, and not
-towards the end of the second loop of a `fresh build`. The limit is one test round in a row: when
-the round after a test round fails again with every blocking defect `evidence`, that FAIL goes to the
-arbitrator. When the builder finds that a test fails because the code is wrong, the test round ends:
-the defect goes to the arbitrator as a `second FAIL`, or, after the FAIL of round 1, to an ordinary
-fix round.
+judges the tests. The FAIL that gets a test round does not count: not towards `second FAIL`, not
+towards `blocked`, and not towards the end of the second loop of a `fresh build`. The limit is one
+test round in a row: when the round after a test round fails again with every blocking defect
+`evidence`, that FAIL goes to the arbitrator. When the builder finds that a test fails because the
+code is wrong, the test round ends: the defect goes to the arbitrator as a `second FAIL`, or, after
+the FAIL of round 1, to an ordinary fix round.
 
 | trigger | when |
 |:--|:--|

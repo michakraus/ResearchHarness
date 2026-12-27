@@ -5,7 +5,10 @@
   does a test that shows wrong code after a verify round.
 - **`build-part` fixes a reproduced defect that a passing critic lists before the finish.** The
   defect gets a fix round and a verify round when it gives a wrong result inside the range of a
-  clause and the branch causes it. Every other listed defect in code stays a follow-up issue.
+  clause and the branch causes it. A defect in code that the critic did not reproduce, that the
+  branch does not cause, or that lies at a magnitude outside the range that a clause states becomes a
+  follow-up issue. Every other reproduced defect in code or in a test that the branch causes still
+  goes to the arbitrator, through the question of the finish builder.
 - **The `arbitrator` narrows a numerical range itself.** It does so where the failing case overflows,
   underflows or is subnormal, the plan names no application that reaches that magnitude, and the
   behaviour on `NaN` and `Inf` stays. The decision names the old and the new range, and the pull
