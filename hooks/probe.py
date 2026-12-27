@@ -8211,12 +8211,20 @@ def command_cases():
         ok=got == "deny" and "UTF-8" in output, line=f"exp deny got {got}  [guard    ]  a payload byte 0xFF"
     )
     # The `gh api` check asks, and a check before it (staging) or after it (archive) refuses: the
-    # answer is the refusal, with the reason of the check that refused.
+    # answer is the refusal, with the reason of the check that refused. The first case shows that the
+    # `gh api` part alone gives the phrase whose absence the others test.
+    asks = "gh api -X POST repos/o/r/releases -f tag_name=t"
+    payload = {"tool_name": "Bash", "tool_input": {"command": asks}, "cwd": CWD}
+    got, output = guard_run(json.dumps(payload).encode("utf-8"))
+    report(
+        ok=got == "ask" and "review and comment" in output,
+        line=f"exp ask got {got}  [guard    ]  the reason of {asks!r}: {output[:80]!r}",
+    )
     for then, reason in (
         ("git add -A", "stages files this session did not write"),
         ("git archive -o x.tar HEAD", "writes its file outside the sandbox"),
     ):
-        command = "gh api -X POST repos/o/r/issues -f title=t && " + then
+        command = f"{asks} && {then}"
         payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": CWD}
         got, output = guard_run(json.dumps(payload).encode("utf-8"))
         ok = got == "deny" and reason in output and "review and comment" not in output
