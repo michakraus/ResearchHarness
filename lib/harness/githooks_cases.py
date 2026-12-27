@@ -1441,10 +1441,13 @@ def write_stub_documenter(stub_root: pathlib.Path) -> pathlib.Path:
 def run_doctest_script(
     julia: str, pkg_dir: pathlib.Path, script: str, stub_root: pathlib.Path
 ) -> subprocess.CompletedProcess[str]:
-    """Run the extracted `Doctests` Julia script in `pkg_dir` against the stub `Documenter`."""
+    """Run the extracted `Doctests` Julia script in `pkg_dir` against the stub `Documenter`.
+
+    `--compiled-modules=existing` loads the standard libraries from the caches that Julia ships and
+    writes no cache for the fixture packages; with `no`, each run compiles REPL and Markdown again."""
     env = dict(os.environ) | {"JULIA_LOAD_PATH": f"@:{stub_root}:@stdlib"}
     return subprocess.run(
-        [julia, "--startup-file=no", "--compiled-modules=no", "--project=.", "-"],
+        [julia, "--startup-file=no", "--compiled-modules=existing", "--project=.", "-"],
         cwd=pkg_dir,
         env=env,
         input=script,
@@ -1874,9 +1877,10 @@ def verify(
     julia: str, root: pathlib.Path, profile: pathlib.Path, *, quiet: bool = True
 ) -> subprocess.CompletedProcess[str]:
     """verify-workflows.jl on the research root `root` with the profile `profile`, with `--quiet`
-    unless `quiet` is False."""
+    unless `quiet` is False. A run on the small fixture spends its time in compilation, so `-O0`
+    halves it."""
     env = dict(os.environ) | GIT | {"RESEARCH_ROOT": str(root), "RESEARCH_HARNESS_PROFILE": str(profile)}
-    return run([julia, "--startup-file=no", str(VERIFY), *(["--quiet"] if quiet else [])], env=env)
+    return run([julia, "--startup-file=no", "-O0", str(VERIFY), *(["--quiet"] if quiet else [])], env=env)
 
 
 def renamed_other() -> str:
