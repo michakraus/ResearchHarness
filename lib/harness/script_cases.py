@@ -1059,6 +1059,12 @@ EDGES_ROUTE = "1. Run `cd ~/Research/Harness`"
 FINISH_STEP = "When the finish builder reports `Verdict: PR open`"
 COMMENT_CALLS = "```bash gh api repos/<owner>/<repo>/pulls/<NN>/comments --paginate"
 SORT_COMMENTS = "The first gives one comment per thread"
+ARBITRATOR_STEP = "**5 · Two rounds without a PASS go to the arbitrator"
+# What the skill passes to the arbitrator, and the arbitrator asks for.
+ARBITRATOR_INPUTS = (
+    "each later head on which the suite, the gate or CI failed",
+    "every failure of the suite, the gate and CI",
+)
 TITLED_CREATE = "gh pr create -R <owner>/<repo> --title '<title>'"
 REVIEW_REQUEST = "gh pr comment <NN> -R <owner>/<repo> --body '@coderabbitai review'"
 PR_READY = "gh pr ready <NN> -R <owner>/<repo>"
@@ -1073,6 +1079,7 @@ ROUND_RULES = {
         "git show --remerge-diff <merge>",
         "starts no critic round",
         "the same three decide on its pushed head before",
+        "A failure in either case reopens the loop through the arbitrator",
     ),
     DRAFT_RULE: (
         "Before you spawn the critics of round 1, push the branch",
@@ -1087,6 +1094,10 @@ ROUND_RULES = {
     CRITIC_INPUTS: ("the remerge diff of that merge",),
     READ_RULE: (
         "job that a manual run skips has not passed",
+        "the run of the pull request on the same head decides it",
+        "no such run has started 10 minutes after the push",
+        "`waiting for the user — no pull-request run on <head>: <the jobs>`, and go on with the next",
+        "at the end of the 10 minutes for a run of the pull request",
         "the same failing test or error from both runs",
         "goes to the round's fix builder",
         "still holds on the head",
@@ -1098,6 +1109,7 @@ ROUND_RULES = {
         "60 minutes",
         "no CodeRabbit review took place",
         "30 minutes",
+        "or when CodeRabbit answers with the limit",
         "is later than your last request",
         "repos/<owner>/<repo>/issues/<NN>/comments",
         "does not end the wait",
@@ -1113,11 +1125,19 @@ ROUND_RULES = {
     EDGES_ROUTE: (TITLED_CREATE,),
     FINISH_STEP: (
         "every CI job of the finish head passes",
+        "the suite and the gate pass on that head too",
         "`gh pr edit for the caller` or `gh pr create for the caller`",
+        "returns the command: run it as a Bash call of its own",
         "Its success is `Verdict: PR open`",
+        "write the reason into the state cell",
     ),
     COMMENT_CALLS: ("original_commit_id, body}", "{commit_id, body}"),
-    SORT_COMMENTS: ("After the finish no round is open: send the defect to the user",),
+    SORT_COMMENTS: (
+        "The reviewed head is the `original_commit_id` of a comment",
+        "and the `commit_id` of a review",
+        "After the finish no round is open: send the defect to the user",
+    ),
+    ARBITRATOR_STEP: ARBITRATOR_INPUTS,
 }
 # The commands that the skill holds once, and the phrases that other files of the loop hold.
 ROUND_ONCE = (REVIEW_REQUEST, PR_READY, "replies -f body='fixed in <sha7>'")
@@ -1130,8 +1150,18 @@ ROUND_FILES = {
     "adapters/antigravity/UNDER-ANTIGRAVITY.md": (OVERLAY_CREATE, OVERLAY_EDIT),
     "adapters/omp/UNDER-OMP.md": (OVERLAY_CREATE, OVERLAY_EDIT),
     "agents/julia-pr-shepherd.md": ("--body '@coderabbitai review'",),
-    "agents/arbitrator.md": (REMERGE_DIFF,),
+    "agents/arbitrator.md": (REMERGE_DIFF, *ARBITRATOR_INPUTS),
     "skills/build-part/evidence.md": (REMERGE_DIFF,),
+    "skills/build-reviewed/SKILL.md": (
+        "runs only for a pull request waits for the pull request of the finish",
+        "does not hold the finish back",
+        "Where the finish pushes to `main`, name the job in your report as not run",
+        "`gh pr create for the caller`, or `gh pr edit for the caller`",
+        "run that command as step 7",
+        "a failed CI job that is the part's starts one fix round",
+        "A CI job that fails after that fix",
+        "from the result of the command where you ran one",
+    ),
 }
 
 
@@ -1197,6 +1227,23 @@ def round_evidence_cases(check: Callable[[object, str], None]) -> None:
     to_builder = ", and goes to the round's fix builder beside the critics' defects"
     issue_comments = "repos/<owner>/<repo>/issues/<NN>/comments"
     finish_ci = "every CI job of the finish head passes"
+    # The phrases that share a sentence with another rule, so each loses its own words only.
+    clauses = {
+        READ_RULE: (
+            "the run of the pull request on the same head decides it",
+            "10 minutes after the push",
+            "and go on with the next",
+            "at the end of the 10 minutes for a run of the pull request",
+            "or when CodeRabbit answers with the limit",
+        ),
+        FINISH_STEP: (
+            "the suite and the gate pass on that head too",
+            "run it as a Bash call of its own",
+            "write the reason into the state cell",
+        ),
+        SORT_COMMENTS: ("`original_commit_id` of a comment", "and the `commit_id` of a review"),
+        ARBITRATOR_STEP: ARBITRATOR_INPUTS,
+    }
     # (the file, the phrase whose paragraph changes, the change, what the problem names)
     controls: list[tuple[str, str, Callable[[str], str], str]] = [
         (BUILD_PART, READ_RULE, swap("the same failing test or error", "a failure"), "the same failing"),
@@ -1228,6 +1275,7 @@ def round_evidence_cases(check: Callable[[object, str], None]) -> None:
             "git show --remerge-diff",
             "starts no critic round",
             "the same three decide",
+            "A failure in either case",
         ),
         DRAFT_RULE: (
             "own organisations",
@@ -1239,6 +1287,7 @@ def round_evidence_cases(check: Callable[[object, str], None]) -> None:
         CRITIC_INPUTS: ("the remerge diff",),
         READ_RULE: (
             "job that a manual run skips",
+            "no pull-request run on <head>",
             "still holds on the head",
             "No critic gets",
             "outside the range",
@@ -1262,6 +1311,9 @@ def round_evidence_cases(check: Callable[[object, str], None]) -> None:
         for rule, group in sentences.items()
         for words in group
     ]
+    controls += [
+        (BUILD_PART, rule, swap(words, ""), words) for rule, group in clauses.items() for words in group
+    ]
     files = {
         **{
             f"agents/{name}.md": ("gh pr edit", "gh pr ready", "gh pr create", "--title '<title>'")
@@ -1270,8 +1322,18 @@ def round_evidence_cases(check: Callable[[object, str], None]) -> None:
         "adapters/antigravity/UNDER-ANTIGRAVITY.md": ("gh pr edit <NN>", "gh pr create", "--title"),
         "adapters/omp/UNDER-OMP.md": ("gh pr edit <NN>", "gh pr create", "--title"),
         "agents/julia-pr-shepherd.md": ("@coderabbitai review",),
-        "agents/arbitrator.md": ("--remerge-diff",),
+        "agents/arbitrator.md": ("--remerge-diff", *ARBITRATOR_INPUTS),
         "skills/build-part/evidence.md": ("--remerge-diff",),
+        "skills/build-reviewed/SKILL.md": (
+            "waits for the pull request of the finish",
+            "does not hold the finish back",
+            "name the job in your report as not run",
+            "gh pr edit for the caller",
+            "run that command as step 7",
+            "a failed CI job that is the part's",
+            "A CI job that fails after that fix",
+            "from the result of the command where you ran one",
+        ),
     }
     controls += [(path, words, swap(words, ""), words) for path, group in files.items() for words in group]
     for path, phrase, change, named in controls:

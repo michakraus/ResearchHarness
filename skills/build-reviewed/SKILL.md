@@ -95,8 +95,10 @@ minutes, spawn `julia-test-runner` on the head in the same message. **The gate o
 part** adds the spec's checks after the gate, as *The gate of a spec-delta part* in `build-part`
 says, and CI: push the branch with `git push -u origin <branch>`, then start and read its jobs as
 the *CI* item of that skill's rule on CI and CodeRabbit says. This part has no draft, so its waiter
-is `gh run watch <id> -R <owner>/<repo> --exit-status --interval 60`, one for each run. A failed
-check or CI job fails the gate.
+is `gh run watch <id> -R <owner>/<repo> --exit-status --interval 60`, one for each run. A job that
+runs only for a pull request waits for the pull request of the finish, not for the user, and does
+not hold the finish back. Where the finish pushes to `main`, name the job in your report as not run.
+A failed check or CI job fails the gate.
 
 The critic's report is finished when it holds `Verdict:` and its evidence table. Otherwise spawn a
 new critic once.
@@ -131,17 +133,23 @@ Read `git diff <base>...HEAD` once against the *Done when* and the critic's evid
 read is the last check, not a second critic: a doubt you can show with a command goes to the
 builder as a blocking defect, under 4. Then spawn a new builder with `Round: finish` and the
 critic's verdict, evidence table and *Other defects*. It finishes as the plan's §L says: a
-pull request in `Packages/` and `Experiments/`, else a push to `main`. After a push to a
-repository with CI, background `gh run watch <id> --exit-status -R <owner>/<repo> --interval 60`.
+pull request in `Packages/` and `Experiments/`, else a push to `main`. A finish builder of
+Antigravity or oh-my-pi returns a command and the blocker `gh pr create for the caller`, or `gh pr
+edit for the caller` where the pull request is open: run that command as step 7 of
+`~/.claude/skills/build-part/SKILL.md` says. After a push to a repository with CI, background
+`gh run watch <id> --exit-status -R <owner>/<repo> --interval 60`.
 
 **Before the merge, each CodeRabbit comment has an answer**, as step 7 of
 `~/.claude/skills/build-part/SKILL.md` says; for a pull request, its `gh pr checks` waiter takes
 the place of `gh run watch`. Here you sort the comments yourself, and a comment you cannot sort
-goes to the user. The pull request opens only at the finish, so a comment that names a defect starts
-one fix round after it: a new builder with `Round: fix`, your own check of the fix, as under 4, and
-a new finish. A defect that CodeRabbit finds in its review of that fix goes to the user.
+goes to the user. When the waiter returns, read each CI job too. The pull request opens only at the
+finish, so a comment that names a defect or a failed CI job that is the part's starts one fix round
+after it, one for all of them: a new builder with `Round: fix`, your own check of the fix, as under
+4, and a new finish. A CI job that fails after that fix, or a defect that CodeRabbit finds in its
+review of it, goes to the user.
 
-Write the state cell from the builder's report, and add one line to the part's section:
+Write the state cell from the builder's report, or from the result of the command where you ran one:
+`PR #NN in review`, or the reason of the failure. Add one line to the part's section:
 `**The loop:**` the rounds, each decision, and each defect the critic found, with its class. For a
 defect class that is not in `~/.claude/skills/build-part/edges.md`, write one line and send it to
 the harness through a pull request, as step 6 of `~/.claude/skills/build-part/SKILL.md` says.
