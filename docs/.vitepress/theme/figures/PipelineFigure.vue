@@ -83,7 +83,7 @@ const ARROWS: { from: string, to: string, points: Point[], label?: string, label
     :width="WIDTH"
     :height="HEIGHT"
     title="From a task to a merge"
-    desc="A task file holds the goal and the done condition. The skill plan-parts writes the spec of each part: the Done when, the decided edges and the named mutants. A builder gets the spec bundle and writes the tests, then the code. In each round the gates run: the pre-commit hook with the format, the Unicode normal form and the package load, the tests and the named mutants. When they all pass, blind critics read the spec and the branch only: two in round 1, then one per verify round. A FAIL goes back to a new builder. A PASS opens a pull request, which the verifier and CI check, and you merge it when the required checks pass. A defect of a new class goes into the edge catalogue, which the next spec reads."
+    desc="A task file holds the goal and the done condition. The skill plan-parts writes the spec of each part: the Done when, the decided edges and the named mutants. A builder gets the spec bundle and writes the tests, then the code. In each round the gates run: the pre-commit hook with the format, the Unicode normal form and the package load, the tests and the named mutants. When they all pass, blind critics read the spec and the branch only: two in round 1, then one per verify round. A FAIL goes back to a new builder. After a PASS a new builder finishes the pull request, which the verifier and CI check, and you merge it when the required checks pass. A defect of a new class goes into the edge catalogue, which the next spec reads."
   >
     <FigCard v-bind="task" accent="slate" />
     <FigCard v-bind="spec" accent="violet" />
