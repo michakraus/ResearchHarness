@@ -126,9 +126,10 @@ measures the progress from round to round. Then it chooses one move from a fixed
 `continue`, `redesign`, `test round`, `fresh build` or `park`. It returns the move, the decision
 text for the task file, a confidence, and whether the move parks the part for the user. A weaker or
 narrower clause parks, with one exception: with the move `decide`, the arbitrator narrows the range
-of magnitudes of a numerical clause where the failing case overflows, underflows or is subnormal and
-the plan names no application that reaches it. The decision states the old and the new range, and
-the pull request lists it.
+of magnitudes of a numerical clause itself when three conditions hold. The failing case overflows,
+underflows or is subnormal; neither the part nor its plan names an application that reaches a
+magnitude that the new range leaves out; and the behaviour on `NaN` and `Inf` stays as the clause
+states it. The decision states the old and the new range, and the pull request lists it.
 
 It edits nothing and does not ask the user. Use `advisor` for one question in a loop that
 converges.

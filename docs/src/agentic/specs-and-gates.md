@@ -19,9 +19,10 @@ blocks:
 2. **Decided at the edges.** What the code does at each edge that the part reaches: for a numerical
    method `NaN` and `Inf`, a zero input, both ends of the range that the clause states, an empty or
    a one-element case, the other precision. Outside that range, the plan decides only the behaviour
-   on `NaN` and `Inf`. The list of edges for each kind of part is the
-   [edge catalogue](edges.md). An edge left open is found by a critic, one per round, as a blocking
-   defect, so the planner decides each one in advance, or the part waits for you.
+   on `NaN` and `Inf`; a zero, an empty and a one-element input stay edges, whatever the range. The
+   list of edges for each kind of part is the [edge catalogue](edges.md). An edge left open is found
+   by a critic, one per round, as a blocking defect, so the planner decides each one in advance, or
+   the part waits for you.
 3. **Tests catch.** For each clause that a test covers, the [mutant](mutants.md) that the test must
    catch: "deleting the lower bound of the step factor makes the controller test fail". Without a
    named mutant, a test that passes with the feature deleted passes the loop.

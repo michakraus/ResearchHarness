@@ -191,14 +191,14 @@ to = "arbitrator"
 route = ["left+20", "x 1.5", "y 3", "right"]
 label = "second FAIL"
 label_at = 0.6
-at = "skills/build-part/SKILL.md:442"
+at = "skills/build-part/SKILL.md:444"
 
 [[edge]]
 from = "arbitrator"
 to = "fixer"
 route = ["left", "x 0", "bottom"]
 label = "a ruling, then a fix"
-at = "skills/build-part/SKILL.md:474"
+at = "skills/build-part/SKILL.md:484"
 
 [[edge]]
 from = "verdict-2"
