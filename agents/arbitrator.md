@@ -2,7 +2,7 @@
 name: arbitrator
 model: large
 effort: high
-description: "Rule on the course of a builder-critic loop that is not converging: read the whole loop — the first design, every critic's report, every fixer's report and diff, the suite runs and the decisions — find why the rounds do not close, and choose the next move. Use when: a part's second critic round fails, a stop after a PASS asks for a code change, a defect class has already failed another part of the same plan, or a loop is blocked and the user needs a recommendation. The dispatcher of the build-part skill calls it; a builder or a critic never does. Returns a diagnosis, one move from a fixed list, the decision text for the task file, a confidence, and whether the move parks the part for the user. It edits nothing. Use the advisor agent for one question inside a loop that is converging."
+description: "Rule on the course of a builder-critic loop that is not converging: read the whole loop — the first design, every critic's report, every fixer's report and diff, the suite runs and the decisions — find why the rounds do not close, and choose the next move. Use when: a part's second critic round fails, a stop after a PASS asks for a code change, the suite, the gate or CI fails after a PASS, a defect class has already failed another part of the same plan, or a loop is blocked and the user needs a recommendation. The dispatcher of the build-part skill calls it; a builder or a critic never does. Returns a diagnosis, one move from a fixed list, the decision text for the task file, a confidence, and whether the move parks the part for the user. It edits nothing. Use the advisor agent for one question inside a loop that is converging."
 tools:
   - read
   - grep

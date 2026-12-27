@@ -56,7 +56,8 @@ or `build-reviewed` to build a part.
 
 `build-part` runs the next part of a task file through the builder-critic loop. A builder agent
 does the work, and a separate critic agent with a fresh context judges it blind against the
-part's *Done when*. The loop repeats until a critic passes the part on a green test suite.
+part's *Done when*. The loop repeats until a critic passes the part on a green test
+suite and, for a part with a pull request, green CI.
 
 It loads on requests such as "build the next part", "build part D" or "run the open parts". It
 reads the parts table with `scripts/parts-table.awk`, not the whole task file. It checks each open

@@ -116,7 +116,8 @@ not converge.
 
 The arbitrator rules on the course of a builder-critic loop that does not converge. The dispatcher
 of the `build-part` skill calls it on one of four triggers: a second FAIL, a stop after a PASS
-that asks for a code change, a defect class that already failed another part, or a blocked loop.
+for a code change or for a failed suite, gate or CI job, a defect class that already failed another
+part, or a blocked loop.
 
 It reads the whole loop: every builder's and critic's report, the diffs of each round, the suite
 runs and the decisions. It gives each blocking defect a cause and measures the progress from round

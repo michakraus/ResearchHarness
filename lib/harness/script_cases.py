@@ -34,8 +34,8 @@ runs them.
   four rules, and both builders and both build skills point at it.
 - What a critic round needs: skills/build-part/SKILL.md holds the rules on the merge of
   `origin/main`, the draft pull request, and CI and CodeRabbit, and the builders, the overlays of
-  Antigravity and oh-my-pi, and the shepherd agree with them; each control that breaks one rule is
-  a problem.
+  Antigravity and oh-my-pi, the shepherd, the arbitrator and skills/build-part/evidence.md agree
+  with them; each control that breaks one rule is a problem.
 - The builder's text: no Markdown file below agents/, skills/ and instructions/ names
   `.scratch/builder/`, and none says in a "which owns" clause that `changelog-scribe` owns
   `CHANGELOG.md`.
