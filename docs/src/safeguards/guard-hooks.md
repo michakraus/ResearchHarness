@@ -232,7 +232,8 @@ way as `gh`: `-X` or `--method`; otherwise POST when a body flag is present; oth
 a word of one-letter flags as `gh` does, so `-iX PUT` and `-iXPUT` are `-i -X PUT`. A GET,
 a HEAD and a `search/…` endpoint pass. It refuses a DELETE from `gh api` or `glab api`. A call
 with a one-letter flag that the check does not know asks. Any other `glab api` call passes. A
-review, an inline comment, a reply, a comment on a pull request, an issue or a commit, an edit (PATCH) of an inline or an issue comment, and a new pull request or
+review, an inline comment, a reply, a comment on a pull request, an issue or a commit, an edit
+(PATCH) of an inline or an issue comment, and a new pull request or
 issue (POST `…/pulls`, `…/issues`) pass in a repository of an own organisation, so the review
 agents can post there, and an agent can open a pull request through the REST API when GraphQL,
 which `gh pr create` uses, fails. The endpoint must be `repos/<owner>/<repo>/…` with an `<owner>` of the profile's `org` list,
