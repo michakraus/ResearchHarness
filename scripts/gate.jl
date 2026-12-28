@@ -107,8 +107,6 @@ or the reason why the run gives no verdict. ast-grep exits 1 when it reports an 
 exits 0 and 1 both give one.
 """
 function scan_hits(code, out, err)
-    occursin("No ast-grep project configuration", err) &&
-        return "no sgconfig.yml in the repository or a directory above it"
     code in (0, 1) || return "ast-grep exited with status $code"
     occursin(r"^ERROR:"m, err) &&
         return "ast-grep could not read a file of the range"
@@ -132,10 +130,10 @@ function ast_grep(root, files, dirty, log; seconds = 60)
     isempty(files) && return nothing
     dirty === nothing && return "git cannot list the uncommitted changes"
     isempty(dirty) || return "$(join(dirty, ", ")) has uncommitted changes, so its text is not that of HEAD"
-    Sys.which("ast-grep") === nothing && return "ast-grep is not on the PATH"
-    cmd = `ast-grep scan --custom-languages allow --inspect entity --json=stream -- $files`
+    cmd = Hook.ast_grep_command(root, files)
+    cmd isa String && return cmd
     code, out, err = try
-        Hook.run_boxed(Cmd(cmd; dir = root), seconds; apart = true)
+        Hook.run_boxed(cmd, seconds; apart = true)
     catch e
         e isa Base.IOError || rethrow()
         return "ast-grep could not start"

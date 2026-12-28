@@ -246,11 +246,13 @@ under `<out-dir>`. `--quick` runs the first four only, the title of the report s
    a limit of 60 s, on the `.jl` files that this range adds or changes. The step fails when a stage
    fails or a hit of severity `error` holds a line that the range adds. A hit of severity `error`
    on other lines, and one of severity `warning` or `hint`, is information in the detail. The step
-   gives no verdict, unless a stage fails, where `ast-grep` is not on the `PATH`, cannot start,
-   finds no `sgconfig.yml`, applies no rule, fails or runs out of time, where its output is not one
-   JSON object per line, and where a `.jl` file of the range has an uncommitted change, because
+   gives no verdict, unless a stage fails, where `ast-grep` has no
+   [trusted configuration](githooks.md#pre-commit-pre-commit-jl-and-pre-commit-test-jl), is not on
+   the `PATH`, cannot start, applies no rule, fails, runs out of time, or gives output that is not
+   one JSON object per line. It also gives no verdict if a `.jl` file of the range has an uncommitted change, because
    ast-grep reads the file on disk and the verdict is on `HEAD`. A range with no `.jl` file runs no
    ast-grep, and the two stages decide.
+
 2. `format`: JuliaFormatter on the same `.jl` files. A renamed file is in the list under its new
    path, as in the `static` job of CI. A file that JuliaFormatter would change, that it cannot
    parse, or that is not on disk fails the step, and the detail names it.
