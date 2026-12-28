@@ -1,0 +1,1 @@
+- **Disable `core.fsmonitor` in `git check-ignore` probes.** The shell file-write guard passes `-c core.fsmonitor=false` to `git check-ignore` so repository config cannot spawn an fsmonitor helper during preflight checks.

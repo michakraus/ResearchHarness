@@ -16,6 +16,8 @@ under `--heading` (defaulting to `## Unreleased`, or an existing `## [Unreleased
 whitespace, holds a carriage return, is not UTF-8, or carries an unrecognised suffix in a package
 or sectioned repository stops both with exit 2, and nothing is written.
 
+An existing `CHANGELOG.md` must be a regular file.
+
 `--check BASE` reads `git diff --name-status BASE...HEAD`: a branch that changes a path below one
 of CODE, adds no fragment, and carries no `Changelog: none` commit trailer in `BASE..HEAD` exits 1,
 and names the first such path.
@@ -36,7 +38,7 @@ from collections.abc import Callable, Generator
 from typing import TypeVar, cast
 from unittest import mock
 
-from . import REPO, HarnessError, fmt, outcome
+from . import REPO, HarnessError, fmt, fsutil, outcome
 
 DIRECTORY = "changelog.d"
 HEADING = "## Unreleased"
@@ -373,19 +375,27 @@ def plan(root: pathlib.Path, env: dict[str, str] | None = None) -> tuple[list[pa
     return ordered, block
 
 
-def read_changelog(target: pathlib.Path) -> str | None:
-    """Read UTF-8 LF text of `target`, or None if absent; invalid UTF-8, CR, or read error raises."""
-    if not target.is_file():
-        return None
+def read_changelog(target: pathlib.Path) -> tuple[str, int] | None:
+    """Read UTF-8 LF text and permissions of a regular file, or None if absent."""
     try:
-        text = target.read_bytes().decode("utf-8")
+        if not stat.S_ISREG(target.lstat().st_mode):
+            raise HarnessError(f"{target.name}: not a regular file")
+        # Refuse a symlink swapped in after lstat; O_NONBLOCK avoids waiting on a swapped-in FIFO.
+        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            mode = os.fstat(f.fileno()).st_mode
+            if not stat.S_ISREG(mode):
+                raise HarnessError(f"{target.name}: not a regular file")
+            text = f.read().decode("utf-8")
+    except FileNotFoundError:
+        return None
     except OSError as exc:
         raise HarnessError(f"{target.name}: {exc.strerror or exc}") from None
     except UnicodeDecodeError:
         raise HarnessError(f"{target.name}: not UTF-8") from None
     if "\r" in text:
         raise HarnessError(f"{target.name}: holds a carriage return")
-    return text
+    return text, mode & 0o777
 
 
 def write(
@@ -399,7 +409,8 @@ def write(
     fragments."""
     validated = validate_heading(heading)
     target = root / "CHANGELOG.md"
-    existing = read_changelog(target)
+    current = read_changelog(target)
+    existing = current[0] if current is not None else None
     display_heading = target_heading(existing, validated)
     fix_heading = fix_heading_for(existing, validated)
     with fragment_directory(root) as directory:
@@ -410,14 +421,15 @@ def write(
         if not apply:
             print(f"{display_heading}\n\n{block}", end="")
             return len(ordered)
-        if existing is None:
+        if current is None:
             raise HarnessError(f"{target.name}: no such file")
+        existing, mode = current
         updated = (
             insert_sectioned(existing, sections, heading=validated)
             if sections is not None
             else insert(existing, block, heading=validated)
         )
-        target.write_bytes(updated.encode("utf-8"))
+        fsutil.write_private(target, updated.encode("utf-8"), mode=mode)
         for path in ordered:
             os.unlink(path.name, dir_fd=directory)
     print(
@@ -723,6 +735,31 @@ def selftest() -> tuple[int, int]:
                 if p.is_file() and ".git" not in p.relative_to(root).parts
             )
 
+        def unsafe_outputs() -> None:
+            # Unsafe output entries stop both modes, leaving the entry and input fragment alone.
+            other = pathlib.Path(tmp) / "other.md"
+            other.write_text("# Another document\n")
+            missing = other.with_name("missing.md")
+            for link_to in (other, missing, None):
+                root = repo()
+                output = root / "CHANGELOG.md"
+                output.unlink()
+                if link_to is None:
+                    output.mkdir()
+                else:
+                    output.symlink_to(link_to)
+                pending = fragment(root, "pending.md", "- A pending entry.\n")
+                for apply in (False, True):
+                    message = raises(lambda: write(root, apply=apply, env=env))
+                    check_(
+                        message == "CHANGELOG.md: not a regular file"
+                        and (output.is_dir() if link_to is None else output.readlink() == link_to)
+                        and pending.read_text() == "- A pending entry.\n"
+                        and other.read_text() == "# Another document\n"
+                        and not missing.exists(),
+                        f"unsafe CHANGELOG.md ({link_to}, apply={apply}) is refused without changes",
+                    )
+
         root = repo()
         before = state(root)
         runs = [quiet(lambda: write(root, apply=apply, env=env)) for apply in (False, True)]
@@ -732,6 +769,7 @@ def selftest() -> tuple[int, int]:
         )
 
         root = repo()
+        (root / "CHANGELOG.md").chmod(0o640)  # test fixture
         fa = fragment(root, "a.md", "- **A.** a.\n", "2026-01-01")
         fb = fragment(root, "b.md", "- **B.** b.\n", "2026-01-02")
         fc = fragment(root, "c.md", "- **C.** c.")
@@ -768,6 +806,7 @@ def selftest() -> tuple[int, int]:
             "--apply writes the block at the top of ## Unreleased",
         )
         check_(plan(root, env) == ([], ""), "after --apply, no fragment is left")
+        check_(fsutil.mode_of(root / "CHANGELOG.md") == 0o640, "--apply preserves changelog permissions")
 
         linked_root = repo()
         linked_dir = linked_root / DIRECTORY
@@ -827,6 +866,8 @@ def selftest() -> tuple[int, int]:
             and (root / DIRECTORY / "a.md").exists(),
             "--apply without CHANGELOG.md stops and keeps the fragment",
         )
+
+        unsafe_outputs()
 
         root = pathlib.Path(tmp) / "not-a-repository"
         (root / DIRECTORY).mkdir(parents=True)

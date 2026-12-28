@@ -923,7 +923,7 @@ def reply_line(connection: socket.socket, data: bytes) -> dict[str, Any] | None:
 
 def broker_unit_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """The broker's answers and the client's reading of a reply, in this process and with no socket
-    bound: a create whose process cannot start gets an `error` reply, also through `answer` with
+    bound: a create whose process cannot start gets an `error` reply, also through `send_reply` with
     its token on a socket pair; the create runs with GIT_TERMINAL_PROMPT=0 and without AGENTBOX;
     a request of more than LIMIT bytes, also a valid object followed by white space, gets an error
     that names the limit and starts nothing; and a reply whose `path`, `error` or `stderr` is no
@@ -931,8 +931,6 @@ def broker_unit_cases(hook: types.ModuleType, report: Callable[[object, str], No
     fields = {"hook_event_name": "WorktreeCreate", "cwd": WT_REPO, "name": "unit"}
     payload = json.dumps(fields).encode()
     absent = str(pathlib.Path(FIXTURE.name, "no-python"))
-    token = "t" * 64
-    keyed = json.dumps({**fields, "broker_token": token}).encode()
     profile = pathlib.Path(WT_PROFILE)
     try:
         with mock.patch.object(sys, "executable", absent):
@@ -947,15 +945,12 @@ def broker_unit_cases(hook: types.ModuleType, report: Callable[[object, str], No
     ours, theirs = socket.socketpair()
     with ours, theirs:
         theirs.settimeout(TIMEOUT)
-        theirs.sendall(keyed + b"\n")
-        theirs.shutdown(socket.SHUT_WR)
         try:
             with mock.patch.object(sys, "executable", absent):
-                hook.answer(ours, profile, token)
+                hook.send_reply(ours, hook.respond(payload, profile))
             outcome = "answered"
         except (OSError, TypeError) as err:
             outcome = repr(err)
-        sending = ours.gettimeout()
         ours.shutdown(socket.SHUT_WR)
         sent = theirs.recv(65536)
     line = json_object(sent.decode("utf-8", "replace"))
@@ -963,10 +958,8 @@ def broker_unit_cases(hook: types.ModuleType, report: Callable[[object, str], No
         line is not None
         and isinstance(line.get("error"), str)
         and absent in str(line["error"])
-        and "path" not in line
-        and sending == getattr(hook, "LOCAL", None),
-        f"answer sends that error as one JSON line, with a timeout of LOCAL seconds: {outcome}, {sent!r}, "
-        f"timeout {sending}",
+        and "path" not in line,
+        f"send_reply sends that error as one JSON line: {outcome}, {sent!r}",
     )
 
     runs: list[dict[str, str]] = []
@@ -1607,11 +1600,12 @@ def boxed_undo_case(hook: types.ModuleType, report: Callable[[object, str], None
     locked.mkdir(parents=True)
     (locked / "file").write_text("locked\n", encoding="utf-8")
     calls: list[str] = []
-    real_discard = hook.discard
 
-    def discard(path: pathlib.Path) -> None:
-        calls.append(f"discard {path}")
-        real_discard(path)
+    def clean() -> None:
+        calls.append(f"discard {made}")
+        with contextlib.ExitStack() as handles:
+            fd = hook.directory(made.parent, handles)
+            hook.discard(made, fd, made.stat(), pathlib.Path(WT_STAGE))
 
     def record(*args: str, **kwargs: object) -> subprocess.CompletedProcess[str]:
         del kwargs
@@ -1622,28 +1616,34 @@ def boxed_undo_case(hook: types.ModuleType, report: Callable[[object, str], None
     locked.chmod(0o500)  # not private: a directory whose file rmtree cannot remove
     try:
         with (
-            mock.patch.object(hook, "discard", discard),
             mock.patch.object(hook, "run_git", record),
             contextlib.redirect_stderr(err),
         ):
-            hook.undo(pathlib.Path(WT_REPO), made, pathlib.Path(WT_PROFILE))
+            hook.undo(pathlib.Path(WT_REPO), clean, pathlib.Path(WT_PROFILE))
     except OSError as raised:
         outcome = f"raised: {raised!r}"
     else:
         outcome = "returned"
     finally:
-        locked.chmod(0o700)  # not private: the probe's own removal of that directory
-    lines = [line for line in err.getvalue().splitlines() if str(made) in line.replace(str(locked), "")]
+        kept = list(pathlib.Path(WT_STAGES).glob(f"rollback-*/{made.name}/locked"))
+        for path in [locked, *kept]:
+            if path.is_dir():
+                path.chmod(0o700)  # not private: restoring fixture directory permissions for cleanup
+    lines = [line for line in err.getvalue().splitlines() if str(made) in line]
     report(
         outcome == "returned"
         and len(lines) == 1
         and "Permission denied" in lines[0]
-        and calls == [f"discard {made}", "worktree prune"],
+        and calls == [f"discard {made}", "worktree prune"]
+        and len(kept) == 1
+        and (kept[0] / "file").is_file(),
         f"undo where the directory it made cannot be removed writes one line that names it and the "
         f"error, runs `git worktree prune` after it, and raises nothing: {outcome}, {err.getvalue()!r}, "
         f"{calls}",
     )
     shutil.rmtree(made.parent)
+    for path in kept:
+        shutil.rmtree(path.parent.parent)
 
 
 def boxed_recorded_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
@@ -1685,30 +1685,14 @@ def boxed_recorded_cases(hook: types.ModuleType, report: Callable[[object, str],
 
 
 def boxed_device_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
-    """`same_device` with an injected stat that gives two devices, and a boxed create in this
-    process with that stat and with a ROOT that is a link: each refused with a line that
-    names its cause, with no `worktree add`, a `worktree prune` under srt, and no worktree."""
+    """Refuse mismatched devices and a symlink ROOT before running Git add."""
     profile = pathlib.Path(WT_PROFILE)
-    real_same = getattr(hook, "same_device", None)
+    real_fstat = os.fstat
+    stage_stat = pathlib.Path(WT_STAGE).stat()
 
-    def devices(path: object) -> types.SimpleNamespace:
-        return types.SimpleNamespace(st_dev=1 if str(path).startswith(WT_STAGES) else 2)
-
-    def two_devices(a: pathlib.Path, b: pathlib.Path) -> bool:
-        """The hook's `same_device` with the injected `devices`; True where the hook has none."""
-        return True if real_same is None else bool(real_same(a, b, stat=devices))
-
-    try:
-        unit: object = (
-            two_devices(pathlib.Path(WT_STAGE), pathlib.Path(WT_ROOT)),
-            None if real_same is None else real_same(pathlib.Path(WT_STAGE), pathlib.Path(WT_ROOT)),
-        )
-    except TypeError as err:
-        unit = repr(err)
-    report(
-        unit == (False, True),
-        f"same_device gives False where the injected stat gives two devices, and True on the fixture: {unit}",
-    )
+    def devices(fd: int) -> os.stat_result | types.SimpleNamespace:
+        info = real_fstat(fd)
+        return types.SimpleNamespace(st_dev=info.st_dev + 1) if os.path.samestat(info, stage_stat) else info
 
     def refused_create(
         name: str, words: tuple[str, ...], *patches: contextlib.AbstractContextManager[object]
@@ -1728,7 +1712,7 @@ def boxed_device_cases(hook: types.ModuleType, report: Callable[[object, str], N
             f"prune under srt, no worktree, an empty staging directory: {outcome}, {verbs}",
         )
 
-    two = mock.patch.object(hook, "same_device", two_devices, create=True)
+    two = mock.patch.object(os, "fstat", devices)
     refused_create("twodevices", (WT_STAGE, WT_ROOT), two)
     root_link = pathlib.Path(WT_HOME, "root-link")
     root_link.symlink_to(WT_ROOT)
@@ -1739,8 +1723,8 @@ def boxed_device_cases(hook: types.ModuleType, report: Callable[[object, str], N
 def boxed_edge_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """The decided edges of a boxed create and remove, in this process: a staging directory that is
     a link; a ROOT that is missing, which the child makes, and a ROOT below a directory that is
-    missing, which it does not make; a rename that fails, as across devices; a final path that
-    becomes a link after the rename; and a refused remove whose rename back fails."""
+    missing, which it does not make; a rename that fails, as across devices; a final directory that
+    is replaced after the rename; and a refused remove whose rename back fails."""
     profile = pathlib.Path(WT_PROFILE)
     target = pathlib.Path(FIXTURE.name, "wt-stage-target")
     target.mkdir()
@@ -1786,13 +1770,19 @@ def boxed_edge_cases(hook: types.ModuleType, report: Callable[[object, str], Non
         f"a boxed create whose worktrees' root lies in a directory that is missing makes neither: {outcome}",
     )
 
-    def exdev(self: pathlib.Path, target: pathlib.Path) -> None:
-        raise OSError(errno.EXDEV, "Invalid cross-device link", str(self), None, str(target))
+    real_rename = os.rename
+
+    def exdev(source: str, target: str, **fds: int) -> None:
+        if fds.get("dst_dir_fd") is not None and os.path.samestat(
+            os.fstat(fds["dst_dir_fd"]), pathlib.Path(WT_ROOT).stat()
+        ):
+            raise OSError(errno.EXDEV, "Invalid cross-device link", source, None, target)
+        real_rename(source, target, **fds)
 
     outcome, seen = inprocess(
         hook,
         lambda: hook.create(create("exdev"), profile=profile),
-        mock.patch.object(pathlib.Path, "rename", exdev),
+        mock.patch.object(os, "rename", exdev),
     )
     report(
         outcome.startswith("refused: ")
@@ -1806,13 +1796,14 @@ def boxed_edge_cases(hook: types.ModuleType, report: Callable[[object, str], Non
     )
 
     real_move = hook.move
-    empty = pathlib.Path(FIXTURE.name, "wt-empty")
+    replacement = pathlib.Path(WT_ROOT, "Repo-raced")
 
-    def raced(source: pathlib.Path, target: pathlib.Path) -> None:
-        real_move(source, target)
+    def raced(source: pathlib.Path, target: pathlib.Path, **fds: object) -> None:
+        real_move(source, target, **fds)
         moved = target.with_name(f"{target.name}-moved")
         target.rename(moved)
-        target.symlink_to(empty)
+        target.mkdir()
+        (target / "keep").touch()
         shutil.rmtree(moved)
 
     outcome, _ = inprocess(
@@ -1820,22 +1811,22 @@ def boxed_edge_cases(hook: types.ModuleType, report: Callable[[object, str], Non
     )
     report(
         outcome.startswith("refused: ")
-        and "Repo-raced is a symbolic link or no directory after the rename" in outcome
-        and not pathlib.Path(WT_ROOT, "Repo-raced").exists(follow_symlinks=False)
-        and not any(empty.iterdir())
+        and "Repo-raced is no longer the expected directory" in outcome
+        and (replacement / "keep").is_file()
         and stage_empty(),
-        f"a boxed create whose final path is a link after the rename: refused, the link removed and not "
-        f"followed: {outcome}",
+        f"a boxed create whose final directory is replaced after the rename leaves the replacement alone: {outcome}",
     )
+    shutil.rmtree(replacement)
+    boxed_parent_case(hook, report)
 
     stuck = pathlib.Path(WT_ROOT, "Repo-stuck")
     outcome, _ = inprocess(hook, lambda: hook.create(create("stuck"), profile=profile))
     (stuck / "change.txt").write_text("a change\n", encoding="utf-8")
 
-    def back_fails(source: pathlib.Path, target: pathlib.Path) -> None:
+    def back_fails(source: pathlib.Path, target: pathlib.Path, **fds: object) -> None:
         if str(source).startswith(WT_STAGE):
             raise hook.Refusal(f"{source} cannot be renamed to {target}: refused by the probe")
-        real_move(source, target)
+        real_move(source, target, **fds)
 
     outcome, _ = inprocess(
         hook,
@@ -1868,6 +1859,42 @@ def boxed_edge_cases(hook: types.ModuleType, report: Callable[[object, str], Non
     boxed_swap_case(hook, report)
 
 
+def boxed_parent_case(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
+    """Rollback still addresses the original parent after its pathname changes."""
+    root = pathlib.Path(WT_ROOT)
+    aside = root.with_name("original-worktrees")
+    final = root / "Repo-rollback"
+    old_final = aside / final.name
+    profile = pathlib.Path(WT_PROFILE)
+    real_git = hook.git
+
+    def refuse_repair(*args: str, **kwargs: object) -> str:
+        if args == ("worktree", "repair", str(final)):
+            root.rename(aside)
+            final.mkdir(parents=True)
+            (final / "keep").touch()
+            raise hook.Refusal("repair refused by the probe")
+        return real_git(*args, **kwargs)
+
+    try:
+        outcome, _ = inprocess(
+            hook,
+            lambda: hook.create(create("rollback"), profile=profile),
+            mock.patch.object(hook, "git", refuse_repair),
+        )
+        report(
+            outcome == "refused: repair refused by the probe"
+            and (final / "keep").is_file()
+            and not old_final.exists()
+            and stage_empty(),
+            f"create rollback cleans up through the pinned worktree root: {outcome}",
+        )
+    finally:
+        if aside.is_dir():
+            shutil.rmtree(root)
+            aside.rename(root)
+
+
 def boxed_swap_case(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """A boxed remove whose staged worktree becomes a link to another worktree right after the
     rename, as a process that a config started could make it: refused before any git runs on the
@@ -1883,8 +1910,8 @@ def boxed_swap_case(hook: types.ModuleType, report: Callable[[object, str], None
     ]
     real_move = hook.move
 
-    def swapped(source: pathlib.Path, target: pathlib.Path) -> None:
-        real_move(source, target)
+    def swapped(source: pathlib.Path, target: pathlib.Path, **fds: object) -> None:
+        real_move(source, target, **fds)
         if target == staged:
             target.rename(aside)
             target.symlink_to(victim)
@@ -2405,8 +2432,8 @@ def boxed_gone_case(hook: types.ModuleType, report: Callable[[object, str], None
     gone = pathlib.Path(WT_ROOT, "Repo-gone")
     inprocess(hook, lambda: hook.create(create("gone"), profile=profile))
 
-    def vanish(source: pathlib.Path, target: pathlib.Path) -> None:
-        real_move(source, target)
+    def vanish(source: pathlib.Path, target: pathlib.Path, **fds: object) -> None:
+        real_move(source, target, **fds)
         if target.parent == stage:
             srt_away()
         else:
@@ -2452,8 +2479,8 @@ def boxed_norepair_case(hook: types.ModuleType, report: Callable[[object, str], 
     if kept.is_dir():
         (kept / "change.txt").write_text("a change\n", encoding="utf-8")
 
-    def back_gone(source: pathlib.Path, target: pathlib.Path) -> None:
-        real_move(source, target)
+    def back_gone(source: pathlib.Path, target: pathlib.Path, **fds: object) -> None:
+        real_move(source, target, **fds)
         if source.parent == stage:
             srt_away()
 
@@ -2489,8 +2516,8 @@ def boxed_prune_case(hook: types.ModuleType, report: Callable[[object, str], Non
     refusal of the repair, `undo` raises nothing, and one stderr line names the prune."""
     real_discard = hook.discard
 
-    def discard_then_gone(path: pathlib.Path) -> None:
-        real_discard(path)
+    def discard_then_gone(*args: object) -> None:
+        real_discard(*args)
         srt_away()
 
     err = io.StringIO()
@@ -2548,15 +2575,18 @@ def failure_unit_cases(hook: types.ModuleType, report: Callable[[object, str], N
     for first in (hook.Refusal("`git worktree remove` exited 128"), timeout):
         err = io.StringIO()
         with (
-            mock.patch.object(hook, "stage_of", return_value=pathlib.Path("/stage")),
+            mock.patch.object(hook, "stage_of", return_value=(pathlib.Path("/stage"), 0)),
             mock.patch.object(hook, "move"),
-            mock.patch.object(hook, "moved"),
+            mock.patch.object(hook, "named_directory"),
+            mock.patch.object(os, "fstat", return_value=None),
             mock.patch.object(hook, "git", side_effect=["", first]),
             mock.patch.object(hook, "run_git", side_effect=subprocess.TimeoutExpired(["git", "repair"], 60)),
             contextlib.redirect_stderr(err),
         ):
             try:
-                hook.staged_remove(repo, pathlib.Path("/root/Repo-x"), pathlib.Path(WT_PROFILE))
+                hook.staged_remove(
+                    repo, pathlib.Path("/root/Repo-x"), pathlib.Path(WT_PROFILE), (0, None), None
+                )
                 raised: object = None
             except (hook.Refusal, subprocess.TimeoutExpired) as error:
                 raised = error
@@ -3851,6 +3881,28 @@ def tcp_request(port: int, data: bytes, end: bytes = b"\n") -> dict[str, Any] | 
         return None
 
 
+def tcp_admission_case(add: Callable[[tuple[object, str]], None], port: int, token: str) -> None:
+    """A partial frame expires, and a valid request can finish while it is still open."""
+    payload = json.dumps({"hook_event_name": "WorktreeCreate", "broker_token": token}).encode()
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1) as partial:
+            partial.sendall(b"{")
+            with socket.create_connection(("127.0.0.1", port), timeout=1) as valid:
+                reply = reply_line(valid, payload + b"\n")
+            partial.settimeout(5)
+            expired = partial.recv(1) == b""
+    except OSError as err:
+        add((False, f"broker admission did not reply or expire a partial frame: {err}"))
+        return
+    add(
+        (
+            reply is not None and reply.get("path") == TCP_PATH,
+            "a partial frame does not delay a valid request",
+        )
+    )
+    add((expired, "the broker closes a partial frame by its short handshake deadline"))
+
+
 def tcp_session_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """A TCP broker in this process, whose boxed child is a stub that records its stdin and replies
     TCP_PATH, with the probe's process ID as its parent until the cases in a thread end: the
@@ -3886,6 +3938,7 @@ def tcp_session_cases(hook: types.ModuleType, report: Callable[[object, str], No
                     f"a TCP broker's listener is bound at 127.0.0.1:{port}: {names}",
                 )
             )
+            tcp_admission_case(results.append, port, token)
             tcp_token_cases(results.append, port, token, inputs)
             tcp_tunnel_cases(results.append, port, token)
             finished.append(True)
@@ -4874,6 +4927,39 @@ def sweep_run(
         return None
 
 
+def linked_metadata_cases(report: Callable[[object, str], None]) -> None:
+    """Sweep judgment and direct removal refuse redirected metadata before starting Git."""
+    hook = load_module("worktree_linked_metadata", WORKTREE)
+    tree = pathlib.Path(SW_ROOT, "Repo-old").resolve()
+    admin = pathlib.Path(SW_REPO, ".git", "worktrees", tree.name).resolve()
+    for path in (admin.parent, admin, admin / "commondir", admin / "gitdir"):
+        original = path.with_name(f"{path.name}-saved")
+        is_dir = path.is_dir()
+        path.rename(original)
+        path.symlink_to(original, target_is_directory=is_dir)
+        try:
+            with (
+                mock.patch.object(hook, "ROOT", tree.parent),
+                mock.patch.object(hook, "RESEARCH", tree.parent.parent),
+                mock.patch.object(
+                    hook, "run_git", return_value=subprocess.CompletedProcess([], 1, "", "")
+                ) as git,
+            ):
+                found = hook.judge(tree, time.time())
+                try:
+                    hook.remove({"worktree_path": str(tree)})
+                    why = ""
+                except hook.Refusal as err:
+                    why = str(err)
+            report(
+                found.kind == "kept" and str(path) in found.why and str(path) in why and not git.called,
+                f"sweep and removal refuse a symlink at {path} before Git: {found.why!r}, {why!r}",
+            )
+        finally:
+            path.unlink()
+            original.rename(path)
+
+
 def worktree_sweep_cases() -> tuple[int, int]:
     """`worktree.py`'s command-line forms: `add <name>` and `remove <path>` on the fixture of
     `worktree_fixture`, wrong arguments, and `sweep` on the fixture of `sweep_fixture`: the dry run
@@ -4918,6 +5004,7 @@ def worktree_sweep_cases() -> tuple[int, int]:
         )
 
     sweep_fixture()
+    linked_metadata_cases(report)
     proc = sweep_run(("sweep",))
     lines = proc.stdout.splitlines() if proc is not None else []
     listed = {words[1]: words[0] for words in (line.split() for line in lines[:-1])}
@@ -7909,7 +7996,7 @@ def eval_script_cases(report: Callable[..., None]) -> None:
     ):
         got = [
             simple.words
-            for simple in shell.builtin_commands(shell.scripts(shell.lex(command)))
+            for simple in shell.builtin_commands(shell.scripts(shell.lex(command))[0])
             if simple.words[0] != "eval"
         ]
         report(ok=got == expected, line=f"exp {expected} got {got}  [eval     ]  {command!r}")
@@ -8329,6 +8416,35 @@ def mib_cases():
     return total, wrong
 
 
+def fsmonitor_ignore_cases(report: Callable[..., None]) -> None:
+    """`git check-ignore` probes disable `core.fsmonitor` before `-C`."""
+    sys.path.insert(0, HOOKS)
+    try:
+        write_guard: Any = importlib.import_module("guard.no_shell_file_write")
+    finally:
+        sys.path.remove(HOOKS)
+    seen: list[list[str]] = []
+
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        seen.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout=b"a.log\0", stderr=b"")
+
+    with (
+        mock.patch.object(write_guard.shutil, "which", return_value="/usr/bin/git"),
+        mock.patch.object(write_guard.subprocess, "run", side_effect=fake_run),
+    ):
+        alone = write_guard.ignored_alone("/repo", "a.log")
+        batch = write_guard.asked_together("/repo", {"/repo/a.log": b"a.log"})
+    expected = [
+        ["/usr/bin/git", "-c", "core.fsmonitor=false", "-C", "/repo", "check-ignore", "-q", "a.log"],
+        ["/usr/bin/git", "-c", "core.fsmonitor=false", "-C", "/repo", "check-ignore", "--stdin", "-z"],
+    ]
+    report(
+        ok=alone is True and batch == {"/repo/a.log": True} and seen == expected,
+        line=f"exp {expected} got {seen}  [fsmonitor]  git check-ignore disables core.fsmonitor",
+    )
+
+
 def command_cases():
     """The guard on each record of the corpus, and on the edges that a line of it cannot hold; the
     commands of 1 MiB are the group `mib` (mib_cases)."""
@@ -8347,6 +8463,7 @@ def command_cases():
     launcher_cases(report)
     quoted_reserved_cases(report)
     eval_script_cases(report)
+    fsmonitor_ignore_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.
