@@ -57,12 +57,13 @@ and a regex escapes the metacharacters of the home path.
 
 `bwrap_args` gives the static arguments of `bwrap` for one job, in this order: BWRAP_START, which
 makes new namespaces of every kind but the network, ends the job with its unit, and mounts a new
-/proc, the host's /dev, /sys read-only and a new /tmp; `--ro-bind-try` of each path of
+/proc, a private /dev and devpts, /sys read-only and a new /tmp; `--ro-bind-try` of each path of
 `linux_read`; for each entry of `linux_links` as the host has it (`LinuxRoot`, `linux_root`)
 `--symlink` of its target for a link and `--ro-bind` for a directory; `--tmpfs` of the home; then
 `--ro-bind-try` of each read path and read file, `--bind-try` of each write path, write file and
 `linux_write` path with `--bind` of each pin (`pins`) among them (`writable`), `--ro-bind` of
-each write deny, and `--bind-try` of each file written back. Of the job's lists it takes only a
+each write deny, `--bind-try` of each file written back, and for Kaimon optional device binds of
+individual GPU nodes present at render time. Of the job's lists it takes only a
 `~/` path, `~` becoming `home`, and `$HARNESS` and a path below it, `$HARNESS` becoming the
 profile's `harness`: an absolute path, the root `/`, the `$DARWIN` tokens, MACOS_LIBRARY and
 every path below it are macOS's, and `pty`, `network` and `unix_sockets` give no argument, so the
@@ -164,6 +165,7 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Sequence
 from typing import cast
+from unittest import mock
 
 from . import REPO, HarnessError
 from .fsutil import Case
@@ -192,7 +194,7 @@ NETWORKS = ("open", "loopback")
 TOP_KEYS = ("deny_operations", "deny_services", "linux_read", "linux_links", "job")
 TOKENS = ("$DARWIN_USER_TEMP_DIR", "$DARWIN_USER_CACHE_DIR", "$HARNESS")
 # The first arguments of `bwrap` for every job: new namespaces of every kind but the network, the
-# end of the job with its unit, a new /proc, the host's devices, /sys read-only, and a new tmpfs
+# end of the job with its unit, a new /proc and /dev, /sys read-only, and a new tmpfs
 # at JOB_TMP, the job's own /tmp, which hides the sockets and files of the host's /tmp.
 JOB_TMP = "/tmp"  # noqa: S108 -- the mount point of the job's own tmpfs, not a file in the host's /tmp
 BWRAP_START = (
@@ -201,8 +203,7 @@ BWRAP_START = (
     "--die-with-parent",
     "--proc",
     "/proc",
-    "--dev-bind",
-    "/dev",
+    "--dev",
     "/dev",
     "--ro-bind",
     "/sys",
@@ -669,6 +670,19 @@ def writable(
     return group
 
 
+def gpu_devices(dev: pathlib.Path = pathlib.Path("/dev")) -> list[pathlib.Path]:
+    """The host device nodes for CUDA and ROCm compute, without binding a device directory."""
+    candidates = [
+        dev / "nvidiactl",
+        dev / "nvidia-uvm",
+        dev / "nvidia-uvm-tools",
+        dev / "kfd",
+        *(p for p in dev.glob("nvidia*") if re.fullmatch(r"nvidia[0-9]+", p.name)),
+        *(p for p in dev.glob("dri/renderD*") if re.fullmatch(r"renderD[0-9]+", p.name)),
+    ]
+    return sorted(p for p in candidates if not p.is_symlink() and p.is_char_device())
+
+
 def bwrap_args(
     policy: DaemonPolicy, job: str, home: pathlib.Path, root: LinuxRoot, harness: pathlib.Path | None = None
 ) -> tuple[str, ...]:
@@ -697,6 +711,7 @@ def bwrap_args(
         ),
         *bind("--ro-bind", denies),
         *bind("--bind-try", back),
+        *bind("--dev-bind-try", gpu_devices() if job == "kaimon" else ()),
     ]
     for a in args:
         if "\n" in a:
@@ -1270,8 +1285,7 @@ ROOT = LinuxRoot((("/bin", "usr/bin"), ("/lib", "usr/lib")), ("/lib64",))
 # The arguments that every job's list starts with, joined by spaces, as the decision of the
 # namespaces and the system mounts writes them, and their number.
 BWRAP_HEAD = (
-    "--unshare-all --share-net --die-with-parent --proc /proc --dev-bind /dev /dev --ro-bind /sys /sys "
-    "--tmpfs /tmp"
+    "--unshare-all --share-net --die-with-parent --proc /proc --dev /dev --ro-bind /sys /sys --tmpfs /tmp"
 )
 HEAD = BWRAP_HEAD.count(" ") + 1
 
@@ -1382,11 +1396,43 @@ def bwrap_cases(case: Case, policy: DaemonPolicy) -> None:
     case("two calls give the same arguments", ok=a == bwrap_args(load(POLICY), "kaimon", HOME, ROOT))
 
 
+def bwrap_device_cases(case: Case, policy: DaemonPolicy, root: pathlib.Path) -> None:
+    """GPU binds use only the named compute nodes, even on a host with other devices."""
+    dev = root / "dev"
+    (dev / "pts").mkdir(parents=True)
+    (dev / "dri").mkdir()
+    nodes = ("dri/renderD128", "kfd", "nvidia0", "nvidia-uvm", "nvidia-uvm-tools", "nvidiactl")
+    other = ("pts/0", "tty0", "dri/card0", "nvidia-modeset", "nvidia1backup")
+    for name in (*nodes, *other):
+        (dev / name).touch()
+    (dev / "nvidia1").symlink_to("nvidia0")
+    (dev / "nvidia2").touch()
+
+    def fixture_device(p: pathlib.Path) -> bool:
+        return p.is_file() and p.name != "nvidia2"
+
+    with mock.patch.object(pathlib.Path, "is_char_device", fixture_device):
+        devices = gpu_devices(dev)
+    with mock.patch(f"{__name__}.gpu_devices", return_value=devices):
+        args = bwrap_args(policy, "kaimon", HOME, ROOT)
+    expected = sorted(str(dev / name) for name in nodes)
+    case(
+        "kaimon binds individual compute devices after the private /dev",
+        ok="--dev-bind" not in args
+        and binds(args, "--dev-bind-try") == expected
+        and all(triple(args, "--dev-bind-try", p) >= HEAD for p in expected),
+    )
+
+
 def bwrap_update_cases(case: Case, policy: DaemonPolicy) -> None:
     """The arguments of julia-update, and of a harness outside ~/Research."""
     a = bwrap_args(policy, "kaimon", HOME, ROOT)
     u = bwrap_args(policy, "julia-update", HOME, ROOT)
     u_text = "\n".join(u)
+    case(
+        "julia-update starts with a private /dev and binds no extra devices",
+        ok=" ".join(u[:HEAD]) == BWRAP_HEAD and not ({"--dev-bind", "--dev-bind-try"} & set(u)),
+    )
     case(
         "julia-update binds ~/.juliaup, ~/.julia/juliaup and ~/.cache/julia-update for writing",
         ok=all(
@@ -3639,6 +3685,7 @@ def selftest() -> tuple[int, int]:
         bad_cases(case, root / "bad")
         linux_bad_cases(case, root / "bad")
         bwrap_cases(case, policy)
+        bwrap_device_cases(case, policy, root)
         bwrap_update_cases(case, policy)
         bwrap_pin_cases(case, policy)
         bwrap_edge_cases(case, policy)
