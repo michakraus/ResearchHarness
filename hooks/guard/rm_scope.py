@@ -34,7 +34,8 @@ In a directory other than the call's, Antigravity lifts git out of its sandbox o
 form. A `-C` whose directory the check
 cannot know, such as one with a variable or a glob, leaves git outside every worktree.
 
-A command that mentions `rm` or `merge` and cannot be read asks. An operand or a `git rm` or
+A command that mentions `rm` or `merge` and cannot be read asks, as does one with a script left
+unread at the script depth limit. An operand or a `git rm` or
 `git merge` that only the call's working directory resolves is denied when the call names none.
 """
 
@@ -45,7 +46,18 @@ from pathlib import Path, PurePosixPath
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .paths import Place, place
 from .path_list import READ_ONLY, SUBSTITUTION, inner_texts, substitution_bodies
-from .shell import DEPTH, Simple, Tokens, builtin_commands, cut_heredocs, flow, joined, program, readings
+from .shell import (
+    DEPTH,
+    Simple,
+    Tokens,
+    builtin_commands,
+    cached_readings,
+    cut_heredocs,
+    flow,
+    joined,
+    program,
+    readings,
+)
 
 HOME = str(Path.home().resolve())
 ROOT = Path(HOME, "Research").resolve()
@@ -96,6 +108,7 @@ CHANGED_PATH = (
 )
 
 UNREADABLE = "rm-scope could not read a command that mentions rm or merge."
+SCRIPT_LIMIT = "rm-scope could not inspect all nested scripts. Reduce the nesting or review the command."
 
 UNKNOWN_DIRECTORY = (
     "`{segment}` removes a relative path, but the check cannot determine the working directory. "
@@ -424,12 +437,12 @@ def command_may_change(simple: Simple, depth: int = DEPTH) -> bool:
         if not bodies:
             return True
         for body in bodies:
-            read = readings(cut_heredocs(body), nested=True)
-            if read is None:
+            read = cached_readings(cut_heredocs(body), nested=True)
+            if read is None or read.limited:
                 return True
             if any(
                 command_may_change(inner, depth - 1)
-                for inner_tokens in read
+                for inner_tokens in read.tokens
                 for inner in builtin_commands(inner_tokens)
             ):
                 return True
@@ -584,15 +597,18 @@ def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verd
     body that `mentions` a removal costs its length and BODY_COST once for each such directory from
     `budget`, the BODY_BYTES of the call, as each script that bodies_of reads costs it once; past
     it, the check asks (TOO_MANY_BODIES)."""
+    read = cached_readings(cut_heredocs(command), nested=True)
+    # The outer text cannot rule out a removal in a script we did not read.
+    limit = Verdict("ask", SCRIPT_LIMIT) if read is not None and read.limited else PASS
     if not mentions(command):
-        return PASS
-    read = readings(cut_heredocs(command), nested=True)
+        return limit
     if read is None:
         return Verdict("ask", UNREADABLE)
     bodies = [body for body in bodies_of(command, DEPTH, budget) if mentions(body)] if depth > 0 else []
     over = budget[0] < 0
     reached: list[Cwd] | None = list(cwds) if bodies and not over else None
-    verdicts = [decide(tokens, cwd, reached) for tokens in read for cwd in cwds]
+    verdicts = [decide(tokens, cwd, reached) for tokens in read.tokens for cwd in cwds]
+    verdicts.append(limit)
     if over:
         verdicts.append(Verdict("ask", TOO_MANY_BODIES))
     elif reached is not None:
