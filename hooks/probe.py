@@ -6275,11 +6275,13 @@ class AgyFixture:
         self.settings: Any = frontends.adapter("claude").settings_template(
             self.dummy, FIXTURE.name + "/no-network.toml"
         )
-        self.rules: dict[str, list[str]] = self.adapter.render_permissions(self.settings, self.dummy)[0]
+        self.rules: dict[str, list[str]] = self.adapter.render_permissions(
+            self.settings, self.dummy, pathlib.Path(self.dummy.home) / ".gemini"
+        )[0]
 
     def rendered(self, home: str) -> str:
         """The path list that the adapter renders for the home `home`."""
-        return str(self.adapter.guard_paths(replace(self.dummy, home=home)))
+        return str(self.adapter.guard_paths(replace(self.dummy, home=home), pathlib.Path(home) / ".gemini"))
 
     def home(self, name: str, paths: str | None = "", excluded: str | None = None) -> str:
         """A fixture home `name` with a copy of the guard package and the path list `paths`: the
@@ -6356,7 +6358,9 @@ def agy_worktree_grant_cases(report: AgyReport, fixture: AgyFixture, home: str) 
     """The worktree hook rule of the allow rules rendered for the home `home` matches each worktree
     hook line of the corpus exactly when its record says that the guard lifts it: a lifted line
     runs with no prompt, and the rule grants no other line that names the hook."""
-    rules = fixture.adapter.render_permissions(fixture.settings, replace(fixture.dummy, home=home))[0]
+    rules = fixture.adapter.render_permissions(
+        fixture.settings, replace(fixture.dummy, home=home), pathlib.Path(home) / ".gemini"
+    )[0]
     rule = fixture.adapter.worktree_rule(home)
     report(ok=rule in rules["allow"], line=f"exp True got {rule in rules['allow']}  [agy-grant]  {rule}")
     for record in agy_records(home):
