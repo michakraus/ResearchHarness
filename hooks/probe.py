@@ -8329,6 +8329,35 @@ def mib_cases():
     return total, wrong
 
 
+def fsmonitor_ignore_cases(report: Callable[..., None]) -> None:
+    """`git check-ignore` probes disable `core.fsmonitor` before `-C`."""
+    sys.path.insert(0, HOOKS)
+    try:
+        write_guard: Any = importlib.import_module("guard.no_shell_file_write")
+    finally:
+        sys.path.remove(HOOKS)
+    seen: list[list[str]] = []
+
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        seen.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout=b"a.log\0", stderr=b"")
+
+    with (
+        mock.patch.object(write_guard.shutil, "which", return_value="/usr/bin/git"),
+        mock.patch.object(write_guard.subprocess, "run", side_effect=fake_run),
+    ):
+        alone = write_guard.ignored_alone("/repo", "a.log")
+        batch = write_guard.asked_together("/repo", {"/repo/a.log": b"a.log"})
+    expected = [
+        ["/usr/bin/git", "-c", "core.fsmonitor=false", "-C", "/repo", "check-ignore", "-q", "a.log"],
+        ["/usr/bin/git", "-c", "core.fsmonitor=false", "-C", "/repo", "check-ignore", "--stdin", "-z"],
+    ]
+    report(
+        ok=alone is True and batch == {"/repo/a.log": True} and seen == expected,
+        line=f"exp {expected} got {seen}  [fsmonitor]  git check-ignore disables core.fsmonitor",
+    )
+
+
 def command_cases():
     """The guard on each record of the corpus, and on the edges that a line of it cannot hold; the
     commands of 1 MiB are the group `mib` (mib_cases)."""
@@ -8347,6 +8376,7 @@ def command_cases():
     launcher_cases(report)
     quoted_reserved_cases(report)
     eval_script_cases(report)
+    fsmonitor_ignore_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.
