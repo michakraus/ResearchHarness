@@ -25,13 +25,16 @@ sets `core.hooksPath`, in any case. The value of an option that takes one, such 
     `git log --name-only <source> --not refs/remotes/<remote>/<branch>`. So a branch that the
     remote already holds under another name still counts in full against `main`. A merge counts
     with the paths that it changes against every parent (`--diff-merges=dense-combined`), so a
-    merge of the default branch into a maintenance branch adds no path. A refspec's source is the
-    part before `:`, with a leading `+` removed, and an empty source before a destination deletes
+    merge of the default branch into a maintenance branch adds no path to the commit scan. The
+    source tree must also change only maintenance paths relative to the destination. A refspec's
+    source is the part before `:`, with a leading `+` removed; an empty source before a destination deletes
     and pushes nothing; its destination is the part after `:`, without `refs/heads/`, or without
     a `:` the branch of the source's name, the current branch for `HEAD`. With no refspec, the
     source is `HEAD` and the destination is the one of `@{push}`.
   * **A push whose commits the check cannot tell**: deny, with the reason. That is a push with
-    `--all`, `--mirror`, `--tags` or `--branches`; the matching refspec `:`; a source or
+    `--all`, `--mirror`, `--tags`, `--branches` or `--follow-tags` (including abbreviations);
+    configured tag following or mirroring; a remote selected only through `--repo`;
+    the matching refspec `:`; a source or
     destination with a glob, a brace, `$` or a backtick, or one that starts with `-`; a
     destination that is no branch, as a tag; a destination with no remote-tracking ref, as a new
     branch; a refspec without `:` where `push.default` is `upstream` or `tracking` or the remote
@@ -60,7 +63,6 @@ from .git_writes import (
     git,
     is_git,
     located,
-    positional,
     repository_of,
     subcommand,
     valued,
@@ -76,7 +78,7 @@ SHORTEST = "--no-veri"
 MAINTENANCE = (".githooks/", ".github/")
 MAINTENANCE_FILES = ("codecov.yml",)
 # The options of `git push` that push refs that no refspec names.
-UNNAMED = ("--all", "--mirror", "--tags", "--branches")
+UNNAMED = ("--all", "--mirror", "--tags", "--branches", "--follow-tags")
 # The long options of `git commit` that take the next word as their value; git also takes a unique
 # prefix of each.
 COMMIT_VALUED = (
@@ -196,15 +198,32 @@ def commit_flag(arguments: list[str]) -> str | None:
     return None
 
 
-def push_flag(arguments: list[str]) -> str | None:
-    """The argument of `git push <arguments>` that skips the hook, or None; the value of an option
-    (`git_writes.valued`) is no option."""
-    for index, argument in enumerate(arguments):
+def push_arguments(arguments: list[str]) -> tuple[list[str], list[str]]:
+    """Separate option tokens from the remote and refspecs, skipping option values."""
+    options: list[str] = []
+    named: list[str] = []
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        index += 1
         if argument == "--":
-            return None
-        if is_no_verify(argument) and (index == 0 or not valued(arguments[index - 1])):
-            return argument
-    return None
+            named.extend(arguments[index:])
+            break
+        if not argument.startswith("-") or argument == "-":
+            named.append(argument)
+            continue
+        options.append(argument)
+        if argument.startswith("--"):
+            index += int(valued(argument))
+        elif argument.find("o") == len(argument) - 1:
+            index += 1
+    return options, named
+
+
+def push_flag(arguments: list[str]) -> str | None:
+    """The option of `git push <arguments>` that skips the hook, or None."""
+    options, _ = push_arguments(arguments)
+    return next((option for option in options if is_no_verify(option)), None)
 
 
 def push_tracking(directory: str) -> str | None:
@@ -224,16 +243,32 @@ def remote_of(tracking: str, directory: str) -> str | None:
     return max(names, key=len) if names else None
 
 
-def pushes_more(remote: str, directory: str) -> str | None:
-    """Why a `git push` to `remote` that names no refspec can push more than the current branch:
-    `push.default` is `matching`, or the remote has a `remote.<name>.push` refspec; None when it
-    cannot."""
+def push_config_risk(
+    remote: str, directory: str, *, implicit_remote: bool, implicit_refspec: bool
+) -> str | None:
+    """Why push configuration can add targets, or None if the check can use its usual analysis.
+
+    With no named remote, a tracking ref is not enough to identify the remote: a fetch
+    refspec can put a remote's refs under another name. Check all mirror settings then.
+    """
     listed = git(directory, "config", "--list", "-z")
     if listed is None:
         return "`git config` fails in the repository."
     settings = [entry.partition("\n") for entry in listed.split("\0")]
+    keys = {key for key, _, _ in settings}
+    for key in sorted(keys):
+        mirror = (
+            implicit_refspec
+            and key.startswith("remote.")
+            and key.endswith(".mirror")
+            and (implicit_remote or key == f"remote.{remote}.mirror")
+        )
+        if (mirror or key == "push.followtags") and git(
+            directory, "config", "--type=bool", "--get", key
+        ) != "false\n":
+            return f"The check cannot rule out additional refs from `{key}`."
     mapped = f"remote.{remote}.push".lower()
-    if any(
+    if implicit_refspec and any(
         (key.lower() == "push.default" and value == "matching") or key.lower() == mapped
         for key, _, value in settings
     ):
@@ -288,23 +323,38 @@ def destination(source: str, target: str | None, directory: str) -> str | None:
     return None if target.startswith("refs/") else target
 
 
+def push_option_risk(options: list[str], *, implicit_remote: bool) -> str | None:
+    """Why options prevent the check from enumerating the targets, or None."""
+    for option in options:
+        if not option.startswith("--"):
+            continue
+        name = option.partition("=")[0]
+        if any(bulk.startswith(name) for bulk in UNNAMED):
+            return f"`{name}` can push refs that no refspec names."
+        if implicit_remote and "--repo".startswith(name):
+            return "The check cannot determine the remote selected by `--repo`."
+    return None
+
+
 def targets_of(arguments: list[str], directory: str) -> list[tuple[str, str]] | str:
     """The (source, remote-tracking ref of its destination) of each refspec of `git push
     <arguments>`, or the reason that the check cannot tell them (`unreadable`). A refspec with an
     empty source and a destination deletes and pushes nothing."""
-    unnamed = next((argument for argument in arguments if argument in UNNAMED), None)
-    if unnamed is not None:
-        return f"`{unnamed}` pushes refs that no refspec names."
-    named = positional(arguments)
+    options, named = push_arguments(arguments)
+    reason = push_option_risk(options, implicit_remote=not named)
+    if reason is not None:
+        return reason
     if not named[1:]:
         tracking = push_tracking(directory)
         remote = remote_of(tracking, directory) if tracking is not None else None
         if tracking is None or remote is None or (named and named[0] != remote):
             return "The push names no refspec, and `@{push}` names no branch of its remote."
-        more = pushes_more(remote, directory)
+        more = push_config_risk(remote, directory, implicit_remote=not named, implicit_refspec=True)
         return more if more is not None else [("HEAD", tracking)]
     remote = named[0]
-    reason = unreadable(remote, named[1:], directory)
+    reason = push_config_risk(remote, directory, implicit_remote=False, implicit_refspec=False) or unreadable(
+        remote, named[1:], directory
+    )
     if reason is not None:
         return reason
     targets: list[tuple[str, str]] = []
@@ -320,17 +370,21 @@ def targets_of(arguments: list[str], directory: str) -> list[tuple[str, str]] | 
 
 
 def pushed_paths(arguments: list[str], directory: str) -> list[str] | str:
-    """The paths that the commits of `git push <arguments>` add to each destination change, in the
-    order of `git log`, or the reason that the check cannot tell them. The commits of a refspec
-    are those that its source reaches and the remote-tracking ref of its destination does not."""
+    """The paths changed by the pushed commits or by the destination tree update, or the reason
+    the check cannot tell them. Both comparisons use each destination's remote-tracking ref."""
     found = targets_of(arguments, directory)
     if isinstance(found, str):
         return found
     paths: list[str] = []
     for source, tracking in found:
-        if git(directory, "rev-parse", "--verify", "--quiet", f"{tracking}^{{commit}}") is None:
+        baseline = git(directory, "rev-parse", "--verify", "--quiet", f"{tracking}^{{commit}}")
+        if baseline is None:
             short = tracking.removeprefix("refs/remotes/")
             return f"No remote-tracking ref `{short}` shows what the push adds to its destination."
+        tip = git(directory, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{source}^{{commit}}")
+        if tip is None:
+            return "The check cannot resolve the push source to a commit."
+        baseline, tip = baseline.strip(), tip.strip()
         out = git(
             directory,
             "log",
@@ -338,14 +392,30 @@ def pushed_paths(arguments: list[str], directory: str) -> list[str] | str:
             "--name-only",
             "-z",
             "--diff-merges=dense-combined",
-            source,
+            tip,
             "--not",
-            tracking,
+            baseline,
             "--",
         )
         if out is None:
             return "`git log` of the pushed commits fails."
         paths += [path.strip("\n") for path in out.split("\0") if path.strip("\n")]
+        # A combined merge diff can omit changes relative to the destination.
+        changed = git(
+            directory,
+            "diff-tree",
+            "-r",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=none",
+            baseline,
+            tip,
+            "--",
+        )
+        if changed is None:
+            return "The tree comparison for the push destination fails."
+        paths.extend(filter(None, changed.split("\0")))
     return list(dict.fromkeys(paths))
 
 
@@ -361,7 +431,7 @@ def push_verdict(command: str, flag: str, arguments: list[str], directory: str |
     if not others:
         return PASS
     listed = ", ".join(f"`{path}`" for path in others[:NAMED]) + (", …" if len(others) > NAMED else "")
-    why = f"The pushed commits change {listed}."
+    why = f"The pushed commits or destination update change {listed}."
     return Verdict("deny", PUSH.format(command=command, flag=flag, why=why))
 
 

@@ -1,0 +1,1 @@
+- **Guard against Git aliases loaded through inline config includes.** The Git write guard now treats `-c` and `--config-env` `include.path` and `includeIf.*` options as potentially defining aliases, so included aliases cannot bypass default-branch push refusals.

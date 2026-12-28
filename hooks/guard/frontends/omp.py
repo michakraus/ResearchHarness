@@ -18,7 +18,8 @@ optional list `guard-paths.json` in oh-my-pi's agent directory (agent_dir), a fu
 cannot be used refuses every call; the optional list refuses them only when it is present and
 cannot be used. The path list reads oh-my-pi's form of a command: each
 word, each path that TEXT_PATH finds, every word of a part that runs `cd`, and a glob path as
-reaching only the names that its glob segment matches.
+reaching only the names that its glob segment matches. File writes and edits also protect the
+enforcement files next to the running guard and the optional local list, including through links.
 
 THE CALLS. `bash` is a shell call: `input.command`, in `input.cwd` resolved against the session's
 working directory, else in that directory; the working directory is a path of the call, which it
@@ -70,13 +71,14 @@ from guard import (
     no_blind_stage,
     no_shell_file_write,
     path_list,
+    paths,
     plugin,
     rm_scope,
     sandbox_semantics,
     token_forms,
     web_identity,
 )
-from guard.contract import PASS, Action, Call, Caller, Verdict, strongest
+from guard.contract import PASS, Action, Call, Caller, Verdict, needs_cwd, strongest
 from guard.jsonio import JsonValue
 
 type Check = Callable[[Call], Verdict]
@@ -84,7 +86,8 @@ type Check = Callable[[Call], Verdict]
 # The longest command the guard reads: 1 MiB of UTF-8.
 MAX_COMMAND = 1024 * 1024
 # The path list that `harness install` renders beside the extension, in `extensions/` beside `hooks/`.
-PATH_LIST = str(Path(__file__).parents[3] / "extensions" / "guard-paths.json")
+INSTALLED = Path(__file__).parents[3]
+PATH_LIST = str(INSTALLED / "extensions" / "guard-paths.json")
 # oh-my-pi's own directory, where its credentials and the extension lie.
 OWN = path_list.normal(path_list.HOME + "/.omp")
 # The copies below OWN that `harness install` writes for the model to read.
@@ -148,6 +151,36 @@ def listed(call: Call) -> Verdict:
     return Verdict("deny", found) if isinstance(found, str) else path_list.check_paths(call, found)
 
 
+@functools.cache
+def protected_paths() -> frozenset[str]:
+    """The enforcement files beside this guard and the optional policy of the selected agent."""
+    entries = [
+        *(INSTALLED / name for name in ("hooks", "extensions", "config.yml", "harness.yml", ".env")),
+        Path(agent_dir(), "guard-paths.json").absolute(),
+    ]
+    return frozenset(
+        spelling.lower()
+        for entry in entries
+        for spelling in (path_list.normal(str(entry)), paths.place(str(entry), "real").text())
+    )
+
+
+def protect_write(call: Call) -> Verdict:
+    """Refuse file mutations of the guard, including when the tool reaches it through a link."""
+    protected = protected_paths()
+    for raw in call.paths:
+        target = path_list.expanded(raw)
+        if not target.startswith("/"):
+            if call.cwd is None:
+                return needs_cwd("oh-my-pi guard", raw)
+            target = f"{call.cwd}/{target}"
+        for path in (path_list.normal(target), paths.place(target, "real").text()):
+            folded = path.lower()
+            if any(folded == root or folded.startswith(root + "/") for root in protected):
+                return Verdict("deny", f"Refused by the guard: {path} is an oh-my-pi enforcement path.")
+    return PASS
+
+
 def agent_write(call: Call) -> Verdict:
     """Deny a sub-agent's write to `agent://<name>`, which messages that agent and wakes it when it
     is parked; a session's write passes."""
@@ -181,8 +214,8 @@ SHELL: tuple[Check, ...] = (
 CHECKS: dict[Action, tuple[Check, ...]] = {
     "shell": SHELL,
     "read": (listed,),
-    "edit": (listed,),
-    "write": (agent_write, listed),
+    "edit": (protect_write, listed),
+    "write": (agent_write, protect_write, listed),
     "mcp": (token_forms.check, kaimon_session.check, web_identity.check),
 }
 # A tool path that `read` fetches from the web.
