@@ -1189,19 +1189,20 @@ def cached_commands(tokens: Tokens) -> tuple[Simple, ...]:
     return commands_of(tokens, tuple(isinstance(text, Quoted) for _, text in tokens))
 
 
+# Keep token boundaries and the pending part together in this pass.
 @functools.lru_cache(maxsize=4)
-def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]:
+def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]:  # noqa: PLR0915
     """The simple commands of `cached_commands`, for the reading `tokens` whose quoted words
     `_quoted` marks; only the key of the cache reads it."""
     found: list[Simple] = []
     current: list[str] = []
     lead: list[str] = []
     # `shut`: whether zsh may close a group after the current part (`closings`).
-    depth, before, shut = 0, "", False
+    depth, before, shut, prefix = 0, "", False, 0
     body = Defined()
 
     def close(then: str) -> None:
-        nonlocal current, lead, depth, before, body, shut
+        nonlocal current, lead, depth, before, body, shut, prefix
         body, (current, cut), short = unwaited(body, current), unrepeated(current), repeats(current, then)
         if (at := command_word(current)) is not None:
             # The body of a function that zsh's short form defines, or of a `repeat`, may run
@@ -1234,7 +1235,16 @@ def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]
                 )
         body = carried(body, current, then, depth, short=short)
         depth += then.count("(") - then.count(")")
-        current, before, shut = [], then, False
+        current, before, shut, prefix = [], then, False, 0
+
+    def word(text: str) -> None:
+        nonlocal prefix
+        # Bash permits `for name do ...; done` without a separator before `do`.
+        if text == "do" and len(current) == prefix + 2 and current[prefix] in ("for", "select"):
+            close("")
+        if len(current) == prefix and leads(text):
+            prefix += 1
+        current.append(text)
 
     # A pattern of a `case` runs nothing, and its `(` and `)` open and close no parenthesis.
     pattern: Pattern = None
@@ -1258,7 +1268,7 @@ def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]
                 pattern = "start"
             continue
         if "`" not in text:
-            current.append(text)
+            word(text)
             continue
         for index, piece in enumerate(text.split("`")):
             if index > 0:
