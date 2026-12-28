@@ -1842,6 +1842,8 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "env --chdir . gh api graphql --input @@FIXTURE@@/gh/reply.json"}, "directory": "@@FIXTURE@@/gh", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "env -C . sh -c 'gh api graphql --input reply.json'"}, "directory": "@@FIXTURE@@/gh", "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git archive -o base.tar origin/main"}, "directory": "@@TOOL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "git -C . archive --list\nprintf '"}, "directory": "@@TOOL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "printf '"}, "directory": "@@TOOL@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "echo x > f"}, "directory": "@@PKG@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "echo x > f", "workdir": "@@PKG@@"}, "directory": "@@FIXTURE@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git rm f"}, "directory": "@@PKG@@", "decision": "ask"}
