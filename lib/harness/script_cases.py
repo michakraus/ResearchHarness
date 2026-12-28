@@ -1378,6 +1378,7 @@ REDESIGN_RANGE = (
     " numerical range first, with `decide`, where the rule below allows it"
 )
 SURVIVOR_ROW = "whose mutant is `SURVIVED` or `NO-COVERAGE` has the cause `evidence`"
+WRONG_CODE_BLOCKED = "as `blocked` after a ruling in the same loop"
 REOPENED = "the fix of a reproduced defect after a ruling"
 BEYOND_RANGE = "an application that reaches a magnitude that the new range leaves out"
 VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -1388,6 +1389,7 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "After a PASS the code does not change",
             "the one case of the next paragraph",
             "does not count, here and in the next line",
+            "by the stop paragraph of step 5",
         ),
     ),
     (
@@ -1396,10 +1398,14 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "of both critics",
             SURVIVOR_ROW,
+            "and so has a failed gate step `named`",
             "whose only bad lines are `SURVIVED` or `NO-COVERAGE`",
             "is `evidence` when it is a test that cannot fail or a mutant that survives",
             "makes the FAIL mixed",
+            "or where it stops the loop",
+            "does not make the FAIL mixed",
             "waits for the next PASS",
+            "gets it as a blocking defect",
             "no code outside the tests",
             "follow-up issue",
             "A verify round judges the tests",
@@ -1408,10 +1414,31 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "does not count",
             "the code is wrong",
             "to an ordinary fix round",
+            WRONG_CODE_BLOCKED,
+            "or in the second loop of a `fresh build`, and as a `second FAIL` otherwise",
         ),
     ),
-    (BUILD_PART, "| `second FAIL` |", ("a test round does not count", "with no ruling before it")),
-    (BUILD_PART, "| `blocked` |", ("a test round does not count", REOPENED)),
+    (
+        BUILD_PART,
+        "| `second FAIL` |",
+        (
+            "a test round does not count",
+            "with no ruling before it",
+            "wrong code that a test round after a verify round finds",
+            "In the second loop of a `fresh build`, each of these takes `blocked`",
+        ),
+    ),
+    (
+        BUILD_PART,
+        "| `blocked` |",
+        (
+            "a test round does not count",
+            REOPENED,
+            "the round after the test round of either fails",
+            "a test round after a ruling in the same loop finds wrong code",
+            "the second loop of a `fresh build` reaches a case of the row `second FAIL`",
+        ),
+    ),
     (
         BUILD_PART,
         "- **`continue`, `redesign`, `decide`, `test round`**",
@@ -1427,6 +1454,9 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "gets a test round",
             REOPENED,
+            "such a FAIL counts towards `second FAIL`",
+            "wrong code that a test round after a ruling in the same loop finds",
+            "each case of the row `second FAIL` in the second loop of a `fresh build`",
             "apart from the critic after a test round or after the fix of a reproduced defect",
         ),
     ),
@@ -1445,7 +1475,17 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "holds at every PASS",
         ),
     ),
-    (ARBITRATOR, "| `second FAIL` |", ("a test round does not count", "with no ruling before it")),
+    (
+        ARBITRATOR,
+        "| `second FAIL` |",
+        (
+            "a test round does not count",
+            "with no ruling before it in the loop, the part has one of three",
+            "wrong code that a test round after a verify round found",
+            "in the second loop of a `fresh build` comes as `blocked`",
+        ),
+    ),
+    (ARBITRATOR, "| `blocked` |", ("on wrong code that a test round found",)),
     (ARBITRATOR, "| `redesign` |", (REDESIGN_RANGE.strip(),)),
     (ARBITRATOR, "| `decide` |", ("numerical range",)),
     (ARBITRATOR, "| `test round` |", ("changes no source",)),
@@ -1455,6 +1495,7 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "a weaker or narrower clause",
             "numerical range",
+            "two kinds of round do not count",
             "a round whose FAIL got a test round",
             "a round whose PASS reopened the loop with a reproduced defect",
         ),
@@ -1561,6 +1602,11 @@ def verdict_route_cases(check: Callable[[object, str], None]) -> None:
         rest = without_sentence(SURVIVOR_ROW)(paragraph)
         return rest.replace("makes the FAIL mixed:", "makes the FAIL mixed: a row with a `SURVIVED`,")
 
+    def always_second_fail(paragraph: str) -> str:
+        """`paragraph` with one trigger, `second FAIL`, for wrong code after every later FAIL."""
+        start, _, rest = paragraph.partition(WRONG_CODE_BLOCKED)
+        return f"{start}as a `second FAIL`{rest.partition('otherwise')[2]}"
+
     def park_without_range(text: str) -> str:
         """`text` with the numerical range in other rows of its table, not in the row `park`."""
         lines = text.split("\n")
@@ -1582,6 +1628,7 @@ def verdict_route_cases(check: Callable[[object, str], None]) -> None:
             "`stop after PASS`",
         ),
         (BUILD_PART, at(TEST_ROUND, survivors_mixed), TEST_ROUND, SURVIVOR_ROW),
+        (BUILD_PART, at(TEST_ROUND, always_second_fail), TEST_ROUND, WRONG_CODE_BLOCKED),
         (
             ARBITRATOR,
             at(NARROW_RANGE, cut(BEYOND_RANGE, "an application that reaches that magnitude")),
@@ -1626,6 +1673,8 @@ def verdict_route_cases(check: Callable[[object, str], None]) -> None:
         for path, place, phrases in VERDICT_BANS
         for phrase in phrases
     ]
+    # Written by hand, so that an entry deleted from VERDICT_BANS does not take its control with it.
+    expected.append((ADVISOR, put_back(WHOLE, "floatmax"), f"{ADVISOR}: {WHOLE} holds 'floatmax'"))
     for path, change, named in expected:
 
         def broken(p: str, path: str = path, change: Callable[[str], str] = change) -> str:

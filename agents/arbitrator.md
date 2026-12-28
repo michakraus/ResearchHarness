@@ -37,10 +37,10 @@ section, and the reproducer directories. Where an item is missing, stop and say 
 
 | trigger | the question |
 |:--|:--|
-| `second FAIL` | with no ruling before it in the loop, the part has its second critic FAIL — in verify 2, or in a later verify round after a test round or after a PASS reopened the loop — or its second FAIL in a row whose every blocking defect is `evidence`; or a test round after a verify round showed that the code is wrong: does another round run, and with which approach? The first FAIL that gets a test round does not count |
+| `second FAIL` | with no ruling before it in the loop, the part has one of three: its second critic FAIL, in verify 2 or in a later verify round after a test round or after a PASS reopened the loop; its second FAIL in a row whose every blocking defect is `evidence`; or wrong code that a test round after a verify round found. Does another round run, and with which approach? The first FAIL that gets a test round does not count. Each of the three in the second loop of a `fresh build` comes as `blocked` |
 | `stop after PASS` | the passed head is to change in code, or the suite, the gate or CI fails on a head after the PASS: is that a fix, a new part, or a known issue? |
 | `sibling class` | a defect class of this round already failed another part of the plan: is the cause in the plan or in a rule? |
-| `blocked` | the loop has ended on a FAIL: what do you recommend to the user? |
+| `blocked` | the loop has ended on a FAIL, or on wrong code that a test round found: what do you recommend to the user? |
 
 ## Read
 

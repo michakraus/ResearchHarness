@@ -80,7 +80,8 @@ for OpenCode and oh-my-pi.
    neither the part nor its plan names an application that reaches a magnitude that the new range
    leaves out; and the behaviour on `NaN` and `Inf` stays as the clause states it. Every other
    narrower clause is yours to decide. A FAIL of the round after its ruling stops the loop, and the
-   skill reports to you. So does a later FAIL on the fix of a defect that a passing critic listed.
+   skill reports to you. After a ruling in the same loop, so does a FAIL on the fix of a defect that
+   a passing critic listed; with no ruling, that FAIL counts towards the second FAIL.
 
    A FAIL whose every blocking defect has the cause `evidence` is the exception. It gets a *test
    round* at once: a builder writes tests and changes no code outside the tests. Such a FAIL does
@@ -116,12 +117,13 @@ cause:
 | `neighbour` | in a verify round: a new input of a class that an earlier defect names, in code that predicts what another tool reads or does |
 | `harness` | a tool, the environment, a prompt or a moved `main`, not the branch |
 
-An other defect is real, but does not block the round; the builder fixes it when its branch causes
-it, and records it otherwise. The causes decide the next move. A round whose every blocking defect
-is `harness` does not count, and one whose every blocking defect is `evidence` gets a test round. A
-`spec` defect on a rule outside the part goes to the arbitrator, because the same rule reaches the
-other parts of the plan. When the arbitrator rules, the cause that dominates picks its move:
-`neighbour` or `fix regression` asks for a redesign, `evidence` for a round that writes only tests.
+An other defect is real, but does not block the round. In an ordinary fix round, the builder fixes
+it when its branch causes it, and records it otherwise. Step 6 above gives the routes after a PASS.
+The causes decide the next move. A round whose every blocking defect is `harness` does not count,
+and one whose every blocking defect is `evidence` gets a test round. A `spec` defect on a rule
+outside the part goes to the arbitrator, because the same rule reaches the other parts of the plan.
+When the arbitrator rules, the cause that dominates picks its move: `neighbour` or `fix regression`
+asks for a redesign, `evidence` for a round that writes only tests.
 
 ### Questions inside the loop
 

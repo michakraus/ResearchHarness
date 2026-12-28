@@ -198,7 +198,7 @@ from = "arbitrator"
 to = "fixer"
 route = ["left", "x 0", "bottom"]
 label = "a ruling, then a fix"
-at = "skills/build-part/SKILL.md:484"
+at = "skills/build-part/SKILL.md:485"
 
 [[edge]]
 from = "verdict-2"
