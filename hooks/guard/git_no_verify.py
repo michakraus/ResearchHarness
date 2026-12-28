@@ -25,8 +25,9 @@ sets `core.hooksPath`, in any case. The value of an option that takes one, such 
     `git log --name-only <source> --not refs/remotes/<remote>/<branch>`. So a branch that the
     remote already holds under another name still counts in full against `main`. A merge counts
     with the paths that it changes against every parent (`--diff-merges=dense-combined`), so a
-    merge of the default branch into a maintenance branch adds no path. A refspec's source is the
-    part before `:`, with a leading `+` removed, and an empty source before a destination deletes
+    merge of the default branch into a maintenance branch adds no path to the commit scan. The
+    source tree must also change only maintenance paths relative to the destination. A refspec's
+    source is the part before `:`, with a leading `+` removed; an empty source before a destination deletes
     and pushes nothing; its destination is the part after `:`, without `refs/heads/`, or without
     a `:` the branch of the source's name, the current branch for `HEAD`. With no refspec, the
     source is `HEAD` and the destination is the one of `@{push}`.
@@ -320,17 +321,21 @@ def targets_of(arguments: list[str], directory: str) -> list[tuple[str, str]] | 
 
 
 def pushed_paths(arguments: list[str], directory: str) -> list[str] | str:
-    """The paths that the commits of `git push <arguments>` add to each destination change, in the
-    order of `git log`, or the reason that the check cannot tell them. The commits of a refspec
-    are those that its source reaches and the remote-tracking ref of its destination does not."""
+    """The paths changed by the pushed commits or by the destination tree update, or the reason
+    the check cannot tell them. Both comparisons use each destination's remote-tracking ref."""
     found = targets_of(arguments, directory)
     if isinstance(found, str):
         return found
     paths: list[str] = []
     for source, tracking in found:
-        if git(directory, "rev-parse", "--verify", "--quiet", f"{tracking}^{{commit}}") is None:
+        baseline = git(directory, "rev-parse", "--verify", "--quiet", f"{tracking}^{{commit}}")
+        if baseline is None:
             short = tracking.removeprefix("refs/remotes/")
             return f"No remote-tracking ref `{short}` shows what the push adds to its destination."
+        tip = git(directory, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{source}^{{commit}}")
+        if tip is None:
+            return "The check cannot resolve the push source to a commit."
+        baseline, tip = baseline.strip(), tip.strip()
         out = git(
             directory,
             "log",
@@ -338,14 +343,30 @@ def pushed_paths(arguments: list[str], directory: str) -> list[str] | str:
             "--name-only",
             "-z",
             "--diff-merges=dense-combined",
-            source,
+            tip,
             "--not",
-            tracking,
+            baseline,
             "--",
         )
         if out is None:
             return "`git log` of the pushed commits fails."
         paths += [path.strip("\n") for path in out.split("\0") if path.strip("\n")]
+        # A combined merge diff can omit changes relative to the destination.
+        changed = git(
+            directory,
+            "diff-tree",
+            "-r",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=none",
+            baseline,
+            tip,
+            "--",
+        )
+        if changed is None:
+            return "The tree comparison for the push destination fails."
+        paths.extend(filter(None, changed.split("\0")))
     return list(dict.fromkeys(paths))
 
 
@@ -361,7 +382,7 @@ def push_verdict(command: str, flag: str, arguments: list[str], directory: str |
     if not others:
         return PASS
     listed = ", ".join(f"`{path}`" for path in others[:NAMED]) + (", …" if len(others) > NAMED else "")
-    why = f"The pushed commits change {listed}."
+    why = f"The pushed commits or destination update change {listed}."
     return Verdict("deny", PUSH.format(command=command, flag=flag, why=why))
 
 
