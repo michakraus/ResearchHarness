@@ -42,7 +42,7 @@ from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .paths import Place, place
-from .path_list import READ_ONLY, inner_texts, substitution_bodies
+from .path_list import READ_ONLY, SUBSTITUTION, inner_texts, substitution_bodies
 from .shell import DEPTH, Simple, Tokens, builtin_commands, cut_heredocs, flow, joined, program, readings
 
 HOME = str(Path.home().resolve())
@@ -56,7 +56,7 @@ GLOB = frozenset("*?[{")
 RECURSIVE = "--recursive"
 # These commands cannot create or install a replacement ancestor. The shell reader also
 # retains function and repeat headers as simple commands; their bodies are read separately.
-NO_REPLACEMENT = READ_ONLY | {"exit", "rm", "function", "repeat"}
+NO_REPLACEMENT = READ_ONLY | {"date", "exit", "rm", "function", "repeat"}
 # The directories in which `moved_to` follows a command; a `cd` that can fail doubles them.
 DIRECTORIES = 4
 # The resolutions of `rm` operands that `decide` makes besides one per operand, in the other
@@ -401,6 +401,32 @@ def note(reached: list[Cwd] | None, cwds: list[Cwd]) -> None:
         reached[:] = distinct([*reached, *cwds])
 
 
+def command_may_change(simple: Simple, depth: int = DEPTH) -> bool:
+    """Whether `simple` or a command substitution inside its words can create or replace a path."""
+    words = simple.words
+    if words[0] not in NO_REPLACEMENT and not simple.then.startswith("()") and words != ["git", "status"]:
+        return True
+    for word in words:
+        if SUBSTITUTION.search(word) is None:
+            continue
+        if depth <= 0:
+            return True
+        bodies = substitution_bodies(word)
+        if not bodies:
+            return True
+        for body in bodies:
+            read = readings(cut_heredocs(body), nested=True)
+            if read is None:
+                return True
+            if any(
+                command_may_change(inner, depth - 1)
+                for inner_tokens in read
+                for inner in builtin_commands(inner_tokens)
+            ):
+                return True
+    return False
+
+
 def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
     """The verdict on one reading of the command, with each directory where a part of it can run
     added to `reached` (note): each simple command from its command word on (`shell.commands`), so
@@ -424,12 +450,13 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
         note(reached, cwds)
         words = simple.words
         head = program(words[0])
-        # An earlier program may replace an ancestor, even one that exists at preflight.
-        # Keep the flag through directory changes: those are resolved against the same snapshot.
-        changed_before = may_change
-        may_change = may_change or (
-            words[0] not in NO_REPLACEMENT and not simple.then.startswith("()") and words != ["git", "status"]
+        # An earlier program or command substitution may replace an ancestor, even one that exists
+        # at preflight. Keep the flag through directory changes: those resolve against the same
+        # snapshot.
+        changed_before = may_change or (
+            any(SUBSTITUTION.search(word) is not None for word in words) and command_may_change(simple)
         )
+        may_change = may_change or command_may_change(simple)
         end = plan.ends[index]
         if end is not None:
             returning.setdefault(end, []).append(cwds)
