@@ -43,7 +43,15 @@ class Quoted(str):
     `fi` of `f\\` and a newline before `i` stays reserved. Everywhere else it is the same text as a
     plain `str`, as a path or the name of a program: the shell runs `"rm"` as `rm`."""
 
-    __slots__ = ()
+    __slots__ = ("quote_at",)
+
+    quote_at: int
+
+    def __new__(cls, text: str, quote_at: int = 0) -> Quoted:
+        """Keep the offset of the first quote or escape in the decoded word."""
+        word = super().__new__(cls, text)
+        word.quote_at = quote_at
+        return word
 
 
 class Unreserved(Quoted):
@@ -340,16 +348,24 @@ def lex(text: str, dialect: Dialect = "bash") -> Tokens | None:
     characters gives each redirection in it as an operator of its own (`split_operators`)."""
     tokens: list[Token] = []
     word: list[str] = []
-    in_word = quotes = False
+    in_word = False
+    quote_at: int | None = None
     index, length = 0, len(text)
     opens = {"bash": ("'", '"'), "zsh": ("'",), "plain": ()}[dialect]
 
     def finish() -> None:
-        nonlocal word, in_word, quotes
+        nonlocal word, in_word, quote_at
         if in_word:
             found = "".join(word).split("\x00", 1)[0]
-            tokens.append(("word", Quoted(found) if quotes else found))
-        word, in_word, quotes = [], False, False
+            tokens.append(("word", Quoted(found, quote_at) if quote_at is not None else found))
+        word, in_word, quote_at = [], False, None
+
+    def quote(piece: str) -> None:
+        nonlocal in_word, quote_at
+        if quote_at is None:
+            quote_at = sum(map(len, word))
+        word.append(piece)
+        in_word = True
 
     while index < length:
         char = text[index]
@@ -362,13 +378,12 @@ def lex(text: str, dialect: Dialect = "bash") -> Tokens | None:
             )
             if found is None:
                 return None
-            word.append(found[0])
-            in_word, quotes, index = True, True, found[1]
+            quote(found[0])
+            index = found[1]
         elif char == "\\":
             # A backslash-newline joins the lines; any other backslash quotes the next character.
             if text[index + 1 : index + 2] not in ("", "\n"):
-                word.append(text[index + 1])
-                in_word = quotes = True
+                quote(text[index + 1])
             index += 2
         elif char in " \t\r":
             finish()

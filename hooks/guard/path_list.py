@@ -1582,7 +1582,8 @@ def program_starts(glob: ProgramGlob, disk: Disk) -> tuple[list[tuple[str, str]]
         elif disk.directories is None:
             unplaced.extend(["/" + DEEP] if alone else [])
         else:
-            placed.extend((normal(directory + "/" + text), text) for directory in disk.directories)
+            shown = text[2:] if isinstance(start, LiteralTilde) else text
+            placed.extend((normal(directory + "/" + text), shown) for directory in disk.directories)
     starts = [(path, shown) for path, shown in placed if paths.names_file(path)]
     unplaced.extend(path for path, _shown in placed if alone and not paths.names_file(path))
     return starts, unplaced
@@ -1862,6 +1863,43 @@ def opaque(words: list[str]) -> bool:
     return name in NAMING and any("$" in each or "`" in each for each in rest)
 
 
+def assignment_value(word: str, value: str, values: dict[str, str | None]) -> str | None:
+    """Read a literal assignment's leading tilde only if its whole prefix is unquoted."""
+    if not value.startswith("~"):
+        return value
+    prefix = value.partition("/")[0]
+    if isinstance(word, Quoted) and word.quote_at <= word.index("=") + len(prefix) + 1:
+        return value
+    if TILDE_DIRECTORY.match(value) is not None:
+        return None
+    if prefix == "~":
+        home = values.get("HOME", HOME)
+        return None if home is None else home + value[1:]
+    return expanded(value)
+
+
+class LiteralTilde(str):
+    """A word with `./` added to protect a leading tilde introduced by substitution."""
+
+    __slots__ = ()
+
+
+class QuotedLiteralTilde(Quoted, LiteralTilde):
+    """A protected tilde in a word that the lexer marked as quoted."""
+
+    __slots__ = ()
+
+
+def variable_word(text: str, out: str) -> str:
+    """Keep quote and tilde provenance after replacing part of a shell word."""
+    quoted = isinstance(text, Quoted)
+    if out.startswith("~") and not text.startswith("~"):
+        out = "./" + out
+    elif not isinstance(text, LiteralTilde):
+        return Quoted(out) if quoted else out
+    return QuotedLiteralTilde(out) if quoted else LiteralTilde(out)
+
+
 def known_values(sequence: list[tuple[bool, str]]) -> tuple[list[dict[str, str | None]], bool]:
     """(for each item of `sequence`, the variables that a part before it assigns, each with its value
     where the check knows it, else None; whether a part of `sequence` is opaque): a part of
@@ -1917,7 +1955,7 @@ def known_values(sequence: list[tuple[bool, str]]) -> tuple[list[dict[str, str |
                 and name not in twice
                 and not re.search(r"[$`\\]", value)
             )
-            known = expanded(value) if literal else None
+            known = assignment_value(word, value, values) if literal else None
             if values.get(name.rstrip("+")) != known:
                 values = {**values, name.rstrip("+"): known}
         certain = certain and plain in ("", ";")
@@ -1947,7 +1985,7 @@ def resolved(text: str, values: dict[str, str | None], names: frozenset[str]) ->
         return found.group() if known is None else known
 
     out = VARIABLE.sub(value, text)
-    return text if out == text else Quoted(out) if isinstance(text, Quoted) else out
+    return text if out == text else variable_word(text, out)
 
 
 def quoted_only(command: str) -> frozenset[str]:
@@ -1978,8 +2016,7 @@ def literal_dollars(text: str, literal: frozenset[str]) -> str:
         return text
     if "$" in text[: text.rfind("/", 0, glob.start()) + 1]:
         return text
-    out = VARIABLE.sub(lambda match: match.group()[1:], text)
-    return Quoted(out) if isinstance(text, Quoted) else out
+    return variable_word(text, VARIABLE.sub(lambda match: match.group()[1:], text))
 
 
 def home_set(command: str) -> bool:
@@ -2001,6 +2038,8 @@ def rehomed(text: str, values: dict[str, str | None]) -> str:
         return text
     known = values.get("HOME")
     out = ("${HOME-}" if known is None else known) + text[found.end() :]
+    if out.startswith("~"):
+        return QuotedLiteralTilde("./" + out) if isinstance(text, Quoted) else LiteralTilde("./" + out)
     return Quoted(out) if isinstance(text, Quoted) else out
 
 
@@ -2362,7 +2401,9 @@ def carets(command: str) -> bool:
     return "^" in command and any(found.group() == "^" for found in CARET.finditer(command))
 
 
-def word_texts(text: str, *, excluding: bool, negation: bool = False) -> tuple[list[str], bool]:
+def word_texts(
+    text: str, *, excluding: bool, negation: bool = False, literal_lead: bool = False
+) -> tuple[list[str], bool]:
     """(the texts of the word `text` that the path list checks, whether its expansion is too large):
     the word, and each item of its expansions, each also with each name that holds a `^` cut there
     and ended with a `*` when `negation` (negated); of each, its parts that `=`, `:`, `,` or `#`
@@ -2383,7 +2424,7 @@ def word_texts(text: str, *, excluding: bool, negation: bool = False) -> tuple[l
         )
         for part in parts:
             found[part] = None
-            tilde = part.find("~", 1)
+            tilde = part.find("~", 3 if literal_lead and part.startswith("./~") else 1)
             if tilde > 0:
                 found[part[:tilde]] = None
     found.pop("", None)
@@ -2552,13 +2593,14 @@ def add_word(
     negation = context.caret or not isinstance(text, Quoted)
     quoted_glob = isinstance(text, Quoted) and WILDCARD.search(text) is not None
     loose = context.loose or (quoted_glob and not context.listed)
+    literal_lead = isinstance(text, LiteralTilde)
     for word in dict.fromkeys((text, *defaulted(text))):
-        texts, large = word_texts(word, excluding=excluding, negation=negation)
+        texts, large = word_texts(word, excluding=excluding, negation=negation, literal_lead=literal_lead)
         found.update(dict.fromkeys((part, wide, loose) for part in texts))
         if large:
             found[word, True, loose] = None
             for glob in starred(word):
-                globs = word_texts(glob, excluding=excluding, negation=negation)[0]
+                globs = word_texts(glob, excluding=excluding, negation=negation, literal_lead=literal_lead)[0]
                 found.update(dict.fromkeys((part, wide, loose) for part in globs))
 
 

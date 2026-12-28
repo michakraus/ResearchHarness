@@ -2360,6 +2360,12 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "ls $D/*.py; D=sub"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat $KEYDIR/serv*"}, "cwd": "@@GLOBCLEAN@@", "env": {"KEYDIR": "@@GLOBKEYS@@"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "D=@@GLOBKEYS@@; cat $D/serv*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "D='~'/tilde-probe; ls $D/serv*"}, "cwd": "@@FIXTURE@@/glob-tilde", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "D=\"~/tilde-probe\"; ls \"$D\"/serv*"}, "cwd": "@@FIXTURE@@/glob-tilde", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "D=\\~/tilde-probe; ls ${D}/serv*"}, "cwd": "@@FIXTURE@@/glob-tilde", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "ls $D/serv*"}, "cwd": "@@FIXTURE@@/glob-tilde", "decision": "deny", "env": {"D": "~/tilde-probe"}}
+{"frontend": "omp", "tool": "bash", "input": {"command": "D='~'/tilde-probe; ls $D/*.py"}, "cwd": "@@FIXTURE@@/glob-tilde", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "D=~/\"tilde-home\"; ls $D/serv*"}, "cwd": "@@FIXTURE@@/glob-tilde", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "find . -name '*'"}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "fd py sub"}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "fd -e py"}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
