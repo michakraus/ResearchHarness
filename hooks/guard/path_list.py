@@ -1726,7 +1726,7 @@ def find_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
         index == len(arguments) or (arguments[index] in FIND_PRINT and index == len(arguments) - 1)
     ):
         return found
-    if "-files0-from" in expression:
+    if any(word == "-files0-from" or word.startswith("-files0-from=") for word in expression):
         # The list may name any path. The guard does not read it or consume stdin.
         roots = ("$",)
     return [(ProgramGlob("", "every", "shown", roots), -1)]
