@@ -338,6 +338,8 @@ DANGLING = HOME + "/dangling"
 # `origin/maint`.
 PUSHED = R + "/Packages/Pushed"
 PUSHED_REMOTE = FIXTURE.name + "/pushed.git"
+MIRRORED = R + "/Packages/Mirrored"
+FOLLOW_TAGS = R + "/Packages/FollowTags"
 # The body files of the `gh pr create` cases, `@@BODIES@@/<name>` in the corpus, by name.
 BODIES = FIXTURE.name + "/bodies"
 BODY_FILES = {
@@ -6224,6 +6226,8 @@ def corpus_lines(extra: dict[str, str]) -> list[str]:
         "SCRATCH": SCRATCH,
         "LINK": LINK,
         "PUSHED": PUSHED,
+        "MIRRORED": MIRRORED,
+        "FOLLOW_TAGS": FOLLOW_TAGS,
         "BODIES": BODIES,
         "GLOBFULL": GLOB_FULL,
         "GLOBCLEAN": GLOB_CLEAN,
@@ -7105,6 +7109,12 @@ def pushed_repository(git: str, git_env: dict[str, str]) -> None:
     commit("code", {"src/C.jl": "c\n"})
     run("push", "-q", "origin", "code")
     run("switch", "-q", "maint")
+    # Configure mirroring only after creating the fixture's tracking refs.
+    shutil.copytree(PUSHED, MIRRORED)
+    run("config", "remote.origin.mirror", "true", cwd=MIRRORED)
+    run("config", "remote.origin.mirror", "false")
+    shutil.copytree(PUSHED, FOLLOW_TAGS)
+    run("config", "push.followTags", "true", cwd=FOLLOW_TAGS)
 
 
 def git_write_repositories(git: str, git_env: dict[str, str]) -> None:
