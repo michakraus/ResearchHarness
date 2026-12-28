@@ -39,7 +39,7 @@ optional lock. The dry run ends with `would remove <n> worktrees` and exits 1. `
 each removable worktree as a WorktreeRemove payload does, in this process, the next one also after
 a failure; a failure exits 1 with one `worktree hook:` line that names the number of failures and
 the reason of each. The nightly job `worktree-sweep` runs `sweep --apply` outside any sandbox,
-where the remove of a worktree that holds a `.githooks` or `.claude` can finish.
+with each Git command confined by srt.
 
 Why a hook: Claude Code runs a `git worktree add` whose path is absolute, starts with `~`
 or holds `..` inside the sandbox, whatever `excludedCommands` says, and the sandbox
@@ -127,7 +127,8 @@ repository (`staged_add`). It makes a new branch in a step of its own,
 a failed step, the add included, removes what the child made, runs `git worktree prune`, and
 deletes with `git branch -D` a branch that the create made. A boxed remove renames the worktree
 into the staging directory, repairs and removes it there, and renames it back where git refuses
-or cannot start (`staged_remove`). Without `--boxed` git runs as `git …`, outside srt.
+or cannot start (`staged_remove`). Direct removal and sweep also run their git under srt, with
+a private cleanup profile. Direct creation still runs outside srt.
 
 Every git, and the srt of a boxed git, starts in a session of its own (`run_git`). One that
 outlives its timeout is stopped with its process group, which holds the programs that it started,
@@ -168,7 +169,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
@@ -347,7 +348,16 @@ def run_git(
     that ends the wait, such as the KeyboardInterrupt of a SIGINT or the SystemExit of
     `interrupted`, stops the group the same way and passes on. A program that cannot start is a
     Refusal that names it."""
-    env = {key: value for key, value in os.environ.items() if key not in UNSET}
+    if profile is not None and profile.parent.parent == STAGES and profile.parent.name.startswith("cleanup-"):
+        env = {
+            "HOME": str(Path.home()),
+            "PATH": os.environ.get("PATH", os.defpath),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+    else:
+        env = {key: value for key, value in os.environ.items() if key not in UNSET}
     if tree is None:
         env["GIT_DIR"] = str(repo / ".git")
     else:
@@ -818,6 +828,47 @@ def undo(repo: Path, made: Path | None, profile: Path, branch: str | None = None
     )
 
 
+@contextlib.contextmanager
+def cleanup_profile(repo: Path, *, removal: bool = False) -> Generator[Path]:
+    """Keep Git and any repository-selected child inside srt, even after the config check."""
+    if not SRT.is_file() or not os.access(SRT, os.X_OK):
+        raise Refusal(f"{SRT} is not an executable file; cleanup requires srt")
+    home = Path.home().resolve()
+    writes: list[str] = []
+    if removal:
+        records = repo / ".git" / "worktrees"
+        if not records.is_dir() or records.resolve() != records:
+            raise Refusal(f"{records} is missing or goes through a symbolic link")
+        writes.append(str(records))
+    directory = None
+    try:
+        STAGES.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory = Path(tempfile.mkdtemp(prefix="cleanup-", dir=STAGES))
+        stage = directory / "tree"
+        profile = stage.with_suffix(".json")
+        value: dict[str, JsonValue] = {
+            "network": {"allowedDomains": [], "deniedDomains": []},
+            "filesystem": {
+                "allowRead": [str(RESEARCH.resolve()), str(stage)],
+                "denyRead": [str(home)],
+                "allowWrite": [],
+                "denyWrite": [],
+            },
+        }
+        staged_profile(box_reads(value, writes, sys.platform), writes, stage, profile)
+    except OSError as err:
+        raise Refusal(f"cannot prepare the worktree cleanup sandbox: {err}") from None
+    else:
+        yield profile
+    finally:
+        if directory is not None:
+            remove_profile(directory / "tree.json")
+            # Preserve a staged worktree if Git or the move back failed.
+            with contextlib.suppress(OSError):
+                (directory / "tree").rmdir()
+                directory.rmdir()
+
+
 def remove(payload: dict[str, JsonValue], profile: Path | None = None) -> None:
     """Remove the worktree at the payload's `worktree_path`, directly below ROOT; with the `profile`
     of a boxed child, every git runs under srt and the worktree is removed in the staging directory
@@ -831,14 +882,20 @@ def remove(payload: dict[str, JsonValue], profile: Path | None = None) -> None:
     if path.parent != ROOT.resolve():
         raise Refusal(f"{path} is not directly under {ROOT}; this hook removes only the worktrees it creates")
     repo = main_checkout(str(path), RESEARCH)
+    if profile is None:
+        deletable(path)
+        with cleanup_profile(repo, removal=True) as cleanup:
+            remove_registered(repo, path, cleanup)
+    else:
+        remove_registered(repo, path, profile)
+
+
+def remove_registered(repo: Path, path: Path, profile: Path) -> None:
+    """Check the registration and let confined Git perform its non-forced removal."""
     checked_config(repo, profile)
     if not registered(repo, path, profile):
         raise Refusal(f"{path} is not a registered worktree of {repo}")
-    if profile is None:
-        deletable(path)
-        git("worktree", "remove", str(path), repo=repo)
-    else:
-        staged_remove(repo, path, profile)
+    staged_remove(repo, path, profile)
 
 
 def deletable(tree: Path) -> None:
@@ -878,7 +935,10 @@ def staged_remove(repo: Path, path: Path, profile: Path) -> None:
         moved(staged)
         git("worktree", "repair", str(staged), repo=repo, profile=profile)
         git("worktree", "remove", str(staged), repo=repo, profile=profile)
-    except Refusal, subprocess.TimeoutExpired:
+    except (Refusal, subprocess.TimeoutExpired, SystemExit, KeyboardInterrupt) as original:
+        # Git may finish deleting just before the interruption lands.
+        if isinstance(original, (SystemExit, KeyboardInterrupt)) and not staged.exists(follow_symlinks=False):
+            raise
         try:
             move(staged, path)
         except Refusal as err:
@@ -921,8 +981,7 @@ def judge(tree: Path, now: float) -> Found:
     before `now`, where `main_checkout` or `checked_config` refuses its repository, or where it has
     a change or an untracked file, or a HEAD that `origin/HEAD` does not hold; else `removable`.
     Its git runs as every git of this hook does (`run_git`), with no optional lock, so that the
-    index keeps its time: the sweep runs outside any sandbox, in worktrees that a sandboxed agent
-    could write."""
+    index keeps its time. The sweep runs Git under a private cleanup profile."""
     record = record_of(tree)
     if record is None:
         return Found(
@@ -946,16 +1005,27 @@ def unmerged(tree: Path, record: Path) -> str | None:
     file, a HEAD that `origin/HEAD` does not hold, or a git that fails; None for none of these.
     Refused where `main_checkout` or `checked_config` refuses its repository."""
     repo = main_checkout(str(tree), RESEARCH)
-    checked_config(repo)
-    linked = Linked(tree.resolve(), repo / ".git" / "worktrees" / record.name)
-    status = run_git("--no-optional-locks", "status", "--porcelain", repo=repo, cwd=linked.path, tree=linked)
-    if status.returncode != 0:
-        return f"`git status` exits {status.returncode}"
-    if status.stdout.strip():
-        return "it holds changes or untracked files"
-    head = ("merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/HEAD")
-    merged = run_git("--no-optional-locks", *head, repo=repo, cwd=linked.path, tree=linked)
-    return None if merged.returncode == 0 else "its HEAD is not in origin/HEAD"
+    with cleanup_profile(repo) as profile:
+        checked_config(repo, profile)
+        linked = Linked(tree.resolve(), repo / ".git" / "worktrees" / record.name)
+        status = run_git(
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            repo=repo,
+            cwd=linked.path,
+            tree=linked,
+            profile=profile,
+        )
+        if status.returncode != 0:
+            return f"`git status` exits {status.returncode}"
+        if status.stdout.strip():
+            return "it holds changes or untracked files"
+        head = ("merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/HEAD")
+        merged = run_git(
+            "--no-optional-locks", *head, repo=repo, cwd=linked.path, tree=linked, profile=profile
+        )
+        return None if merged.returncode == 0 else "its HEAD is not in origin/HEAD"
 
 
 def survey(root: Path, now: float) -> list[Found]:

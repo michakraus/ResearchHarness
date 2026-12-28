@@ -1361,6 +1361,8 @@ def discovery_cases(report: Callable[[object, str], None]) -> None:
         mock.patch.object(subprocess, "Popen", side_effect=record),
         mock.patch.object(hook, "RESEARCH", pathlib.Path(WT_R)),
         mock.patch.object(hook, "ROOT", pathlib.Path(WT_ROOT)),
+        mock.patch.object(hook, "SRT", pathlib.Path(WT_SRT)),
+        mock.patch.object(hook, "STAGES", pathlib.Path(WT_STAGES)),
         contextlib.redirect_stderr(err),
     ):
         try:
@@ -4474,6 +4476,8 @@ def worktree_git_cases() -> tuple[int, int]:
         mock.patch.object(subprocess, "Popen", side_effect=record),
         mock.patch.object(hook, "RESEARCH", pathlib.Path(WT_R)),
         mock.patch.object(hook, "ROOT", pathlib.Path(WT_ROOT)),
+        mock.patch.object(hook, "SRT", pathlib.Path(WT_SRT)),
+        mock.patch.object(hook, "STAGES", pathlib.Path(WT_STAGES)),
         contextlib.redirect_stderr(err),
     ):
         try:
@@ -4485,8 +4489,18 @@ def worktree_git_cases() -> tuple[int, int]:
     report(
         outcome == "made and removed"
         and seen
-        and all(pathlib.Path(a[0]).name == "git" and a[1:5] == WT_OPTIONS for a in seen),
-        f"every process that the hook starts is git with {' '.join(WT_OPTIONS)} first: {outcome}, {seen}",
+        and all(
+            a[:5] == ["git", *WT_OPTIONS]
+            or (
+                a[:2] == [WT_SRT, "--settings"]
+                and "/worktree-stage/cleanup-" in a[2]
+                and a[3:9] == ["--", "git", *WT_OPTIONS]
+            )
+            for a in seen
+        )
+        and any(a[0] == WT_SRT and "remove" in a for a in seen)
+        and not any(a[0] == "git" and "remove" in a for a in seen),
+        f"every Git receives {WT_OPTIONS} and direct removal runs inside srt: {outcome}, {seen}",
     )
     report(
         protocols and all(p == "https:ssh" for p in protocols),
@@ -4777,6 +4791,7 @@ SW_OUTSIDE = FIXTURE.name + "/sw-outside"
 SW_MARKER = FIXTURE.name + "/sw-marker"
 SW_BIN = FIXTURE.name + "/sw-bin"
 SW_LOG = FIXTURE.name + "/sw-git.log"
+SW_SRT_LOG = FIXTURE.name + "/sw-srt.log"
 SW_ENV = {**WORKTREE_ENV, "HOME": SW_HOME}
 SW_KINDS = {
     "old": "removable",
@@ -4828,6 +4843,16 @@ def sweep_fixture() -> None:
         sweep_aged(SW_REPO, f"{SW_ROOT}/Repo-{name}")
     sweep_aged(watched, f"{SW_ROOT}/Watched-x")
     sweep_aged(SW_OUTSIDE, str(admin))
+    srt = pathlib.Path(SW_HOME, ".local", "bin", "srt")
+    srt.parent.mkdir(parents=True)
+    srt.write_text(
+        "#!/bin/sh\n"
+        f"""printf '%s\\n' "$*" >> '{SW_SRT_LOG}'\n"""
+        'test "$1" = --settings && test -f "$2" && test "$3" = -- || exit 2\n'
+        'shift 3\nexec "$@"\n',
+        encoding="utf-8",
+    )
+    srt.chmod(0o755)
     wrapper = pathlib.Path(SW_BIN, "git")
     wrapper.parent.mkdir()
     wrapper.write_text(
@@ -4950,6 +4975,7 @@ def worktree_sweep_cases() -> tuple[int, int]:
         proc is not None
         and proc.returncode == 128 + signal.SIGTERM
         and len(removes) == 1
+        and pathlib.Path(SW_ROOT, "Repo-old").is_dir()
         and pathlib.Path(SW_ROOT, "Repo-old2").is_dir(),
         f"a SIGTERM during the first of two removals ends sweep --apply with 143 before the second: {said(proc)} {removes}",
     )
@@ -4967,6 +4993,31 @@ def worktree_sweep_cases() -> tuple[int, int]:
         and pathlib.Path(SW_ROOT, "Watched-x").is_dir()
         and not pathlib.Path(SW_MARKER).exists(),
         f"sweep --apply removes each removable worktree and no other: {said(proc)}",
+    )
+    sandboxed = pathlib.Path(SW_SRT_LOG).read_text(encoding="utf-8").splitlines()
+    report(
+        all(
+            any("/worktree-stage/cleanup-" in line and operation in line for line in sandboxed)
+            for operation in (" status --porcelain", " merge-base ", " worktree remove ")
+        ),
+        "sweep status, ancestry and removal run through srt with a private cleanup profile",
+    )
+    srt = pathlib.Path(SW_HOME, ".local", "bin", "srt")
+    srt.chmod(0o644)
+    try:
+        proc = sweep_run(("sweep",))
+        direct = sweep_run(("remove", "Repo-dirty"), SW_ENV, SW_ROOT)
+    finally:
+        srt.chmod(0o755)
+    report(
+        proc is not None
+        and "cleanup requires srt" in proc.stdout
+        and direct is not None
+        and direct.returncode == 1
+        and "cleanup requires srt" in direct.stderr
+        and pathlib.Path(SW_ROOT, "Repo-dirty").is_dir()
+        and sandboxed == pathlib.Path(SW_SRT_LOG).read_text(encoding="utf-8").splitlines(),
+        "sweep and direct removal keep the worktree without falling back when srt is unavailable",
     )
     git = shutil.which("git") or "git"
     for name in ("old3", "old4"):
