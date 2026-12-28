@@ -1,0 +1,1 @@
+- **Reject in-checkout ast-grep configurations for native parser loading.** The pre-commit hook and static gate now resolve `sgconfig.yml` only from `RESEARCH_HARNESS_AST_GREP_CONFIG` or parent directories strictly above the repository root, refusing configurations and symlink targets inside the checkout.
