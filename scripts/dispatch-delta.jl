@@ -358,7 +358,7 @@ function defined_names(own)
     return sort!(collect(ns))
 end
 
-"Every name without a leading `#` that is `isdefined` in any module of `own`, `using`s included."
+"Every name without a leading `#` that is `isdefined` in any module of `own`, `import` and `using` included."
 function bound_names(own)
     ns = Set{String}()
     for m in own, n in names(m; all = true, imported = true, usings = true)
@@ -596,34 +596,103 @@ function searchable_name(name)
     return Base.isidentifier(s)
 end
 
-"Leading visual column width of `s` with 4-column tab stops."
-function indent_width(s)
-    w = 0
-    for c in s
+"""
+Expand leading `' '`, `'\\t'` (4-column tab stops) and `'>'` (while fewer than `max_bq` markers have
+been seen) into a canonical ASCII prefix, peel up to `max_bq` blockquote markers (each preceded by
+at most 3 spaces and followed by at most 1 optional space), and return `(bq, indent_col, content)`.
+"""
+function expand_md_prefix(line; max_bq = typemax(Int))
+    prefix = UInt8[]
+    col = 0
+    bq_seen = 0
+    i, n = firstindex(line), lastindex(line)
+    while i <= n
+        c = line[i]
         if c == ' '
-            w += 1
+            push!(prefix, UInt8(' '))
+            col += 1
         elseif c == '\t'
-            w += 4 - (w % 4)
+            w = 4 - (col % 4)
+            for _ in 1:w
+                push!(prefix, UInt8(' '))
+            end
+            col += w
+        elseif c == '>' && bq_seen < max_bq
+            push!(prefix, UInt8('>'))
+            col += 1
+            bq_seen += 1
+        else
+            break
+        end
+        i = nextind(line, i)
+    end
+    tail = i <= n ? SubString(line, i, n) : ""
+    bq = 0
+    pos = 1
+    plen = length(prefix)
+    while bq < max_bq
+        s = pos
+        while s <= plen && prefix[s] == UInt8(' ')
+            s += 1
+        end
+        if s - pos <= 3 && s <= plen && prefix[s] == UInt8('>')
+            bq += 1
+            pos = s + 1
+            if pos <= plen && prefix[pos] == UInt8(' ')
+                pos += 1
+            end
         else
             break
         end
     end
-    return w
+    indent_col = 0
+    k = pos
+    while k <= plen && prefix[k] == UInt8(' ')
+        indent_col += 1
+        k += 1
+    end
+    rem = pos <= plen ? String(prefix[pos:plen]) : ""
+    return (bq, indent_col, rem * tail)
 end
 
-"Strip `depth` leading Markdown blockquote `>` markers from `line`, or return `nothing`."
-function strip_bq(line, depth)
-    i, n = firstindex(line), lastindex(line)
-    for _ in 1:depth
-        while i <= n && (line[i] == ' ' || line[i] == '\t')
-            i = nextind(line, i)
-        end
-        (i <= n && line[i] == '>') || return nothing
-        i = nextind(line, i)
-        i <= n && line[i] == ' ' && (i = nextind(line, i))
+"Leading fence run `(char, len, rest_start)` of 3+ `` ` `` or `~` in `s`, or `nothing`."
+function md_fence_run(s)
+    cu = codeunits(s)
+    isempty(cu) && return nothing
+    b = cu[1]
+    (b == UInt8('`') || b == UInt8('~')) || return nothing
+    k = 1
+    while k <= length(cu) && cu[k] == b
+        k += 1
     end
-    return i <= n ? SubString(line, i, n) : ""
+    k - 1 >= 3 || return nothing
+    return (Char(b), k - 1, k)
 end
+
+"Whether `s` is a closing fence for `(fence_char, fence_len)` with only trailing spaces or tabs."
+function md_closing_fence(s, fence_char, fence_len)
+    fr = md_fence_run(s)
+    fr === nothing && return false
+    ch, len, rest = fr
+    ch == fence_char && len >= fence_len || return false
+    cu = codeunits(s)
+    return all(i -> cu[i] == UInt8(' ') || cu[i] == UInt8('\t'), rest:length(cu))
+end
+
+"Opening fence `(char, len)` at the start of `s` (tilde, or backtick with no backtick in info string), or `nothing`."
+function md_opening_fence(s)
+    fr = md_fence_run(s)
+    fr === nothing && return nothing
+    ch, len, rest = fr
+    cu = codeunits(s)
+    if ch == '`' && any(i -> cu[i] == UInt8('`'), rest:length(cu))
+        return nothing
+    end
+    return (ch, len)
+end
+
+"Whether `s` contains only valid whitespace characters (safe on invalid UTF-8)."
+md_is_blank(s) = all(c -> isvalid(c) && isspace(c), s)
 
 """
 The code chunks of a Markdown file as `(line, text)` pairs (1-based): lines inside fenced code
@@ -684,32 +753,31 @@ function md_code_chunks(lines)
     end
     for (lineno, line) in enumerate(lines)
         if fence_len > 0
-            inner = fence_bq > 0 ? strip_bq(line, fence_bq) : line
-            if inner === nothing || (fence_indent >= 4 && !isempty(strip(inner)) && indent_width(inner) < fence_indent)
+            bq, indent_col, content = expand_md_prefix(line; max_bq = fence_bq)
+            if bq < fence_bq || (fence_indent >= 4 && !md_is_blank(content) && indent_col < fence_indent)
                 fence_char, fence_len, fence_bq, fence_indent = '\0', 0, 0, 0
             else
-                m = match(r"^[ \t]*(`{3,}|~{3,})[ \t]*$", inner)
-                if m !== nothing && first(m[1]) == fence_char && length(m[1]) >= fence_len
+                close_ok = fence_indent < 4 ? indent_col <= 3 : fence_indent <= indent_col <= fence_indent + 3
+                if close_ok && md_closing_fence(lstrip(content, ' '), fence_char, fence_len)
                     fence_char, fence_len, fence_bq, fence_indent = '\0', 0, 0, 0
                 else
-                    push!(chunks, (lineno, String(inner)))
+                    push!(chunks, (lineno, content))
                 end
                 continue
             end
         end
-        m = match(r"^((?:[ \t]*>)*)([ \t]*)(`{3,}|~{3,})(.*)$", line)
-        if m !== nothing && (first(m[3]) == '~' || !occursin('`', m[4]))
+        bq, indent_col, content = expand_md_prefix(line)
+        op = md_opening_fence(lstrip(content, ' '))
+        if op !== nothing
             flush_para()
-            fence_bq = count('>', m[1])
-            ws = fence_bq > 0 && startswith(m[2], ' ') ? chopprefix(m[2], ' ') : m[2]
-            fence_indent = indent_width(ws)
-            fence_char, fence_len = first(m[3]), length(m[3])
+            fence_char, fence_len = op
+            fence_bq, fence_indent = bq, indent_col
             continue
         end
-        if isempty(strip(replace(line, r"^(?:[ \t]*>)+" => "")))
+        if md_is_blank(content)
             flush_para()
         else
-            push!(para, (lineno, line))
+            push!(para, (lineno, content))
         end
     end
     flush_para()

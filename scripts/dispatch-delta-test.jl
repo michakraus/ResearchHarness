@@ -1719,7 +1719,9 @@ end
                           "\t```julia\n\ty = 1\n\nprose solve_old\n\n" *
                           "> ```julia\n> a = 1\n>\n> solve_old(4)\n> ```\n\n" *
                           "> ```julia\n> b = 1\n\nprose solve_old\n\n" *
-                          "> Unmatched `x\n>\n> prose solve_old `y`\n",
+                          "> Unmatched `x\n>\n> prose solve_old `y`\n\n" *
+                          String(UInt8[0xff]) * " `solve_old(1)`\n" *
+                          String(UInt8[0xc3]) * " `solve_old(1)`\n",
     ])
     big_gone = vcat(["solve_old", "@old_mac", "éold", "@μold"], ["removed_func_$(k)" for k in 1:3000])
     @test DD.gone_uses(t, big_gone) == [
@@ -1732,11 +1734,60 @@ end
         ("solve_old", "docs/edge.md", 14),
         ("solve_old", "docs/edge.md", 23),
         ("solve_old", "docs/edge.md", 39),
+        ("solve_old", "docs/edge.md", 51),
+        ("solve_old", "docs/edge.md", 52),
         ("solve_old", "scripts/edge.jl", 1),
         ("solve_old", "scripts/edge.jl", 5),
         ("solve_old", "scripts/edge.jl", 12),
         ("éold", "scripts/edge.jl", 8),
     ]
+    # canonical Markdown prefix expansion, tab stops after `>`, closing-fence indent caps, and fall-through
+    @test DD.expand_md_prefix(">\t```julia") == (1, 2, "  ```julia")
+    @test DD.expand_md_prefix(">>\t```julia") == (2, 1, " ```julia")
+    @test DD.expand_md_prefix(">>>\t```julia") == (3, 0, "```julia")
+    @test DD.expand_md_prefix("> \t>```julia") == (2, 0, "```julia")
+    @test DD.expand_md_prefix("   >foo") == (1, 0, "foo")
+    @test DD.expand_md_prefix("    >foo") == (0, 4, "    >foo")
+    @test DD.expand_md_prefix("    >") == (0, 4, "    >")
+    @test DD.expand_md_prefix("> >\tfoo"; max_bq = 1) == (1, 0, ">\tfoo")
+    @test DD.expand_md_prefix(String(UInt8[0xff]) * " x") == (0, 0, String(UInt8[0xff]) * " x")
+    function md_hits(rel, text)
+        d = mktempdir(ROOT)
+        files!(d, [rel => text])
+        return DD.gone_uses(d, ["solve_old"])
+    end
+    @test md_hits("docs/bq_tab.md", ">\t```julia\n>   solve_old(1)\n>   ```\n> prose solve_old\n") ==
+          [("solve_old", "docs/bq_tab.md", 2)]
+    @test md_hits("docs/bq2_tab.md", ">>\t```julia\n>>  solve_old(1)\n>>  ```\n>> prose solve_old\n") ==
+          [("solve_old", "docs/bq2_tab.md", 2)]
+    @test md_hits("docs/bq_tab_sp.md", ">\t ```julia\n>    solve_old(1)\n>    ```\n> prose solve_old\n") ==
+          [("solve_old", "docs/bq_tab_sp.md", 2)]
+    @test md_hits("docs/bq2_tab_sp.md", ">>\t  ```julia\n>>    solve_old(1)\n>>    ```\n>> prose solve_old\n") ==
+          [("solve_old", "docs/bq2_tab_sp.md", 2)]
+    @test md_hits("docs/bq_4sp.md", "    >```julia\n    > a = 1\n    >\n    > solve_old(1)\n") ==
+          Tuple{String, String, Int}[]
+    @test md_hits("docs/bq_3sp.md", "   >```julia\n   > solve_old(1)\n   >```\n") ==
+          [("solve_old", "docs/bq_3sp.md", 2)]
+    @test md_hits("docs/bq_nested_close.md", "> ```julia\n> > ```\n> solve_old(1)\n> ```\n") ==
+          [("solve_old", "docs/bq_nested_close.md", 3)]
+    @test md_hits("docs/close3.md", "```julia\n    ```\nsolve_old(1)\n```\n") ==
+          [("solve_old", "docs/close3.md", 3)]
+    @test md_hits("docs/close3_edge.md", "```julia\n   ```\nprose solve_old\n") ==
+          Tuple{String, String, Int}[]
+    @test md_hits("docs/closehi.md", "    ```julia\n        ```\n    solve_old(1)\n    ```\n") ==
+          [("solve_old", "docs/closehi.md", 3)]
+    @test md_hits("docs/closehi_edge.md", "    ```julia\n       ```\n    prose solve_old\n") ==
+          Tuple{String, String, Int}[]
+    @test md_hits("docs/fallthrough.md", "    ```julia\n    a = 1\n> ```julia\n>\n> solve_old(1)\n> ```\n") ==
+          [("solve_old", "docs/fallthrough.md", 5)]
+    @test md_hits("docs/bq_sp_tab.md", "> \t>```julia\n> \t>\n> \t> solve_old(1)\n> \t>```\n") ==
+          [("solve_old", "docs/bq_sp_tab.md", 3)]
+    @test md_hits("docs/blank_4sp_bq.md", "Unmatched `x\n    >\nprose solve_old `y`\n") ==
+          [("solve_old", "docs/blank_4sp_bq.md", 3)]
+    @test md_hits("docs/info_tick.md", "```julia `x`\nprose solve_old\n") ==
+          Tuple{String, String, Int}[]
+    @test md_hits("docs/close_trailing.md", "```julia\n```julia\nsolve_old(1)\n``` \t\nprose solve_old\n") ==
+          [("solve_old", "docs/close_trailing.md", 3)]
 end
 
 @testset "the API mode prints no docstring line and no use of a gone name" begin
