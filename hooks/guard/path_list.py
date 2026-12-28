@@ -1792,11 +1792,12 @@ def search_globs(arguments: list[str], *, ripgrep: bool) -> list[tuple[ProgramGl
 
 def fd_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
     """The pattern of the `fd` with the words `arguments` (program_globs), its options read up to
-    an option of FD_EXEC: a glob with `-g`, a text with `-F`, a regular expression else, read as
-    a text when it holds no character of a regular expression and as every path when it does, and
-    every path, or a glob `*.<ext>` for each `-e`, with no pattern; of the name, or of the absolute
-    path with `-p`. The starts are the operands after it and each `--search-path`, each relative
-    one below a `--base-directory`, and `.` when there is none."""
+    an option of FD_EXEC: a glob when `-g` is later than any `--regex`, a text with `-F`, a
+    regular expression else, read as a text when it has no regex metacharacters and as every
+    path when it does. With no pattern, match every path or a glob `*.<ext>` for each `-e`.
+    Match the name, or the absolute path with `-p`. The starts are the operands after the pattern
+    and each `--search-path`, each relative one below a `--base-directory`, and `.` when there is
+    none."""
     cut = next((at for at, word in enumerate(arguments) if word in FD_EXEC), len(arguments))
     options, operands = option_words(arguments[:cut], FD_SHORT, FD_LONG)
     values = [(name, value) for name, value, _index in options]
@@ -1814,7 +1815,9 @@ def fd_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
         extensions = [value for name, value in values if name in ("-e", "--extension")]
         found = [ProgramGlob(f"*.{ext.lstrip('.')}", "glob", "name", tuple(starts)) for ext in extensions]
         return [(glob, at) for glob in found or [ProgramGlob("", "every", target, tuple(starts))]]
-    if names & {"-g", "--glob"}:
+    # fd's glob and regex flags override each other; fixed strings is independent of --regex.
+    mode = next((name for name, _value in reversed(values) if name in {"-g", "--glob", "--regex"}), None)
+    if mode in {"-g", "--glob"}:
         syntax = "glob"
     elif names & {"-F", "--fixed-strings"} or re.search(r"[.^$*+?()\[\]{}|\\]", pattern) is None:
         syntax = "fixed"

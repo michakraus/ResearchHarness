@@ -1,0 +1,1 @@
+- **Honor the rightmost `--glob` or `--regex` flag when checking `fd` paths.** The shell path guard now evaluates `fd` matching-mode flags in order so a later `--regex` overrides an earlier `-g` or `--glob`.
