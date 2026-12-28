@@ -668,7 +668,7 @@ def targets() -> list[tuple[pathlib.Path, list[str]]]:
     package does not hide it."""
     found = [
         (repo, required_checks(repo))
-        for repo, _ in cast("list[tuple[pathlib.Path, str]]", githooks.repositories())
+        for repo, _ in githooks.repositories()
         if (repo / ".github" / "workflows" / "CI.yml").is_file()
     ]
     return [*found, (REPO, HARNESS_CHECKS)]
