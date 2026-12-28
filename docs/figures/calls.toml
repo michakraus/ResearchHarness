@@ -27,7 +27,7 @@
 [[call]]
 caller = "plan-parts"
 callee = "reader"
-at = "skills/plan-parts/SKILL.md:253"
+at = "skills/plan-parts/SKILL.md:257"
 label = "premise check, one per part"
 
 [[call]]
@@ -86,13 +86,13 @@ label = "full suite"
 [[call]]
 caller = "build-part"
 callee = "advisor"
-at = "skills/build-part/SKILL.md:577"
+at = "skills/build-part/SKILL.md:624"
 label = "a question"
 
 [[call]]
 caller = "build-part"
 callee = "arbitrator"
-at = "skills/build-part/SKILL.md:430"
+at = "skills/build-part/SKILL.md:445"
 label = "no convergence"
 
 [[call]]
