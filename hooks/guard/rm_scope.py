@@ -2,7 +2,8 @@
 
 The check follows the working directory through each `cd` of the command and resolves every
 operand. A `cd` that can fail, and one that one shell runs as its own and another in a child,
-leave either directory, and the check reads the commands after it in both (`moved_to`). A sure
+leave either directory, and the check reads the commands after it in both (`moved_to`). Loops
+with directory moves can start another iteration or finish in an unknown directory. A sure
 `cd` (`shell.flow`) leaves only the new one up to the end of its scope: the rest of its `&&`
 list, every command after an outermost `cd x || exit`, or the `then` of `if cd x`. Plain `pushd`
 and `popd` follow the known part of the directory stack (`moved_by`). Past DIRECTORIES,
@@ -398,12 +399,52 @@ def note(reached: list[Cwd] | None, cwds: list[Cwd]) -> None:
         reached[:] = distinct([*reached, *cwds])
 
 
-def rejoin(cwds: list[Cwd], returning: list[list[Cwd]], stack: list[list[Cwd]]) -> list[Cwd]:
-    """Restore possible directories at a scope boundary, where the stack may also differ."""
+def rejoin(cwds: list[Cwd], returning: list[list[Cwd]], stack: list[list[Cwd]], *, loop: bool) -> list[Cwd]:
+    """Restore possible directories at a scope boundary and widen at a changing loop boundary."""
+    if loop:
+        returning.append([None])
     for before in returning:
         stack.clear()
         cwds = distinct([*cwds, *before])
     return cwds
+
+
+MOVES = frozenset({"cd", "pushd", "popd"})
+
+
+def loop_boundaries(simples: list[Simple]) -> set[int]:
+    """Where a loop can reenter or leave with an unknown directory or directory stack.
+
+    Count moves once for all enclosing loops. A loop with any possible move can run it again,
+    can skip it, or can leave early. Its condition and body both take the widened state.
+    A frame with no start just balances an ordinary brace group.
+    """
+    frames: list[tuple[int | None, int, str]] = []
+    boundaries: set[int] = set()
+    moves = 0
+    for index, simple in enumerate(simples):
+        for word in simple.lead:
+            if word in ("while", "until"):
+                frames.append((index, moves, "condition"))
+            elif word in ("do", "{"):
+                end = "done" if word == "do" else "}"
+                opening = ("header", "condition") if word == "do" else ("header",)
+                if frames and frames[-1][2] in opening:
+                    start, before, _ = frames.pop()
+                    frames.append((start, before, end))
+                else:
+                    frames.append((index if word == "do" else None, moves, end))
+            elif frames and word == frames[-1][2]:
+                start, before, _ = frames.pop()
+                if start is not None and before != moves:
+                    boundaries.update((start, index))
+        if simple.words[0] in ("for", "select"):
+            frames.append((index, moves, "header"))
+        if simple.runs != "child" and program(simple.words[0]) in MOVES:
+            moves += 1
+    # A final closing word has no next simple command to carry it.
+    boundaries.update(start for start, before, _ in frames if start is not None and before != moves)
+    return boundaries
 
 
 def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
@@ -420,20 +461,21 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
     unknown, extra = None, 0
     simples = builtin_commands(tokens)
     plan = flow(simples, track_popd=True)
+    boundaries = loop_boundaries(simples)
     returning: dict[int, list[list[Cwd]]] = {}
     depth = 0
     for index, simple in enumerate(simples):
         if simple.depth != depth:
             stack.clear()
             depth = simple.depth
-        cwds = rejoin(cwds, returning.pop(index, []), stack)
+        cwds = rejoin(cwds, returning.pop(index, []), stack, loop=index in boundaries)
         note(reached, cwds)
         words = simple.words
         head = program(words[0])
         end = plan.ends[index]
         if end is not None:
             returning.setdefault(end, []).append(cwds)
-        if head in ("cd", "pushd", "popd"):
+        if head in MOVES:
             cwds = moved_by(simple, cwds, stack, sure=plan.sure[index])
         elif head == "rm":
             recursive, operands = rm_arguments(words)
