@@ -1788,6 +1788,8 @@ end
           Tuple{String, String, Int}[]
     @test md_hits("docs/close_trailing.md", "```julia\n```julia\nsolve_old(1)\n``` \t\nprose solve_old\n") ==
           [("solve_old", "docs/close_trailing.md", 3)]
+    @test md_hits("docs/fence_min2.md", "~~\nprose solve_old\n~~\n") ==
+          Tuple{String, String, Int}[]
 end
 
 @testset "the API mode prints no docstring line and no use of a gone name" begin

@@ -691,8 +691,8 @@ function md_opening_fence(s)
     return (ch, len)
 end
 
-"Whether `s` contains only valid whitespace characters (safe on invalid UTF-8)."
-md_is_blank(s) = all(c -> isvalid(c) && isspace(c), s)
+"Whether `s` contains only whitespace characters."
+md_is_blank(s) = all(isspace, s)
 
 """
 The code chunks of a Markdown file as `(line, text)` pairs (1-based): lines inside fenced code
