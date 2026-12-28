@@ -3295,17 +3295,14 @@ def agent_cases(scratch):
     )
     with_shell = attempt(lambda: render_agent(agent("has-shell", "tools:\n  - shell\n"), EXAMPLE_TIERS, {}))
     without_shell = attempt(lambda: render_agent(agent("no-shell", "tools:\n  - read\n"), EXAMPLE_TIERS, {}))
+    has_git = (
+        isinstance(with_shell, bytes) and "git" in rules and ("- " + rules["git"]).encode() in with_shell
+    )
+    no_section = isinstance(without_shell, bytes) and b"Under Antigravity" not in without_shell
     case(
-        lambda: (
-            isinstance(with_shell, bytes)
-            and "git" in rules
-            and ("- " + rules["git"]).encode() in with_shell
-            and isinstance(without_shell, bytes)
-            and b"Under Antigravity" not in without_shell
-        ),
+        lambda: has_git and no_section,
         f"an agent with the shell tool gets the `git` section and one without it does not: "
-        f"with_shell={isinstance(with_shell, bytes) and 'git' in rules and ('- ' + rules['git']).encode() in with_shell}, "
-        f"without_shell={isinstance(without_shell, bytes) and b'Under Antigravity' not in without_shell}",
+        f"with_shell={has_git}, without_shell={no_section}",
     )
     worker = attempt(lambda: render_agent(REPO / "agents" / "worker.md", EXAMPLE_TIERS, {}))
     case(
