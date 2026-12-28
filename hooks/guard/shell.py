@@ -469,7 +469,7 @@ def script_of(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
     `eval` or the `trap` whose name is the word at `index`, or None. The script of a shell of
     SHELLS is the first word after its options when one of them is `-c`, also in a cluster such as
     `-lc`, or fish's `--command`; the value of `--command=<script>`; the script of `eval` is its
-    words up to the next operator, joined by blanks, as `eval` joins them; the script of `env` is
+    words after an optional `--` up to the next operator, joined by blanks; the script of `env` is
     the value of its `-S` or `--split-string` option (`split_string`); the script of `trap`, which
     the shell runs at a signal, is its first word after its options (`trap_script`)."""
     name = tokens[index][1]
@@ -501,12 +501,16 @@ def script_of(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
 
 def eval_script(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
     """(the script, the index of its first token, the index after its last) of the `eval` at
-    `index`: its words up to the next operator, joined by blanks; None when it has none."""
-    end = index + 1
+    `index`: Bash consumes a leading `--` before joining the remaining words by blanks. The
+    next operator ends the words; return None when no script words remain."""
+    start = index + 1
+    if start < len(tokens) and tokens[start] == ("word", "--"):
+        start += 1
+    end = start
     while end < len(tokens) and tokens[end][0] == "word":
         end += 1
-    script = " ".join(text for _, text in tokens[index + 1 : end])
-    return (script, index + 1, end) if end > index + 1 else None
+    script = " ".join(text for _, text in tokens[start:end])
+    return (script, start, end) if end > start else None
 
 
 def trap_script(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
