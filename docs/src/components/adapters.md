@@ -545,15 +545,18 @@ progress-display tools (`update_focus`, `update_steps`), agent tools (`send_mess
 read, a path list that
 is missing or malformed, and a relative path of a call with no workspace give `deny`, and a guard
 that raises prints no decision, which Antigravity reads as a block. A `run_command` that it does
-not deny, a `force_ask` included, also gets `"overwrite": {"BypassSandbox": …}`: true only when
-the guard's lift check lifts the command, where Claude Code's sandbox rule lifts it, the whole line
-matches a closed grammar and none of the screens applies, or where the line is the installed
-worktree hook's `add` or `remove` alone, under `env -i`, else false; a deny and a call of any other tool carry no
-`overwrite`. A line that stays in the sandbox and has a top-level part that `git` leads, after any
-assignment or directory, is a `deny`: the app's sandbox mounts only the workspace, so git cannot
+not deny, a `force_ask` included, also gets `"overwrite": {"BypassSandbox": …}`. The value is true
+if Claude Code's sandbox rule lifts the line, the line matches a closed grammar, and none of the
+screens applies. Git subcommands and options must be on the lift allowlist, so an option that
+selects a child executable cannot inherit the exemption. The guard also lifts a line that is the
+installed worktree hook's `add` or `remove` alone, under `env -i`. Other shell calls have a false
+`BypassSandbox`; a deny and a call of any other tool carry no `overwrite`. A line that stays in the
+sandbox and has a top-level part that `git` leads, after any assignment or directory, is a `deny`:
+the app's sandbox mounts only the workspace, so git cannot
 read `~/.gitconfig` there and stops with `Operation not permitted`, and a retry with
 `GIT_CONFIG_GLOBAL=/dev/null` in front matches no grant, so the app asks the user. The reason
-names the forms that the lift takes, `git -C <repository> …` alone or joined by `&&`, and
+names forms that the lift takes with approved subcommands and options,
+`git -C <repository> …` alone or joined by `&&`, and
 `commit -F <file>` for a message that the grammar does not admit. A git inside `$( … )`,
 backticks or a compound command such as a loop is no top-level part, and runs in the sandbox;
 `x=$(git …)` is a `deny`, because its reading has `x=$` as an assignment before `git`.
