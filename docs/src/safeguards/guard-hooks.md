@@ -1002,23 +1002,18 @@ of Antigravity's terminal sandbox ([the sandbox check](#the-sandbox-check)).
   refuse, so that no `git` reads a config that a sandboxed program chose;
 - `orphan`: git holds no record of it. The sweep never touches an orphan.
 
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:724318477deaf414a32b44d00067f66d740636c620a589bd4a32b5255b7c240f -->
-
 The sweep's `git status` and `git merge-base` run with `GIT_DIR` set to the worktree's admin
 directory, `GIT_WORK_TREE` set to the worktree, and `--no-optional-locks` so the index keeps the
 time that tells the last use. The dry run ends with `would remove <n> worktrees` and exits 1.
 `--apply` removes each removable worktree as `WorktreeRemove` does, in the same process, and
-goes on after a failure; a failure exits 1 with one line, `worktree hook: <k> of <n> removals failed:
-<name>: <reason>; …`. A `SIGINT`, `SIGTERM` or `SIGHUP` ends the sweep before the next removal.
+goes on after a failure; a failure exits 1 with one line,
+`worktree hook: <k> of <n> removals failed: <name>: <reason>; …`. A `SIGINT`, `SIGTERM` or `SIGHUP`
+ends the sweep before the next removal.
 
 The launch agent and systemd timer `worktree-sweep` run `worktree.py sweep --apply` every night
 at 05:00. The hook runs Git through `~/.local/bin/srt` with a private cleanup profile that allows
 no network access and skips system and global Git configuration. If srt is missing or unusable,
 the hook keeps the worktree.
-
-<!-- /coderabbit-ai-generated:v1 -->
 
 **The hook finds the repository by reading files, before any `git` runs.** The directory, `cwd`
 or the worktree to remove, must lie below `~/Research`. The first `.git` above it must be a
@@ -1186,10 +1181,6 @@ worktree into the staging directory, repairs it and removes it there, without `-
 the worktree back, repairs it, and exits with the first reason; a repair after the rename back that
 fails writes one line on standard error.
 
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:0dd0cf7a8e6bb0ce50c2008f44a6d4a8092108bd5b709e687b7ea1e894356d69 -->
-
 Git writes the files of the new worktree under the profile, so a config of the box can put any
 file into it, `.githooks/` included. That is the box's own power over a worktree of a branch that it
 made. Do not run Git from a plain terminal in an agent's worktree.
@@ -1197,8 +1188,6 @@ made. Do not run Git from a plain terminal in an agent's worktree.
 Without `agentbox`, creation runs outside `srt`. Direct removal uses the private cleanup profile
 and the same staged, non-forced removal as the broker, so staging and the worktree root must lie
 on one device.
-
-<!-- /coderabbit-ai-generated:v1 -->
 
 Every `git` of the hook, and the `srt` of a boxed `git`, starts in a session of its own. The
 hook stops one that runs longer than its timeout, 60 seconds or 300 for a fetch, with its whole
