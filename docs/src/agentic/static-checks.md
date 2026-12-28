@@ -25,6 +25,8 @@ deleted, so that the instructions do not grow and nothing says the same thing tw
 |:--|:--|:--|:--|
 | test layout | a test file outside the layout of the test groups | pre-commit, on a commit that touches `test/` | yes |
 | JuliaFormatter | code that is not in the repository's style | pre-commit, on the staged files; `gate.jl` step `format`; the `static` job of CI, on the files that a pull request adds or changes | yes |
+| changelog entry | a change of `src/`, `ext/` or `Project.toml` with no changelog entry | `gate.jl` step `static`; the `static` job of CI | yes |
+| tense | a comment, docstring or docs line that dates its text or narrates its history | pre-commit, on the staged lines; `gate.jl` step `static`; the `static` job of CI | in the gate and in CI; pre-commit only warns |
 | NFC | a source that is not in Unicode normal form C | pre-commit, on the staged files | yes |
 | package load | a package that does not load | pre-commit, `using` in a fresh process | yes |
 | `fatou lint` | lint findings of the Fatou language server | pre-commit | no: advisory, with a time limit of 60 s |
@@ -33,7 +35,7 @@ deleted, so that the instructions do not grow and nothing says the same thing tw
 | [public API diff](#the-public-api-before-a-release) | a public name or method that goes away | the `julia-release` skill, before a release | yes: the skill stops and asks you |
 | Aqua | piracy, ambiguities, stale dependencies and other package defects | the package's quality tests, `test/quality/aqua.jl` | yes, in the tests |
 | JET | type instabilities on chosen calls | the package's quality tests, where it has a hot path | yes, in the tests |
-| [ast-grep rules](#syntax-rules) | thirteen classes of defect from the reviews | pre-commit, on the staged files, as [stage 2.7](../components/githooks.md#pre-commit-pre-commit-jl-and-pre-commit-test-jl); the harness CI, on its own rule tests | a rule of severity `error`, on a line that the commit adds |
+| [ast-grep rules](#syntax-rules) | thirteen classes of defect from the reviews | pre-commit, on the staged files, as [stage 2.7](../components/githooks.md#pre-commit-pre-commit-jl-and-pre-commit-test-jl); `gate.jl` step `static`, on the `.jl` files of the branch; the harness CI, on its own rule tests | a rule of severity `error`, on a line that the commit or the branch adds |
 | ruff and basedpyright | style, lint and strict types of the harness's Python | the harness's own pre-commit and pre-push hooks, and its CI | yes |
 
 The pre-commit hook comes from the harness and is the same in every package: `harness githooks
@@ -106,9 +108,10 @@ silenced only from the line above.
 and each rule. The pre-commit hook runs the rules on every commit, as
 [stage 2.7](../components/githooks.md#pre-commit-pre-commit-jl-and-pre-commit-test-jl). A hit of a
 rule of severity `error` on a line that the commit adds blocks the commit; every other hit only
-warns. The ast-grep rules take the place of their prose in the rule `julia-code` and in the edge
-catalogue ([A check in place of a rule](#a-check-in-place-of-a-rule)). The harness CI runs the
-rule tests.
+warns. The step `static` of [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl) runs the rules
+again on the lines that a branch adds, and there a missing `ast-grep` is no pass. The ast-grep
+rules take the place of their prose in the rule `julia-code` and in the edge catalogue
+([A check in place of a rule](#a-check-in-place-of-a-rule)). The harness CI runs the rule tests.
 
 ## Planned checks
 

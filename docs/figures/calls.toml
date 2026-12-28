@@ -51,7 +51,7 @@ label = "build, fix, finish"
 [[call]]
 caller = "build-part"
 callee = "julia-critic"
-at = "skills/build-part/SKILL.md:268"
+at = "skills/build-part/SKILL.md:280"
 effort = "high"
 label = "round 1"
 
@@ -69,7 +69,7 @@ at = "skills/build-part/SKILL.md:184"
 [[call]]
 caller = "build-part"
 callee = "python-critic"
-at = "skills/build-part/SKILL.md:268"
+at = "skills/build-part/SKILL.md:280"
 effort = "high"
 
 [[call]]
@@ -80,19 +80,19 @@ at = "skills/build-part/SKILL.md:133"
 [[call]]
 caller = "build-part"
 callee = "julia-test-runner"
-at = "skills/build-part/SKILL.md:287"
+at = "skills/build-part/SKILL.md:299"
 label = "full suite"
 
 [[call]]
 caller = "build-part"
 callee = "advisor"
-at = "skills/build-part/SKILL.md:632"
+at = "skills/build-part/SKILL.md:645"
 label = "a question"
 
 [[call]]
 caller = "build-part"
 callee = "arbitrator"
-at = "skills/build-part/SKILL.md:454"
+at = "skills/build-part/SKILL.md:467"
 label = "no convergence"
 
 [[call]]

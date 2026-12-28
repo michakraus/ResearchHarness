@@ -111,7 +111,9 @@ that applies no rule to the staged files, on an exit code other than 0 and 1, on
 is not one JSON object per line, without a JSON package that loads, or when the limit runs out,
 the stage prints one line that starts `ast-grep: skipped —` and names the reason, and the commit
 passes. ast-grep and its parser are installed on each machine, and a machine without them must
-still commit. The stage reads the JSON output with JSON from the harness's Julia environment.
+still commit. The stage reads the JSON output with JSON from the harness's Julia environment. The
+step `static` of [`gate.jl`](scripts.md#gate-jl-and-gate-test-jl) includes `pre-commit.jl` for its
+time box and its reader of a hit, and gives no verdict where this stage skips.
 
 `pre-commit-test.jl` runs both hooks, unchanged, in fixture package repositories
 (`julia --startup-file=no pre-commit-test.jl`). For `pre-commit`: a formatted file, also under a
@@ -155,7 +157,9 @@ headline of an error. CI runs it on Linux.
 ## `check.jl` and `check-test.jl`
 
 `check.jl` holds the checks that read a diff. The `pre-commit` hook runs them on the staged diff,
-and the `static` job of `CI.yml` runs them on the diff of a pull request:
+and the `static` job of `CI.yml` runs them on the diff of a pull request. The step `static` of
+[`gate.jl`](scripts.md#gate-jl-and-gate-test-jl) includes the harness's own copy, and runs the
+stages `changelog` and `tense` on the range of a branch before its pull request opens:
 
 ```bash
 julia --startup-file=no .githooks/check.jl staged             # the staged diff against HEAD

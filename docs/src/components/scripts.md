@@ -234,13 +234,43 @@ in about 3 s.
 and writes one short report, `<out-dir>/gate.md`.
 
 ```bash
-julia --startup-file=no gate.jl <package> <out-dir> [--base <ref>] [--named <list>]... [--units <unit>]... [--jobs <n>] [--no-sweep]
+julia --startup-file=no gate.jl <package> <out-dir> [--base <ref>] [--quick] [--named <list>]... [--units <unit>]... [--jobs <n>] [--no-sweep]
 ```
 
-The steps run in this order, each with its full log under `<out-dir>`:
+The steps run in this order, the cheap ones first, and each step that runs a program writes its log
+under `<out-dir>`. `--quick` runs the first four only, the title of the report says so, and
+`--quick` with `--named` is a wrong command, because a quick run gives no verdict on a mutant.
 
-1. `tests`: `run-tests.jl <package> affected`.
-2. `named`: `mutate.jl --warm` on a copy of each `--named` list. A mutant that is not CAUGHT
+1. `static`: the stages `changelog` and `tense` of
+   [`check.jl`](githooks.md#check-jl-and-check-test-jl) on `<base>...HEAD`, and `ast-grep scan`, with
+   a limit of 60 s, on the `.jl` files that this range adds or changes. The step fails when a stage
+   fails or a hit of severity `error` holds a line that the range adds. A hit of severity `error`
+   on other lines, and one of severity `warning` or `hint`, is information in the detail. The step
+   gives no verdict, unless a stage fails, where `ast-grep` is not on the `PATH`, cannot start,
+   finds no `sgconfig.yml`, applies no rule, fails or runs out of time, where its output is not one
+   JSON object per line, and where a `.jl` file of the range has an uncommitted change, because
+   ast-grep reads the file on disk and the verdict is on `HEAD`. A range with no `.jl` file runs no
+   ast-grep, and the two stages decide.
+2. `format`: JuliaFormatter on the same `.jl` files. A renamed file is in the list under its new
+   path, as in the `static` job of CI. A file that JuliaFormatter would change, that it cannot
+   parse, or that is not on disk fails the step, and the detail names it.
+3. `dispatch`: `dispatch-delta.jl <package> <base>`, with its output in `dispatch.log`. Exit 1
+   with `Verdict: FAIL` fails the step, exit 0 with `Verdict: PASS` passes it, and every other
+   run gives no verdict: exit 2 or 3, no `Verdict:` line, or a word that does not match the exit
+   code, as after a signal. The script's `FAIL:`, `UNKNOWN:` and `INFO:` lines are the step's
+   detail. The step runs JET. Three packages were measured, each against a base ten commits
+   back, on Julia 1.13.3. On a small package, about 1 200 lines of `src/` with one direct
+   dependency, the whole run took 17 s, with JET steps of 1–2 s, at a load average of 5. On a
+   large package, about 18 000 lines of `src/` with 14 direct dependencies, the whole run took
+   170 s, with JET steps of 42–43 s, at a load average of 8. On a medium package, about 9 000
+   lines of `src/` with 15 direct dependencies, the whole run took 76 s, with JET steps of 7 s,
+   at a load average of 13. Each run had a warm depot. No JET step comes near 300 s, so
+   the step does not pass `--no-jet`.
+4. `doctests`: `run-tests.jl <package> doctests`, where the range changes a file under `src/`,
+   `ext/` or `docs/`, or `README.md`. For any other range, and for a package with no
+   `test/quality/doctests.jl`, nothing runs, and the step is information that says why.
+5. `tests`: `run-tests.jl <package> affected`, which runs no doctest.
+6. `named`: `mutate.jl --warm` on a copy of each `--named` list. A mutant that is not CAUGHT
    fails the step. The units of a list are the mirrors of the files that its mutants edit:
    `<path>.jl` for `src/<path>.jl` where `test/<path>.jl` exists. A file with no mirror, such as
    a file under `ext/`, gets the test files, of any group, that name a function whose method a
@@ -254,32 +284,20 @@ The steps run in this order, each with its full log under `<out-dir>`:
    `origin/main` reaches, and the detail line says so. In a large package so many units can take
    more than the cold time limit of the smoke mutant, which then gives no verdict. `--units`
    (repeatable) gives the units of every list instead. The step's numbers name its units.
-3. `generated`: `mutants.jl` against `<base>`, then `mutate.jl --warm --jobs <n>` (4 by
+7. `generated`: `mutants.jl` against `<base>`, then `mutate.jl --warm --jobs <n>` (4 by
    default). The survivors are information for the critic, not a failure. `--no-sweep` omits
    this step.
-4. `dispatch`: `dispatch-delta.jl <package> <base>`, with its output in `dispatch.log`. Exit 1
-   with `Verdict: FAIL` fails the step, exit 0 with `Verdict: PASS` passes it, and every other
-   run gives no verdict: exit 2 or 3, no `Verdict:` line, or a word that does not match the exit
-   code, as after a signal. The script's `FAIL:`, `UNKNOWN:` and `INFO:` lines are the step's
-   detail. The step runs JET. Three packages were measured, each against a base ten commits
-   back, on Julia 1.13.3. On a small package, about 1 200 lines of `src/` with one direct
-   dependency, the whole run took 17 s, with JET steps of 1–2 s, at a load average of 5. On a
-   large package, about 18 000 lines of `src/` with 14 direct dependencies, the whole run took
-   170 s, with JET steps of 42–43 s, at a load average of 8. On a medium package, about 9 000
-   lines of `src/` with 15 direct dependencies, the whole run took 76 s, with JET steps of 7 s,
-   at a load average of 13. Each run had a warm depot. No JET step comes near 300 s, so
-   the step does not pass `--no-jet`.
-5. `format`: JuliaFormatter on the `.jl` files that the diff against `<base>` adds or changes.
 
 The exit status is 0 when each step that can fail passes, 1 when a step fails, 2 on bad
-arguments, and 3 when a step gave no verdict and no other step failed. The dispatcher of the skill
-`build-part` runs it with `--no-sweep` beside each critic round of a Julia part, with the builder's
-list of named mutants and, in a verify round, the fix round's list; its exit status is the round's
-verdict on the named mutants.
+arguments, as a `<base>` that git cannot compare with `HEAD`, and 3 when a step gave no verdict and
+no other step failed. The dispatcher of the skill `build-part` runs it with `--quick` before the
+critics of each round of a Julia part, and starts no critic until it exits 0. It runs it with
+`--no-sweep` beside each critic round, with the builder's list of named mutants and, in a verify
+round, the fix round's list; its exit status is the round's verdict on the named mutants.
 
-`gate-test.jl` checks each step on given outputs, the units of a named list on a fixture package,
-and the refusal of bad arguments (`julia --startup-file=no gate-test.jl`). It does not run the
-whole gate.
+`gate-test.jl` checks each step on given outputs, the static step also with a stand-in for
+`ast-grep`, the order of the steps, the units of a named list on a fixture package, and the refusal
+of bad arguments (`julia --startup-file=no gate-test.jl`). It does not run the whole gate.
 
 ## `dispatch-delta.jl` and `dispatch-delta-test.jl`
 

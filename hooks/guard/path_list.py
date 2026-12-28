@@ -128,6 +128,7 @@ from .shell import (
     Tokens,
     command_word,
     commands,
+    joined,
     lex,
     program,
     readings,
@@ -275,8 +276,8 @@ GLOB_TOTAL = 64 * 1024
 # A name of a glob that stands for any directories below, hidden ones and links included: what a
 # program that reads below adds before its word (on_disk).
 ALL_DEPTHS = chr(0xE003)
-# The words that move the shell to another directory, and a text that holds one of them once its
-# quotes and backslashes (QUOTING) are removed, as in `"c"d` or `c\d`.
+# The words that move the shell to another directory, and a prefilter for them in the shell's
+# joined readings, as in `"c"d` or `c\d`.
 CHANGERS = frozenset({"cd", "pushd", "popd", "chdir"})
 CHANGER = re.compile(r"(?<![\w.-])(?:cd|pushd|popd|chdir)(?![\w.-])")
 QUOTING = re.compile(r"\\\n|[\\'\"]")
@@ -289,7 +290,7 @@ UNPLACED = re.compile(r"[$`*?\[{]|^~|^[-+]\d+$")
 DIRECTORIES = 16
 # A text that lets a wildcard match a leading dot: bash's `dotglob` or `GLOBIGNORE`, zsh's
 # `GLOB_DOTS` in any case and with any underscores, or a zsh glob qualifier that holds `D`; the
-# check reads it in the command with its quotes and backslashes removed (QUOTING).
+# check reads it in the shell's joined readings.
 DOT_OPTIONS = r"(?i:dot_?glob|g_*l_*o_*b_*d_*o_*t_*s|globignore)"
 DOTS = re.compile(DOT_OPTIONS + r"|\((?:#q)?[^()|\s]*D[^()|\s]*\)")
 # The options of DOTS alone, as a startup file names them (startup_dots).
@@ -449,7 +450,7 @@ FIND_TESTS = {
     "-wholename": "shown",
     "-iwholename": "shown",
 }
-FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+FIND_PRINT = frozenset({"-print", "-print0"})
 RIPGREPS = frozenset({"rg"})
 RG_SHORT = frozenset("ABCEMTdefgjmrt")
 RG_LONG = frozenset(
@@ -547,8 +548,6 @@ TREE_SHORT = frozenset("LPIoHT")
 TREE_LONG = frozenset(
     {"--filelimit", "--charset", "--timefmt", "--sort", "--gitfile", "--infofile", "--hintro", "--houtro"}
 )
-# The tests of `find` whose regular expression the check does not read: they match every path.
-FIND_REGEX = frozenset({"-regex", "-iregex"})
 
 
 @functools.lru_cache(maxsize=8)
@@ -1580,12 +1579,15 @@ def program_paths(start: str, shown: str, glob: ProgramGlob, budget: list[int]) 
 
 def program_free_texts(glob: ProgramGlob, bases: list[str]) -> list[str]:
     """The absolute globs that the full test reads for the program glob `glob` below each directory
-    of `bases`: a name at any depth below it, any name for a pattern of every path or one whose
-    braces expand too far, any name that holds the text of a fixed one; a glob of a path with each
+    of `bases`: the start itself and any descendant for a pattern of every path, any name below
+    it for a pattern whose braces expand too far, any name that holds the text of a fixed one; a glob
+    of a path with each
     `*` and `?` as DEEP, any text, after any text below the directory; for a glob, each item of its
     braces too (program_items)."""
+    if glob.syntax == "every":
+        return [text for base in bases for text in (base, base.rstrip("/") + "/" + DEEP)]
     items = program_items(glob.pattern) if glob.syntax == "glob" else []
-    if glob.syntax == "every" or items is None:
+    if items is None:
         names = [DOT_STAR]
     elif glob.syntax == "fixed":
         names = [DOT_STAR + re.sub(r"([*?\[\\])", r"\\\1", glob.pattern) + DOT_STAR]
@@ -1619,7 +1621,8 @@ def program_starts(glob: ProgramGlob, disk: Disk) -> tuple[list[tuple[str, str]]
         elif disk.directories is None:
             unplaced.extend(["/" + DEEP] if alone else [])
         else:
-            placed.extend((directory + "/" + text, text) for directory in disk.directories)
+            shown = text[2:] if isinstance(start, LiteralTilde) else text
+            placed.extend((directory + "/" + text, shown) for directory in disk.directories)
     starts = [(path, shown) for path, shown in placed if paths.names_file(path)]
     if alone:
         unplaced.extend(
@@ -1670,11 +1673,16 @@ def program_refused(
                 f"{shape[:SHOWN]}… holds a glob name longer than {LONGEST_NAME} characters, which the check "
                 "does not read"
             )
+        literal = not WILDCARD.search(shape)
         for name, pattern, _prefix in rules:
+            if literal and glob.syntax == "every" and pattern.fullmatch(shape):
+                return f"{shape} matches the {kind} rule {name}, and the command's walk may reach it"
             if named_glob(name, pattern.pattern) and overlaps(shape, name, free=True, dots=True):
                 return (
-                    f"the command's own pattern {glob.pattern[:SHOWN]} can match a name that the {kind} rule "
-                    f"{name} covers, and the check cannot list what it reaches"
+                    f"the command's walk may reach the {kind} rule {name}, and the check cannot list it"
+                    if glob.syntax == "every"
+                    else f"the command's own pattern {glob.pattern[:SHOWN]} can match a name that the {kind} "
+                    f"rule {name} covers, and the check cannot list what it reaches"
                 )
     return None
 
@@ -1719,10 +1727,11 @@ def option_words(
 
 
 def find_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
-    """The patterns of the `find` with the words `arguments` (program_globs): its start points,
-    after its leading options and a `--` that ends them and up to the first word of its expression,
-    `.` when there is none, and each pattern of FIND_TESTS outside an action of FIND_EXEC; a test
-    of FIND_REGEX as one that matches every path."""
+    """The path selection of `find` (program_globs). A conjunction of positive name and path
+    tests, with implicit printing or a trailing print, can restrict the selection. For any other
+    expression, check every path below the starts: a test may be negated, in a different branch,
+    or evaluated after an action. With no expression, the implicit print selects every path.
+    """
     index = 0
     starts: list[str] = []
     while index < len(arguments):
@@ -1745,22 +1754,28 @@ def find_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
     ):
         starts.append(arguments[index])
         index += 1
-    found: list[tuple[str, str, str, int]] = []
-    while index < len(arguments):
-        word = arguments[index]
-        if word in FIND_EXEC:
-            while index < len(arguments) and arguments[index] not in (";", "+"):
-                index += 1
-        elif word in FIND_TESTS and index + 1 < len(arguments):
-            found.append((arguments[index + 1], "glob", FIND_TESTS[word], index + 1))
-            index += 1
-        elif word in FIND_REGEX and index + 1 < len(arguments):
-            found.append(("", "every", "shown", index + 1))
-            index += 1
-        index += 1
-    return [
-        (ProgramGlob(text, syntax, target, tuple(starts or ["."])), at) for text, syntax, target, at in found
-    ]
+    roots = tuple(starts or ["."])
+    # An expanded start can select directories below paths that are not present in the text.
+    if any(re.search(r"[*?\[{]", start) for start in roots):
+        roots = ("$",)
+    expression = arguments[index:]
+    found: list[tuple[ProgramGlob, int]] = []
+    while index + 1 < len(arguments) and arguments[index] in FIND_TESTS:
+        pattern = arguments[index + 1]
+        if re.search(r"[$`\[]", pattern) or (
+            not isinstance(pattern, Quoted) and re.search(r"[*?{}~]", pattern)
+        ):
+            break
+        found.append((ProgramGlob(pattern, "glob", FIND_TESTS[arguments[index]], roots), index + 1))
+        index += 2
+    if found and (
+        index == len(arguments) or (arguments[index] in FIND_PRINT and index == len(arguments) - 1)
+    ):
+        return found
+    if any(word == "-files0-from" or word.startswith("-files0-from=") for word in expression):
+        # The list may name any path. The guard does not read it or consume stdin.
+        roots = ("$",)
+    return [(ProgramGlob("", "every", "shown", roots), -1)]
 
 
 def tree_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
@@ -1780,32 +1795,53 @@ def tree_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
 
 def search_globs(arguments: list[str], *, ripgrep: bool) -> list[tuple[ProgramGlob, int]]:
     """The globs of the `rg` (`ripgrep`) or the `grep` with the words `arguments`
-    (program_globs): rg's `-g`, `--glob` and `--iglob` but those that leave out (`!`), and grep's
-    `--include`, a glob with a `/` of a path below a start, any other of a name. The starts are the
-    operands after the pattern, all of them when an option gives the pattern or rg lists files,
-    and `.` when there is none, for grep only when it reads below."""
+    (program_globs): rg's positive `-g`, `--glob` and `--iglob`, and grep's `--include` when
+    it limits unmatched files. A recursive search without an inclusion constraint matches
+    every path, because exclusions and ignore rules do not narrow the guard's check.
+    The starts are the path operands other than stdin, or `.` for an implicit recursive start."""
+    if ripgrep and arguments == ["--type-list"]:
+        return []
     options, operands = option_words(
         arguments, *((RG_SHORT, RG_LONG) if ripgrep else (GREP_SHORT, GREP_LONG))
     )
     names = {name for name, _value, _index in options}
-    given = bool(names & {"-e", "--regexp", "-f", "--file", "--files", "--type-list"})
-    below = ripgrep or bool(names & {"-r", "-R", "--recursive", "--dereference-recursive"})
-    starts = [word for word, _index in operands[0 if given else 1 :]] or (["."] if below else [])
+    given = bool(names & {"-e", "--regexp", "-f", "--file"}) or (ripgrep and "--files" in names)
+    below = (
+        ripgrep
+        or bool(names & {"-r", "-R", "--recursive", "--dereference-recursive"})
+        or any(
+            name in {"-d", "--directories"} and value and "recurse".startswith(value)
+            for name, value, _index in options
+        )
+    )
+    roots = operands[0 if given else 1 :]
+    starts = tuple(word for word, _index in roots if word != "-") if roots else ((".",) if below else ())
+    if not starts:
+        return []
     taken = {"-g", "--glob", "--iglob"} if ripgrep else {"--include"}
-    return [
-        (ProgramGlob(value, "glob", "relative" if "/" in value else "name", tuple(starts)), index)
+    globs = [
+        (ProgramGlob(value, "glob", "relative" if "/" in value else "name", starts), index)
         for name, value, index in options
-        if name in taken and value and not value.startswith("!") and starts
+        if name in taken and value and not (ripgrep and value.startswith("!"))
     ]
+    if not ripgrep and below:
+        # GNU grep searches unmatched files when the first file filter is an exclusion.
+        first_filter = next(
+            (name for name, _, _ in options if name in {"--include", "--exclude", "--exclude-from"}), None
+        )
+        if first_filter != "--include":
+            globs = []
+    return globs or ([(ProgramGlob("", "every", "name", starts), -1)] if below else [])
 
 
 def fd_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
     """The pattern of the `fd` with the words `arguments` (program_globs), its options read up to
-    an option of FD_EXEC: a glob with `-g`, a text with `-F`, a regular expression else, read as
-    a text when it holds no character of a regular expression and as every path when it does, and
-    every path, or a glob `*.<ext>` for each `-e`, with no pattern; of the name, or of the absolute
-    path with `-p`. The starts are the operands after it and each `--search-path`, each relative
-    one below a `--base-directory`, and `.` when there is none."""
+    an option of FD_EXEC: a glob when `-g` is later than any `--regex`, a text with `-F`, a
+    regular expression else, read as a text when it has no regex metacharacters and as every
+    path when it does. With no pattern, match every path or a glob `*.<ext>` for each `-e`.
+    Match the name, or the absolute path with `-p`. The starts are the operands after the pattern
+    and each `--search-path`, each relative one below a `--base-directory`, and `.` when there is
+    none."""
     cut = next((at for at, word in enumerate(arguments) if word in FD_EXEC), len(arguments))
     options, operands = option_words(arguments[:cut], FD_SHORT, FD_LONG)
     values = [(name, value) for name, value, _index in options]
@@ -1823,7 +1859,9 @@ def fd_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
         extensions = [value for name, value in values if name in ("-e", "--extension")]
         found = [ProgramGlob(f"*.{ext.lstrip('.')}", "glob", "name", tuple(starts)) for ext in extensions]
         return [(glob, at) for glob in found or [ProgramGlob("", "every", target, tuple(starts))]]
-    if names & {"-g", "--glob"}:
+    # fd's glob and regex flags override each other; fixed strings is independent of --regex.
+    mode = next((name for name, _value in reversed(values) if name in {"-g", "--glob", "--regex"}), None)
+    if mode in {"-g", "--glob"}:
         syntax = "glob"
     elif names & {"-F", "--fixed-strings"} or re.search(r"[.^$*+?()\[\]{}|\\]", pattern) is None:
         syntax = "fixed"
@@ -1906,6 +1944,43 @@ def opaque(words: list[str]) -> bool:
     return name in NAMING and any("$" in each or "`" in each for each in rest)
 
 
+def assignment_value(word: str, value: str, values: dict[str, str | None]) -> str | None:
+    """Read a literal assignment's leading tilde only if its whole prefix is unquoted."""
+    if not value.startswith("~"):
+        return value
+    prefix = value.partition("/")[0]
+    if isinstance(word, Quoted) and word.quote_at <= word.index("=") + len(prefix) + 1:
+        return value
+    if TILDE_DIRECTORY.match(value) is not None:
+        return None
+    if prefix == "~":
+        home = values.get("HOME", HOME)
+        return None if home is None else home + value[1:]
+    return expanded(value)
+
+
+class LiteralTilde(str):
+    """A word with `./` added to protect a leading tilde introduced by substitution."""
+
+    __slots__ = ()
+
+
+class QuotedLiteralTilde(Quoted, LiteralTilde):
+    """A protected tilde in a word that the lexer marked as quoted."""
+
+    __slots__ = ()
+
+
+def variable_word(text: str, out: str) -> str:
+    """Keep quote and tilde provenance after replacing part of a shell word."""
+    quoted = isinstance(text, Quoted)
+    if out.startswith("~") and not text.startswith("~"):
+        out = "./" + out
+    elif not isinstance(text, LiteralTilde):
+        return Quoted(out) if quoted else out
+    return QuotedLiteralTilde(out) if quoted else LiteralTilde(out)
+
+
 def known_values(sequence: list[tuple[bool, str]]) -> tuple[list[dict[str, str | None]], bool]:
     """(for each item of `sequence`, the variables that a part before it assigns, each with its value
     where the check knows it, else None; whether a part of `sequence` is opaque): a part of
@@ -1961,7 +2036,7 @@ def known_values(sequence: list[tuple[bool, str]]) -> tuple[list[dict[str, str |
                 and name not in twice
                 and not re.search(r"[$`\\]", value)
             )
-            known = expanded(value) if literal else None
+            known = assignment_value(word, value, values) if literal else None
             if values.get(name.rstrip("+")) != known:
                 values = {**values, name.rstrip("+"): known}
         certain = certain and plain in ("", ";")
@@ -1991,7 +2066,7 @@ def resolved(text: str, values: dict[str, str | None], names: frozenset[str]) ->
         return found.group() if known is None else known
 
     out = VARIABLE.sub(value, text)
-    return text if out == text else Quoted(out) if isinstance(text, Quoted) else out
+    return text if out == text else variable_word(text, out)
 
 
 def quoted_only(command: str) -> frozenset[str]:
@@ -2022,8 +2097,7 @@ def literal_dollars(text: str, literal: frozenset[str]) -> str:
         return text
     if "$" in text[: text.rfind("/", 0, glob.start()) + 1]:
         return text
-    out = VARIABLE.sub(lambda match: match.group()[1:], text)
-    return Quoted(out) if isinstance(text, Quoted) else out
+    return variable_word(text, VARIABLE.sub(lambda match: match.group()[1:], text))
 
 
 def home_set(command: str) -> bool:
@@ -2045,6 +2119,8 @@ def rehomed(text: str, values: dict[str, str | None]) -> str:
         return text
     known = values.get("HOME")
     out = ("${HOME-}" if known is None else known) + text[found.end() :]
+    if out.startswith("~"):
+        return QuotedLiteralTilde("./" + out) if isinstance(text, Quoted) else LiteralTilde("./" + out)
     return Quoted(out) if isinstance(text, Quoted) else out
 
 
@@ -2196,7 +2272,7 @@ def moves(text: str, level: int = 0, *, homed: bool = True) -> list[str | None]:
     """The directory of each `cd`, `pushd`, `popd` or `chdir` of `text` in any reading, and of each
     text that it runs inside it to NESTING levels (move_target, `homed` passed on), up to the first
     that the check cannot place, None; [None] for a text that names one and that no reading reads."""
-    if CHANGER.search(QUOTING.sub("", text)) is None:
+    if CHANGER.search(joined(text)) is None:
         return []
     read = readings(text, nested=True)
     if read is None:
@@ -2233,11 +2309,11 @@ def directories(command: str, cwd: str | None) -> tuple[str, ...] | None:
     command that can set `HOME` (home_set); or more than DIRECTORIES."""
     if cwd is None:
         return None
-    plain = QUOTING.sub("", command)
+    plain = joined(command)
     if CHANGER.search(plain) is None:
         return (cwd,)
     targets = moves(command, homed=not home_set(command))
-    repeating = REPEATING.search(command) is not None
+    repeating = REPEATING.search(plain) is not None
     cdpath = "CDPATH" in os.environ or "CDPATH" in plain
     found = [cwd]
     for target in targets or [None]:
@@ -2406,7 +2482,9 @@ def carets(command: str) -> bool:
     return "^" in command and any(found.group() == "^" for found in CARET.finditer(command))
 
 
-def word_texts(text: str, *, excluding: bool, negation: bool = False) -> tuple[list[str], bool]:
+def word_texts(
+    text: str, *, excluding: bool, negation: bool = False, literal_lead: bool = False
+) -> tuple[list[str], bool]:
     """(the texts of the word `text` that the path list checks, whether its expansion is too large):
     the word, and each item of its expansions, each also with each name that holds a `^` cut there
     and ended with a `*` when `negation` (negated); of each, its parts that `=`, `:`, `,` or `#`
@@ -2427,7 +2505,7 @@ def word_texts(text: str, *, excluding: bool, negation: bool = False) -> tuple[l
         )
         for part in parts:
             found[part] = None
-            tilde = part.find("~", 1)
+            tilde = part.find("~", 3 if literal_lead and part.startswith("./~") else 1)
             if tilde > 0:
                 found[part[:tilde]] = None
     found.pop("", None)
@@ -2596,13 +2674,14 @@ def add_word(
     negation = context.caret or not isinstance(text, Quoted)
     quoted_glob = isinstance(text, Quoted) and WILDCARD.search(text) is not None
     loose = context.loose or (quoted_glob and not context.listed)
+    literal_lead = isinstance(text, LiteralTilde)
     for word in dict.fromkeys((text, *defaulted(text))):
-        texts, large = word_texts(word, excluding=excluding, negation=negation)
+        texts, large = word_texts(word, excluding=excluding, negation=negation, literal_lead=literal_lead)
         found.update(dict.fromkeys((part, wide, loose) for part in texts))
         if large:
             found[word, True, loose] = None
             for glob in starred(word):
-                globs = word_texts(glob, excluding=excluding, negation=negation)[0]
+                globs = word_texts(glob, excluding=excluding, negation=negation, literal_lead=literal_lead)[0]
                 found.update(dict.fromkeys((part, wide, loose) for part in globs))
 
 
@@ -3206,10 +3285,10 @@ def check(call: Call, location: str, reading: Reading | None = None) -> Verdict:
     return ruled(call.command, location) if call.action == "shell" else PASS
 
 
-def lettered_dots(command: str) -> bool:
-    """Whether a part of `command` gives zsh's single-letter option `4`, `GLOB_DOTS`, after a word
-    of LETTERED, as in `set -4` or `setopt -x4`, its quotes and backslashes removed (QUOTING)."""
-    for part in PART_BREAK.split(QUOTING.sub("", command)) if "4" in command else ():
+def lettered_dots(text: str) -> bool:
+    """Whether `text`, the shell's joined readings, gives zsh's single-letter option `4`,
+    `GLOB_DOTS`, after a word of LETTERED, as in `set -4` or `setopt -x4`."""
+    for part in PART_BREAK.split(text) if "4" in text else ():
         lettered = False
         for word in part.split():
             if lettered and LETTER_DOTS.fullmatch(word):
@@ -3222,8 +3301,8 @@ def lettered_dots(command: str) -> bool:
 def startup_dots() -> bool:
     """Whether the frontend's shell lets a wildcard match a leading dot before it reads a command:
     a `GLOBIGNORE` in this process's environment, which the shell inherits, or a startup file of a
-    non-interactive shell that names an option of STARTUP_DOTS, its quotes and backslashes removed
-    (QUOTING), or gives `-4` (lettered_dots): the
+    non-interactive shell whose joined readings name an option of STARTUP_DOTS or give `-4`
+    (lettered_dots): the
     file of `$BASH_ENV`, ZSHENV, `~/.zshenv` and `$ZDOTDIR/.zshenv`, and each file that a
     `source` or `.` of one of them names (SOURCE_LINE, sourced), to SOURCED_DEPTH files, each read
     once through `paths.startup_text`. A file that is there and cannot be read counts, and so does
@@ -3249,7 +3328,10 @@ def startup_dots() -> bool:
             continue
         seen.add(file)
         text = paths.startup_text(file)
-        if text is None or STARTUP_DOTS.search(QUOTING.sub("", text)) is not None or lettered_dots(text):
+        if text is None:
+            return True
+        plain = joined(text)
+        if STARTUP_DOTS.search(plain) is not None or lettered_dots(plain):
             return True
         for found in SOURCE_LINE.finditer(text):
             target = sourced(found.group(1))
@@ -3292,13 +3374,12 @@ def denied(call: Call, deny: tuple[Rule, ...], reading: Reading | None = None) -
             return refused
     if call.action != "shell":
         return None
+    plain = joined(call.command)
     disk = Disk(
         by_segment=reading.segment_glob,
         expands=True,
         directories=directories(call.command, call.cwd),
-        dots=DOTS.search(QUOTING.sub("", call.command)) is not None
-        or lettered_dots(call.command)
-        or startup_dots(),
+        dots=DOTS.search(plain) is not None or lettered_dots(plain) or startup_dots(),
         spent=[0],
     )
     disks = {False: disk, True: replace(disk, loose=True)}
