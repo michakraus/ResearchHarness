@@ -1802,6 +1802,12 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh pr create --repo own-org/X.jl --title T 2>&1 | tail -3"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh pr create --repo other-org/X.jl --title T"}, "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh pr create --title T"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh --method GET api rate_limit"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh --field title=x api repos/example/project/issues"}, "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh -R api pr list"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh --method=GET api rate_limit --method=DELETE"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh -iXDELETE api example-resource"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "glab -X DELETE api example-resource"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh run watch 123 -R own-org/X.jl --exit-status"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh run watch 123 -R own-org/X.jl --exit-status --interval 60"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api graphql --input @@FIXTURE@@/gh/reply.json"}, "decision": "pass"}
