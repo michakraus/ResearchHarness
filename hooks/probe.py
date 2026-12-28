@@ -8082,6 +8082,25 @@ def env_split_cases(report: Callable[..., None]) -> None:
         report(ok=got == want, line=f"exp {want} got {got}  [env      ]  {options}")
 
 
+def redirected_script_cases(report: Callable[..., None]) -> None:
+    """Nested script readings keep the builtin's arguments, redirections and command boundary."""
+    shell: Any = importlib.import_module("guard.shell")
+    for command, expected in (
+        ("eval 'printf %s' 2>&1 marker; true", "eval >&1; printf %s marker; ; true"),
+        ("eval 'printf %s' '2'>/dev/null; true", "eval >/dev/null; printf %s 2; ; true"),
+        (
+            "trap 2>&1 -- 'printf handler' >/dev/null EXIT; true",
+            "trap >&1 -- >/dev/null; printf handler; ; true",
+        ),
+        ("trap -- 2>&1 EXIT; true", "trap -- >&1 EXIT; true"),
+    ):
+        got, _ = shell.scripts(shell.lex(command))
+        report(
+            ok=got == shell.lex(expected),
+            line=f"exp {expected!r} got {got}  [scripts  ]  {command!r}",
+        )
+
+
 def time_wrapper_cases(report: Callable[..., None]) -> None:
     """Read time's command word without running either the wrapper or the command."""
     sys.path.insert(0, HOOKS)
@@ -8592,6 +8611,7 @@ def command_cases():
     quoted_reserved_cases(report)
     eval_script_cases(report)
     env_split_cases(report)
+    redirected_script_cases(report)
     startup_source_cases(report)
     time_wrapper_cases(report)
     fsmonitor_ignore_cases(report)
@@ -8953,6 +8973,30 @@ def payload_cases():
         wrong += got != expected
         mark = "ok " if got == expected else "BAD"
         print(f"{mark} exp {expected} got {got}  [context  ]  {name} {event} {fields or ''}")
+    # The full hand-off text: a dispatcher starts a new session without asking, and the text does
+    # not tell the session to stop.
+    text_proc = call(
+        CONTEXT,
+        json.dumps({"hook_event_name": "UserPromptSubmit", "transcript_path": context_transcript("crosses")}),
+    )
+    text_out = ""
+    if text_proc is not None and text_proc.returncode == 0 and text_proc.stdout.strip():
+        try:
+            text_out = str(
+                json_value(text_proc.stdout, "the output")["hookSpecificOutput"]["additionalContext"]
+            )
+        except ValueError, KeyError, TypeError:
+            text_out = ""
+    text_ok = (
+        bool(text_out)
+        and "without asking" in text_out
+        and "and stop" not in text_out.lower()
+        and re.search(r"\bstop\b", text_out, re.IGNORECASE) is None
+    )
+    total += 1
+    wrong += not text_ok
+    mark = "ok " if text_ok else "BAD"
+    print(f"{mark} exp hand-off text without asking / no stop got {text_out!r}  [context  ]  full text")
     for payload in (
         "not json at all",
         "",

@@ -105,9 +105,9 @@ returns, and its report is the tool result.
 command the harness moved to the background. The notification that a sub-agent's Bash task ended
 can reach it minutes late, and your caller reads your ended turn as your report.
 
-**You wait for no CI run.** Your cache lives 5 minutes, and a CI run takes 10–30. After each wait
-your whole context is written again, at 150–450 k tokens. Stage 5 names the runs; your caller,
-whose cache lives an hour, waits for them.
+**You wait for no CI run.** A CI run takes 10–30 minutes, and the notification of a background
+call can reach a sub-agent late, when its turn has ended. Stage 5 names the runs, and your caller
+waits for them.
 
 ## Stage 1 — review, delegated
 
