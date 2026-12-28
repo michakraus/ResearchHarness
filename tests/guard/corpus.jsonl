@@ -2708,6 +2708,12 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -c push.default=upstream push --no-verify origin maint"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "GIT_DIR=@@PUSHED@@/.git git push --no-verify origin maint:main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify --tags origin"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify --tag origin"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify --follow-tag origin"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin maint:main"}, "cwd": "@@FOLLOW_TAGS@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin"}, "cwd": "@@MIRRORED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify"}, "cwd": "@@MIRRORED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify --push-option --tags origin"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin 'ma*'"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -c core.hooksPath=/dev/null push origin code:main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin main"}, "cwd": "@@CWD@@"}, "decision": "deny"}
