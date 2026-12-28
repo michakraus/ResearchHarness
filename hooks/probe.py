@@ -4404,22 +4404,8 @@ def worktree_git_cases() -> tuple[int, int]:
     def said(proc: subprocess.CompletedProcess[str] | None) -> str:
         return "timeout" if proc is None else f"exit {proc.returncode}, {proc.stdout!r}, {proc.stderr!r}"
 
-    proc, started = worktree_run(create("direct"), WT_ENV)
-    report(
-        proc is not None and proc.returncode == 0 and made(proc.stdout, "direct") and not marker.exists(),
-        f"a create without AGENTBOX prints the path, makes the worktree with its HEAD on the branch and "
-        f"runs no post-checkout of core.hooksPath: {said(proc)}, marker {marker.exists()}",
-    )
-    report(
-        started and all(line.split()[:4] == WT_OPTIONS for line in started),
-        f"every git of that create gets {' '.join(WT_OPTIONS)} first: {started}",
-    )
-    proc, started = worktree_run(remove("direct"), WT_ENV)
-    report(
-        proc is not None and proc.returncode == 0 and not pathlib.Path(WT_ROOT, "Repo-direct").exists(),
-        f"a remove without AGENTBOX removes the worktree: {said(proc)}",
-    )
-
+    # Check the pre-git refusals before `remove("direct")`, whose `git worktree repair` can rewrite
+    # another worktree's `.git` file (such as `Repo-via`) on Git 2.48+.
     for label, payload in [
         ("a cwd outside the fixture's Research", create("outside", WT_OUTSIDE)),
         ("a cwd whose .git is a symbolic link", create("link", WT_R + "/Linked")),
@@ -4455,6 +4441,22 @@ def worktree_git_cases() -> tuple[int, int]:
         and pathlib.Path(WT_ROOT, "Repo-rel").is_dir(),
         f"a worktree made with --relative-paths: exits 1 with a line that names its gitdir line, "
         f"and starts no git: {said(proc)}, {started}",
+    )
+
+    proc, started = worktree_run(create("direct"), WT_ENV)
+    report(
+        proc is not None and proc.returncode == 0 and made(proc.stdout, "direct") and not marker.exists(),
+        f"a create without AGENTBOX prints the path, makes the worktree with its HEAD on the branch and "
+        f"runs no post-checkout of core.hooksPath: {said(proc)}, marker {marker.exists()}",
+    )
+    report(
+        started and all(line.split()[:4] == WT_OPTIONS for line in started),
+        f"every git of that create gets {' '.join(WT_OPTIONS)} first: {started}",
+    )
+    proc, started = worktree_run(remove("direct"), WT_ENV)
+    report(
+        proc is not None and proc.returncode == 0 and not pathlib.Path(WT_ROOT, "Repo-direct").exists(),
+        f"a remove without AGENTBOX removes the worktree: {said(proc)}",
     )
     config_check_cases(report)
     discovery_cases(report)
