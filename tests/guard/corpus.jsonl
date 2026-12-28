@@ -1022,6 +1022,9 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git worktree list"}, "env": {"AGENTBOX": "1"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git worktree remove /x/.worktrees/X-y"}, "env": {"AGENTBOX": "1"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git worktree list"}, "env": {"AGENTBOX": "1"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git --config-env=include.path=EXTRA_CONFIG example --force-with-lease origin main"}, "cwd": "@@OMPHOME@@/Research", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git -c INCLUDEIF.gitdir:./.path=extra.conf example"}, "cwd": "@@OMPHOME@@/Research", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git --config-env include.path=EXTRA_CONFIG status"}, "cwd": "@@OMPHOME@@/Research", "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "julia -e 'using Metal; MtlArray(Float32[1, 2, 3])'"}, "env": {"AGENTBOX": "1"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "julia -e 'using Metal; MtlArray(Float32[1, 2, 3])'"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cd /x && timeout 90 julia --startup-file=no -e 'using Metal'"}, "env": {"AGENTBOX": "1"}, "decision": "deny"}
