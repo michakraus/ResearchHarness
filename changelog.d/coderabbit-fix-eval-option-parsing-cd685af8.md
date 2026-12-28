@@ -1,0 +1,1 @@
+- **Skip a leading `--` when parsing `eval` scripts in the shell guard.** `eval_script` strips Bash's option terminator before joining the remaining words, so `eval -- 'rm -rf …'` is classified under the real command.

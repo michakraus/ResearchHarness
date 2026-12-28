@@ -93,15 +93,30 @@ SCRATCH_ROOTS = tuple(PurePosixPath(prefix).parts for prefix in SCRATCH_PREFIXES
 # In-place editing is a flag on these, and the flag is what this check reads.
 INPLACE_TOOLS = frozenset({"sed", "gsed", "perl", "awk", "gawk"})
 
-# Letters that consume the rest of their cluster as an argument. `perl -Ilib` holds an `i` that is
-# not the in-place flag, and stopping at `I` keeps it from refusing.
-TAKES_ATTACHED = {
+# Options whose argument can be attached or in the next word; their values are not edit operands.
+TAKES_VALUE = {
     "sed": frozenset("efl"),
     "gsed": frozenset("efl"),
-    "perl": frozenset("IeEMmFD"),
-    "awk": frozenset("fvF"),
-    "gawk": frozenset("fvF"),
+    "perl": frozenset("IeE"),
+    "awk": frozenset("efvFl"),
+    "gawk": frozenset("efvFl"),
 }
+SCRIPT_OPTIONS = {
+    "sed": frozenset("ef"),
+    "gsed": frozenset("ef"),
+    "perl": frozenset("eE"),
+    "awk": frozenset("ef"),
+    "gawk": frozenset("ef"),
+}
+# Only grant a scratch exception for option forms whose operand boundaries are known.
+SIMPLE_OPTIONS = {
+    "sed": frozenset("Enrsuz"),
+    "gsed": frozenset("Enrsuz"),
+    "perl": frozenset("anpwtWXT"),
+    "awk": frozenset("bckNnOPSr"),
+    "gawk": frozenset("bckNnOPSr"),
+}
+DYNAMIC_WORD = re.compile(r"[$`*?\[\]{}]")
 
 PYTHON = re.compile(r"^python(3(\.[0-9]+)?)?$")
 
@@ -358,10 +373,8 @@ def tree_write(target: str, cwd: Cwd, variables: dict[str, str | None], ignores:
 
 def scratch_file(target: str, cwd: Cwd, variables: dict[str, str | None]) -> bool:
     """True when the target is known to lie under a scratch root."""
-    if target.startswith(SCRATCH_PREFIXES):
-        return True
     path = expand(target, variables)
-    if path is None:
+    if not path or path.startswith(("-", "~")) or DYNAMIC_WORD.search(path):
         return False
     if not PurePosixPath(path).is_absolute():
         if isinstance(cwd, Missing):
@@ -392,22 +405,78 @@ def change_directory(words: list[str], cwd: Cwd, variables: dict[str, str | None
     return cwd.go(target, "plain")
 
 
-def inplace(tool: str, arguments: list[str]) -> str | None:
-    """The in-place flag among the leading options, or None."""
-    attached = TAKES_ATTACHED[tool]
-    for flag in arguments:
-        if not flag.startswith("-") or flag == "-":
-            return None
-        if flag.startswith("--"):
-            if flag.startswith("--in-place"):
-                return flag
+def short_option(tool: str, option: str) -> tuple[bool, str, str]:
+    """Whether the leading flags are understood, and the option and tail that consume a value."""
+    known = True
+    for offset, letter in enumerate(option[1:], 2):
+        if letter == "i" or letter in TAKES_VALUE[tool]:
+            return known, letter, option[offset:]
+        if tool == "perl" and letter in "MmFD":
+            return False, "", ""
+        known &= letter in SIMPLE_OPTIONS[tool]
+    return known, "", ""
+
+
+def inplace_value(tool: str, suffix: str, arguments: list[str], index: int) -> tuple[bool, int]:
+    """Whether the in-place option has a known value and where options resume."""
+    if tool in ("awk", "gawk"):
+        if not suffix and index < len(arguments):
+            return arguments[index] == "inplace", index + 1
+        return suffix == "inplace", index
+    # BSD sed takes an empty word as its no-backup suffix. With an explicit script, GNU sed
+    # sees that word as an empty filename, which cannot be edited.
+    if tool == "sed" and not suffix and index < len(arguments):
+        if arguments[index] == "":
+            return True, index + 1
+        if arguments[index].startswith("-"):
+            return False, index
+    return "/" not in suffix and not DYNAMIC_WORD.search(suffix), index
+
+
+def inplace(tool: str, arguments: list[str]) -> tuple[str, list[str] | None] | None:
+    """The in-place flag and its file operands, or unknown operands for ambiguous syntax."""
+    flag = None
+    known = True
+    script = False
+    needs_script = False
+    index = 0
+    while index < len(arguments):
+        option = arguments[index]
+        if option == "--":
+            index += 1
+            break
+        if not option.startswith("-") or option == "-":
+            break
+        index += 1
+        if option.startswith("--"):
+            name, _, value = option.partition("=")
+            if name == "--in-place" and tool in ("sed", "gsed"):
+                flag = option
+                known &= not ("/" in value or DYNAMIC_WORD.search(value))
+            else:
+                known = False
             continue
-        for letter in flag[1:]:
-            if letter == "i":
-                return flag
-            if letter in attached:
-                break
-    return None
+        understood, letter, value = short_option(tool, option)
+        known &= understood
+        if letter == "i":
+            flag = option
+            understood, after = inplace_value(tool, value, arguments, index)
+            known &= understood
+            needs_script |= tool == "sed" and after > index
+            index = after
+        elif letter:
+            script |= letter in SCRIPT_OPTIONS[tool]
+            if not value:
+                value = arguments[index] if index < len(arguments) else ""
+                index += 1
+            known &= not DYNAMIC_WORD.search(value)
+    if flag is None:
+        return None
+    known &= script or not needs_script
+    if not script and index < len(arguments):
+        known &= not DYNAMIC_WORD.search(arguments[index])
+        index += 1
+    return flag, arguments[index:] if known else None
 
 
 def python_code(words: list[str], bodies: list[str]) -> str | None:
@@ -509,12 +578,15 @@ def offence(
     at = command_word(words)
     if at is None:
         return None
-    words = words[at:]
-    head = program(words[0])
+    head = program(words[at])
     if head in INPLACE_TOOLS:
-        flag = inplace(head, words[1:])
-        if flag and not scratch_file(words[-1], cwd, variables):
-            return flag
+        edit = inplace(head, words[at + 1 :])
+        if edit is not None:
+            flag, files = edit
+            assigned = any(ASSIGNMENT.match(word) for word in words[:at])
+            if assigned or not files or not all(scratch_file(path, cwd, variables) for path in files):
+                return flag
+    words = words[at:]
     if head == "tee":
         for word in words[1:]:
             if not word.startswith("-") and tree_write(word, cwd, variables, ignores):
