@@ -148,6 +148,12 @@ LEXEME = re.compile(rf"{STRING.pattern}|#[^\n]*")
 NAME = re.compile(r"[_A-Za-z][_0-9A-Za-z]*")
 
 TOOLS = ("gh", "glab")
+# Cobra finds the subcommand using the root's flags, before it parses the API flags.
+SHORT_FLAG_LENGTH = len("-X")
+ROOT_SWITCHES = {
+    "gh": frozenset({"--help", "--version"}),
+    "glab": frozenset({"--help", "-h", "--version", "-v"}),
+}
 
 DELETE_MESSAGE = """Refused: {tool} api DELETE {endpoint}
 
@@ -401,6 +407,24 @@ def decide(call: Request, cwd: str | None, others: tuple[str, ...], *, tool: str
     return "ask"
 
 
+def api_arguments(words: list[str], tool: str) -> list[str] | None:
+    """Find the Cobra subcommand and return its arguments, retaining options on either side."""
+    index = 1
+    while index < len(words):
+        word = words[index]
+        if word == "--":
+            break
+        if word and not word.startswith("-"):
+            return words[1:index] + words[index + 1 :] if word == "api" else None
+        # Cobra skips the value after a bare long flag or single short flag, unless the root
+        # knows it as a switch. Attached values and bundles are skipped as one word.
+        separate = "=" not in word and (
+            word.startswith("--") or (word.startswith("-") and len(word) == SHORT_FLAG_LENGTH)
+        )
+        index += 2 if separate and word not in ROOT_SWITCHES[tool] else 1
+    return None
+
+
 def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
     """The strongest verdict across the `gh api` and `glab api` parts of `tokens`; a relative path
     resolves against `cwd` unless a part moves the working directory."""
@@ -410,9 +434,9 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
     best = PASS
     for index, words in enumerate(found_parts):
         tool = program(words[0])
-        if tool not in TOOLS or words[1:2] != ["api"]:
+        if tool not in TOOLS or (arguments := api_arguments(words, tool)) is None:
             continue
-        api = request(words[2:])
+        api = request(arguments)
         others = tuple(word for at, part in enumerate(found_parts) if at != index for word in part)
         found = decide(api, cwd, others, tool=tool)
         if found == "ask" and own_git_write(api.method, api.endpoint, hosted=api.hosted):
