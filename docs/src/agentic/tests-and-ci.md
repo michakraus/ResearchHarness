@@ -75,9 +75,10 @@ push to the pull request.
    [draft pull request](review.md#the-draft-pull-request) opens at round 1, and the CI jobs of the
    head count in each round of each part with a pull request. For a part with a spec-delta spec,
    each round also runs the spec's checks on the head.
-   [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl) runs the affected tests, the named mutants and
-   the dispatch delta of a Julia package as one command; the dispatcher runs it beside each critic
-   round of a Julia part.
+   [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl) runs the static checks, the format, the
+   dispatch delta, the doctests, the affected tests and the named mutants of a Julia package as one
+   command. The dispatcher runs its first four steps, with `--quick`, before the critics of each
+   round of a Julia part, and the whole gate beside them.
 3. **CI**, on every push to an open pull request, on a merge group, on a push to `main` or `master`,
    and weekly: the workflow `CI.yml` below.
 

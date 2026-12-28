@@ -1,22 +1,30 @@
 # The gate of a head: the checks that a script can run before a critic, in one short report.
 #
-#   julia --startup-file=no gate.jl <package> <out-dir> [--base <ref>] [--named <list>]... [--units <unit>]... [--jobs <n>] [--no-sweep]
+#   julia --startup-file=no gate.jl <package> <out-dir> [--base <ref>] [--quick] [--named <list>]... [--units <unit>]... [--jobs <n>] [--no-sweep]
 #
-# In this order, each with its full output in a log under <out-dir>:
+# In this order, the cheap steps first, each step that runs a program with its output in a log
+# under <out-dir>:
 #
-#   tests      run-tests.jl <package> affected: the test files the diff reaches, and test/quality/,
-#              so also the doctests where test/quality/doctests.jl exists
+#   static     the stages `changelog` and `tense` of githooks/check.jl on <base>...HEAD, and the
+#              ast-grep rules, as githooks/pre-commit.jl runs them, on the .jl files of that range:
+#              a stage that fails, or a hit of severity `error` on a line that the range adds, fails;
+#              every other hit is information; without a verdict of ast-grep, no verdict
+#   format     JuliaFormatter, with the package's .JuliaFormatter.toml, on the same .jl files
+#   dispatch   dispatch-delta.jl <package> <base>: a new ambiguity, piracy, abstract field or stale
+#              explicit import fails;
+#              added methods, new JET reports and dependency drift are information
+#   doctests   run-tests.jl <package> doctests, where the range changes a file under src/, ext/ or
+#              docs/, or README.md, and test/quality/doctests.jl exists; else information
+#   tests      run-tests.jl <package> affected: the test files the diff reaches, and test/quality/
+#              without the doctests
 #   named      mutate.jl --warm on a copy of each <list>, with the units that test the files its
 #              mutants edit: the totals, the units, and each mutant that is not CAUGHT
 #   generated  mutants.jl against <base>, then mutate.jl --warm --jobs <n> (4 by default): the totals,
 #              and the survivors grouped by line; information for the critic, not a failure
-#   dispatch   dispatch-delta.jl <package> <base>: a new ambiguity, piracy, abstract field or stale
-#              explicit import fails;
-#              added methods, new JET reports and dependency drift are information
-#   format     JuliaFormatter, with the package's .JuliaFormatter.toml, on the .jl files that the
-#              diff against <base> adds or changes
 #
-# and writes <out-dir>/gate.md. The units of a named list are the mirrors of the test convention:
+# and writes <out-dir>/gate.md. `--quick` runs the first four steps only, and takes no `--named`.
+# The .jl files of the range are those that it adds or changes, a renamed file under its new path.
+# The units of a named list are the mirrors of the test convention:
 # `<path>.jl` for each `src/<path>.jl` that a mutant edits, where `test/<path>.jl` exists. A file
 # with no mirror gets the test files, of any group, that name a function whose method a mutant
 # there changes; where none does, those that name a function of the package that calls one; where
@@ -46,6 +54,21 @@ module Mutate
 include(joinpath(@__DIR__, "mutate.jl"))
 end
 
+# The stages of CI on a range, and those of the pre-commit hook. Each file defines its functions and
+# runs nothing when it is included, and both define `added_lines`, so each has a module of its own.
+module Check
+include(joinpath(@__DIR__, "..", "githooks", "check.jl"))
+end
+module Hook
+include(joinpath(@__DIR__, "..", "githooks", "pre-commit.jl"))
+end
+
+"The steps of a run, in their order: with `quick`, only those that run no test but the doctests."
+function step_names(quick)
+    cheap = ["static", "format", "dispatch", "doctests"]
+    return quick ? cheap : [cheap; "tests"; "named"; "generated"]
+end
+
 "One step of the gate: its name, verdict (PASS, FAIL, UNKNOWN or INFO), numbers, detail lines, time and log."
 struct Step
     name::String
@@ -65,15 +88,130 @@ function logged(cmd, log)
     return p.termsignal == 0 ? p.exitcode : 128 + p.termsignal, read(log, String), t
 end
 
-"The verdict of a `run-tests.jl` output with its exit code: the PASS or FAIL line, and the summary after it."
-function tests_step(code, out, secs, log)
+"The .jl files that a range adds or changes, from the (status, path) pairs of `Check.changed`."
+range_jl(pairs) = [p for (s, p) in pairs if s != "D" && endswith(p, ".jl")]
+
+"The value of `f()`, a stage of check.jl, and what it prints to stdout, without the colour codes."
+function captured(f)
+    return mktemp() do _, io
+        value = redirect_stdout(f, io)
+        seekstart(io)
+        return value, replace(read(io, String), r"\e\[[\d;]*m" => "")
+    end
+end
+
+"""
+The hits of `ast-grep scan --inspect entity --json=stream`, from its exit code, stdout and stderr,
+or the reason why the run gives no verdict. ast-grep exits 1 when it reports an `error`, so the
+exits 0 and 1 both give one.
+"""
+function scan_hits(code, out, err)
+    occursin("No ast-grep project configuration", err) &&
+        return "no sgconfig.yml in the repository or a directory above it"
+    code in (0, 1) || return "ast-grep exited with status $code"
+    any(m -> parse(Int, m[1]) > 0, eachmatch(r"appliedRuleCount=(\d+)", err)) ||
+        return "ast-grep applied no rule to the files of the range"
+    hits = [Hook.hit(JSON, l) for l in split(out, '\n'; keepempty = false)]
+    return any(isnothing, hits) ? "its output is not one JSON object per line" : hits
+end
+
+"""
+Run the ast-grep rules on `files`, paths from the repository's root `root`, with the output into
+`log`. Return the hits, the reason why there is no verdict, or `nothing` where `files` is empty and
+nothing runs. `dirty` holds the files that differ from HEAD on disk, where ast-grep reads them; it
+is `nothing` when git cannot list them.
+"""
+function ast_grep(root, files, dirty, log; seconds = 60)
+    isempty(files) && return nothing
+    dirty === nothing && return "git cannot list the uncommitted changes"
+    isempty(dirty) || return "$(join(dirty, ", ")) has uncommitted changes, so its text is not that of HEAD"
+    Sys.which("ast-grep") === nothing && return "ast-grep is not on the PATH"
+    cmd = `ast-grep scan --custom-languages allow --inspect entity --json=stream -- $files`
+    code, out, err = try
+        Hook.run_boxed(Cmd(cmd; dir = root), seconds; apart = true)
+    catch e
+        e isa Base.IOError || rethrow()
+        return "ast-grep could not start"
+    end
+    write(log, out, err)
+    return code === nothing ? "ast-grep did not end after $seconds s" : scan_hits(code, out, err)
+end
+
+"""
+The static step, from the (name, passes, output) of each stage of check.jl, the result `scan` of
+`ast_grep`, and the line ranges `added` that the range adds to each file. FAIL when a stage fails or
+a hit of severity `error` holds an added line; else UNKNOWN when `scan` is a reason; else PASS. The
+other hits of severity `error`, `warning` and `hint` are information, as in the pre-commit hook.
+"""
+function static_step(stages, scan, added, secs, log)
+    numbers = join(("$name $(passes ? "ok" : "FAILED")" for (name, passes, _) in stages), ", ")
+    detail = String[]
+    for (_, passes, out) in stages
+        passes || append!(detail, split("FAIL: " * out, r"\s*\n\s*"; keepempty = false))
+    end
+    if scan === nothing
+        numbers *= ", ast-grep not run: no .jl file in the range"
+    elseif scan isa String
+        numbers *= ", ast-grep without a verdict"
+        push!(detail, "UNKNOWN: ast-grep: $scan")
+    else
+        fails(h) = h.severity == "error" &&
+                   any(r -> !isempty(intersect(r, h.first:h.last)), get(added, h.file, UnitRange{Int}[]))
+        others = filter(h -> !fails(h) && h.severity in ("error", "warning", "hint"), scan)
+        line(word, h) = "$word: $(h.file):$(h.first): $(h.rule): $(h.message)"
+        append!(detail, line.("FAIL", filter(fails, scan)), line.("INFO", others))
+        numbers *= ", ast-grep $(count(fails, scan)) failing and $(length(others)) other hits"
+    end
+    verdict = any(startswith("FAIL: "), detail) ? "FAIL" : scan isa String ? "UNKNOWN" : "PASS"
+    return Step("static", verdict, numbers, detail, secs, log)
+end
+
+"""
+Run the static step on the range `d`, whose `.jl` files are `files`, in the repository's root, the
+current directory: git, for the functions of check.jl, and ast-grep give paths from there.
+"""
+function run_static(d, files, log)
+    secs = @elapsed begin
+        stages = [("changelog", captured(() -> Check.changelog(d))...),
+            ("tense", captured(() -> Check.tense(d; blocking = true))...)]
+        changes = Check.git("diff", "--name-only", "-z", "--no-renames", "HEAD", "--")
+        dirty = changes === nothing ? nothing : intersect(files, split(changes, '\0'))
+        rules = log * ".ast-grep"
+        rm(rules; force = true)
+        scan = ast_grep(pwd(), files, dirty, rules)
+        # where git cannot list the added lines, the stage `changelog` fails
+        added = something(Check.added_lines(d), Dict{String, Vector{UnitRange{Int}}}())
+    end
+    write(log, (out for (_, _, out) in stages)..., isfile(rules) ? read(rules) : "")
+    return static_step(stages, scan, added, secs, log)
+end
+
+"""
+The verdict of a `run-tests.jl` output with its exit code, as the step `name`: the PASS or FAIL
+line, and the summary after it.
+"""
+function tests_step(code, out, secs, log; name = "tests")
     lines = split(out, '\n')
     k = findfirst(l -> occursin(r"^(PASS|FAIL) in \d+ s", l), lines)
     code in (0, 1) && k !== nothing ||
-        return Step("tests", "UNKNOWN", "run-tests.jl exited $code", String.(last(lines, min(10, length(lines)))), secs, log)
+        return Step(name, "UNKNOWN", "run-tests.jl exited $code", String.(last(lines, min(10, length(lines)))), secs, log)
     head = something(findfirst(l -> occursin(r"test files in", l), lines), k)
     summary = [String(l) for l in lines[(k + 1):end] if !isempty(strip(l))]
-    return Step("tests", code == 0 ? "PASS" : "FAIL", strip(lines[head]), first(summary, 40), secs, log)
+    return Step(name, code == 0 ? "PASS" : "FAIL", strip(lines[head]), first(summary, 40), secs, log)
+end
+
+"""
+The doctests step: the verdict of `run()`, the exit code, output and time of the group `doctests`,
+where the changed `paths` hold one that a doctest can read and `pkg` has a doctest file. Else
+nothing runs, and the step is information.
+"""
+function doctests_step(pkg, paths, run, log)
+    info(why) = Step("doctests", "INFO", why, String[], 0.0, "")
+    any(p -> p == "README.md" || startswith(p, r"(src|ext|docs)/"), paths) ||
+        return info("the range changes no file under src/, ext/ or docs/, nor README.md, so it reaches no doctest")
+    isfile(joinpath(pkg, "test", "quality", "doctests.jl")) ||
+        return info("no test/quality/doctests.jl, so no doctest ran")
+    return tests_step(run()..., log; name = "doctests")
 end
 
 "The totals line of a `mutate.jl` output, or `nothing`."
@@ -283,14 +421,13 @@ function dispatch_step(code, out, secs, log)
     return Step("dispatch", verdict, m[2], detail, secs, log)
 end
 
-"The .jl files that the diff of `pkg` against `base` adds or changes."
-changed_jl(pkg, base) =
-    filter(f -> endswith(f, ".jl") && isfile(joinpath(pkg, f)),
-        split(read(`git -C $pkg diff --name-only --diff-filter=AM $base`, String)))
-
-"The format step: each changed file that JuliaFormatter would change."
-function format_step(pkg, files)
-    t = @elapsed bad = filter(f -> !JuliaFormatter.format(joinpath(pkg, f); overwrite = false), files)
+"""
+The format step: each of `files`, paths from `root`, that JuliaFormatter would change, or that is
+not on disk, where the formatter reads it.
+"""
+function format_step(root, files)
+    formatted(f) = isfile(f) && JuliaFormatter.format(f; overwrite = false)
+    t = @elapsed bad = filter(f -> !formatted(joinpath(root, f)), files)
     return Step("format", isempty(bad) ? "PASS" : "FAIL", "$(length(bad)) of $(length(files)) files not formatted",
         String.(bad), t, "")
 end
@@ -302,6 +439,10 @@ function verdict(steps)
     "UNKNOWN" in vs && return "UNKNOWN", 3
     return "PASS", 0
 end
+
+"The title of the report, which says what a quick run leaves out."
+title(pkg, head, base, quick) = "$(basename(pkg)) at $head, base $base" *
+                                (quick ? ", --quick: $(join(step_names(true), ", ", " and ")) only" : "")
 
 "The report: a table of the steps, then the detail of each step that has one."
 function render(title, steps)
@@ -323,15 +464,17 @@ function render(title, steps)
 end
 
 function main(args)
-    usage = "usage: gate.jl <package> <out-dir> [--base <ref>] [--named <list>]... [--units <unit>]... [--jobs <n>] [--no-sweep]"
+    usage = "usage: gate.jl <package> <out-dir> [--base <ref>] [--quick] [--named <list>]... [--units <unit>]... [--jobs <n>] [--no-sweep]"
     length(args) >= 2 || (println(stderr, usage); return 2)
     pkg, out = abspath(expanduser(args[1])), abspath(expanduser(args[2]))
-    base, named, units, jobs, sweep = "origin/main", String[], String[], 4, true
+    base, named, units, jobs, sweep, quick = "origin/main", String[], String[], 4, true, false
     rest = args[3:end]
     while !isempty(rest)
         a = popfirst!(rest)
         if a == "--no-sweep"
             sweep = false
+        elseif a == "--quick"
+            quick = true
         elseif a in ("--base", "--named", "--units", "--jobs") && !isempty(rest)
             v = popfirst!(rest)
             a == "--base" ? (base = v) : a == "--named" ? push!(named, abspath(expanduser(v))) :
@@ -342,6 +485,7 @@ function main(args)
         end
     end
     jobs >= 1 || (println(stderr, "`--jobs` needs a whole number of workers, 1 or more."); return 2)
+    !quick || isempty(named) || (println(stderr, "`--quick` runs no mutant, so it takes no `--named`."); return 2)
     isempty(units) || !isempty(named) || (println(stderr, "`--units` is for the lists of `--named`."); return 2)
     # mutate.jl reads a unit that starts with `--` as an option, and run-tests.jl a first unit
     # `list`, `select` or `affected` as a mode
@@ -354,37 +498,54 @@ function main(args)
         isfile(l) || (println(stderr, "$l does not exist"); return 2)
     end
     mkpath(out)
+    # an interrupt does not reach the process group of a boxed ast-grep, so the exit ends it
+    atexit(() -> foreach(group -> Hook.signal_group(group, Base.SIGKILL), Hook.BOXED))
     head = strip(read(`git -C $pkg rev-parse --short HEAD`, String))
+    # git lists the paths of a range from the repository's root, and a package can lie below it
+    root = readchomp(`git -C $pkg rev-parse --show-toplevel`)
+    prefix = readchomp(`git -C $pkg rev-parse --show-prefix`)
+    d = cd(() -> Check.range_diff(base, "HEAD"), root)
+    pairs = cd(() -> Check.changed(d), root)
+    pairs === nothing && (println(stderr, "git gives no diff of $base...HEAD in $pkg."); return 2)
+    files = range_jl(pairs)
     steps = Step[]
-    log = joinpath(out, "tests.log")
-    push!(steps, tests_step(logged(julia_cmd("run-tests.jl", pkg, "affected"), log)..., log))
-    isfile(joinpath(pkg, "test", "quality", "doctests.jl")) ||
-        push!(steps, Step("doctests", "INFO", "no test/quality/doctests.jl, so no doctest ran", String[], 0.0, ""))
-    for (k, l) in enumerate(named)
-        list = joinpath(out, "named-$k.toml")
-        cp(l, list; force = true)
-        log = joinpath(out, "named-$k.log")
-        u, why = named_units(pkg, list, units)
-        s = named_step(logged(named_cmd(pkg, list, u), log)..., log)
-        push!(steps, Step("named $(basename(l))", s.verdict, s.numbers * "; " * units_text(u), [why; s.detail],
-            s.secs, s.log))
-    end
-    if sweep
-        list = joinpath(out, "generated.toml")
-        log1, log = joinpath(out, "mutants.log"), joinpath(out, "generated.log")
-        code, _, t1 = logged(julia_cmd("mutants.jl", pkg, list, base), log1)
-        if code == 0
-            code, o, t2 = logged(julia_cmd("mutate.jl", pkg, "--warm", list, "--jobs", string(jobs)), log)
-            push!(steps, generated_step(code, o, t1 + t2, log))
-        else
-            push!(steps, Step("generated", "UNKNOWN", "mutants.jl exited $code", String[], t1, log1))
+    for name in step_names(quick)
+        log = joinpath(out, "$name.log")
+        if name == "static"
+            push!(steps, cd(() -> run_static(d, files, log), root))
+        elseif name == "format"
+            push!(steps, format_step(root, files))
+        elseif name == "dispatch"
+            push!(steps, dispatch_step(logged(julia_cmd("dispatch-delta.jl", pkg, base), log)..., log))
+        elseif name == "doctests"
+            paths = [chopprefix(p, prefix) for (_, p) in pairs if startswith(p, prefix)]
+            push!(steps, doctests_step(pkg, paths, () -> logged(julia_cmd("run-tests.jl", pkg, "doctests"), log), log))
+        elseif name == "tests"
+            push!(steps, tests_step(logged(julia_cmd("run-tests.jl", pkg, "affected"), log)..., log))
+        elseif name == "named"
+            for (k, l) in enumerate(named)
+                list = joinpath(out, "named-$k.toml")
+                cp(l, list; force = true)
+                log = joinpath(out, "named-$k.log")
+                u, why = named_units(pkg, list, units)
+                s = named_step(logged(named_cmd(pkg, list, u), log)..., log)
+                push!(steps, Step("named $(basename(l))", s.verdict, s.numbers * "; " * units_text(u), [why; s.detail],
+                    s.secs, s.log))
+            end
+        elseif sweep
+            list = joinpath(out, "generated.toml")
+            log1 = joinpath(out, "mutants.log")
+            code, _, t1 = logged(julia_cmd("mutants.jl", pkg, list, base), log1)
+            if code == 0
+                code, o, t2 = logged(julia_cmd("mutate.jl", pkg, "--warm", list, "--jobs", string(jobs)), log)
+                push!(steps, generated_step(code, o, t1 + t2, log))
+            else
+                push!(steps, Step("generated", "UNKNOWN", "mutants.jl exited $code", String[], t1, log1))
+            end
         end
     end
-    log = joinpath(out, "dispatch.log")
-    push!(steps, dispatch_step(logged(julia_cmd("dispatch-delta.jl", pkg, base), log)..., log))
-    push!(steps, format_step(pkg, changed_jl(pkg, base)))
     report = joinpath(out, "gate.md")
-    write(report, render("$(basename(pkg)) at $head, base $base", steps))
+    write(report, render(title(pkg, head, base, quick), steps))
     v, status = verdict(steps)
     println("Gate: $v — $report")
     return status

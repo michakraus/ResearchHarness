@@ -33,6 +33,136 @@ const DIR = mktempdir(mkpath(expanduser("~/Research/.scratch/gate-test")))
     @test s.verdict == "UNKNOWN" && s.numbers == "run-tests.jl exited 2"
 end
 
+@testset "the steps of a run and of --quick" begin
+    @test Gate.step_names(false) == ["static", "format", "dispatch", "doctests", "tests", "named", "generated"]
+    @test Gate.step_names(true) == ["static", "format", "dispatch", "doctests"]
+    @test Gate.title("/x/Pkg", "abc1234", "origin/main", false) == "Pkg at abc1234, base origin/main"
+    @test Gate.title("/x/Pkg", "abc1234", "origin/main", true) ==
+          "Pkg at abc1234, base origin/main, --quick: static, format, dispatch and doctests only"
+end
+
+# A hit of ast-grep, its lines counted from 1 as `Hook.hit` gives them.
+hit(file, lines, severity; rule = "debug-probe") = (; file, first = first(lines), last = last(lines), rule, severity, message = "a probe")
+
+const STAGES = [("changelog", true, "changelog: ok\n"), ("tense", true, "tense: ok\n")]
+
+@testset "the static step fails on an added line only" begin
+    added = Dict("src/a.jl" => [3:4, 10:10], "src/b.jl" => [1:0])
+    step(hits; stages = STAGES) = Gate.static_step(stages, hits, added, 1.0, "/s.log")
+    s = step([hit("src/a.jl", 4:4, "error")])
+    @test s.name == "static" && s.verdict == "FAIL"
+    @test s.detail == ["FAIL: src/a.jl:4: debug-probe: a probe"]
+    # a hit over several lines fails where one of them is added
+    @test step([hit("src/a.jl", 8:12, "error")]).verdict == "FAIL"
+    # an error on an old line, in a file with no added line or in a file that the diff does not
+    # list, and a warning or a hint on an added line, are information
+    others = [hit("src/a.jl", 5:9, "error"), hit("src/b.jl", 1:1, "error"), hit("src/c.jl", 4:4, "error"),
+        hit("src/a.jl", 4:4, "warning"), hit("src/a.jl", 10:10, "hint")]
+    s = step(others)
+    @test s.verdict == "PASS"
+    @test s.detail == ["INFO: src/a.jl:5: debug-probe: a probe", "INFO: src/b.jl:1: debug-probe: a probe",
+        "INFO: src/c.jl:4: debug-probe: a probe", "INFO: src/a.jl:4: debug-probe: a probe",
+        "INFO: src/a.jl:10: debug-probe: a probe"]
+    @test s.numbers == "changelog ok, tense ok, ast-grep 0 failing and 5 other hits"
+    # a hit of severity `info`, such as one of the rule `parse-error`, is not listed
+    @test isempty(step([hit("src/a.jl", 4:4, "info")]).detail)
+    @test step([]).verdict == "PASS"
+    # a failing stage fails the step, and each of its lines is in the detail
+    failed = [STAGES[1], ("tense", false, "tense: FAILED — an added line\n\n    README.md:3: previously: x\n")]
+    s = step([]; stages = failed)
+    @test s.verdict == "FAIL" && s.numbers == "changelog ok, tense FAILED, ast-grep 0 failing and 0 other hits"
+    @test s.detail == ["FAIL: tense: FAILED — an added line", "README.md:3: previously: x"]
+end
+
+@testset "the static step gives no verdict without ast-grep" begin
+    added = Dict("src/a.jl" => [1:9])
+    failed = [("changelog", false, "changelog: FAILED — x\n"), STAGES[2]]
+    # each reason that `ast_grep` or `scan_hits` gives is no verdict, unless a stage fails
+    function no_verdict(scan, reason)
+        scan isa String && occursin(reason, scan) || return false
+        s = Gate.static_step(STAGES, scan, added, 1.0, "/s.log")
+        f = Gate.static_step(failed, scan, added, 1.0, "/s.log")
+        return s.verdict == "UNKNOWN" && s.detail == ["UNKNOWN: ast-grep: $scan"] &&
+               f.verdict == "FAIL" && f.detail == ["FAIL: changelog: FAILED — x", "UNKNOWN: ast-grep: $scan"]
+    end
+    bin, log = mktempdir(DIR), joinpath(DIR, "ast-grep.log")
+    scan(args...; kw...) = withenv(() -> Gate.ast_grep(DIR, args..., log; kw...), "PATH" => bin)
+    @test no_verdict(scan(["src/a.jl"], String[]), "not on the PATH")
+    # an `ast-grep` that prints what a run of the program prints
+    line = """{"file":"src/a.jl","range":{"start":{"line":3},"end":{"line":4}},"ruleId":"r","severity":"error","message":"m"}"""
+    applied = "sg: entity|file|src/a.jl: appliedRuleCount=6"
+    function program(text)
+        write(joinpath(bin, "ast-grep"), text)
+        chmod(joinpath(bin, "ast-grep"), 0o755)
+    end
+    program("#!/bin/sh\nprintf '%s\\n' '$applied' >&2\nprintf '%s\\n' '$line'\npwd >&2\nexit 1\n")
+    @test scan(["src/a.jl"], String[]) == [(file = "src/a.jl", first = 4, last = 5, rule = "r", severity = "error", message = "m")]
+    # it runs in the repository's root, and its output is in the log
+    @test occursin(line, read(log, String)) && occursin(basename(DIR), read(log, String))
+    # uncommitted changes, or a git that cannot list them, stop the scan
+    @test no_verdict(scan(["src/a.jl", "src/b.jl"], ["src/b.jl"]), r"^src/b\.jl .*uncommitted")
+    @test no_verdict(scan(["src/a.jl"], nothing), "git cannot list")
+    program("#!/bin/sh\nexec /bin/sleep 60\n")
+    @test no_verdict(scan(["src/a.jl"], String[]; seconds = 1), "after 1 s")
+    program("#!/no/such/interpreter\n")
+    @test no_verdict(scan(["src/a.jl"], String[]), "could not start")
+    # the outputs of a run that gives no verdict
+    @test no_verdict(Gate.scan_hits(3, "", "Error: No ast-grep project configuration is found.\n"), "no sgconfig.yml")
+    @test no_verdict(Gate.scan_hits(2, "", "error: unexpected argument\n"), "status 2")
+    @test no_verdict(Gate.scan_hits(128 + 9, "", ""), "status 137")
+    @test no_verdict(Gate.scan_hits(0, "", "sg: entity|file|src/a.jl: appliedRuleCount=0\n"), "applied no rule")
+    @test no_verdict(Gate.scan_hits(0, "", ""), "applied no rule")
+    @test no_verdict(Gate.scan_hits(1, "$line\nno JSON\n", applied), "not one JSON object per line")
+    # exits 0 and 1 give a verdict
+    @test Gate.scan_hits(0, "", applied) == [] && length(Gate.scan_hits(1, "$line\n$line\n", applied)) == 2
+end
+
+@testset "the static step without a Julia file" begin
+    @test withenv(() -> Gate.ast_grep(DIR, String[], String[], joinpath(DIR, "none.log")), "PATH" => "") === nothing
+    s = Gate.static_step(STAGES, nothing, Dict("README.md" => [1:2]), 1.0, "/s.log")
+    @test s.verdict == "PASS" && isempty(s.detail)
+    @test s.numbers == "changelog ok, tense ok, ast-grep not run: no .jl file in the range"
+    failed = [("changelog", false, "changelog: FAILED — x\n"), STAGES[2]]
+    @test Gate.static_step(failed, nothing, Dict("README.md" => [1:2]), 1.0, "/s.log").verdict == "FAIL"
+end
+
+@testset "the output of a stage, without its colours" begin
+    @test Gate.captured(() -> (println("\e[0;31mtense: FAILED\e[0m — x"); println("  y"); false)) == (false, "tense: FAILED — x\n  y\n")
+    @test Gate.captured(() -> true) == (true, "")
+end
+
+@testset "the .jl files of a range" begin
+    pairs = [("A", "src/new.jl"), ("M", "test/a.jl"), ("D", "src/old.jl"), ("T", "src/t.jl"), ("M", "README.md"), ("A", "x.jlx")]
+    @test Gate.range_jl(pairs) == ["src/new.jl", "test/a.jl", "src/t.jl"]
+end
+
+@testset "the doctests step reads the verdict of run-tests.jl" begin
+    pkg = mktempdir(DIR)
+    out = "Pkg: 1 of 21 test files in doctests, Julia 1.13.1\n\nPASS in 9 s — log: /x.log\nTest Summary: | Pass  Total\n"
+    ran = Ref(0)
+    step(paths, code = 0, text = out) = Gate.doctests_step(pkg, paths, () -> (ran[] += 1; (code, text, 9.0)), "/x.log")
+    # no doctest file: information, and no run
+    s = step(["src/a.jl"])
+    @test s.name == "doctests" && s.verdict == "INFO" && s.numbers == "no test/quality/doctests.jl, so no doctest ran"
+    mkpath(joinpath(pkg, "test", "quality"))
+    write(joinpath(pkg, "test", "quality", "doctests.jl"), "")
+    # a range that reaches no doctest: information, and no run
+    for paths in (["test/a.jl"], ["test/src/a.jl", "docs.md", "sub/README.md", "Project.toml"], String[])
+        s = step(paths)
+        @test s.verdict == "INFO" && occursin("reaches no doctest", s.numbers)
+    end
+    @test ran[] == 0
+    # each path that can hold or change a doctest runs the group
+    for path in ("src/a.jl", "ext/E.jl", "docs/src/index.md", "README.md")
+        s = step(["test/a.jl", path])
+        @test s.name == "doctests" && s.verdict == "PASS" && s.numbers == "Pkg: 1 of 21 test files in doctests, Julia 1.13.1"
+    end
+    @test ran[] == 4
+    @test step(["src/a.jl"], 1, replace(out, "PASS" => "FAIL")).verdict == "FAIL"
+    s = step(["src/a.jl"], 2, "no test file matches `doctests`\n")
+    @test s.name == "doctests" && s.verdict == "UNKNOWN" && s.numbers == "run-tests.jl exited 2"
+end
+
 @testset "the named step fails on a survivor and gives no verdict on an UNKNOWN" begin
     ok = "smoke: CAUGHT — x\nCAUGHT: N1 — a\nCAUGHT: N2 — b\n\n2 CAUGHT, 0 SURVIVED, 0 UNKNOWN, 0 INVALID, of 2 mutants\n"
     s = Gate.named_step(0, ok, 9.0, "/n.log")
@@ -259,6 +389,8 @@ end
     @test s.verdict == "FAIL" && s.detail == ["src/bad.jl"] && s.numbers == "1 of 2 files not formatted"
     @test read(joinpath(pkg, "src", "bad.jl"), String) == "f( x )=x+1\n"
     @test Gate.format_step(pkg, ["src/good.jl"]).verdict == "PASS"
+    # a file of the range that is not on disk has no formatted text there
+    @test Gate.format_step(pkg, ["src/good.jl", "src/gone.jl"]).detail == ["src/gone.jl"]
 end
 
 @testset "the verdict and the report" begin
@@ -286,4 +418,8 @@ end
     @test run_gate(DIR, DIR, "--units", "a.jl") == 2
     @test run_gate(DIR, DIR, "--named", list, "--units", "select") == 2
     @test run_gate(DIR, DIR, "--named", list, "--units", "--no-sweep") == 2
+    # a quick run gives no verdict on a mutant, so it takes no list, and says so
+    err = IOBuffer()
+    p = run(pipeline(ignorestatus(`$(Base.julia_cmd()) --startup-file=no $GATE $DIR $DIR --quick --named $list`); stdout = devnull, stderr = err))
+    @test p.exitcode == 2 && startswith(String(take!(err)), "`--quick` runs no mutant")
 end
