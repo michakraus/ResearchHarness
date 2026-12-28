@@ -2440,6 +2440,7 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat */x"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "find . -name 'serv*'"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "shopt -s dotglob; cat *v"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "shopt -s $'dot\\x67lob'; cat *v"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat *v(D)"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat *v"}, "directory": "@@GLOBFULL@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat *.py"}, "directory": "@@GLOBFULL@@", "decision": "pass"}
@@ -2453,6 +2454,8 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "find . -name 'serv*'"}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cd sub && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cd ../glob-full && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "$'\\x63d' ../glob-full && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "shopt -s $'dot\\x67lob'; cat *.py"}, "directory": "@@GLOBFULL@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cd @@GLOBFULL@@ && cat serv*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cd \"$X\" && cat .e*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat {.env,{1..300}}"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
