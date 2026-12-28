@@ -666,5 +666,55 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
         m = Module()
         Base.include(m, SCRIPT)
         @test isdefined(m, :range_stages) && isdefined(m, :staged_stages)
+
+        @testset "added_lines preserves prefixes, spaces and quoted paths" begin
+            repo, env = fixture([
+                Dict(
+                    "src/a\"b.jl" => "x = 1\ny = 2\n",
+                    "src/a b.jl" => "z = 3\n",
+                ) => "special filenames",
+            ])
+            run(pipeline(setenv(`git -C $repo config diff.noprefix true`, env); stdout = devnull))
+            got = cd(repo) do
+                withenv(env...) do
+                    Base.invokelatest(m.added_lines, Base.invokelatest(m.range_diff, "main", "topic"))
+                end
+            end
+            @test got == Dict("src/a\"b.jl" => [1:2], "src/a b.jl" => [1:1])
+        end
+
+        @testset "added_lines ignores +++ lines inside hunk content" begin
+            base_text = join(["line $i" for i in 1:12], "\n") * "\n"
+            new_text = join(
+                [
+                    "line 1",
+                    "++ b/decoy.jl",
+                    "++ not-a-header",
+                    "line 2",
+                    "line 3",
+                    "line 4",
+                    "line 5",
+                    "line 6",
+                    "line 7",
+                    "line 8",
+                    "line 9",
+                    "line 10",
+                    "line 11",
+                    "later_added = 1",
+                    "line 12",
+                ],
+                "\n",
+            ) * "\n"
+            repo, env = fixture(
+                [Dict("src/real.jl" => new_text) => "header-like content before second hunk"];
+                base = Dict("src/real.jl" => base_text),
+            )
+            got = cd(repo) do
+                withenv(env...) do
+                    Base.invokelatest(m.added_lines, Base.invokelatest(m.range_diff, "main", "topic"))
+                end
+            end
+            @test got == Dict("src/real.jl" => [2:3, 14:14])
+        end
     end
 end
