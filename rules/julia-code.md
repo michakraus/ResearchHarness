@@ -195,14 +195,13 @@ that types the draws is a finding.
 
 Type every field of every struct concretely, through a type parameter: `snapshot::Matrix{T}`,
 `solutions::Vector{ST}`, `Array{T, N}`, never `Any`, a bare `Matrix`, `Array` or `Vector`, or
-`Vector{AbstractThing}`. An abstract field makes every read infer as `Any`. When a change touches
-a struct, run `Harness/scripts/concrete-fields.jl <package>`, which lists each abstract field of
-the package, and fix each one in the same change. A field whose type depends on a computed value
+`Vector{AbstractThing}`. An abstract field makes every read infer as `Any`. When a change touches a struct, run `Harness/scripts/concrete-fields.jl <package>`, and fix each
+abstract field of the structs that the change touches. List the others in the report. A field whose type depends on a computed value
 takes its own parameter: `eltype(ST)` in a field type runs at definition time with `ST` unbound
 and gives `Any`.
 
-The stance covers the code the task names. Beyond the abstract fields above, it does not widen the
-task: the scope rule of `~/.claude/CLAUDE.md` still decides which files change.
+The stance covers the code the task names. It does not widen the task: the scope rule of
+`~/.claude/CLAUDE.md` still decides which files change.
 
 ## Formatting — one engine, two entry points
 

@@ -775,9 +775,9 @@ def under_antigravity(meta, body, text=None):
     """The "Under Antigravity" section of an agent with frontmatter `meta` and `body`: the intro and
     the rule of `text`, UNDER's text by default, for each Claude Code mechanism that it uses — a
     preloaded skill, worktree isolation (`isolation: worktree` in its frontmatter or its body), the
-    `Agent` tool, a background run, a Kaimon tool, opening a pull request; "" when it uses none. A
-    section that it needs and that `text` lacks exits 2 (frontends.under, which writes OpenCode's and
-    oh-my-pi's sections too)."""
+    `Agent` tool, a background run, a Kaimon tool, opening a pull request, the shell tool; "" when
+    it uses none. A section that it needs and that `text` lacks exits 2 (frontends.under, which
+    writes OpenCode's and oh-my-pi's sections too)."""
     tools, skills = meta.get("tools", []), meta.get("skills", [])
     used = [
         key
@@ -792,6 +792,7 @@ def under_antigravity(meta, body, text=None):
             ("mcp", any(t.startswith(frontmatter.MCP) for t in tools)),
             # `gh pr create` can need a grant, so the caller runs it.
             ("pr", re.search(r"(?i)open (?:the|a) pull request", body) is not None),
+            ("git", "shell" in tools),
         ]
         if uses
     ]
@@ -3246,6 +3247,7 @@ def agent_cases(scratch):
         "background": ("", "Never set `run_in_background`.\n"),
         "mcp": ("tools:\n  - mcp/kaimon/ping\n", "Do the work.\n"),
         "pr": ("", "Then open the pull request.\n"),
+        "git": ("tools:\n  - shell\n", "Do the work.\n"),
     }
     parts = {}
     for key, (front, prose) in mechanisms.items():
@@ -3276,11 +3278,13 @@ def agent_cases(scratch):
             k,
             attempt(
                 lambda: under_antigravity(
-                    {}, "Then open the pull request.\n", text.replace(f"## {k}\n", "## nothing\n")
+                    {"tools": ["shell"]} if k == "git" else {},
+                    "Then open the pull request.\n",
+                    text.replace(f"## {k}\n", "## nothing\n"),
                 )
             ),
         )
-        for k in ("pr", "intro")
+        for k in ("pr", "git", "intro")
     ]
     case(
         lambda: all(
@@ -3288,6 +3292,20 @@ def agent_cases(scratch):
             for k, e in gone
         ),
         f"a section of UNDER-ANTIGRAVITY.md that an agent needs and that is missing exits 2, naming it: {gone}",
+    )
+    with_shell = attempt(lambda: render_agent(agent("has-shell", "tools:\n  - shell\n"), EXAMPLE_TIERS, {}))
+    without_shell = attempt(lambda: render_agent(agent("no-shell", "tools:\n  - read\n"), EXAMPLE_TIERS, {}))
+    case(
+        lambda: (
+            isinstance(with_shell, bytes)
+            and "git" in rules
+            and ("- " + rules["git"]).encode() in with_shell
+            and isinstance(without_shell, bytes)
+            and b"Under Antigravity" not in without_shell
+        ),
+        f"an agent with the shell tool gets the `git` section and one without it does not: "
+        f"with_shell={isinstance(with_shell, bytes) and 'git' in rules and ('- ' + rules['git']).encode() in with_shell}, "
+        f"without_shell={isinstance(without_shell, bytes) and b'Under Antigravity' not in without_shell}",
     )
     worker = attempt(lambda: render_agent(REPO / "agents" / "worker.md", EXAMPLE_TIERS, {}))
     case(

@@ -8822,6 +8822,30 @@ def payload_cases():
         wrong += got != expected
         mark = "ok " if got == expected else "BAD"
         print(f"{mark} exp {expected} got {got}  [context  ]  {name} {event} {fields or ''}")
+    # The full hand-off text: a dispatcher starts a new session without asking, and the text does
+    # not tell the session to stop.
+    text_proc = call(
+        CONTEXT,
+        json.dumps({"hook_event_name": "UserPromptSubmit", "transcript_path": context_transcript("crosses")}),
+    )
+    text_out = ""
+    if text_proc is not None and text_proc.returncode == 0 and text_proc.stdout.strip():
+        try:
+            text_out = str(
+                json_value(text_proc.stdout, "the output")["hookSpecificOutput"]["additionalContext"]
+            )
+        except ValueError, KeyError, TypeError:
+            text_out = ""
+    text_ok = (
+        bool(text_out)
+        and "without asking" in text_out
+        and "and stop" not in text_out.lower()
+        and re.search(r"\bstop\b", text_out, re.IGNORECASE) is None
+    )
+    total += 1
+    wrong += not text_ok
+    mark = "ok " if text_ok else "BAD"
+    print(f"{mark} exp hand-off text without asking / no stop got {text_out!r}  [context  ]  full text")
     for payload in (
         "not json at all",
         "",

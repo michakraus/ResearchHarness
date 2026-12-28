@@ -65,8 +65,7 @@ pull request with `gh` and chooses a part that is open, unblocked and free of fi
 part of part tier `build` in `Packages/` or `Experiments/` starts only after
 `scripts/spec-gate.py` passes. Before every spawn of a builder or a critic, it writes the part's
 spec bundle with `scripts/spec-bundle.py` and passes its path; a name that the bundle cannot
-resolve holds the part back. The frontmatter model tier `medium` does not apply when the user
-types `/build-part`, so run the loop in a session on the medium model.
+resolve holds the part back. The skill runs on the `large` model tier.
 
 The part's language picks the builder and the critic: the `**Language:**` line of the part's spec
 first, then the repository's manifests. A Python part gets `python-builder` and `python-critic`, a
@@ -126,7 +125,8 @@ rules:
 
 - Measure each variant in a fresh process, and warm up before a timing.
 - Do not measure while a test suite runs over the same packages.
-- Assert an allocation ceiling, never an exact `@allocated` value.
+- Assert an allocation ceiling or a spread, and never compare two readings with `==`; a minimum
+  of several warm readings may be compared with 0.
 - Toggle the change itself, with `invoke` or a worktree at the base commit, and keep everything
   else fixed.
 - Print the resolved package versions beside a measurement.
@@ -166,9 +166,10 @@ builder-critic loop records each one. After the last edit, JuliaFormatter runs o
 only.
 
 A table tells what runs again after each kind of fix, from a re-read of a comment to a fresh
-measurement of an allocation. The loop stops after two passes, at a file outside the diff, at a
-design decision, or when a check goes from green to red. The skill never runs `Pkg.test()` and
-never removes a symptom. Each fix in the report carries a command and its output. For what to
+measurement of an allocation. For the fix of a finding, the loop stops after two passes, at a
+file outside the diff, at a design decision, or when a check goes from green to red; an agent
+whose own definition gives it a part or a branch to build follows that definition for the files
+it may change and for `git switch`. The skill never runs `Pkg.test()` and never removes a symptom. Each fix in the report carries a command and its output. For what to
 check, use `julia-package-audit`. Before you quote a number, use `julia-performance`.
 
 ## `julia-release`
