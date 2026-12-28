@@ -5500,6 +5500,7 @@ def omp_cases():
             + (f" with the profile {record['profile']}" if "profile" in record else ""),
         )
     omp_local_cases(report, good)
+    omp_protected_cases(report)
     # The ask that OpenCode's permission block holds for its own sources: an edit of the harness's
     # oh-my-pi sources asks.
     source = f"{dummy.harness}/adapters/omp/guards.ts"
@@ -5583,6 +5584,29 @@ def omp_cases():
         lambda command: {"event": {"toolName": "bash", "input": {"command": command}}, "cwd": CWD},
     )
     return report.total, report.wrong
+
+
+def omp_protected_cases(report: AgyReport) -> None:
+    """The shipped extension and guard protect an install outside the default agent directory."""
+    root = pathlib.Path(plugin_home("omp", "custom [omp] agent"))
+    alias = pathlib.Path(FIXTURE.name, "omp-guard-alias")
+    alias.symlink_to(root / "hooks" / "guard", target_is_directory=True)
+    for tool, target, want in (
+        ("write", "hooks/guard/__main__.py", "deny"),
+        ("edit", "extensions/guards.mjs", "deny"),
+        ("write", "extensions/guard-paths.json", "deny"),
+        ("write", "guard-paths.json", "deny"),
+        ("edit", "harness.yml", "deny"),
+        ("write", str(alias / "__main__.py"), "deny"),
+        ("write", "Research/note.txt", "pass"),
+    ):
+        got = omp_reply(
+            str(root), (tool, {"path": target}), cwd=str(root), extra={"PI_CODING_AGENT_DIR": str(root)}
+        )
+        report(
+            ok=got.decision == want and (want == "pass" or "enforcement path" in got.reason),
+            line=f"exp {want} got {got.decision}  [omp-guard]  {tool} {target}: {got.reason}",
+        )
 
 
 def omp_local_cases(report: AgyReport, home: str) -> None:

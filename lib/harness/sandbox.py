@@ -532,6 +532,28 @@ def store_hosts(home: pathlib.Path) -> tuple[str, ...]:
     return tuple(p.name for p in directories)
 
 
+def installed_settings(
+    name: str,
+    sandbox: Mapping[str, object],
+    policy: Policy,
+    machine: Machine,
+    keys: Sequence[providers.Key],
+) -> dict[str, object]:
+    """Render srt's policy with literal write denials for the installed oh-my-pi guard."""
+    settings = srt_settings(name, sandbox, policy, machine, keys)
+    if name == "omp":
+        omp = frontends.adapter("omp")
+        agent = cast(pathlib.Path, omp.agent_dir(machine.home)).absolute()
+        fs = cast("dict[str, list[object]]", settings["filesystem"])
+        # Keep the installed spelling, so srt also protects symlinks along the route to the
+        # canonical target. Mark these as literal even when the directory name contains glob characters.
+        fs["denyWrite"].extend(
+            {"path": str(agent / entry), "literal": True}
+            for entry in ("hooks", "extensions", "config.yml", omp.OVERLAY, ".env", "guard-paths.json")
+        )
+    return settings
+
+
 def plan_files(
     profile: profile_module.Profile,
     overlay: pathlib.Path,
@@ -601,7 +623,9 @@ def plan_files(
     files: list[tuple[pathlib.Path, bytes, int | None, str]] = [
         (
             home / DIRECTORY / f"{name}.json",
-            (json.dumps(srt_settings(name, sandbox, policy, machine, keys[name]), indent=2) + "\n").encode(),
+            (
+                json.dumps(installed_settings(name, sandbox, policy, machine, keys[name]), indent=2) + "\n"
+            ).encode(),
             None,
             f"~/{DIRECTORY}/{name}.json",
         )
@@ -822,6 +846,7 @@ def selftest() -> tuple[int, int]:
         sealed_guard_cases(check)
         mach_lookup_cases(check, root)
         plan_network_cases(check, root / "plan")
+        omp_policy_cases(check, root)
         plan_wrapper_cases(check, root / "wrapper")
         forge_mask_cases(check, root / "mask")
         mask_cover_cases(check, root / "mask-cover")
@@ -1555,6 +1580,25 @@ def plan_wrapper_cases(check: Check, root: pathlib.Path) -> None:
         f"as the last files: {shown(planned)}",
     )
     check(none == [], f"on darwin, with no frontend chosen, plan_files plans nothing: {shown(none)}")
+
+
+def omp_policy_cases(check: Check, root: pathlib.Path) -> None:
+    """The installed settings protect a custom agent's files in an otherwise writable tree."""
+    agent = root / "Research" / "agent [custom]"
+    with mock.patch.dict(os.environ, PI_CODING_AGENT_DIR=str(agent)):
+        files = plan_files(
+            profile_module.load(profile_module.DUMMY), root / "network.toml", ("omp",), root, str(root)
+        )
+    data = next(data for path, data, _, _ in files if path.name == "omp.json")
+    fs = cast("dict[str, list[object]]", jsonio.loads(data.decode(), where="omp.json")["filesystem"])
+    check(
+        str(root) in fs["allowWrite"]
+        and all(
+            {"path": str(agent / name), "literal": True} in fs["denyWrite"]
+            for name in ("hooks", "extensions", "config.yml", "harness.yml", ".env", "guard-paths.json")
+        ),
+        "the installed omp sandbox denies writes to enforcement paths under the selected agent directory",
+    )
 
 
 def plan_network_cases(check: Check, root: pathlib.Path) -> None:
