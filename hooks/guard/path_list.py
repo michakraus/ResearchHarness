@@ -1751,23 +1751,43 @@ def tree_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
 
 def search_globs(arguments: list[str], *, ripgrep: bool) -> list[tuple[ProgramGlob, int]]:
     """The globs of the `rg` (`ripgrep`) or the `grep` with the words `arguments`
-    (program_globs): rg's `-g`, `--glob` and `--iglob` but those that leave out (`!`), and grep's
-    `--include`, a glob with a `/` of a path below a start, any other of a name. The starts are the
-    operands after the pattern, all of them when an option gives the pattern or rg lists files,
-    and `.` when there is none, for grep only when it reads below."""
+    (program_globs): rg's positive `-g`, `--glob` and `--iglob`, and grep's `--include` when
+    it limits unmatched files. A recursive search without an inclusion constraint matches
+    every path, because exclusions and ignore rules do not narrow the guard's check.
+    The starts are the path operands other than stdin, or `.` for an implicit recursive start."""
+    if ripgrep and arguments == ["--type-list"]:
+        return []
     options, operands = option_words(
         arguments, *((RG_SHORT, RG_LONG) if ripgrep else (GREP_SHORT, GREP_LONG))
     )
     names = {name for name, _value, _index in options}
-    given = bool(names & {"-e", "--regexp", "-f", "--file", "--files", "--type-list"})
-    below = ripgrep or bool(names & {"-r", "-R", "--recursive", "--dereference-recursive"})
-    starts = [word for word, _index in operands[0 if given else 1 :]] or (["."] if below else [])
+    given = bool(names & {"-e", "--regexp", "-f", "--file"}) or (ripgrep and "--files" in names)
+    below = (
+        ripgrep
+        or bool(names & {"-r", "-R", "--recursive", "--dereference-recursive"})
+        or any(
+            name in {"-d", "--directories"} and value and "recurse".startswith(value)
+            for name, value, _index in options
+        )
+    )
+    roots = operands[0 if given else 1 :]
+    starts = tuple(word for word, _index in roots if word != "-") if roots else ((".",) if below else ())
+    if not starts:
+        return []
     taken = {"-g", "--glob", "--iglob"} if ripgrep else {"--include"}
-    return [
-        (ProgramGlob(value, "glob", "relative" if "/" in value else "name", tuple(starts)), index)
+    globs = [
+        (ProgramGlob(value, "glob", "relative" if "/" in value else "name", starts), index)
         for name, value, index in options
-        if name in taken and value and not value.startswith("!") and starts
+        if name in taken and value and not (ripgrep and value.startswith("!"))
     ]
+    if not ripgrep and below:
+        # GNU grep searches unmatched files when the first file filter is an exclusion.
+        first_filter = next(
+            (name for name, _, _ in options if name in {"--include", "--exclude", "--exclude-from"}), None
+        )
+        if first_filter != "--include":
+            globs = []
+    return globs or ([(ProgramGlob("", "every", "name", starts), -1)] if below else [])
 
 
 def fd_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
