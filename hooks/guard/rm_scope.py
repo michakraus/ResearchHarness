@@ -435,6 +435,9 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
             returning.setdefault(end, []).append(cwds)
         if head in ("cd", "pushd", "popd"):
             cwds = moved_by(simple, cwds, stack, sure=plan.sure[index])
+        elif head == "time" and any(program(word) in ("rm", "merge") for word in words[1:]):
+            # The shell reader keeps time as the head when it cannot read its options.
+            unknown = unknown or Verdict("ask", UNREADABLE)
         elif head == "rm":
             recursive, operands = rm_arguments(words)
             if not recursive:
@@ -443,8 +446,7 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
             found = removal(words, operands, cwds if extra <= EXTRA else cwds[:1])
             if found is not None and found.decision == "deny":
                 return found
-            if extra > EXTRA:
-                found = Verdict("ask", TOO_MANY.format(segment=" ".join(words)))
+            found = Verdict("ask", TOO_MANY.format(segment=" ".join(words))) if extra > EXTRA else found
             unknown = unknown or found
         elif head == "git":
             subcommand, arguments, elsewhere, directories = git_subcommand(words)
