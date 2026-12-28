@@ -143,8 +143,8 @@ REVIEW_MUTATIONS = frozenset(
 )
 
 STRING = re.compile(r'"""(?:.|\n)*?"""|"(?:\\.|[^"\\])*"')
-# A string or a comment, whichever starts first, so a `"` inside a comment opens no string.
-LEXEME = re.compile(rf"{STRING.pattern}|#[^\n]*")
+# Match strings and comments in source order. GraphQL comments end at CR, LF or EOF.
+LEXEME = re.compile(rf"{STRING.pattern}|#[^\r\n]*")
 NAME = re.compile(r"[_A-Za-z][_0-9A-Za-z]*")
 
 TOOLS = ("gh", "glab")

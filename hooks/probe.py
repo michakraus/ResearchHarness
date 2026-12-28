@@ -8373,6 +8373,20 @@ def command_cases():
     report(
         ok=got == "deny" and "UTF-8" in output, line=f"exp deny got {got}  [guard    ]  a payload byte 0xFF"
     )
+    # Check the GraphQL comment boundary with a read-only document.
+    sys.path.insert(0, HOOKS)
+    try:
+        gh_api_writes: Any = importlib.import_module("guard.gh_api_writes")
+    finally:
+        sys.path.remove(HOOKS)
+    comment = '# a " in a comment'
+    query = 'query { search(query: "# in a string", type: ISSUE) { issueCount } }'
+    for ending in ("\r", "\n", "\r\n"):
+        got_lexemes = gh_api_writes.LEXEME.findall(comment + ending + query)
+        report(
+            ok=got_lexemes == [comment, '"# in a string"'],
+            line=f"GraphQL comment ending at {ending!r} preserves query text: {got_lexemes!r}",
+        )
     # The `gh api` check asks, and a check before it (staging) or after it (archive) refuses: the
     # answer is the refusal, with the reason of the check that refused. The first case shows that the
     # `gh api` part alone gives the phrase whose absence the others test.
