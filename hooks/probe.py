@@ -7883,6 +7883,26 @@ def quoted_reserved_cases(report: Callable[..., None]) -> None:
         )
 
 
+def eval_script_cases(report: Callable[..., None]) -> None:
+    """Bash's leading eval option terminator is not part of the nested command."""
+    sys.path.insert(0, HOOKS)
+    try:
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    for command, expected in (
+        ("eval -- printf '%s marker'", [["printf", "%s", "marker"]]),
+        ("""eval "--" 'printf "%s" --'; true""", [["printf", "%s", "--"], ["true"]]),
+        ("eval --; true", [["true"]]),
+    ):
+        got = [
+            simple.words
+            for simple in shell.builtin_commands(shell.scripts(shell.lex(command)))
+            if simple.words[0] != "eval"
+        ]
+        report(ok=got == expected, line=f"exp {expected} got {got}  [eval     ]  {command!r}")
+
+
 def launcher_cases(report: Callable[..., None]) -> None:
     """The launcher check of Claude Code's table, run as the frontend runs the guard, and the check
     itself in this process with an explicit platform, so that its answers on macOS are tested on
@@ -8314,6 +8334,7 @@ def command_cases():
         report(ok=got == expected, line=f"exp {expected} got {got}  [guard    ]  {stdin[:200]!r}{named}")
     launcher_cases(report)
     quoted_reserved_cases(report)
+    eval_script_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.
