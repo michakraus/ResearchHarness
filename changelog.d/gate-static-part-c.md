@@ -11,3 +11,5 @@
   goes back to the builder that reported last, no critic starts, and the round does not count.
 - **The step `format` of `gate.jl` reads the file list of CI**: the `.jl` files of `<base>...HEAD`, with
   a renamed file under its new path. A file that a branch renamed and edited was not checked.
+- **The step `format` of `gate.jl` fails for a `.jl` file that does not parse**, as the stage of CI
+  does, and names the file and the error. Such a file passed the step.

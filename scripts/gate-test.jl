@@ -393,6 +393,19 @@ end
     @test Gate.format_step(pkg, ["src/good.jl", "src/gone.jl"]).detail == ["src/gone.jl"]
 end
 
+@testset "the format step fails on a file that does not parse" begin
+    pkg = mktempdir(DIR)
+    write(joinpath(pkg, "good.jl"), "f(x) = x + 1\n")
+    write(joinpath(pkg, "broken.jl"), "f(x) = x + 1\nfunction f(\n")
+    write(joinpath(pkg, "bad.jl"), "f( x )=x+1\n")
+    # its detail line names the file and the place, and the files after it are checked too
+    s = Gate.format_step(pkg, ["broken.jl", "good.jl", "bad.jl"])
+    @test s.verdict == "FAIL" && s.numbers == "2 of 3 files not formatted"
+    @test length(s.detail) == 2 && s.detail[2] == "bad.jl"
+    @test startswith(s.detail[1], "broken.jl: ParseError") && occursin("line 2", s.detail[1])
+    @test !occursin('\n', s.detail[1])
+end
+
 @testset "the verdict and the report" begin
     S(n, v) = Gate.Step(n, v, "numbers of $n", v == "PASS" ? String[] : ["detail of $n"], 1.4, "/$n.log")
     @test Gate.verdict([S("a", "PASS"), S("b", "INFO")]) == ("PASS", 0)

@@ -252,7 +252,8 @@ under `<out-dir>`. `--quick` runs the first four only, the title of the report s
    ast-grep reads the file on disk and the verdict is on `HEAD`. A range with no `.jl` file runs no
    ast-grep, and the two stages decide.
 2. `format`: JuliaFormatter on the same `.jl` files. A renamed file is in the list under its new
-   path, as in the `static` job of CI.
+   path, as in the `static` job of CI. A file that JuliaFormatter would change, that it cannot
+   parse, or that is not on disk fails the step, and the detail names it.
 3. `dispatch`: `dispatch-delta.jl <package> <base>`, with its output in `dispatch.log`. Exit 1
    with `Verdict: FAIL` fails the step, exit 0 with `Verdict: PASS` passes it, and every other
    run gives no verdict: exit 2 or 3, no `Verdict:` line, or a word that does not match the exit

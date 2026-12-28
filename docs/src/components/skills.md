@@ -73,13 +73,14 @@ first, then the repository's manifests. A Python part gets `python-builder` and 
 Julia part `julia-builder` and `julia-critic`, and a repository with both a `pyproject.toml` and a
 `Project.toml` the Julia pair. A repository with neither gets `part-builder` and `part-critic`.
 Before round 1, the verifier of the repository checks and fixes the branch, and the skill opens a
-draft pull request. The branch holds `origin/main` before each critic round. In round 1, the first
-critic round, two critics judge the part beside a full-suite run and, for a Julia part,
-`scripts/gate.jl`, whose exit status is the verdict on the named mutants. After each
-round, a fresh builder fixes the blocking defects. A question inside the
-loop goes to the `advisor` agent, not to the user. A loop that does not converge goes to the
-`arbitrator` agent. Each round of each part with a pull request also pushes the branch, waits for its
-CI jobs, and reads the comments of CodeRabbit; a failed CI job or a comment that names a defect
+draft pull request. The branch holds `origin/main` before each critic round. For a Julia part,
+`scripts/gate.jl --quick` then passes on that head before a critic starts; a failed step goes back
+to the last builder. In round 1, the first critic round, two critics judge the part beside a
+full-suite run and, for a Julia part, the whole `scripts/gate.jl`, whose exit status is the verdict
+on the named mutants. After each round, a fresh builder fixes the blocking defects. A question
+inside the loop goes to the `advisor` agent, not to the user. A loop that does not converge goes to
+the `arbitrator` agent. Each round of each part with a pull request also pushes the branch, waits for
+its CI jobs, and reads the comments of CodeRabbit; a failed CI job or a comment that names a defect
 blocks the round. For a part whose spec is in the spec-delta format, each round also runs every
 `check:` of the delta with `spec-validate.py --head`, and a failed check blocks the round. At the
 end, a builder replaces the body of the draft with one that lists every decision taken without the

@@ -9,7 +9,8 @@
 #              ast-grep rules, as githooks/pre-commit.jl runs them, on the .jl files of that range:
 #              a stage that fails, or a hit of severity `error` on a line that the range adds, fails;
 #              every other hit is information; without a verdict of ast-grep, no verdict
-#   format     JuliaFormatter, with the package's .JuliaFormatter.toml, on the same .jl files
+#   format     JuliaFormatter, with the package's .JuliaFormatter.toml, on the same .jl files; a file
+#              that does not parse fails
 #   dispatch   dispatch-delta.jl <package> <base>: a new ambiguity, piracy, abstract field or stale
 #              explicit import fails;
 #              added methods, new JET reports and dependency drift are information
@@ -422,14 +423,25 @@ function dispatch_step(code, out, secs, log)
 end
 
 """
-The format step: each of `files`, paths from `root`, that JuliaFormatter would change, or that is
-not on disk, where the formatter reads it.
+The format step: each of `files`, paths from `root`, that JuliaFormatter would change, that is not on
+disk, where the formatter reads it, or that the formatter cannot parse. The detail line of a file
+on which the formatter throws also holds the first two lines of the error.
 """
 function format_step(root, files)
-    formatted(f) = isfile(f) && JuliaFormatter.format(f; overwrite = false)
-    t = @elapsed bad = filter(f -> !formatted(joinpath(root, f)), files)
+    # the detail line of a file that is not formatted, else `nothing`
+    function unformatted(f)
+        path = joinpath(root, f)
+        isfile(path) || return f
+        try
+            # without `throw_on_error`, a file that does not parse counts as formatted
+            return JuliaFormatter.format(path; overwrite = false, throw_on_error = true) ? nothing : f
+        catch e
+            return "$f: " * join(first(split(sprint(showerror, e), '\n'), 2), " ")
+        end
+    end
+    t = @elapsed bad = String[l for l in map(unformatted, files) if l !== nothing]
     return Step("format", isempty(bad) ? "PASS" : "FAIL", "$(length(bad)) of $(length(files)) files not formatted",
-        String.(bad), t, "")
+        bad, t, "")
 end
 
 "The gate's verdict over its steps: FAIL before UNKNOWN before PASS; INFO counts as PASS."
