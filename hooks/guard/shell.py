@@ -91,8 +91,8 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 # The reserved words after which the next word stands in a command word's place: `! cmd`,
 # `{ cmd; }`, `if cmd; then cmd; fi`, `while cmd; do cmd; done`.
 RESERVED = frozenset({"!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done"})
-# A heredoc operator, with `-` as group 1 and its delimiter as group 3 (`cut_heredocs`).
-HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+# The delimiter must be a whole word, so an unsupported suffix cannot change where the body ends.
+HEREDOC = re.compile(r"""<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2(?=[ \t\n;&|<>()]|$)""")
 
 
 @dataclass(frozen=True, slots=True)
@@ -586,19 +586,85 @@ def scripts(tokens: Tokens, depth: int = DEPTH) -> Tokens:
     return tuple(result) if spliced else tokens
 
 
-def cut_heredocs(command: str) -> str:
-    """The command without its heredoc bodies, which are data, not commands."""
+def heredoc_end(text: str, index: int, delimiter: str, *, tabs: bool, expands: bool) -> int | None:
+    """The index after a complete body, or None when the boundary is uncertain."""
+    while index < len(text):
+        end = text.find("\n", index)
+        line = text[index:] if end < 0 else text[index:end]
+        # An expanded body can join physical lines before comparing them with the delimiter.
+        if expands and line.endswith("\\"):
+            return None
+        index = len(text) if end < 0 else end + 1
+        if (line.lstrip("\t") if tabs else line) == delimiter:
+            return index
+    return None
+
+
+def heredoc_quote_end(text: str, index: int) -> int | None:
+    """Skip a quote only when the supported dialects agree on where it ends."""
+    start = index + (text[index] == "$")
+    found = quoted(text, start)
+    if found is None:
+        return None
+    if text.startswith("$'", index):
+        ansi = ansi_c(text, start, "bash")
+        if ansi is None or ansi[1] != found[1]:
+            return None
+    if text[start] == '"' and any(mark in found[0] for mark in ("$(", "${", "$[", "`")):
+        return None
+    return found[1]
+
+
+def cut_heredocs(command: str) -> str | None:
+    """Remove only confirmed heredoc bodies. None means the boundaries could not be established."""
+    last = command.rfind("<<")
     kept: list[str] = []
-    pending: list[tuple[bool, str]] = []
-    for line in command.split("\n"):
-        if pending:
-            tabs, delimiter = pending[0]
-            if (line.lstrip("\t") if tabs else line) == delimiter:
-                pending.pop(0)
+    pending: list[re.Match[str]] = []
+    start = index = 0
+    in_word = False
+    while index <= last or pending:
+        char = command[index : index + 1]
+        if char == "\n" and pending:
+            kept.append(command[start : index + 1])
+            index += 1
+            for match in pending:
+                end = heredoc_end(command, index, match[3], tabs=match[1] == "-", expands=not match[2])
+                if end is None:
+                    return None
+                index = end
+            start, in_word = index, False
+            pending.clear()
             continue
-        pending.extend((match.group(1) == "-", match.group(3)) for match in HEREDOC.finditer(line))
-        kept.append(line)
-    return "\n".join(kept)
+        if not char or command.startswith(("\\\n", "${", "$(", "$["), index) or char in "`([":
+            # This scanner does not parse nested shell grammars, arithmetic, or joined operators.
+            return None
+        if char == "#" and not in_word:
+            end = command.find("\n", index)
+            index = len(command) if end < 0 else end
+            continue
+        if char in "'\"" or command.startswith(("$'", '$"'), index):
+            end = heredoc_quote_end(command, index)
+            if end is None:
+                return None
+            index, in_word = end, True
+            continue
+        if command.startswith("<<<", index):
+            index, in_word = index + 3, False
+            continue
+        if command.startswith("<<", index):
+            match = HEREDOC.match(command, index)
+            if match is None:
+                return None
+            pending.append(match)
+            index, in_word = match.end(), True
+            continue
+        if char == "\\":
+            index, in_word = index + 2, True
+            continue
+        index += 1
+        in_word = char not in OPERATOR and char not in " \t"
+    kept.append(command[start:])
+    return "".join(kept)
 
 
 def readings(text: str, *, nested: bool = False) -> list[Tokens] | None:
@@ -632,7 +698,7 @@ def cached_readings(text: str, *, nested: bool) -> tuple[Tokens, ...] | None:
             if tokens is not None:
                 add(tokens)
     cut = cut_heredocs(text) if "<<" in text else text
-    if cut != text:
+    if cut is not None and cut != text:
         for dialect in dialects(cut):
             tokens = script_tokens(cut, dialect)
             if tokens is not None:

@@ -428,7 +428,8 @@ def command_may_change(simple: Simple, depth: int = DEPTH) -> bool:
         if not bodies:
             return True
         for body in bodies:
-            read = readings(cut_heredocs(body), nested=True)
+            cut = cut_heredocs(body)
+            read = None if cut is None else readings(cut, nested=True)
             if read is None:
                 return True
             if any(
@@ -528,7 +529,7 @@ def bodies_of(command: str, depth: int, budget: list[int]) -> list[str]:
     found = substitution_bodies(command)
     own = set(found)
     if depth > 0:
-        for text in inner_texts(command, readings(cut_heredocs(command)) or []):
+        for text in inner_texts(command, readings(cut_heredocs(command) or command) or []):
             if text in own or not mentions(text):
                 continue
             budget[0] -= len(text) + BODY_COST
@@ -549,13 +550,16 @@ def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verd
     it, the check asks (TOO_MANY_BODIES)."""
     if not mentions(command):
         return PASS
-    read = readings(cut_heredocs(command), nested=True)
+    cut = cut_heredocs(command)
+    read = readings(command if cut is None else cut, nested=True)
     if read is None:
         return Verdict("ask", UNREADABLE)
     bodies = [body for body in bodies_of(command, DEPTH, budget) if mentions(body)] if depth > 0 else []
     over = budget[0] < 0
     reached: list[Cwd] | None = list(cwds) if bodies and not over else None
     verdicts = [decide(tokens, cwd, reached) for tokens in read for cwd in cwds]
+    if cut is None:
+        verdicts.append(Verdict("ask", UNREADABLE))
     if over:
         verdicts.append(Verdict("ask", TOO_MANY_BODIES))
     elif reached is not None:
