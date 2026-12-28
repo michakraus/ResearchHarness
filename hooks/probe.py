@@ -6352,6 +6352,26 @@ def agy_policy_cases(report: AgyReport, fixture: AgyFixture, home: str) -> None:
         )
 
 
+def agy_git_lift_parity_cases(report: AgyReport, fixture: AgyFixture) -> None:
+    """Every `git` subcommand in Claude Code's allow and ask rules is in `sandbox_lift.GIT_FLAGS`."""
+    sys.path.insert(0, HOOKS)
+    try:
+        lift: Any = importlib.import_module("guard.sandbox_lift")
+    finally:
+        sys.path.remove(HOOKS)
+    permissions = fixture.settings.get("permissions", {})
+    missing: set[str] = set()
+    for key in ("allow", "ask"):
+        for entry in permissions.get(key, []):
+            found = re.fullmatch(r"Bash\(git(?:\s+-C\s+\*)?\s+([a-z][a-z0-9-]*)(?:\s.*)?\)", entry)
+            if found is not None and found.group(1) not in lift.GIT_FLAGS:
+                missing.add(found.group(1))
+    report(
+        ok=not missing,
+        line=f"exp [] got {sorted(missing)}  [agy-lift ]  every Claude git subcommand is in GIT_FLAGS",
+    )
+
+
 def agy_worktree_grant_cases(report: AgyReport, fixture: AgyFixture, home: str) -> None:
     """The worktree hook rule of the allow rules rendered for the home `home` matches each worktree
     hook line of the corpus exactly when its record says that the guard lifts it: a lifted line
@@ -6897,6 +6917,7 @@ def agy_cases() -> tuple[int, int]:
         f"{record['tool']} {json.dumps(record['args'])[:120]}",
     )
     agy_policy_cases(report, fixture, home)
+    agy_git_lift_parity_cases(report, fixture)
     agy_worktree_grant_cases(report, fixture, home)
     agy_home_cases(report, fixture)
     agy_payload_cases(report, home)
