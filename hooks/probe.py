@@ -7104,6 +7104,8 @@ def pushed_repository(git: str, git_env: dict[str, str]) -> None:
     run("switch", "-q", "-c", "code")
     commit("code", {"src/C.jl": "c\n"})
     run("push", "-q", "origin", "code")
+    run("switch", "-q", "-c", "ours", "origin/main~1")
+    run("merge", "-q", "-s", "ours", "--no-edit", "origin/main")
     run("switch", "-q", "maint")
 
 
