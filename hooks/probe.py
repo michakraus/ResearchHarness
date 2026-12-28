@@ -923,7 +923,7 @@ def reply_line(connection: socket.socket, data: bytes) -> dict[str, Any] | None:
 
 def broker_unit_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """The broker's answers and the client's reading of a reply, in this process and with no socket
-    bound: a create whose process cannot start gets an `error` reply, also through `answer` with
+    bound: a create whose process cannot start gets an `error` reply, also through `send_reply` with
     its token on a socket pair; the create runs with GIT_TERMINAL_PROMPT=0 and without AGENTBOX;
     a request of more than LIMIT bytes, also a valid object followed by white space, gets an error
     that names the limit and starts nothing; and a reply whose `path`, `error` or `stderr` is no
@@ -931,8 +931,6 @@ def broker_unit_cases(hook: types.ModuleType, report: Callable[[object, str], No
     fields = {"hook_event_name": "WorktreeCreate", "cwd": WT_REPO, "name": "unit"}
     payload = json.dumps(fields).encode()
     absent = str(pathlib.Path(FIXTURE.name, "no-python"))
-    token = "t" * 64
-    keyed = json.dumps({**fields, "broker_token": token}).encode()
     profile = pathlib.Path(WT_PROFILE)
     try:
         with mock.patch.object(sys, "executable", absent):
@@ -947,15 +945,12 @@ def broker_unit_cases(hook: types.ModuleType, report: Callable[[object, str], No
     ours, theirs = socket.socketpair()
     with ours, theirs:
         theirs.settimeout(TIMEOUT)
-        theirs.sendall(keyed + b"\n")
-        theirs.shutdown(socket.SHUT_WR)
         try:
             with mock.patch.object(sys, "executable", absent):
-                hook.answer(ours, profile, token)
+                hook.send_reply(ours, hook.respond(payload, profile))
             outcome = "answered"
         except (OSError, TypeError) as err:
             outcome = repr(err)
-        sending = ours.gettimeout()
         ours.shutdown(socket.SHUT_WR)
         sent = theirs.recv(65536)
     line = json_object(sent.decode("utf-8", "replace"))
@@ -963,10 +958,8 @@ def broker_unit_cases(hook: types.ModuleType, report: Callable[[object, str], No
         line is not None
         and isinstance(line.get("error"), str)
         and absent in str(line["error"])
-        and "path" not in line
-        and sending == getattr(hook, "LOCAL", None),
-        f"answer sends that error as one JSON line, with a timeout of LOCAL seconds: {outcome}, {sent!r}, "
-        f"timeout {sending}",
+        and "path" not in line,
+        f"send_reply sends that error as one JSON line: {outcome}, {sent!r}",
     )
 
     runs: list[dict[str, str]] = []
@@ -3888,6 +3881,28 @@ def tcp_request(port: int, data: bytes, end: bytes = b"\n") -> dict[str, Any] | 
         return None
 
 
+def tcp_admission_case(add: Callable[[tuple[object, str]], None], port: int, token: str) -> None:
+    """A partial frame expires, and a valid request can finish while it is still open."""
+    payload = json.dumps({"hook_event_name": "WorktreeCreate", "broker_token": token}).encode()
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1) as partial:
+            partial.sendall(b"{")
+            with socket.create_connection(("127.0.0.1", port), timeout=1) as valid:
+                reply = reply_line(valid, payload + b"\n")
+            partial.settimeout(5)
+            expired = partial.recv(1) == b""
+    except OSError as err:
+        add((False, f"broker admission did not reply or expire a partial frame: {err}"))
+        return
+    add(
+        (
+            reply is not None and reply.get("path") == TCP_PATH,
+            "a partial frame does not delay a valid request",
+        )
+    )
+    add((expired, "the broker closes a partial frame by its short handshake deadline"))
+
+
 def tcp_session_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
     """A TCP broker in this process, whose boxed child is a stub that records its stdin and replies
     TCP_PATH, with the probe's process ID as its parent until the cases in a thread end: the
@@ -3923,6 +3938,7 @@ def tcp_session_cases(hook: types.ModuleType, report: Callable[[object, str], No
                     f"a TCP broker's listener is bound at 127.0.0.1:{port}: {names}",
                 )
             )
+            tcp_admission_case(results.append, port, token)
             tcp_token_cases(results.append, port, token, inputs)
             tcp_tunnel_cases(results.append, port, token)
             finished.append(True)

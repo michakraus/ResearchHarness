@@ -1067,11 +1067,13 @@ and the broker runs the create or the remove above in a process of its own,
 `worktree.py --boxed <profile>`, with `GIT_TERMINAL_PROMPT=0`, and replies with the path or the
 error. The broker answers a request
 larger than 64 KiB, one that is no JSON object, one of another event, and one whose process
-cannot start with an error. An idle broker exits and removes its files within 5 seconds after
-its parent ends. When the parent ends during a request, the broker does not stop the request: it
-reads the request (at most `LOCAL`, 60 s), runs the create or remove to its end or to `WORK`
-(400 s), then looks at its parent and exits without taking another connection. `SIGTERM` and
-`SIGHUP` still end it at once. The broker covers the worktrees of the hook only: a `git pull`,
+cannot start with an error. The broker frames and authenticates up to 16 connections concurrently
+with a 3 second handshake deadline. It closes excess connections and queues up to 16 authenticated
+requests for one worker. A valid request arriving when that queue is full receives a busy error.
+An idle broker exits and removes its files within 5 seconds after its parent ends. If a create or
+remove is running, the broker lets it finish (up to `WORK`, 400 s) before exiting. It closes
+incomplete handshakes and queued requests on exit. `SIGTERM` and `SIGHUP` interrupt the current
+operation and start cleanup. The broker covers the worktrees of the hook only: a `git pull`,
 `git switch` or `git rebase` inside `agentbox` that changes `.githooks/` still fails.
 
 **The broker listens on TCP.** On Linux, the seccomp filter of `srt` refuses

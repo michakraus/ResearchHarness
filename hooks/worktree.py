@@ -93,18 +93,20 @@ entry that its `filesystem.denyRead` covers left out, so that no deny is lifted,
 of the split that cannot be listed refused; and last, in one write,
 `<base>.addr`, the line `127.0.0.1:<port> <token>`.
 
-It serves one connection at a time, runs each create or remove as this script in a process of its
-own, `worktree.py --boxed <profile>`, without `AGENTBOX` and with `GIT_TERMINAL_PROMPT=0`, and
-answers a request that is larger than 64 KiB, no JSON object, or of another `hook_event_name` with
-an `error`. A request holds the token as its key `broker_token`; the broker compares its UTF-8
-bytes in constant time, answers a request whose token is missing, no string or another value with
+It frames and authenticates up to 16 connections concurrently, with 3 seconds per handshake.
+Only authenticated requests enter a queue of up to 16; creates and removes run one at a time
+as this script in a process of its own, `worktree.py --boxed <profile>`, without `AGENTBOX` and
+with `GIT_TERMINAL_PROMPT=0`. A request that is larger than 64 KiB, no JSON object, or of another
+`hook_event_name` gets an `error`. A request holds the token as its key `broker_token`; the broker
+compares its UTF-8 bytes in constant time, answers a request whose token is missing, no string or
+another value with
 `{"error": "the request carries no valid token"}`, and passes the request on without the key. A
 request larger than 64 KiB gets the error of its size, and not the token's. An idle broker exits
 and removes its two files, its profile and its staging directory, the last only where it is
 empty, within 5 seconds after its parent ends, with one line for a file that it cannot remove.
-When the parent ends during a request, the broker does not stop the request: it reads the request
-(at most `LOCAL`, 60 s), runs the create or remove to its end or to `WORK` (400 s), then looks at
-its parent and exits without taking another connection. SIGTERM and SIGHUP still end it at once.
+When the parent ends, the broker finishes any create or remove it has started (up to `WORK`,
+400 s), then exits and closes incomplete handshakes and queued requests. SIGTERM and SIGHUP
+interrupt the operation and start cleanup.
 
 The client reaches the broker where AGENTBOX_BROKER is `127.0.0.1:<port>`, with a port from 1 to
 65535 (`tunnel`): it opens a `CONNECT` tunnel through the proxy that HTTP_PROXY, else http_proxy,
@@ -157,8 +159,10 @@ import hmac
 import json
 import math
 import os
+import queue
 import re
 import secrets
+import selectors
 import shutil
 import signal
 import socket
@@ -166,9 +170,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -258,6 +264,11 @@ UNKEYED = "the request carries no valid token"
 WORK = 400
 ANSWER = 420
 LOOK = 1
+# The time to frame a request after accept, and the separate limits on sockets awaiting a frame
+# and authenticated requests awaiting the serial worker.
+HANDSHAKE = 3
+ADMISSIONS = 16
+QUEUED = 16
 # The srt that a boxed child runs every git in, `~/.local/bin/srt`, as `agentbox` runs the frontend
 # in it; and the directory of the brokers' staging directories,
 # `~/.local/state/research-harness/worktree-stage`, one `<pid>` per broker with its profile
@@ -1262,17 +1273,142 @@ def receive(
     return data.split(b"\n", 1)[0]
 
 
-def connections(listener: socket.socket, parent: int, profile: Path, token: str) -> None:
-    """Answer each connection of `listener` in turn (`answer` with `token`) while `parent` is this
-    process's parent, looking at it every LOOK seconds."""
-    listener.settimeout(LOOK)
-    while os.getppid() == parent:
+type Admitted = tuple[socket.socket, dict[str, JsonValue]]
+
+
+def drop(selector: selectors.BaseSelector, connection: socket.socket) -> None:
+    """Unwatch a handshake socket before closing it."""
+    selector.unregister(connection)
+    connection.close()
+
+
+def admit(connection: socket.socket, data: bytearray, token: str, ready: queue.Queue[Admitted]) -> None:
+    """Transfer an authenticated socket to the serial worker or reply and close it here."""
+    transferred = False
+    try:
+        if len(data) > LIMIT:
+            reply = Reply(error=f"the request is larger than {LIMIT} bytes")
+        elif (request := unlocked(bytes(data), token)) is None:
+            reply = Reply(error=UNKEYED)
+        else:
+            try:
+                ready.put_nowait((connection, request))
+            except queue.Full:
+                reply = Reply(error="the worktree broker is busy")
+            else:
+                transferred = True
+                return
+        send_reply(connection, reply)
+    finally:
+        if not transferred:
+            connection.close()
+
+
+type Handshake = tuple[socket.socket, bytearray, float]
+
+
+def accept_handshake(
+    listener: socket.socket, selector: selectors.BaseSelector, pending: dict[int, Handshake]
+) -> None:
+    """Accept a socket and watch it if an admission slot is free."""
+    try:
+        connection, _ = listener.accept()
+    except BlockingIOError, ConnectionAbortedError:
+        return
+    if len(pending) >= ADMISSIONS:
+        connection.close()
+        return
+    try:
+        deadline = time.monotonic() + HANDSHAKE
+        connection.settimeout(0)
+        selector.register(connection, selectors.EVENT_READ)
+        pending[connection.fileno()] = (connection, bytearray(), deadline)
+    except BaseException:
+        connection.close()
+        raise
+
+
+def frame(connection: socket.socket, data: bytearray, deadline: float) -> bool | None:
+    """Read one chunk. Return True for a frame, False to close, or None to keep reading."""
+    if time.monotonic() >= deadline:
+        return False
+    try:
+        chunk = connection.recv(LIMIT + 1 - len(data))
+    except BlockingIOError:
+        return None
+    except OSError:
+        return False
+    line, newline, _ = chunk.partition(b"\n")
+    data.extend(line)
+    if newline or not chunk or len(data) > LIMIT:
+        return True
+    return None
+
+
+def admissions(
+    listener: socket.socket, token: str, ready: queue.Queue[Admitted], stopped: threading.Event
+) -> None:
+    """Watch a bounded set of nonblocking handshakes, independent of the serial operation."""
+    pending: dict[int, Handshake] = {}
+    listener.settimeout(0)
+    with selectors.DefaultSelector() as selector:
+        listener_fd = listener.fileno()
+        selector.register(listener, selectors.EVENT_READ)
         try:
-            connection, _ = listener.accept()
-        except TimeoutError:
-            continue
-        with connection:
-            answer(connection, profile, token)
+            while not stopped.is_set():
+                now = time.monotonic()
+                for fd, (connection, _, deadline) in list(pending.items()):
+                    if deadline <= now:
+                        drop(selector, connection)
+                        del pending[fd]
+                next_deadline = min((entry[2] for entry in pending.values()), default=now + LOOK)
+                for key, _ in selector.select(min(LOOK, next_deadline - now)):
+                    if stopped.is_set():
+                        return
+                    if key.fd == listener_fd:
+                        accept_handshake(listener, selector, pending)
+                        continue
+                    connection, data, deadline = pending[key.fd]
+                    complete = frame(connection, data, deadline)
+                    if complete is None:
+                        continue
+                    selector.unregister(connection)
+                    del pending[key.fd]
+                    if complete:
+                        admit(connection, data, token, ready)
+                    else:
+                        connection.close()
+        finally:
+            for connection, _, _ in pending.values():
+                connection.close()
+
+
+def connections(listener: socket.socket, parent: int, profile: Path, token: str) -> None:
+    """Run admitted operations serially in the main thread, checking the parent between them."""
+    ready: queue.Queue[Admitted] = queue.Queue(maxsize=QUEUED)
+    stopped = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        admission = executor.submit(admissions, listener, token, ready, stopped)
+        try:
+            while not admission.done() and os.getppid() == parent:
+                try:
+                    connection, request = ready.get(timeout=LOOK)
+                except queue.Empty:
+                    continue
+                with connection:
+                    if os.getppid() != parent:
+                        break
+                    reply = respond(request, profile)
+                    connection.settimeout(LOCAL)
+                    send_reply(connection, reply)
+        finally:
+            stopped.set()
+            try:
+                admission.result()
+            finally:
+                while not ready.empty():
+                    connection, _ = ready.get_nowait()
+                    connection.close()
 
 
 def listen(base: Path, parent: int, settings: Path) -> None:
@@ -1283,10 +1419,10 @@ def listen(base: Path, parent: int, settings: Path) -> None:
     `network.allowedDomains` and, on Linux, their `filesystem.allowRead` split off the write paths
     (`box_reads`), and last `<base>.addr`, one line `127.0.0.1:<port> <token>`, each
     with mode 600 (`private_file`), so that a reader that finds a whole line in `.addr` finds a
-    broker that accepts and a settings file that srt can read. Answer each connection in turn
+    broker that accepts and a settings file that srt can read. Run authenticated operations in turn
     (`connections`) while `parent` is this process's parent; then remove the files that it wrote,
     with one stderr line for each that it cannot remove, the profile and the staging directory,
-    the last only where it is empty. SIGTERM and SIGHUP end it the same way. A `base` with an
+    the last only where it is empty. SIGTERM and SIGHUP start the same cleanup. A `base` with an
     empty name, such as `.` or `/`, refuses before any file is made."""
     if os.getppid() != parent:
         raise Refusal(f"the parent of the broker is {os.getppid()}, not {parent}")
@@ -1578,20 +1714,9 @@ def ended(signum: int, frame: FrameType | None) -> None:
     sys.exit(0)
 
 
-def answer(connection: socket.socket, profile: Path, token: str) -> None:
-    """Read one request from `connection` and send `respond`'s answer with `profile` as one JSON
-    line. A request of at most LIMIT bytes is answered only without its `broker_token`
-    (`unlocked`), and with UNKEYED where that is not `token`; a larger one gets `respond`'s error
-    of its size. A client that leaves, or has not sent its request within LOCAL seconds, takes its
-    reply with it; the broker serves the next."""
-    try:
-        data = receive(connection, LIMIT, time.monotonic() + LOCAL)
-    except OSError:
-        return
-    request = data if len(data) > LIMIT else unlocked(data, token)
-    reply = Reply(error=UNKEYED) if request is None else respond(request, profile)
+def send_reply(connection: socket.socket, reply: Reply) -> None:
+    """Send one JSON reply on a socket with its caller's blocking mode or timeout."""
     with contextlib.suppress(OSError):
-        connection.settimeout(LOCAL)
         connection.sendall(reply.line())
 
 
@@ -1635,7 +1760,7 @@ def parsed_request(payload: dict[str, JsonValue]) -> Request:
 
 def respond(data: bytes | dict[str, JsonValue], profile: Path) -> Reply:
     """The answer to the request `data`, its bytes (`read_request`) or its JSON object, whose size
-    `answer` has checked (`parsed_request`): the path and stderr of this script run on it as
+    `admit` has checked (`parsed_request`): the path and stderr of this script run on it as
     `--boxed <profile>`, without AGENTBOX and AGENTBOX_BROKER, and with GIT_TERMINAL_PROMPT=0, so
     that a fetch never prompts on the frontend's terminal; or an error, also where that process
     cannot start."""
