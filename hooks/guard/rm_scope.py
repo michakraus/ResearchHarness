@@ -21,6 +21,7 @@ asks (TOO_MANY_BODIES).
     under the parent of the home directory (`/Users` on macOS, `/home` on Linux), or of `/` or that parent
     itself. A plain `rm` outside the zones, and an operand the check cannot resolve (a variable
     other than `$HOME`, a command substitution), pass: the sandbox and the rules decide.
+    Globs whose destinations cannot be established ask.
   * **`git rm`**: pass when git's directory lies in a worktree and no `-f`/`--force` is given;
     otherwise ask.
   * **`git merge`**: pass when git's directory lies in a worktree. Elsewhere, or aimed at another
@@ -54,6 +55,7 @@ USERS = PurePosixPath(HOME).parent.parts
 
 LEADING_HOME = re.compile(r"^\$(?:HOME|\{HOME\})(?=/|$)")
 GLOB = frozenset("*?[{")
+SIMPLE_LEAF = re.compile(r"[a-zA-Z0-9._*?-]+")
 RECURSIVE = "--recursive"
 # These commands cannot create or install a replacement ancestor. The shell reader also
 # retains function and repeat headers as simple commands; their bodies are read separately.
@@ -100,6 +102,11 @@ UNKNOWN_DIRECTORY = (
     "Use an absolute removal path or enter a known directory with `cd <dir> &&`."
 )
 
+UNKNOWN_GLOB = (
+    "The recursive removal pattern `{operand}` may traverse directories the check cannot resolve. "
+    "Name the removal paths explicitly or approve the command."
+)
+
 TOO_MANY = (
     "`{segment}` can run in several directories, after a `cd` that can fail, and its operands are "
     "too many for the check to read in each. Join each `cd` with `&&`."
@@ -135,56 +142,45 @@ def expand(word: str) -> str | None:
     return word
 
 
-def normalised(path: PurePosixPath) -> tuple[int, list[str]]:
-    """(ups, downs): the names `..` that a relative `path` climbs, then the names it descends, after
-    each `..` dropped the name before it."""
-    ups, downs = 0, list[str]()
-    for name in path.parts[1 if path.is_absolute() else 0 :]:
-        if name != "..":
-            downs.append(name)
-        elif downs:
-            downs.pop()
-        else:
-            ups += 1
-    return ups, downs
-
-
 def resolve(word: str, cwd: Cwd) -> Place | None:
-    """The absolute path an operand names, without following its last name.
-
-    A glob is replaced by the literal directory before it, plus one placeholder name for each name
-    from the glob on: every match lies at least that deep. None when the operand or the working
-    directory is unknown.
-    """
+    """Resolve a literal operand, without following its last name unless it denotes a directory."""
     path = expand(word)
-    if path is None:
-        return None
+    return None if path is None or not GLOB.isdisjoint(path) else resolve_path(path, cwd)
+
+
+def resolve_path(path: str, cwd: Cwd) -> Place | None:
+    """Walk an expanded operand in filesystem order, keeping a final symlink as a directory entry
+    unless the operand ends with a slash or a final dot component."""
     pure = PurePosixPath(path)
     if pure.is_absolute():
         base = Place.anchor()
+        names = pure.parts[1:]
     elif isinstance(cwd, Missing):
         raise NeedsCwdError
     elif cwd is None:
         return None
     else:
         base = cwd
-    names = path.split("/")
-    index = next((index for index, name in enumerate(names) if GLOB & set(name)), None)
-    if index is not None:
-        found = base.go(str(PurePosixPath(*names[:index])), "real")
-        for _ in range(len([name for name in names[index:] if name])):
-            found = found.joined("*")
-        return found
-    # The operand is normalised as text first, so a `..` drops the name before it, link or not.
-    ups, downs = normalised(pure)
-    found = base
-    for _ in range(ups):
-        found = found.parent()
-    if not downs:
-        return found
-    if len(downs) > 1:
-        found = found.go(str(PurePosixPath(*downs[:-1])), "real")
-    return found.child(downs[-1], "real") if word.endswith("/") else found.joined(downs[-1])
+        names = pure.parts
+    for name in names[:-1]:
+        base = base.parent() if name == ".." else base.child(name, "real")
+    if not names:
+        return base
+    last = names[-1]
+    if last == "..":
+        return base.parent()
+    return base.child(last, "real") if path.endswith(("/", "/.")) else base.joined(last)
+
+
+def uncertain_glob(word: str, path: str | None) -> bool:
+    """Only a simple wildcard in the last component has the scope of a literal entry there.
+    Shell readings do not retain which individual wildcard characters were quoted."""
+    if path is None:
+        return not GLOB.isdisjoint(word)
+    if GLOB.isdisjoint(path):
+        return False
+    parent, _, leaf = path.rpartition("/")
+    return not GLOB.isdisjoint(parent) or SIMPLE_LEAF.fullmatch(leaf) is None or "**" in leaf
 
 
 def below(path: Place, root: tuple[str, ...]) -> bool:
@@ -380,21 +376,20 @@ def same_cwd(one: Cwd, other: Cwd) -> bool:
     return one is other
 
 
-def unknown_operand(operand: str, cwd: Cwd) -> bool:
-    """True when the operand `operand` is a path that the shell resolves against a directory that
-    the check cannot know: a relative path, with no expansion, after a `cd` to such a directory."""
-    path = expand(operand)
-    return cwd is None and path is not None and not path.startswith("/")
-
-
 def removal(words: list[str], operands: list[str], cwds: list[Cwd], *, may_change: bool) -> Verdict | None:
     """The verdict on the recursive `rm` `words` with `operands`, each read in each directory of
     `cwds`: deny for an operand outside the zones (`guarded`), ask for a relative operand in a
-    directory that the check cannot know (`unknown_operand`) or for a zone path that an earlier
-    command may change, or None."""
+    directory that the check cannot know, a glob whose scope is uncertain, or a zone path that an
+    earlier command may change, or None."""
     ask = None
     for operand, here in ((operand, here) for operand in operands for here in cwds):
-        path = resolve(operand, here)
+        expanded = expand(operand)
+        if expanded is not None and not expanded.startswith("/") and isinstance(here, Missing):
+            raise NeedsCwdError
+        if uncertain_glob(operand, expanded):
+            ask = ask or Verdict("ask", UNKNOWN_GLOB.format(operand=operand))
+            continue
+        path = None if expanded is None else resolve_path(expanded, here)
         if path is not None:
             if in_zone(path):
                 if ask is None and may_change:
@@ -403,7 +398,7 @@ def removal(words: list[str], operands: list[str], cwds: list[Cwd], *, may_chang
                 return Verdict(
                     "deny", MESSAGE.format(segment=" ".join(words), operand=operand, path=path.text())
                 )
-        elif ask is None and unknown_operand(operand, here):
+        elif ask is None and expanded is not None:
             ask = Verdict("ask", UNKNOWN_DIRECTORY.format(segment=" ".join(words)))
     return ask
 
