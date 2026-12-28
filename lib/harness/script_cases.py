@@ -1382,7 +1382,15 @@ REDESIGN_RANGE = (
 SURVIVOR_ROW = "whose mutant is `SURVIVED` or `NO-COVERAGE` has the cause `evidence`"
 WAITING_DEFECT = (
     "A reproduced defect in code that the branch causes, also one outside every clause, does not make"
-    " the FAIL mixed"
+    " the FAIL mixed when a critic lists it without blocking on it"
+)
+WAITS = (
+    "The test round leaves it alone, and it is no follow-up issue: it waits for the next PASS, where"
+    " step 4 gives its route as if the passing critic had listed it"
+)
+WAITING_FIX = (
+    "A fix round that changes code before that PASS gets it: as a blocking defect where it gives a wrong"
+    " result inside the range of a clause, and as an other defect elsewhere"
 )
 ROUND_1_WRONG_CODE = "After the FAIL of round 1, the defect goes to an ordinary fix round"
 SECOND_EVIDENCE = "second FAIL in a row whose every blocking defect is `evidence`"
@@ -1416,8 +1424,8 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "a comment of CodeRabbit",
             "or where it stops the loop",
             WAITING_DEFECT,
-            "it is no follow-up issue: it waits for the next PASS",
-            "as a blocking defect where it gives a wrong result inside the range of a clause",
+            WAITS,
+            WAITING_FIX,
             "in code that the branch causes waits for the next PASS, and every other defect that needs"
             " code is a follow-up issue",
             "no code outside the tests",
@@ -1437,7 +1445,7 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "a test round does not count",
             "with no ruling before it in the loop: in verify 2",
-            f"the {SECOND_EVIDENCE} takes this trigger",
+            f"the {SECOND_EVIDENCE} takes this trigger, or `blocked` after a ruling",
             "wrong code that a test round after a verify round finds, with no ruling before it",
             "In the second loop of a `fresh build`, each of these takes `blocked`",
         ),
@@ -1539,7 +1547,11 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             f"agents/{name}.md",
             WHOLE,
-            ("<file:line> — <cause> — <what is wrong>", "| `evidence` | the code is right"),
+            (
+                "<file:line> — <cause> — <what is wrong>",
+                "| `evidence` | the code is right on every input you tried, but a test cannot fail or a"
+                " mutant survives |",
+            ),
         )
         for name in ROUTE_CRITICS
     ),
@@ -1745,18 +1757,23 @@ def builder_text(root: pathlib.Path) -> list[str]:
     return problems
 
 
-# A block of shell commands in instruction text, a line that calls `gh` or `glab`, and a placeholder
-# such as `<owner>`, which a shell reads as two redirections.
-BASH_BLOCK = re.compile(r"^```bash\n(.*?)^```", re.MULTILINE | re.DOTALL)
+# A block of shell commands in instruction text, also an indented one, a line that calls `gh` or
+# `glab`, a placeholder such as `<owner>`, which a shell reads as two redirections, and the words of
+# the guard's refusals of a command that runs in the sandbox. A space inside an end of `<…>` marks
+# two real redirections, as in `< in.json > out.json`.
+BASH_BLOCK = re.compile(r"^[ \t]*```bash[^\n]*\n(.*?)^[ \t]*```", re.MULTILINE | re.DOTALL)
 FORGE_CALL = re.compile(r"(?:^|[\s;&|(])(?:gh|glab) ")
-PLACEHOLDER = re.compile(r"<[^<>|&;\n]+>")
+PLACEHOLDER = re.compile(r"<[^\s<>|&;](?:[^<>|&;\n]*[^\s<>|&;])?>")
+SANDBOXED = re.compile(r"runs (?:the command )?sandboxed")
 GUARD = REPO / "hooks" / "guard"
 
 
 def sandboxed_forge_calls(root: pathlib.Path) -> list[str]:
     """The `gh` and `glab` commands in the `bash` blocks of the Markdown files below agents/,
     skills/ and instructions/ of `root` that the guard refuses under Claude Code because they run
-    in the sandbox, without a token, each as `<file>: <command>`."""
+    in the sandbox, without a token, each as `<file>: <command>`. The guard reads each line on its
+    own, with the lines that a backslash continues joined, so a loop or a quoted text over several
+    lines is not read whole."""
     problems: list[str] = []
     for top in BUILDER_TEXT_DIRS:
         for path in sorted((root / top).rglob("*.md")):
@@ -1772,29 +1789,33 @@ def sandboxed_forge_calls(root: pathlib.Path) -> list[str]:
                     check=False,
                     timeout=60,
                 )
-                if p.returncode and "runs sandboxed" in " ".join(p.stderr.split()):
+                if p.returncode and SANDBOXED.search(" ".join(p.stderr.split())):
                     problems.append(f"{path.relative_to(root).as_posix()}: {line}")
     return problems
 
 
 def forge_call_cases(check: Callable[[object, str], None]) -> None:
     """`sandboxed_forge_calls` on the repository, and on a fixture tree with a redirected call, a
-    call after a `&&`, one with a placeholder and one over two lines, and a redirected call outside
-    a `bash` block."""
+    call after a `&&`, one with a `$(`, one that reads and writes a file, one with a placeholder and
+    one over two lines, a redirected call in an indented block, and one outside a `bash` block."""
     problems = sandboxed_forge_calls(REPO)
     check(not problems, f"no gh command of the instruction text runs sandboxed -> {problems or 'holds'}")
     redirected = "gh issue list -R <owner>/<repo> --json body > ~/Research/.scratch/issues.json"
     after = "mkdir -p x && gh pr view <NN> -R <owner>/<repo>"
+    substituted = 'gh pr comment <NN> --body "$(cat body.md)"'
+    both_ways = "gh api graphql --input - < in.json > out.json"
     with tempfile.TemporaryDirectory(prefix="harness-forge-calls-") as name:
         root = pathlib.Path(name)
         (root / "skills").mkdir()
         (root / "skills" / "s.md").write_text(
-            f"```bash\n{redirected}\n{after}\ngh pr view <NN> -R <owner>/<repo>\n"
-            f"gh pr view <NN> \\\n  --json state\n```\n\n```text\n{redirected}\n```\n"
+            f"```bash\n{redirected}\n{after}\n{substituted}\n{both_ways}\n"
+            f"gh pr view <NN> -R <owner>/<repo>\ngh pr view <NN> \\\n  --json state\n```\n\n"
+            f"- an item\n\n  ```bash\n  {redirected}\n  ```\n\n```text\n{redirected}\n```\n"
         )
         got = sandboxed_forge_calls(root)
-    want = [f"skills/s.md: {redirected}", f"skills/s.md: {after}"]
-    check(got == want, f"the redirected call and the call after `&&` of a fixture, no other -> {got}")
+    calls = (redirected, after, substituted, both_ways, f"  {redirected}")
+    want = [f"skills/s.md: {call}" for call in calls]
+    check(got == want, f"each call of a fixture that runs sandboxed, no other -> {got}")
 
 
 def builder_text_cases(check: Callable[[object, str], None]) -> None:

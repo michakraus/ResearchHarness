@@ -6,8 +6,8 @@
   `python-critic`. The dispatcher of `build-part` reads it to choose the next step.
 - **`build-part` lists the open issues for a spec bundle with a command that the guard accepts.** The
   command redirected the output of `gh`, which then ran in the sandbox without its token. `harness
-  test` fails on a `gh` or `glab` command in the `bash` blocks of `agents/`, `skills/` and
-  `instructions/` that the guard refuses for this reason.
+  test` fails on each line with a `gh` or `glab` command in the `bash` blocks of `agents/`,
+  `skills/` and `instructions/` that the guard refuses for this reason.
 - **`harness test` ties the two routes for wrong code in a test round to their conditions**, and
   reports the loss of the case of a second FAIL in a row that only lacks evidence, and of the stop
   after the round that follows a test round.
