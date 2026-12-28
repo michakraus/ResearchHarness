@@ -136,15 +136,20 @@ function added_lines(d::Diff)
     out === nothing && return nothing
     added = Dict{String, Vector{UnitRange{Int}}}()
     path = nothing
+    in_header = false
     for line in eachline(IOBuffer(out))
-        if startswith(line, "+++ ")
+        if startswith(line, "diff --git ")
+            path = nothing
+            in_header = true
+        elseif in_header && startswith(line, "+++ ")
             rest = SubString(line, 5)
             # Git appends a trailing tab to unquoted paths that contain spaces.
             endswith(rest, '\t') &&
                 (rest = SubString(rest, 1, prevind(rest, lastindex(rest))))
             raw = unquote_git_path(rest)
             path = startswith(raw, "b/") ? raw[3:end] : nothing
-        elseif path !== nothing &&
+            in_header = false
+        elseif !in_header && path !== nothing &&
                (m = match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)) !== nothing
             c = parse(Int, m[1])
             push!(get!(added, path, UnitRange{Int}[]), c:(c + (m[2] === nothing ? 1 :
