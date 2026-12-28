@@ -14,4 +14,5 @@ inheritMcp: true
 This agent is ported from Claude Code. Where the text below names a Claude Code mechanism, these rules replace it:
 
 - **Call a Kaimon tool through `call_mcp_tool`**, with `ServerName` `kaimon`, `ToolName` the tool's name and its arguments as `Arguments`: `mcp__kaimon__ex` in the text below is `call_mcp_tool` with `ToolName` `ex`.
+- **Run `git -C <worktree> …` as the whole line.** Antigravity's guard lifts `git` out of the sandbox only when the line holds no pipe, no redirection, no `cd` and none of the refused characters: a `#` or a non-ASCII character anywhere, a `$`, `!`, backtick or backslash outside single quotes, or a glob or brace outside quotes. Use the options of `git` to shorten its output. Where the text below says `git archive <base> | tar`, read the files of the base with `git -C <worktree> show <ref>:<path>`. This rule replaces each `cd <worktree> && git …` and each "never `git -C`" of the text below.
 

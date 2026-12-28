@@ -187,7 +187,8 @@ by hours. Check which route the workflow uses before you blame either.
 
 `Pkg.Registry.update()` on a clone can fail to rebase. Such a clone **never recovers on its own**,
 and Pkg only warns. Suspect it when a just-registered version appears not to exist on some matrix
-jobs only. On a runner, clear that job's cache entry. On a local clone, from its directory:
+jobs only. On a runner, clear that job's cache entry. On a local clone, give these commands for
+the user to run from the clone's directory, because the harness refuses `git reset --hard`:
 
 ```bash
 git fetch origin

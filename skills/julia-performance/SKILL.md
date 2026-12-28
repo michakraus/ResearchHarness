@@ -73,8 +73,10 @@ On the `[min, 1]` matrix a bound is therefore enforced on `1` and skipped on `mi
 julia --project --check-bounds=auto -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=auto"])'
 ```
 
-**`@allocated` equality is not portable.** It drifts tens of bytes per call and ~30 % between
-builds; Windows jitters in both directions. Assert a **ceiling or a spread**, never `==`.
+**`@allocated` equality between two readings is not portable.** Nonzero readings drift tens of
+bytes per call and ~30 % between builds; Windows jitters in both directions. Assert a **ceiling or
+a spread**. Never compare two readings with `==`. A minimum of several warm readings may be
+compared with 0.
 
 **One `@allocated` call can be off by orders of magnitude.** A GC interaction or a buffer resize
 lands in it, and the output does not show this. Sweep several sizes and read the trend. Take a

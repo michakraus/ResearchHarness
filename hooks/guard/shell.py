@@ -352,9 +352,9 @@ def quoted(text: str, index: int) -> tuple[str, int] | None:
 @functools.lru_cache(maxsize=32)
 def lex(text: str, dialect: Dialect = "bash") -> Tokens | None:
     """The text as ("word", w) and ("op", o) tokens in `dialect`, or None when a quote is open. A
-    digit word right before `<` or `>` names a file descriptor and is dropped. bash reads `$'…'`
-    and `$"…"` as quotes; zsh reads `$'…'` as a quote and the `$` of `$"…"` as a character; `plain`
-    reads the `$` of both as a character. A word ends at a NUL, as `exec` reads it. A word that
+    digit word right before `<` or `>` names a file descriptor and is dropped if unquoted. bash
+    reads `$'…'` and `$"…"` as quotes; zsh reads `$'…'` as a quote and the `$` of `$"…"` as a character;
+    `plain` reads the `$` of both as a character. A word ends at a NUL, as `exec` reads it. A word that
     holds a quote or a backslash other than a backslash-newline is `Quoted`. A run of operator
     characters gives each redirection in it as an operator of its own (`split_operators`)."""
     tokens: list[Token] = []
@@ -403,7 +403,7 @@ def lex(text: str, dialect: Dialect = "bash") -> Tokens | None:
             end = text.find("\n", index)
             index = length if end < 0 else end
         elif char in OPERATOR:
-            if char in "<>" and in_word and "".join(word).isdigit():
+            if char in "<>" and in_word and quote_at is None and "".join(word).isdigit():
                 word, in_word = [], False
             finish()
             end = index
@@ -480,11 +480,12 @@ def script_of(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
     `eval` or the `trap` whose name is the word at `index`, or None. The script of a shell of
     SHELLS is the first word after its options when one of them is `-c`, also in a cluster such as
     `-lc`, or fish's `--command`; the value of `--command=<script>`; the script of `eval` is its
-    words after an optional `--` up to the next operator, joined by blanks; the script of `env` is
+    arguments after an optional `--`, joined by blanks, as `eval` joins them; the script of `env` is
     the value of its `-S` or `--split-string` option (`split_string`); the script of `trap`, which
-    the shell runs at a signal, is its first word after its options (`trap_script`)."""
+    the shell runs at a signal, is its first word after its options (`trap_script`). For these two
+    builtins the span includes any trailing redirections, which `scripts` keeps on the builtin."""
     name = tokens[index][1]
-    if name in ("trap", "eval"):
+    if name in ("trap", "eval") and not (index > 0 and redirection_at(tokens, index - 1)):
         return (trap_script if name == "trap" else eval_script)(tokens, index)
     called = program(name)
     if called == "env":
@@ -510,37 +511,60 @@ def script_of(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
     return tokens[at][1], at, at + 1
 
 
+def redirection_at(tokens: Tokens, at: int) -> bool:
+    """Whether `at` starts a redirection with a word as its target."""
+    kind, text = tokens[at]
+    return (
+        kind == "op"
+        and REDIRECTION.fullmatch(text) is not None
+        and at + 1 < len(tokens)
+        and tokens[at + 1][0] == "word"
+    )
+
+
+def script_arguments(tokens: Tokens, index: int) -> tuple[list[int], int]:
+    """The original indices of the arguments after `index`, skipping redirections and their
+    targets, and the index where the command ends. The lexer has already removed attached
+    descriptor numbers."""
+    arguments: list[int] = []
+    at = index + 1
+    while at < len(tokens):
+        if tokens[at][0] == "word":
+            arguments.append(at)
+            at += 1
+        elif redirection_at(tokens, at):
+            at += 2
+        else:
+            break
+    return arguments, at
+
+
 def eval_script(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
-    """(the script, the index of its first token, the index after its last) of the `eval` at
-    `index`: Bash consumes a leading `--` before joining the remaining words by blanks. The
-    next operator ends the words; return None when no script words remain."""
-    start = index + 1
-    if start < len(tokens) and tokens[start] == ("word", "--"):
-        start += 1
-    end = start
-    while end < len(tokens) and tokens[end][0] == "word":
-        end += 1
-    script = " ".join(text for _, text in tokens[start:end])
-    return (script, start, end) if end > start else None
+    """(the script, the index of its first token, the end of its command) of the `eval` at
+    `index`: Bash consumes a leading `--` before joining the remaining arguments by blanks;
+    None when no script words remain."""
+    arguments, end = script_arguments(tokens, index)
+    if arguments and tokens[arguments[0]][1] == "--":
+        arguments = arguments[1:]
+    if not arguments:
+        return None
+    return " ".join(tokens[at][1] for at in arguments), arguments[0], end
 
 
 def trap_script(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
-    """(the script, the index of its token, the index after the signals that follow it) of the
+    """(the script, the index of its token, the end of its command) of the
     `trap` at `index`: its first word after the options of TRAP_OPTIONS, unless that is `-` or the
     one signal (SIGNAL) that a `trap` with no script resets; None when it has none. The signals are
     no command, so `scripts` makes no part of them."""
-    at = index + 1
-    while at < len(tokens) and tokens[at][0] == "word" and tokens[at][1] in TRAP_OPTIONS:
-        at += 1
-    if at >= len(tokens) or tokens[at][0] != "word" or tokens[at][1] == "-":
-        return None
-    alone = at + 1 >= len(tokens) or tokens[at + 1][0] != "word"
-    if alone and SIGNAL.fullmatch(tokens[at][1]) is not None:
-        return None
-    end = at + 1
-    while end < len(tokens) and tokens[end][0] == "word":
-        end += 1
-    return tokens[at][1], at, end
+    arguments, end = script_arguments(tokens, index)
+    for offset, at in enumerate(arguments):
+        word = tokens[at][1]
+        if word in TRAP_OPTIONS:
+            continue
+        if word == "-" or (offset == len(arguments) - 1 and SIGNAL.fullmatch(word) is not None):
+            return None
+        return word, at, end
+    return None
 
 
 def split_string(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
@@ -597,6 +621,10 @@ def scripts(tokens: Tokens, depth: int = DEPTH) -> tuple[Tokens, bool]:
             continue
         _, start, stop = found
         result.extend(tokens[index:start])
+        # Keep redirections from the replaced span on the outer command, in their original order.
+        for at in range(start, stop - 1):
+            if redirection_at(tokens, at):
+                result.extend(tokens[at : at + 2])
         for reading in read:
             expanded, inner_limited = scripts(reading, depth - 1)
             result.extend((("op", ";"), *expanded))

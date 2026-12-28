@@ -1313,8 +1313,9 @@ and stops at the second model call, so a transcript of 50 MB costs no more than 
 takes about 0.1 s, nearly all of it the start of Python.
 
 At 400k tokens or more, the hook adds one line to the session's context. The line gives the size
-and tells the session to finish the current step, write the state of the work into the task file
-or a hand-off note, propose a new session with a short brief, and stop. On `UserPromptSubmit` the
+and tells a session that dispatches parts to write the state into the task file or a hand-off
+note and start a new session itself without asking, with a short brief, and tells a session with
+one task to finish it in place and start no new body of work. On `UserPromptSubmit` the
 line comes with every prompt. On `PostToolUse` it comes only after the model call that passes
 400k, 500k, 600k and so on, so a long turn gets it once per 100k tokens, with each tool that this
 one model call runs. A call of a sub-agent gets no line: its caller limits its context. A record
