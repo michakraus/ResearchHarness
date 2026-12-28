@@ -86,7 +86,11 @@ end
                f.verdict == "FAIL" && f.detail == ["FAIL: changelog: FAILED — x", "UNKNOWN: ast-grep: $scan"]
     end
     bin, log = mktempdir(DIR), joinpath(DIR, "ast-grep.log")
-    scan(args...; kw...) = withenv(() -> Gate.ast_grep(DIR, args..., log; kw...), "PATH" => bin)
+    config = joinpath(realpath(mktempdir()), "trusted config.yml")
+    write(config, "ruleDirs: []\n")
+    scan(args...; trusted = config, kw...) =
+        withenv(() -> Gate.ast_grep(DIR, args..., log; kw...), "PATH" => bin,
+                "RESEARCH_HARNESS_AST_GREP_CONFIG" => trusted)
     @test no_verdict(scan(["src/a.jl"], String[]), "not on the PATH")
     # an `ast-grep` that prints what a run of the program prints
     line = """{"file":"src/a.jl","range":{"start":{"line":3},"end":{"line":4}},"ruleId":"r","severity":"error","message":"m"}"""
@@ -95,10 +99,30 @@ end
         write(joinpath(bin, "ast-grep"), text)
         chmod(joinpath(bin, "ast-grep"), 0o755)
     end
-    program("#!/bin/sh\nprintf '%s\\n' '$applied' >&2\nprintf '%s\\n' '$line'\npwd >&2\nexit 1\n")
+    program("#!/bin/sh\nprintf '%s\\n' '$applied' >&2\nprintf '%s\\n' '$line'\npwd >&2\nprintf '%s\\n' \"\$@\" >&2\nexit 1\n")
     @test scan(["src/a.jl"], String[]) == [(file = "src/a.jl", first = 4, last = 5, rule = "r", severity = "error", message = "m")]
     # it runs in the repository's root, and its output is in the log
     @test occursin(line, read(log, String)) && occursin(basename(DIR), read(log, String))
+    @test occursin("--config\n$config\n--custom-languages\nallow\n", read(log, String))
+    # parent-directory discovery and refusal of in-checkout configs, isolated from ~/Research/sgconfig.yml
+    isolated = realpath(mktempdir())
+    checkout = joinpath(isolated, "repo")
+    mkpath(checkout)
+    local_config = joinpath(checkout, "sgconfig.yml")
+    parent_config = joinpath(isolated, "sgconfig.yml")
+    write(local_config, "ruleDirs: []\n")
+    iso_log = joinpath(isolated, "ast-grep.log")
+    iso_scan(trusted) = withenv(() -> Gate.ast_grep(checkout, ["src/a.jl"], String[], iso_log),
+                                "PATH" => bin, "RESEARCH_HARNESS_AST_GREP_CONFIG" => trusted)
+    @test no_verdict(iso_scan(nothing), "no sgconfig.yml in a directory above the checkout")
+    @test no_verdict(iso_scan(local_config), "must be outside the checkout")
+    symlink(local_config, parent_config)
+    @test no_verdict(iso_scan(nothing), "must be outside the checkout")
+    @test !isfile(iso_log)
+    rm(parent_config)
+    write(parent_config, "ruleDirs: []\n")
+    @test iso_scan(nothing) == [(file = "src/a.jl", first = 4, last = 5, rule = "r", severity = "error", message = "m")]
+    @test occursin("--config\n$parent_config\n--custom-languages\nallow\n", read(iso_log, String))
     # uncommitted changes, or a git that cannot list them, stop the scan
     @test no_verdict(scan(["src/a.jl", "src/b.jl"], ["src/b.jl"]), r"^src/b\.jl .*uncommitted")
     @test no_verdict(scan(["src/a.jl"], nothing), "git cannot list")
@@ -107,7 +131,6 @@ end
     program("#!/no/such/interpreter\n")
     @test no_verdict(scan(["src/a.jl"], String[]), "could not start")
     # the outputs of a run that gives no verdict
-    @test no_verdict(Gate.scan_hits(3, "", "Error: No ast-grep project configuration is found.\n"), "no sgconfig.yml")
     @test no_verdict(Gate.scan_hits(2, "", "error: unexpected argument\n"), "status 2")
     @test no_verdict(Gate.scan_hits(128 + 9, "", ""), "status 137")
     @test no_verdict(Gate.scan_hits(0, "", "sg: entity|file|src/a.jl: appliedRuleCount=0\n"), "applied no rule")

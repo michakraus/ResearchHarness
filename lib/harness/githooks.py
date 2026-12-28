@@ -52,9 +52,11 @@ import difflib
 import os
 import pathlib
 import re
-import shutil
+import stat
 import subprocess
 import tomllib
+from collections.abc import Generator
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from typing import cast
 
@@ -96,7 +98,7 @@ def research_root():
     return pathlib.Path(os.environ.get("RESEARCH_ROOT") or pathlib.Path.home() / "Research")
 
 
-def repositories(require_project=False):
+def repositories(require_project=False) -> list[tuple[pathlib.Path, str]]:
     """(directory, kind) of every git repository under Packages/ and Experiments/, by name."""
     found = []
     for group, kind in (("Packages", "package"), ("Experiments", "experiment")):
@@ -121,18 +123,96 @@ def git(repo: str | os.PathLike[str], *args: str, timeout: int = 60):
     )
 
 
-def differs(src, dst, executable=False):
-    """True when `dst` is absent, not byte-identical to `src`, or lacks a wanted execute bit."""
-    if not dst.is_file() or dst.read_bytes() != src.read_bytes():
+@contextmanager
+def destination_parent(repo: pathlib.Path, rel: str, *, create: bool = False) -> Generator[int | None]:
+    """Walk from the configured research root without following links below it."""
+    root = research_root()
+    path: pathlib.Path | None = root
+    with ExitStack() as opened:
+        try:
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            opened.callback(os.close, fd)
+            for part in (*repo.relative_to(root).parts, *pathlib.Path(rel).parts[:-1]):
+                parent, path = path, path / part
+                flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                try:
+                    child = os.open(part, flags, dir_fd=fd)
+                except FileNotFoundError:
+                    if parent != repo and repo not in parent.parents:
+                        raise
+                    if not create:
+                        break
+                    with suppress(FileExistsError):
+                        os.mkdir(part, dir_fd=fd)
+                    child = os.open(part, flags, dir_fd=fd)
+                fd = child
+                opened.callback(os.close, fd)
+            else:
+                path = None
+        except OSError as e:
+            raise HarnessError(f"Cannot open destination directory {path}: {e.strerror}") from e
+        yield fd if path is None else None
+
+
+def destination_exists(fd: int, dst: pathlib.Path) -> bool:
+    """Check the directory entry itself, including dangling links."""
+    try:
+        mode = os.stat(dst.name, dir_fd=fd, follow_symlinks=False).st_mode
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(mode):
+        raise HarnessError(f"{dst} is not a regular file")
+    return True
+
+
+@contextmanager
+def destination_file(fd: int, dst: pathlib.Path, *, write: bool = False):
+    # Check the opened inode before truncating or chmodding. NOFOLLOW protects the lookup
+    # even if the entry changed since the comparison; NONBLOCK avoids waiting on a FIFO.
+    flags = os.O_WRONLY | os.O_CREAT if write else os.O_RDONLY
+    try:
+        file_fd = os.open(dst.name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666, dir_fd=fd)
+    except OSError as e:
+        raise HarnessError(f"Cannot open destination file {dst}: {e.strerror}") from e
+    with os.fdopen(file_fd, "wb" if write else "rb") as stream:
+        info = os.fstat(file_fd)
+        if not stat.S_ISREG(info.st_mode) or (write and info.st_nlink != 1):
+            raise HarnessError(f"{dst} is not a regular file with a safe link count")
+        yield stream, info
+
+
+def differs(src: pathlib.Path, repo: pathlib.Path, rel: str, *, executable: bool = False) -> bool:
+    """True when the destination is absent, has different bytes, or lacks execute permission."""
+    dst = repo / rel
+    with destination_parent(repo, rel) as fd:
+        if fd is None or not destination_exists(fd, dst):
+            return True
+        with destination_file(fd, dst) as (stream, _):
+            if stream.read() != src.read_bytes():
+                return True
+        return executable and not os.access(dst.name, os.X_OK, dir_fd=fd, follow_symlinks=False)
+
+
+def copy(src: pathlib.Path, repo: pathlib.Path, rel: str, *, executable: bool = False) -> None:
+    data = src.read_bytes()
+    with destination_parent(repo, rel, create=True) as fd:
+        if fd is None:
+            raise HarnessError(f"Missing destination directory for {repo / rel}")
+        with destination_file(fd, repo / rel, write=True) as (stream, info):
+            stream.truncate(0)
+            stream.write(data)
+            if executable:
+                os.fchmod(stream.fileno(), info.st_mode | 0o111)
+
+
+def remove(repo: pathlib.Path, rel: str, *, apply: bool) -> bool:
+    dst = repo / rel
+    with destination_parent(repo, rel) as fd:
+        if fd is None or not destination_exists(fd, dst):
+            return False
+        if apply:
+            os.unlink(dst.name, dir_fd=fd)
         return True
-    return executable and not os.access(dst, os.X_OK)
-
-
-def copy(src, dst, executable=False):
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(src, dst)
-    if executable:
-        dst.chmod(dst.stat().st_mode | 0o111)
 
 
 def set_hooks_path(repo, unset):
@@ -154,20 +234,27 @@ def report_unset(unset):
     return True
 
 
-def install_hooks(args, targets, files):
+def install_hooks(
+    args: argparse.Namespace, targets: list[pathlib.Path], files: list[tuple[pathlib.Path, str, bool]]
+) -> int:
     """Copy `files` [(source, name in .githooks/, executable)] into each target repository."""
+    destinations = [(src, f".githooks/{name}", executable) for src, name, executable in files]
     changes, unset = 0, []
     for repo in targets:
-        todo = [(s, repo / ".githooks" / n, x) for s, n, x in files if differs(s, repo / ".githooks" / n, x)]
+        todo = [
+            (src, rel, executable)
+            for src, rel, executable in destinations
+            if differs(src, repo, rel, executable=executable)
+        ]
         path = git(repo, "config", "core.hooksPath").stdout.strip() or "(unset)"
         if not todo and path == ".githooks":
             continue
         changes += len(todo) + (path != ".githooks")
         verb = "wrote" if args.apply else "would write"
-        for src, dst, executable in todo:
+        for src, rel, executable in todo:
             if args.apply:
-                copy(src, dst, executable)
-            print(f"{repo.name:<28} {verb} .githooks/{dst.name}")
+                copy(src, repo, rel, executable=executable)
+            print(f"{repo.name:<28} {verb} {rel}")
         if path != ".githooks":
             if not args.apply:
                 print(f"{repo.name:<28} would set core.hooksPath: {path} -> .githooks")
@@ -193,8 +280,8 @@ def cmd_githooks(args):
     return install_hooks(args, [d for d, _ in repositories()], files)
 
 
-def cmd_wiki_lint_hook(args):
-    targets = []
+def cmd_wiki_lint_hook(args: argparse.Namespace) -> int:
+    targets: list[pathlib.Path] = []
     for name in WIKI_REPOSITORIES:
         d = research_root() / name
         if (d / ".git").is_dir():
@@ -242,15 +329,13 @@ def cmd_workflows(args: argparse.Namespace) -> int:
         plan += [f for f in DEPENDENT_FILES if repo in listed]
         unlisted = [rel for _, rel in DEPENDENT_FILES if repo not in listed]
         for template, rel in plan:
-            if differs(WORKFLOWS / template, repo / rel):
+            if differs(WORKFLOWS / template, repo, rel):
                 if args.apply:
-                    copy(WORKFLOWS / template, repo / rel)
+                    copy(WORKFLOWS / template, repo, rel)
                 print(f"      {'wrote' if args.apply else 'would write'} {rel}")
                 written += 1
         for rel in [*RETIRED, *unlisted]:
-            if (repo / rel).is_file():
-                if args.apply:
-                    (repo / rel).unlink()
+            if remove(repo, rel, apply=args.apply):
                 print(f"      {'removed' if args.apply else 'would remove'} {rel}")
                 removed += 1
     print(
@@ -341,7 +426,7 @@ def census(base: pathlib.Path) -> list[tuple[str, str]]:
     if uuid is None:
         raise HarnessError(f"{base / 'Project.toml'} has no uuid, so {base.name} is no package")
     found: list[tuple[str, str]] = []
-    for repo, kind in cast("list[tuple[pathlib.Path, str]]", repositories(require_project=True)):
+    for repo, kind in repositories(require_project=True):
         if kind != "package" or repo == base:
             continue
         if uuid in read_project(repo / "Project.toml").deps:

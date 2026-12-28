@@ -2,7 +2,8 @@
 
 The check follows the working directory through each `cd` of the command and resolves every
 operand. A `cd` that can fail, and one that one shell runs as its own and another in a child,
-leave either directory, and the check reads the commands after it in both (`moved_to`). A sure
+leave either directory, and the check reads the commands after it in both (`moved_to`). Loops
+with directory moves can start another iteration or finish in an unknown directory. A sure
 `cd` (`shell.flow`) leaves only the new one up to the end of its scope: the rest of its `&&`
 list, every command after an outermost `cd x || exit`, or the `then` of `if cd x`. Plain `pushd`
 and `popd` follow the known part of the directory stack (`moved_by`). Past DIRECTORIES,
@@ -33,7 +34,8 @@ In a directory other than the call's, Antigravity lifts git out of its sandbox o
 form. A `-C` whose directory the check
 cannot know, such as one with a variable or a glob, leaves git outside every worktree.
 
-A command that mentions `rm` or `merge` and cannot be read asks. An operand or a `git rm` or
+A command that mentions `rm` or `merge` and cannot be read asks, as does one with a script left
+unread at the script depth limit. An operand or a `git rm` or
 `git merge` that only the call's working directory resolves is denied when the call names none.
 """
 
@@ -44,7 +46,18 @@ from pathlib import Path, PurePosixPath
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .paths import Place, place
 from .path_list import READ_ONLY, SUBSTITUTION, inner_texts, substitution_bodies
-from .shell import DEPTH, Simple, Tokens, builtin_commands, cut_heredocs, flow, joined, program, readings
+from .shell import (
+    DEPTH,
+    Simple,
+    Tokens,
+    builtin_commands,
+    cached_readings,
+    cut_heredocs,
+    flow,
+    joined,
+    program,
+    readings,
+)
 
 HOME = str(Path.home().resolve())
 ROOT = Path(HOME, "Research").resolve()
@@ -95,6 +108,7 @@ CHANGED_PATH = (
 )
 
 UNREADABLE = "rm-scope could not read a command that mentions rm or merge."
+SCRIPT_LIMIT = "rm-scope could not inspect all nested scripts. Reduce the nesting or review the command."
 
 UNKNOWN_DIRECTORY = (
     "`{segment}` removes a relative path, but the check cannot determine the working directory. "
@@ -423,24 +437,64 @@ def command_may_change(simple: Simple, depth: int = DEPTH) -> bool:
         if not bodies:
             return True
         for body in bodies:
-            read = readings(cut_heredocs(body), nested=True)
-            if read is None:
+            read = cached_readings(cut_heredocs(body), nested=True)
+            if read is None or read.limited:
                 return True
             if any(
                 command_may_change(inner, depth - 1)
-                for inner_tokens in read
+                for inner_tokens in read.tokens
                 for inner in builtin_commands(inner_tokens)
             ):
                 return True
     return False
 
 
-def rejoin(cwds: list[Cwd], returning: list[list[Cwd]], stack: list[list[Cwd]]) -> list[Cwd]:
-    """Restore possible directories at a scope boundary, where the stack may also differ."""
+def rejoin(cwds: list[Cwd], returning: list[list[Cwd]], stack: list[list[Cwd]], *, loop: bool) -> list[Cwd]:
+    """Restore possible directories at a scope boundary and widen at a changing loop boundary."""
+    if loop:
+        returning.append([None])
     for before in returning:
         stack.clear()
         cwds = distinct([*cwds, *before])
     return cwds
+
+
+MOVES = frozenset({"cd", "pushd", "popd"})
+
+
+def loop_boundaries(simples: list[Simple]) -> set[int]:
+    """Where a loop can reenter or leave with an unknown directory or directory stack.
+
+    Count moves once for all enclosing loops. A loop with any possible move can run it again,
+    can skip it, or can leave early. Its condition and body both take the widened state.
+    A frame with no start just balances an ordinary brace group.
+    """
+    frames: list[tuple[int | None, int, str]] = []
+    boundaries: set[int] = set()
+    moves = 0
+    for index, simple in enumerate(simples):
+        for word in simple.lead:
+            if word in ("while", "until"):
+                frames.append((index, moves, "condition"))
+            elif word in ("do", "{"):
+                end = "done" if word == "do" else "}"
+                opening = ("header", "condition") if word == "do" else ("header",)
+                if frames and frames[-1][2] in opening:
+                    start, before, _ = frames.pop()
+                    frames.append((start, before, end))
+                else:
+                    frames.append((index if word == "do" else None, moves, end))
+            elif frames and word == frames[-1][2]:
+                start, before, _ = frames.pop()
+                if start is not None and before != moves:
+                    boundaries.update((start, index))
+        if simple.words[0] in ("for", "select"):
+            frames.append((index, moves, "header"))
+        if simple.runs != "child" and program(simple.words[0]) in MOVES:
+            moves += 1
+    # A final closing word has no next simple command to carry it.
+    boundaries.update(start for start, before, _ in frames if start is not None and before != moves)
+    return boundaries
 
 
 def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
@@ -457,6 +511,7 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
     unknown, extra = None, 0
     simples = builtin_commands(tokens)
     plan = flow(simples, track_popd=True)
+    boundaries = loop_boundaries(simples)
     returning: dict[int, list[list[Cwd]]] = {}
     may_change = False
     depth = 0
@@ -464,7 +519,7 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
         if simple.depth != depth:
             stack.clear()
             depth = simple.depth
-        cwds = rejoin(cwds, returning.pop(index, []), stack)
+        cwds = rejoin(cwds, returning.pop(index, []), stack, loop=index in boundaries)
         note(reached, cwds)
         words = simple.words
         head = program(words[0])
@@ -478,7 +533,7 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
         end = plan.ends[index]
         if end is not None:
             returning.setdefault(end, []).append(cwds)
-        if head in ("cd", "pushd", "popd"):
+        if head in MOVES:
             cwds = moved_by(simple, cwds, stack, sure=plan.sure[index])
         elif head == "rm":
             recursive, operands = rm_arguments(words)
@@ -542,15 +597,18 @@ def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verd
     body that `mentions` a removal costs its length and BODY_COST once for each such directory from
     `budget`, the BODY_BYTES of the call, as each script that bodies_of reads costs it once; past
     it, the check asks (TOO_MANY_BODIES)."""
+    read = cached_readings(cut_heredocs(command), nested=True)
+    # The outer text cannot rule out a removal in a script we did not read.
+    limit = Verdict("ask", SCRIPT_LIMIT) if read is not None and read.limited else PASS
     if not mentions(command):
-        return PASS
-    read = readings(cut_heredocs(command), nested=True)
+        return limit
     if read is None:
         return Verdict("ask", UNREADABLE)
     bodies = [body for body in bodies_of(command, DEPTH, budget) if mentions(body)] if depth > 0 else []
     over = budget[0] < 0
     reached: list[Cwd] | None = list(cwds) if bodies and not over else None
-    verdicts = [decide(tokens, cwd, reached) for tokens in read for cwd in cwds]
+    verdicts = [decide(tokens, cwd, reached) for tokens in read.tokens for cwd in cwds]
+    verdicts.append(limit)
     if over:
         verdicts.append(Verdict("ask", TOO_MANY_BODIES))
     elif reached is not None:
