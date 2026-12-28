@@ -1850,6 +1850,10 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh run watch 123 -R own-org/X.jl --exit-status"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh run watch 123 -R own-org/X.jl --exit-status --interval 60"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api graphql --input @@FIXTURE@@/gh/reply.json"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": ": > @@FIXTURE@@/gh/reply.json; gh api graphql --input @@FIXTURE@@/gh/reply.json"}, "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": ": 2>> read.graphql; gh api graphql -F query=@read.graphql"}, "directory": "@@FIXTURE@@/gh", "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh api graphql --input @@FIXTURE@@/gh/reply.json >/dev/null 2>&1"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh api graphql -f query='{viewer{login}}' > @@FIXTURE@@/out"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api graphql --input @@FIXTURE@@/gh/merge.json"}, "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "env -C . gh api graphql -F query=@read.graphql"}, "directory": "@@FIXTURE@@/gh", "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "env --chdir=. gh api graphql --input reply.json"}, "directory": "@@FIXTURE@@/gh", "decision": "ask"}
