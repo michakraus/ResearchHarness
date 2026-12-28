@@ -61,8 +61,8 @@ antigravity/, the app's per-project grants in config/projects/ and plugins/ amon
 listed nor touched. The other files:
 
   config/guard-paths.json        the guard's path list (guard_paths): under `deny` that of
-                                 settings/guard-paths.json, MCP_CONFIG and the
-                                 files of this layer, LAYER; under `edit` and `ask` the template's
+                                 settings/guard-paths.json, the actual Kaimon token path,
+                                 MCP_CONFIG and the files of this layer, LAYER; under `edit` and `ask` the template's
                                  Edit denies and asks, then the same rules for this layer's copies
                                  of the files that frontends.SHARED_ROOTS names (relocate), and
                                  under `edit` the global instruction files that Antigravity loads,
@@ -168,13 +168,13 @@ HOOK_TIMEOUT = 15
 # The guard package of the Claude Code layer, by the label of its files in that layer's plan.
 GUARD_PACKAGE = "~/.claude/hooks/guard/"
 # The MCP configuration of Antigravity, which holds the Kaimon token in plain text.
-MCP_CONFIG = "{home}/.gemini/config/mcp_config.json"
+MCP_CONFIG = "config/mcp_config.json"
 # The files of this layer, which an agent that rewrites them could use to switch off its guard.
 LAYER = (
-    "{home}/.gemini/config/hooks.json",
-    "{home}/.gemini/config/hooks/**",
-    "{home}/.gemini/config/guard-paths.json",
-    "{home}/.gemini/antigravity-cli/settings.json",
+    "config/hooks.json",
+    "config/hooks/**",
+    "config/guard-paths.json",
+    "antigravity-cli/settings.json",
 )
 SETTINGS = REPO / "settings" / "settings.proposal.json"
 POSTURE = {"toolPermission": "proceed-in-sandbox", "enableTerminalSandbox": True}
@@ -245,17 +245,12 @@ MCP_DEADLINE_S = 180
 # so mcp_config.json holds the token itself.
 KAIMON_TOKEN = pathlib.Path(".config", "kaimon", "auth-token")
 # The installed agents, which an agent that rewrites them could use to widen its own tools.
-AGENTS = "{home}/.gemini/config/agents/**"
+AGENTS = "config/agents/**"
 # The desktop app's settings, whose userSettings.globalPermissionGrants holds its grants, in the
 # lists of LISTS and in the rule form of the CLI.
-APP_CONFIG = "{home}/.gemini/config/config.json"
+APP_CONFIG = "config/config.json"
 # An MCP tool of a harness-managed server in the settings template, `mcp__<server>__<tool>`.
 MCP_TOOL = re.compile(r"mcp__(kaimon|lean-lsp)__(\w+)")
-
-
-def gemini_dir():
-    """Antigravity's directory, ~/.gemini."""
-    return pathlib.Path.home() / ".gemini"
 
 
 def render(path, profile):
@@ -408,19 +403,22 @@ def extras(root, files):
     ]
 
 
-def guard_paths(profile):
+def guard_paths(profile: profile_module.Profile, root: pathlib.Path) -> str:
     """The text of guard-paths.json, rendered with `profile`: under `deny` the `deny` list of
-    OpenCode's path list, then MCP_CONFIG and LAYER; under `edit` every `Edit` deny of the
-    settings template, and under `ask` every `Edit` ask, each with a leading `//` as `/`, then the
+    the shared path list, then the source token, MCP_CONFIG and LAYER at their actual paths;
+    under `edit` every `Edit` deny of the settings template, and under `ask` every `Edit` ask,
+    each with a leading `//` as `/`, then the
     path of this layer's copy (relocate) of each such path below a root of frontends.SHARED_ROOTS,
     and `edit` then the global instruction files that Antigravity loads: config/GEMINI.md, the
     counterpart of ~/.claude/CLAUDE.md, config/AGENTS.md and ~/.gemini/GEMINI.md, which the install
     does not write; then the installed agents, AGENTS, and the app's settings, APP_CONFIG, whose
     grants an agent could widen; under `bash_deny` and `bash_ask` the body of every `Bash` deny and
     ask of the template."""
-    rendering = cast("profile_module.Profile", profile)
-    deny = json_value(profile_module.render_file(GUARD_PATHS, rendering), str(GUARD_PATHS))["deny"]
-    permissions = json_value(profile_module.render_file(SETTINGS, rendering), str(SETTINGS))["permissions"]
+    deny = json_value(profile_module.render_file(GUARD_PATHS, profile), str(GUARD_PATHS))["deny"]
+    token = str(root.parent / KAIMON_TOKEN)
+    if token not in deny:
+        deny.append(token)
+    permissions = json_value(profile_module.render_file(SETTINGS, profile), str(SETTINGS))["permissions"]
     bodies = {
         (tool, key): [
             m.group(1) for e in permissions.get(key, []) if (m := re.fullmatch(rf"{tool}\((.*)\)", e, re.S))
@@ -434,18 +432,18 @@ def guard_paths(profile):
     edits["ask"] += [render(p, profile) for p in frontends.EDIT_SCOPE_ASKS]  # pyright: ignore[reportUnknownArgumentType]
     copies = {
         key: [
-            home + relocate(("~" + p[len(home) :]).encode(), "~/.gemini/config").decode()[1:]
+            relocate(("~" + p[len(home) :]).encode(), str(root / "config")).decode()
             for p in paths
             if p.startswith(roots)
         ]
         for key, paths in edits.items()
     }
     globals_ = [
-        render(p, profile)
+        str(root / p)
         for p in (
-            "{home}/.gemini/config/GEMINI.md",
-            "{home}/.gemini/config/AGENTS.md",
-            "{home}/.gemini/GEMINI.md",
+            "config/GEMINI.md",
+            "config/AGENTS.md",
+            "GEMINI.md",
             AGENTS,
             APP_CONFIG,
         )
@@ -453,7 +451,7 @@ def guard_paths(profile):
     return (
         json.dumps(
             {
-                "deny": [*deny, render(MCP_CONFIG, profile), *(render(p, profile) for p in LAYER)],
+                "deny": [*deny, *(str(root / p) for p in (MCP_CONFIG, *LAYER))],
                 "edit": [*edits["deny"], *copies["deny"], *globals_],
                 "ask": [*edits["ask"], *copies["ask"]],
                 "bash_deny": bodies["Bash", "deny"],
@@ -520,11 +518,12 @@ def path_rule(action, body):
 
 
 def render_permissions(
-    cfg: dict[str, Any], profile: profile_module.Profile
+    cfg: dict[str, Any], profile: profile_module.Profile, root: pathlib.Path
 ) -> tuple[dict[str, list[str]], list[tuple[str, str, str | None]]]:
     """({list: [rule]}, [(list, entry, reason)]) of the `permissions` of `cfg`, the rendered
     settings template: the Antigravity rules in the template's lists and order, MCP_CONFIG as a
-    `read_file` deny and LAYER and MCP_CONFIG as `write_file` denies after them, then each MCP
+    `read_file` deny and LAYER and MCP_CONFIG as `write_file` denies at their installed paths,
+    plus a read deny for the source token if missing, then each MCP
     tool of a harness-managed server (MCP_TOOL) as `mcp(<server>/<tool>)` after them, in the
     template's order, then in `allow` the first word of each command of the template's
     `sandbox.excludedCommands` as `command(<word>)`, each rule once, and last the worktree hook
@@ -560,9 +559,12 @@ def render_permissions(
             else:
                 rules[key].append(rule)
     rules["deny"] += [
-        f"read_file({render(MCP_CONFIG, profile)})",
-        *(f"write_file({render(p, profile).removesuffix('/**')})" for p in (*LAYER, MCP_CONFIG)),
+        f"read_file({root / MCP_CONFIG})",
+        *(f"write_file({root / p.removesuffix('/**')})" for p in (*LAYER, MCP_CONFIG)),
     ]
+    token = f"read_file({root.parent / KAIMON_TOKEN})"
+    if token not in rules["deny"]:
+        rules["deny"].append(token)
     for key in LISTS:
         rules[key] += kaimon[key]
     for command in cfg.get("sandbox", {}).get("excludedCommands", []):
@@ -966,7 +968,8 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     """Antigravity's part of `harness install`, as the docstring of this module says; the guard
     package, install-drift.py, the instruction files, the rules and the skills are those of the
     Claude Code layer's plan in `ctx.plans`."""
-    root = gemini_dir()
+    process_home = pathlib.Path.home()
+    root = process_home / ".gemini"
     if not root.is_dir():
         state = "is not a directory" if root.exists() else "does not exist"
         return frontends.Plan(
@@ -980,12 +983,12 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     tiers, overrides = load_models(ctx.models, ctx.agents)
     claude = frontends.adapter("claude")
     cfg = claude.settings_template(ctx.profile, profile_module.network_path(ctx.args.profile))
-    rules, _ = render_permissions(cfg, ctx.profile)
+    rules, _ = render_permissions(cfg, ctx.profile, root)
     # Claude Code's sandbox keeps a command from writing these paths, and the guard lifts git out
     # of Antigravity's sandbox, where it would run a hook or an alias that a sandboxed command planted.
     denies, notes = deny_write(
         cfg.get("sandbox", {}).get("filesystem", {}).get("denyWrite", []),
-        str(pathlib.Path.home()),
+        str(process_home),
         research_root(),
         clones(),
         rules["deny"],
@@ -997,7 +1000,7 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
         ("config/hooks.json", render_hooks(root).encode(), None),
         *guard_package(layer.files),
         ("config/hooks/install-drift.py", *drift),
-        ("config/guard-paths.json", guard_paths(ctx.profile).encode(), None),
+        ("config/guard-paths.json", guard_paths(ctx.profile, root).encode(), None),
     ]
     # The texts name Antigravity's copies, not Claude Code's; the global file names them itself.
     home = frontends.home_form(root / "config")
@@ -1039,12 +1042,12 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     warnings = [*notes, *council_warnings(ctx.models)]
     # The file holds the token, so it is written with mode 600 and never backed up: a backup beside
     # it is outside the deny rules of MCP_CONFIG.
-    mcp, warning = render_mcp(pathlib.Path.home(), root / "config" / "mcp_config.json", ctx.profile)
+    mcp, warning = render_mcp(process_home, root / MCP_CONFIG, ctx.profile)
     if warning is not None:
         warnings.append(warning)
     if mcp is not None:
-        files.append(("config/mcp_config.json", mcp, 0o600))
-    settings, app = root / "antigravity-cli" / "settings.json", root / "config" / "config.json"
+        files.append((MCP_CONFIG, mcp, 0o600))
+    settings, app = root / "antigravity-cli" / "settings.json", root / APP_CONFIG
     # The CLI's and the app's settings hold the user's own keys, so a replaced file is backed up first.
     return frontends.Plan(
         files=[
@@ -1331,18 +1334,18 @@ def layer_cases(scratch):
             if rest.startswith("instructions/")
             else rest
         )
-        return f"{h}/.gemini/config/{rest}"
+        return f"{gemini}/config/{rest}"
 
     copies = {
         key: [moved(p) for p in edits[key] if p.startswith(tuple(f"{h}/.claude/{c}" for c in copied))]
         for key in ("deny", "ask")
     }
     globals_ = [
-        f"{h}/.gemini/config/GEMINI.md",
-        f"{h}/.gemini/config/AGENTS.md",
-        f"{h}/.gemini/GEMINI.md",
-        f"{h}/.gemini/config/agents/**",
-        f"{h}/.gemini/config/config.json",
+        f"{gemini}/config/GEMINI.md",
+        f"{gemini}/config/AGENTS.md",
+        f"{gemini}/GEMINI.md",
+        f"{gemini}/config/agents/**",
+        f"{gemini}/config/config.json",
     ]
     lists = config / "guard-paths.json"
     written = json_value(lists.read_text(), "guard-paths.json") if lists.is_file() else dict[str, Any]()
@@ -1351,19 +1354,18 @@ def layer_cases(scratch):
             written["edit"][len(edits["deny"]) :] == [*copies["deny"], *globals_]
             and written["ask"][len(edits["ask"]) :] == copies["ask"]
             and {
-                f"{h}/.gemini/config/rules/RTK.md",
-                f"{h}/.gemini/config/rules/**",
-                f"{h}/.gemini/config/skills/build-part/**",
-                f"{h}/.gemini/config/hooks/**",
+                f"{gemini}/config/rules/RTK.md",
+                f"{gemini}/config/rules/**",
+                f"{gemini}/config/skills/build-part/**",
+                f"{gemini}/config/hooks/**",
             }
             <= set(copies["deny"])
             and len(
                 [p for p in edits["deny"] if p in (f"{h}/.claude/RTK.md", f"{h}/.claude/instructions/**")]
             )
             == 2
-            and not {f"{h}/.gemini/config/RTK.md", f"{h}/.gemini/config/instructions/**"}
-            & set(written["edit"])
-            and copies["ask"] == [f"{h}/.gemini/config/skills/**"]
+            and not {f"{gemini}/config/RTK.md", f"{gemini}/config/instructions/**"} & set(written["edit"])
+            and copies["ask"] == [f"{gemini}/config/skills/**"]
         ),
         f"after the template's Edit rules, `edit` holds each Edit deny of a copied path below ~/.claude/ as "
         f"the path of its copy below ~/.gemini/config/, RTK.md and instructions/ in rules/, then GEMINI.md, "
@@ -1377,11 +1379,12 @@ def layer_cases(scratch):
             == {
                 "deny": [
                     *opencode,
-                    f"{h}/.gemini/config/mcp_config.json",
-                    f"{h}/.gemini/config/hooks.json",
-                    f"{h}/.gemini/config/hooks/**",
-                    f"{h}/.gemini/config/guard-paths.json",
-                    f"{h}/.gemini/antigravity-cli/settings.json",
+                    str(base / "home/.config/kaimon/auth-token"),
+                    f"{gemini}/config/mcp_config.json",
+                    f"{gemini}/config/hooks.json",
+                    f"{gemini}/config/hooks/**",
+                    f"{gemini}/config/guard-paths.json",
+                    f"{gemini}/antigravity-cli/settings.json",
                 ],
                 "edit": [*edits["deny"], *copies["deny"], *globals_],
                 "ask": [*edits["ask"], *copies["ask"]],
@@ -1393,7 +1396,7 @@ def layer_cases(scratch):
             and len(bash["deny"]) >= 186
             and len(bash["ask"]) >= 89
         ),
-        f"guard-paths.json is OpenCode's deny list, then mcp_config.json and the files of the layer; `edit` is "
+        f"guard-paths.json keeps the shared deny list and protects the actual token, MCP config and layer files; `edit` is "
         f"every Edit deny of the template and `ask` every Edit ask, each then with Antigravity's copies; "
         f"`bash_deny` and `bash_ask` are the bodies "
         f"of every Bash deny and ask, entry by entry: { {k: len(v) for k, v in written.items()} }",
@@ -1461,6 +1464,23 @@ def layer_cases(scratch):
     )
     app = config / "config.json"
     grants = json_value(app.read_text(), "config.json") if app.is_file() else dict[str, Any]()
+    expected_denies = {
+        f"read_file({base / 'home/.config/kaimon/auth-token'})",
+        f"read_file({config / 'mcp_config.json'})",
+        *(
+            f"write_file({config / rel})"
+            for rel in ("mcp_config.json", "hooks.json", "hooks", "guard-paths.json")
+        ),
+        f"write_file({gemini / 'antigravity-cli/settings.json'})",
+    }
+    case(
+        lambda: (
+            pathlib.Path(h) != base / "home"
+            and expected_denies <= set(cli["deny"])
+            and expected_denies <= set(grants["userSettings"]["globalPermissionGrants"]["deny"])
+        ),
+        "with a different profile home, the CLI and app deny access to the actual token and control paths",
+    )
     case(
         lambda: all(
             grants["userSettings"]["globalPermissionGrants"]["allow"].count(r) == 1
@@ -1936,7 +1956,8 @@ def rule_cases(case):
     with tempfile.TemporaryDirectory() as tmp:
         profile = profile_module.load(scratch_profile(pathlib.Path(tmp) / "profile.toml", tmp))
         cfg = claude.settings_template(profile, pathlib.Path(tmp) / "network.toml")
-    rules, dropped = render_permissions(cfg, profile)
+    root = pathlib.Path(profile.home) / ".gemini"
+    rules, dropped = render_permissions(cfg, profile, root)
     reasons = {(key, entry): reason for key, entry, reason in dropped}
     h = profile.home
     extras = [
@@ -2074,12 +2095,12 @@ def rule_cases(case):
         f"{ {key: (len(bash[key]), added[key], sum(r.startswith('command(') for r in rules[key])) for key in LISTS} }",
     )
     recursive = [e for key, e, _ in dropped if key == "deny" and e.startswith("Read(**/")]
-    paths = json_value(guard_paths(profile), "guard-paths.json")["deny"]
+    paths = json_value(guard_paths(profile, root), "guard-paths.json")["deny"]
     case(
         lambda: recursive and all(e[len("Read(") : -1] in paths for e in recursive),
         f"each dropped Read(**/X) deny is in the guard's path list: {recursive}",
     )
-    lists = json_value(guard_paths(profile), "guard-paths.json")
+    lists = json_value(guard_paths(profile, root), "guard-paths.json")
     covered = [
         (key, e)
         for key, e, _ in dropped
@@ -2126,12 +2147,12 @@ def rule_cases(case):
             "ask": ["mcp__kaimon__debug_eval"],
         }
     }
-    rendered = render_permissions(small, profile)
+    rendered = render_permissions(small, profile, root)
     case(
         lambda: (
             rendered[0]
             == {
-                "deny": ["write_file(/a/b)", *extras],
+                "deny": ["write_file(/a/b)", *extras, f"read_file({h}/.config/kaimon/auth-token)"],
                 "ask": ["mcp(kaimon/debug_eval)"],
                 "allow": ["read_url(y.org)", "mcp(kaimon/ex)", worktree],
             }
@@ -2160,7 +2181,8 @@ def rule_cases(case):
         ),
     ]
     got = [
-        render_permissions({"permissions": allows, **extra}, profile)[0]["allow"] for extra, _ in sandboxes
+        render_permissions({"permissions": allows, **extra}, profile, root)[0]["allow"]
+        for extra, _ in sandboxes
     ]
     case(
         lambda: got == [["command(ps)", "mcp(kaimon/ex)", *after, worktree] for _, after in sandboxes],
@@ -2202,7 +2224,7 @@ def rule_cases(case):
         ),
         "an allow regex rule stays in one segment, a deny regex rule does not, and a trailing * matches nothing too",
     )
-    lists = json_value(guard_paths(profile), "guard-paths.json")
+    lists = json_value(guard_paths(profile, root), "guard-paths.json")
     # `git push  *` is a body of one literal part with a trailing ` *`, a form that no template body
     # has: each such body is a prefix body.
     matcher_cases(case, [*lists["bash_deny"], *lists["bash_ask"], "git push  *"])
