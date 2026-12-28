@@ -771,8 +771,9 @@ JuliaFormatter crashes. The dry run counts the files that would change.
 **Exit status:** 0 when no file would change, or after `--apply`; 1 when the dry run counts a
 file; 2 on a failure.
 
-**Files:** the marker, the skip list and the log go to `$FMT_OUT`, or `$TMPDIR` if that is not
-set. The skip list that remains names the files that JuliaFormatter cannot format.
+**Files:** each run creates a private directory under `$FMT_OUT`, or under the system temporary
+directory if that is not set. The command prints the log path. The skip list in the same directory
+names the files that JuliaFormatter cannot format.
 
 **Where to run it:** in your own terminal; it runs Julia over the whole tree.
 
@@ -1066,7 +1067,7 @@ cannot log in or does not start, else 1.
 | `RESEARCH_HARNESS_PYTHON` | the Python environment of the harness; `~/.local/share/research-harness/python/` if it is not set |
 | `OPENCODE_CONFIG_DIR` | OpenCode's configuration directory; `~/.config/opencode` if it is not set |
 | `PI_CODING_AGENT_DIR` | oh-my-pi's agent directory; `~/.omp/agent` if it is not set |
-| `FMT_OUT` | the directory of the marker, the skip list and the log of `format` |
+| `FMT_OUT` | the parent directory for each run's `format` diagnostics |
 | `SANDBOX_RUNTIME` | set by the Claude Code sandbox; `doctor` reports a refused check as `SKIP` |
 
 ## Files
@@ -1669,11 +1670,11 @@ JuliaFormatter over each tracked `.jl` file of the tree.
 JuliaFormatter can stop the whole Julia process on some files. `format-tree.jl` records the file
 that it is about to format in a marker. When the process stops, the subcommand moves that file
 into a skip list and runs the script again, at most 40 times. At the end it prints the files that
-JuliaFormatter cannot handle. The marker, the skip list and the log go to `$FMT_OUT`, or to
-`$TMPDIR` if it is not set.
+JuliaFormatter cannot handle. The marker, the skip list and the log use a private directory
+for each run under `$FMT_OUT`, or under the system temporary directory if it is not set.
 
-The dry run counts the files that the script would format, from its summary line. The module has
-no `selftest`, and the sweep does not run it, because it runs Julia over the tree.
+The dry run counts the files that the script would format, from its summary line. The module's
+`selftest` uses a disposable formatter process. The sweep does not run Julia over the tree.
 
 ### `worktree.py`
 
