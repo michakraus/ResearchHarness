@@ -109,7 +109,11 @@ class Wrapper:
 
 # The wrappers, by program name (`program`), that `command_word` reads past.
 WRAPPERS = {
-    "env": Wrapper(frozenset({"-u", "-C", "-P", "-S", "--unset", "--chdir", "--split-string"})),
+    "env": Wrapper(
+        frozenset(
+            {"-u", "-C", "-P", "-S", "-a", "-f", "--unset", "--chdir", "--split-string", "--argv0", "--file"}
+        )
+    ),
     "timeout": Wrapper(frozenset({"-k", "-s", "--kill-after", "--signal"}), operands=1),
     "time": Wrapper(),
     "nice": Wrapper(frozenset({"-n", "--adjustment"})),
@@ -739,6 +743,12 @@ class Simple:
     shut: bool = False
 
 
+def env_short_option(word: str) -> str:
+    """The short options of `env` after its leading no-value switches, for example `Cdir` in
+    `-ivCdir`. A long option is left alone."""
+    return word if word.startswith("--") else word.removeprefix("-").lstrip("i0v")
+
+
 def after_wrapper(words: list[str], at: int, wrapper: Wrapper) -> int | None:
     """The index of the first word after the wrapper at `at` with its options and operands, or
     None when a short option makes it run nothing. Each word that starts with `-` is an option,
@@ -748,7 +758,13 @@ def after_wrapper(words: list[str], at: int, wrapper: Wrapper) -> int | None:
         short = not words[at].startswith("--")
         if short and any(letter in words[at][1:] for letter in wrapper.runs_nothing):
             return None
-        at += 2 if words[at] in wrapper.valued else 1
+        option = words[at]
+        if wrapper is WRAPPERS["env"]:
+            if short:
+                option = "-" + env_short_option(option)
+            elif option != "--" and "--chdir".startswith(option):
+                option = "--chdir"
+        at += 2 if option in wrapper.valued else 1
     return at + wrapper.operands
 
 

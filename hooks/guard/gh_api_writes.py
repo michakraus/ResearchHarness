@@ -39,11 +39,11 @@ GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXP
     the file of `-F query=@<path>`; or the string `query` of the JSON object in the file of
     `--input <path>`. A relative path resolves against the call's working
     directory. The query asks when the check cannot read it: a call with no working directory and
-    a relative path, a command with a `cd`, `pushd` or `popd`, which moves the directory that `gh`
-    reads from, a file whose name another part of the command holds, which can write the file
-    before `gh` reads it, standard input (`-`), a path that names no regular file, a file that is
-    not UTF-8, an `--input` that is no JSON object with a string `query`, and a call with more than
-    one query.
+    a relative path, a relative path in a command with `cd`, `pushd`, `popd` or an `env` option
+    that can change where `gh` reads from, a file whose name another part of the command holds,
+    which can write the file before `gh` reads it, standard input (`-`), a path that names no regular
+    file, a file that is not UTF-8, an `--input` that is no JSON object with a string `query`, and a
+    call with more than one query.
   * **Any other write**: ask, so the user sees a prompt. That includes an edit of a comment outside
     an own organisation, because the token can edit other people's comments there.
 
@@ -63,7 +63,7 @@ from . import HarnessError
 from .contract import PASS, Call, Verdict, strongest
 from .jsonio import loads
 from .paths import contents, regular_text
-from .shell import Tokens, commands, joined, program, readings
+from .shell import Tokens, commands, env_short_option, joined, parts, program, readings, unredirected
 
 # Flags of `gh api` that consume the token after them.
 TAKES_VALUE = frozenset(
@@ -158,7 +158,7 @@ own terminal.
 GRAPHQL_MESSAGE = (
     "gh api graphql holds a mutation outside the review and comment operations, or a query that the "
     "check cannot read: give the query with -f query=…, -F query=@<file> or --input <file>.json, "
-    "with a path that is absolute or relative to the working directory, no cd in the command, and "
+    "with an absolute path or a relative path from a known working directory, and "
     "a query file that no other part of the command names: write the file in a call of its own."
 )
 
@@ -439,10 +439,35 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
     return best
 
 
+def env_may_move(tokens: Tokens) -> bool:
+    """Whether a shell reading contains an `env` option that may change the working directory.
+    The command reader strips wrappers and may separate a nested script from its wrapper, so
+    inspect the option words before either loses that context. Only known neutral options keep
+    the reported directory usable for relative files."""
+    for words in parts(unredirected(tokens)):
+        for index, word in enumerate(words):
+            if program(word.rsplit("`", 1)[-1]) != "env":
+                continue
+            at = index + 1
+            while at < len(words) and words[at].startswith("-") and words[at] != "--":
+                option = env_short_option(words[at])
+                if option in ("--unset", "u"):
+                    at += 2
+                elif option in ("", "--ignore-environment", "--null", "--debug") or option.startswith(
+                    ("--unset=", "u")
+                ):
+                    at += 1
+                else:
+                    return True
+    return False
+
+
 def check(call: Call) -> Verdict:
     """Ask before a `gh api` write; deny an API DELETE."""
     command = call.command
     keywords = joined(command).lower()
     if "gh" not in keywords and "glab" not in keywords:
         return PASS
-    return strongest(verdict_of(tokens, call.cwd) for tokens in readings(command, nested=True) or [])
+    forms = readings(command, nested=True) or []
+    cwd = None if any(env_may_move(tokens) for tokens in forms) else call.cwd
+    return strongest(verdict_of(tokens, cwd) for tokens in forms)
