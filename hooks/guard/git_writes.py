@@ -42,8 +42,8 @@ The check finds the subcommand as `git` does, after its global options (`subcomm
 program whose last name is `git` in any case as `git` (`is_git`), since a file system that ignores
 case runs git for `GIT`, and it reads no redirection's target as a word of a call
 (`shell.unredirected`), so `git 2>&1 push` is a push. A subcommand that the shell expands, as in
-`git pus{h,}`, or that a `-c alias.*` or `--config-env=alias.*` option or an assignment of a
-`GIT_CONFIG_*` variable before it can make an alias, is unknown, and so is a subcommand that is no
+`git pus{h,}`, or whose `-c`, `--config-env` or `GIT_CONFIG_*` settings can define an alias
+directly or through a config include, is unknown, and so is a subcommand that is no
 builtin (BUILTINS) and that the git configuration of the repository of the call's part makes an
 alias that can run a write (`alias_writes`): the call asks, and a lease push with it is read for a
 default branch as any other. An alias such as `lg = log --oneline` passes. Where a `cd` leads to
@@ -152,9 +152,9 @@ GIT_NAMED = re.compile(
 CD_WORD = re.compile(r"(?:^|[;&|(])[ \t]*(?:cd|pushd)(?![\w.-])", re.MULTILINE)
 # A lease option, which only `git push` takes (`unread_write`).
 LEASE_WORD = re.compile(r"(?<![\w-])--force-w")
-# An option that defines a git alias, `-c alias.<name>=…` or `--config-env=alias.<name>=…`; git
-# reads the names of a configuration key in any case.
-ALIAS = re.compile(r"alias\.", re.IGNORECASE)
+# An inline config option can define an alias directly or load one from a config include that
+# the guard's independent config lookup cannot see. Git reads config section names in any case.
+ALIAS_CONFIG = re.compile(r"alias\.|include(?:\.path=|if\.)", re.IGNORECASE)
 # The global options of `git` that set a configuration value, `<key>=<value>` in the next word.
 CONFIGURING = ("-c", "--config-env")
 # An assignment of a variable that gives git configuration, and so can define an alias:
@@ -321,8 +321,8 @@ ALIAS_DEPTH = 4
 ALIAS_LOOKUPS = 16
 
 UNKNOWN = (
-    "The check cannot tell the subcommand of this `git` call: the shell expands it, a `-c alias.*` "
-    "option or a `GIT_CONFIG_*` variable can make it an alias, or the git configuration makes it "
+    "The check cannot tell the subcommand of this `git` call: the shell expands it, inline git "
+    "configuration or a `GIT_CONFIG_*` variable can define an alias, or the git configuration makes it "
     "an alias that can run a write. It can be a `push`, a `worktree` or a `cherry-pick`."
 )
 
@@ -616,9 +616,10 @@ def subcommand(
     """(the index of the subcommand, whether the check cannot know it) of the `git` call at
     `index` of `words`. The subcommand follows the global options, as `git` reads them. It is
     unknown when its word holds a character by which the shell expands it (EXPANSIONS), as
-    `pus{h,}` or `${x}push` do; when a `-c` or `--config-env` option defines an alias; when a word
-    before `index` assigns a variable of git configuration (`configuring`, which `configured`
-    gives when the caller has it); and, given `head`, the index of the command word of `words`
+    `pus{h,}` or `${x}push` do; when a `-c` or `--config-env` option defines an alias or adds a
+    config include; when a word before `index` assigns a variable of git configuration
+    (`configuring`, which `configured` gives when the caller has it); and, given `head`, the index
+    of the command word of `words`
     (`command_index`), when the subcommand is a name that is no builtin and that the configuration of
     the repository of the call, in `directory`, makes an alias that can run a write
     (`alias_writes`). Where that repository cannot be known, as after `cd $X`, a name that git
@@ -631,7 +632,7 @@ def subcommand(
         option, _, attached = words[at].partition("=")
         if option in CONFIGURING:
             value = attached if attached else (words[at + 1] if at + 1 < len(words) else "")
-            alias = alias or ALIAS.match(value) is not None
+            alias = alias or ALIAS_CONFIG.match(value) is not None
             at += 1 if attached else 2
         else:
             at += 2 if words[at] in TAKES_VALUE else 1
@@ -810,17 +811,17 @@ def decide(tokens: Tokens, cwd: str | None) -> Verdict:
 
 def may_be_unknown(keywords: str) -> bool:
     """True when the `joined` text `keywords` holds a word that ends in `git` (GIT_WORD) and after
-    it a character by which the shell expands a word (EXPANSIONS), an alias option (ALIAS), a
-    variable of git configuration (CONFIG_VARIABLE), or, as the subcommand, a name that is no
-    builtin (GIT_NAMED), so that a `git` call in it can have a subcommand that the check cannot
-    know (`subcommand`)."""
+    it a character by which the shell expands a word (EXPANSIONS), an inline alias or config
+    include (ALIAS_CONFIG), a variable of git configuration (CONFIG_VARIABLE), or, as the
+    subcommand, a name that is no builtin (GIT_NAMED), so that the check may not know the
+    subcommand (`subcommand`)."""
     first_git = GIT_WORD.search(keywords)
     if first_git is None:
         return False
     rest = keywords[first_git.end() :]
     return (
         not EXPANSIONS.isdisjoint(rest)
-        or ALIAS.search(rest) is not None
+        or ALIAS_CONFIG.search(rest) is not None
         or CONFIG_VARIABLE.search(keywords) is not None
         or any(found.group(1) not in BUILTINS for found in GIT_NAMED.finditer(keywords, first_git.start()))
     )
@@ -830,9 +831,10 @@ def unread_write(command: str, keywords: str, cwd: str | None) -> bool:
     """True when `command`, which `readings` cannot read, may hold a write of the check: a `$`
     before a quote or a backslash (ANSI_C_OPENER); or in its `joined` text `keywords` a word that
     ends in `git` (GIT_WORD), in any case, and after it, on any line, a keyword as a word of its
-    own (KEYWORD_WORD) or an alias option (ALIAS); or such a word and right after it a word that
-    the shell expands (GIT_EXPANDED), as `git pus{h,}` holds. A keyword in a heredoc body or a
-    path with no `git` before it is none, and so is a `$` that does not follow `git` as its next
+    own (KEYWORD_WORD) or an inline alias or config include (ALIAS_CONFIG); or such a word and
+    right after it a word that the shell expands (GIT_EXPANDED), as `git pus{h,}` holds. A keyword
+    in a heredoc body or a path with no `git` before it is none, and so is a `$` that does not
+    follow `git` as its next
     word, as in the Julia line `s = "$x"`. An ANSI-C quote decodes its escapes into a word, as
     `$'\\x67it'` gives `git`, and `joined` decodes it only where its quotes pair as the shell pairs
     them. With no ANSI-C quote, a `git` call with a write of `writes` leaves in the `joined` text a
@@ -846,7 +848,7 @@ def unread_write(command: str, keywords: str, cwd: str | None) -> bool:
         return False
     return (
         KEYWORD_WORD.search(keywords, first_git.end()) is not None
-        or ALIAS.search(keywords, first_git.end()) is not None
+        or ALIAS_CONFIG.search(keywords, first_git.end()) is not None
         or LEASE_WORD.search(keywords, first_git.end()) is not None
         or unread_alias(keywords, cwd)
     )

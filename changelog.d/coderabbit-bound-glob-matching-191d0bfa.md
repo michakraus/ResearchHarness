@@ -1,0 +1,1 @@
+- **Bound glob matching time in the path guard.** Multi-wildcard globs now use linear-time run matching instead of backtracking regular expressions in `segment_glob` and `name_pattern`.
