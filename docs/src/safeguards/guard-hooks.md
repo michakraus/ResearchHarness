@@ -1200,6 +1200,15 @@ as an error. Test it:
 echo '{"hook_event_name":"WorktreeCreate","cwd":"/","name":"x"}' | ./worktree.py ; echo "exit $?"
 ```
 
+## `worktree_manifest.py`
+
+This helper seeds a new Julia worktree with the main checkout's `Manifest.toml` when the manifest
+is format 2 and satisfies every `[compat]` bound of the worktree's `Project.toml`. It opens the
+source and worktree directories with `O_NOFOLLOW`, reads regular files only, skips an existing
+manifest or symbolic link, and creates `Manifest.toml` exclusively with `O_CREAT | O_EXCL |
+O_NOFOLLOW`. Under `agentbox`, `worktree.py` pipes this worker to Python inside `srt` before
+moving the staged worktree into place.
+
 ## `install-drift.py`
 
 This hook warns when `~/.claude/` is behind the sources that `harness install` installs. Claude

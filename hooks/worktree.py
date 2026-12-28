@@ -176,7 +176,7 @@ from typing import BinaryIO
 
 from guard import HarnessError
 from guard.jsonio import JsonValue, load, loads
-from guard.worktree_manifest import copy_manifest
+from worktree_manifest import copy_manifest
 
 ROOT = Path.home() / "Research" / ".worktrees"
 # The tree whose repositories this hook makes worktrees of.
@@ -762,7 +762,7 @@ def copy_boxed_manifest(repo: Path, stage: Path, profile: Path) -> None:
 
     Supply the installed worker on stdin: some frontends cannot read the Claude hook directory.
     """
-    worker = Path(__file__).with_name("guard") / "worktree_manifest.py"
+    worker = Path(__file__).with_name("worktree_manifest.py")
     command = [
         str(SRT),
         "--settings",

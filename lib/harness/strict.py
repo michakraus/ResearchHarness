@@ -77,7 +77,7 @@ OWN = {
     "hooks/kaimon-note.py": frozenset({"guard"}),
     "hooks/prompt-log.py": frozenset({"guard"}),
     "hooks/registry-copies.py": frozenset({"guard"}),
-    "hooks/worktree.py": frozenset({"guard"}),
+    "hooks/worktree.py": frozenset({"guard", "worktree_manifest"}),
     "hooks/guard/frontends/claude.py": frozenset({"guard"}),
     "hooks/guard/frontends/antigravity.py": frozenset({"guard"}),
     "hooks/guard/frontends/opencode.py": frozenset({"guard"}),

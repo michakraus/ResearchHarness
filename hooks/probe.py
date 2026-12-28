@@ -437,7 +437,7 @@ def load_module(name: str, path: str) -> types.ModuleType:
 def manifest_cases():
     """Manifest compatibility and copying, and the hook timeout: (cases, wrong)."""
     hook = load_module("worktree_hook", WORKTREE)
-    seed = load_module("worktree_manifest_probe", HOOKS + "guard/worktree_manifest.py")
+    seed = load_module("worktree_manifest_probe", HOOKS + "worktree_manifest.py")
     total = wrong = 0
     for version, entry, expected in COMPAT_CASES:
         ranges = seed.compat_ranges(entry)
