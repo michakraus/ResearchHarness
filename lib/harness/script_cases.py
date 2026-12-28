@@ -44,6 +44,8 @@ runs them.
 - The builder's text: no Markdown file below agents/, skills/ and instructions/ names
   `.scratch/builder/`, and none says in a "which owns" clause that `changelog-scribe` owns
   `CHANGELOG.md`.
+- The `gh` and `glab` commands in the `bash` blocks of those files: the guard refuses none of them
+  under Claude Code as a command that runs in the sandbox.
 - scripts/probe-agentbox.py in a scratch home, with a stub for `srt`, `agentbox` and every program
   that a probe or the script names, first on the PATH, and the platform that each case sets, so
   that the cases run on Linux too and start no real sandbox, frontend, app or launchd job: each
@@ -1378,7 +1380,23 @@ REDESIGN_RANGE = (
     " numerical range first, with `decide`, where the rule below allows it"
 )
 SURVIVOR_ROW = "whose mutant is `SURVIVED` or `NO-COVERAGE` has the cause `evidence`"
-WRONG_CODE_BLOCKED = "as `blocked` after a ruling in the same loop"
+WAITING_DEFECT = (
+    "A reproduced defect in code that the branch causes, also one outside every clause, does not make"
+    " the FAIL mixed when a critic lists it without blocking on it"
+)
+WAITS = (
+    "The test round leaves it alone, and it is no follow-up issue: it waits for the next PASS, where"
+    " step 4 gives its route as if the passing critic had listed it"
+)
+WAITING_FIX = (
+    "A fix round that changes code before that PASS gets it: as a blocking defect where it gives a wrong"
+    " result inside the range of a clause, and as an other defect elsewhere"
+)
+ROUND_1_WRONG_CODE = "After the FAIL of round 1, the defect goes to an ordinary fix round"
+SECOND_EVIDENCE = "second FAIL in a row whose every blocking defect is `evidence`"
+WRONG_CODE_BLOCKED = (
+    "After a later FAIL it goes to the arbitrator: as `blocked` after a ruling in the same loop"
+)
 REOPENED = "the fix of a reproduced defect after a ruling"
 BEYOND_RANGE = "an application that reaches a magnitude that the new range leaves out"
 VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -1401,25 +1419,22 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             SURVIVOR_ROW,
             "and so has a failed gate step `named`",
             "whose only bad lines are `SURVIVED` or `NO-COVERAGE`",
-            "is `evidence` when it is a test that cannot fail or a mutant that survives",
             "makes the FAIL mixed",
             "or another gate step or row",
-            "another defect of `part-critic`",
             "a comment of CodeRabbit",
             "or where it stops the loop",
-            "does not make the FAIL mixed",
-            "it is no follow-up issue",
-            "except a reproduced defect that a later PASS sends to a fix round",
-            "waits for the next PASS",
-            "gets it as a blocking defect",
+            WAITING_DEFECT,
+            WAITS,
+            WAITING_FIX,
+            "in code that the branch causes waits for the next PASS, and every other defect that needs"
+            " code is a follow-up issue",
             "no code outside the tests",
-            "follow-up issue",
             "A verify round judges the tests",
             "in a row",
             "that FAIL goes to the arbitrator",
             "does not count",
             "the code is wrong",
-            "to an ordinary fix round",
+            ROUND_1_WRONG_CODE,
             WRONG_CODE_BLOCKED,
             "or in the second loop of a `fresh build`, and as a `second FAIL` otherwise",
         ),
@@ -1430,6 +1445,7 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "a test round does not count",
             "with no ruling before it in the loop: in verify 2",
+            f"the {SECOND_EVIDENCE} takes this trigger, or `blocked` after a ruling",
             "wrong code that a test round after a verify round finds, with no ruling before it",
             "In the second loop of a `fresh build`, each of these takes `blocked`",
         ),
@@ -1459,7 +1475,7 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         BUILD_PART,
         "**A FAIL of the round that runs on a ruling stops the loop",
         (
-            "gets a test round",
+            "unless it gets a test round; then a FAIL of the round after the test round stops it",
             REOPENED,
             "such a FAIL counts towards `second FAIL`",
             "wrong code that a test round after a ruling in the same loop finds",
@@ -1488,6 +1504,7 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "a test round does not count",
             "with no ruling before it in the loop, the part has one of three",
+            f"its {SECOND_EVIDENCE}",
             "wrong code that a test round after a verify round found",
             "in the second loop of a `fresh build` comes as `blocked`",
         ),
@@ -1526,6 +1543,18 @@ VERDICT_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("agents/julia-builder.md", WHOLE, (USER_DECISIONS,)),
     ("agents/python-builder.md", WHOLE, (USER_DECISIONS,)),
     ("agents/part-builder.md", WHOLE, (USER_DECISIONS,)),
+    *(
+        (
+            f"agents/{name}.md",
+            WHOLE,
+            (
+                "<file:line> — <cause> — <what is wrong>",
+                "| `evidence` | the code is right on every input you tried, but a test cannot fail or a"
+                " mutant survives |",
+            ),
+        )
+        for name in ROUTE_CRITICS
+    ),
     (
         PLAN_PARTS,
         WHOLE,
@@ -1614,6 +1643,11 @@ def verdict_route_cases(check: Callable[[object, str], None]) -> None:
         start, _, rest = paragraph.partition(WRONG_CODE_BLOCKED)
         return f"{start}as a `second FAIL`{rest.partition('otherwise')[2]}"
 
+    def routes_exchanged(paragraph: str) -> str:
+        """`paragraph` with the conditions of the two routes for wrong code exchanged."""
+        first, later = "After the FAIL of round 1", "After a later FAIL"
+        return later.join(part.replace(later, first) for part in paragraph.split(first))
+
     def park_without_range(text: str) -> str:
         """`text` with the numerical range in other rows of its table, not in the row `park`."""
         lines = text.split("\n")
@@ -1636,6 +1670,8 @@ def verdict_route_cases(check: Callable[[object, str], None]) -> None:
         ),
         (BUILD_PART, at(TEST_ROUND, survivors_mixed), TEST_ROUND, SURVIVOR_ROW),
         (BUILD_PART, at(TEST_ROUND, always_second_fail), TEST_ROUND, WRONG_CODE_BLOCKED),
+        (BUILD_PART, at(TEST_ROUND, routes_exchanged), TEST_ROUND, ROUND_1_WRONG_CODE),
+        (BUILD_PART, at(TEST_ROUND, routes_exchanged), TEST_ROUND, WRONG_CODE_BLOCKED),
         (
             ARBITRATOR,
             at(NARROW_RANGE, cut(BEYOND_RANGE, "an application that reaches that magnitude")),
@@ -1719,6 +1755,84 @@ def builder_text(root: pathlib.Path) -> list[str]:
             if SCRIBE_OWNS.search(text):
                 problems.append(f"{name} says that changelog-scribe owns CHANGELOG.md")
     return problems
+
+
+# A block of shell commands in instruction text, also an indented one, a line that names `gh` or
+# `glab`, a placeholder such as `<owner>`, which a shell reads as two redirections, and the words of
+# the guard's refusals of a command that runs in the sandbox. A placeholder holds words only: a dot, a
+# slash or a space inside an end of `<…>` marks two real redirections, as in `<in.json>out.json`.
+BASH_BLOCK = re.compile(r"^[ \t]*```bash[^\n]*\n(.*?)^[ \t]*```", re.MULTILINE | re.DOTALL)
+FORGE_CALL = re.compile(r"\b(?:gh|glab)\b")
+PLACEHOLDER = re.compile(r"<\w+(?:[ -]\w+)*>")
+SANDBOXED = re.compile(r"runs (?:the command )?sandboxed")
+GUARD = REPO / "hooks" / "guard"
+
+
+def sandboxed_forge_calls(root: pathlib.Path) -> list[str]:
+    """The `gh` and `glab` commands in the `bash` blocks of the Markdown files below agents/,
+    skills/ and instructions/ of `root` that the guard refuses under Claude Code because they run
+    in the sandbox, without a token, each as `<file>: <command>`. The guard reads each line on its
+    own, with the lines that a backslash continues joined, so a loop or a quoted text over several
+    lines is not read whole. It runs in a fixture home, as in the Code tab with the sandbox on:
+    its launcher check refuses every call of a caller that no sandbox holds, for another reason."""
+    problems: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="harness-forge-home-") as home:
+        (pathlib.Path(home) / ".ssh").mkdir()
+        (pathlib.Path(home) / ".claude").mkdir()
+        (pathlib.Path(home) / ".claude" / "settings.json").write_text('{"sandbox": {"enabled": true}}')
+        env = {**os.environ, "HOME": home, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"}
+        for path in (p for top in BUILDER_TEXT_DIRS for p in sorted((root / top).rglob("*.md"))):
+            blocks = "".join(BASH_BLOCK.findall(path.read_text())).replace("\\\n", " ")
+            for line in filter(FORGE_CALL.search, blocks.splitlines()):
+                command = PLACEHOLDER.sub("X", line)
+                payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(root)}
+                p = subprocess.run(
+                    [sys.executable, str(GUARD), "--from", "claude"],
+                    input=json.dumps(payload),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=60,
+                    env=env,
+                )
+                if p.returncode and SANDBOXED.search(" ".join(p.stderr.split())):
+                    problems.append(f"{path.relative_to(root).as_posix()}: {line}")
+    return problems
+
+
+def forge_call_cases(check: Callable[[object, str], None]) -> None:
+    """`sandboxed_forge_calls` on the repository, and on a fixture tree with a redirected call, a
+    call after a `&&`, one with a `$(`, one between backticks, one with a tab after `gh`, two that read
+    and write a file, one with a placeholder and one over two lines, a redirected call in an indented
+    block, and one outside a `bash` block. The caller's home of the fixture run holds a readable
+    `.ssh`, as in a terminal that no sandbox holds."""
+    problems = sandboxed_forge_calls(REPO)
+    check(not problems, f"no gh command of the instruction text runs sandboxed -> {problems or 'holds'}")
+    redirected = "gh issue list -R <owner>/<repo> --json body > ~/Research/.scratch/issues.json"
+    after = "mkdir -p x && gh pr view <NN> -R <owner>/<repo>"
+    substituted = 'gh pr comment <NN> --body "$(cat body.md)"'
+    refused = [
+        redirected,
+        after,
+        substituted,
+        "issues=`gh issue list -R <owner>/<repo>`",
+        "gh\tissue list -R <owner>/<repo> --json body > issues.json",
+        "gh api graphql --input - < in.json > out.json",
+        "gh api graphql --input - <in.json>out.json",
+    ]
+    with tempfile.TemporaryDirectory(prefix="harness-forge-calls-") as name:
+        root = pathlib.Path(name)
+        (root / "skills").mkdir()
+        (root / ".ssh").mkdir()
+        (root / "skills" / "s.md").write_text(
+            "```bash\n" + "\n".join(refused) + "\n"
+            f"gh pr view <NN> -R <owner>/<repo>\ngh pr view <NN> \\\n  --json state\n```\n\n"
+            f"- an item\n\n  ```bash\n  {redirected}\n  ```\n\n```text\n{redirected}\n```\n"
+        )
+        with mock.patch.dict(os.environ, {"HOME": name, "CLAUDE_CODE_ENTRYPOINT": "cli"}):
+            got = sandboxed_forge_calls(root)
+    want = [f"skills/s.md: {call}" for call in (*refused, f"  {redirected}")]
+    check(got == want, f"each call of a fixture that runs sandboxed, no other -> {got}")
 
 
 def builder_text_cases(check: Callable[[object, str], None]) -> None:
@@ -4612,7 +4726,8 @@ def probe_cases(check: Callable[[object, str], None]) -> None:
 def loop_text_cases(check: Callable[[object, str], None]) -> None:
     """The cases on the text of the agents and skills of the loop: the route of a run that one call
     does not end, what a critic round needs, the route of a verdict, the builders of
-    FIX_ROUND_FILES, and the builder's scratch directory and changelog."""
+    FIX_ROUND_FILES, the builder's scratch directory and changelog, and the `gh` commands that the
+    guard refuses."""
     dispatcher_route_cases(check)
     round_evidence_cases(check)
     verdict_route_cases(check)
@@ -4623,6 +4738,7 @@ def loop_text_cases(check: Callable[[object, str], None]) -> None:
         f"each builder of agents/ is in FIX_ROUND_FILES: {builders} -> {missing or 'holds'}",
     )
     builder_text_cases(check)
+    forge_call_cases(check)
 
 
 def spec_bundle_run(

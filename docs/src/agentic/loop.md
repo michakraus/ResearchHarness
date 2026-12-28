@@ -120,7 +120,8 @@ cause:
 | `harness` | a tool, the environment, a prompt or a moved `main`, not the branch |
 
 An other defect is real, but does not block the round. In an ordinary fix round, the builder fixes
-it when its branch causes it, and records it otherwise. Step 6 above gives the routes after a PASS.
+it when its branch causes it, and records it otherwise. In a test round, a reproduced defect in code
+that the branch causes waits for the next PASS. Step 6 above gives the routes after a PASS.
 The causes decide the next move. A round whose every blocking defect is `harness` does not count,
 and one whose every blocking defect is `evidence` gets a test round. A `spec` defect on a rule
 outside the part goes to the arbitrator, because the same rule reaches the other parts of the plan.

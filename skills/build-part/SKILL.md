@@ -50,14 +50,23 @@ skill. Do not decompose it here.
 
 **Every builder and critic reads the part's spec bundle, not the task file.** Write it with
 `spec-bundle.py`, which copies the part's rows, its sections, §V, §L and every section that §L's
-*also reads* lines name into one file. For a part in a GitHub code repository, fetch open GitHub
-issues once into a scratch JSON file (always with `--limit 1000`, never omitting `--limit`, which
-defaults to 30) and pass it via `--issues-json` so only open issues touching the part's `Files` or
-named by `#NN` in the spec enter the bundle:
+*also reads* lines name into one file. For a part in a GitHub code repository, list the open GitHub
+issues once, as a Bash call of its own, always with `--limit 1000`, because the default is 30:
 
 ```bash
-mkdir -p ~/Research/.scratch/spec-bundles/"<file>" && gh issue list -R <owner>/<repo> --state open --limit 1000 --json number,title,labels,body > ~/Research/.scratch/spec-bundles/"<file>"/<part>-issues.json
-cd ~/Research && python3 Harness/scripts/spec-bundle.py "Tasks/<file>.md" <part> --out ~/Research/.scratch/spec-bundles/"<file>"/<part>.md --issues-json ~/Research/.scratch/spec-bundles/"<file>"/<part>-issues.json
+gh issue list -R <owner>/<repo> --state open --limit 1000 --json number,title,labels,body
+```
+
+Under Claude Code, never redirect this command: `gh` then runs in the sandbox, without its token,
+and the guard refuses it. Claude Code saves a long output itself and prints
+`Full output saved to: <path>`, and that path is the issues file. Write an output that the call
+returns whole, word for word, with the Write tool to
+`~/Research/.scratch/spec-bundles/<file>/<part>-issues.json`; a frontend that runs `gh` outside a
+sandbox can redirect it there. Pass the issues file via `--issues-json`, so that only open issues
+touching the part's `Files` or named by `#NN` in the spec enter the bundle:
+
+```bash
+cd ~/Research && python3 Harness/scripts/spec-bundle.py "Tasks/<file>.md" <part> --out ~/Research/.scratch/spec-bundles/"<file>"/<part>.md --issues-json "<issues file>"
 ```
 
 Omit `--issues-json` for prose repositories that keep a local `KNOWN_ISSUES.md`.
@@ -452,18 +461,17 @@ the reproducer directories. Unlike the advisor, it reads the builders' reports.
 holds in any round, and for every blocking defect of the round, of both critics in round 1. A row of
 a critic's *Left for the dispatcher* that expects a kill and whose mutant is `SURVIVED` or
 `NO-COVERAGE` has the cause `evidence`, and so has a failed gate step `named` whose only bad lines
-are `SURVIVED` or `NO-COVERAGE`. A blocking defect of `part-critic`, which gives no cause, is
-`evidence` when it is a test that cannot fail or a mutant that survives. Every other blocking defect
-with no cause makes the FAIL mixed: a failure of the suite, a check, a CI job, or another gate step
-or row, another defect of `part-critic`, or a comment of CodeRabbit. A mixed FAIL gets an ordinary
-fix builder, or the arbitrator where it is the second FAIL or where it stops the loop. A reproduced
-defect that a critic lists beside a FAIL with only `evidence`, and that meets the conditions of the
-rule on a passing critic in step 4, does not make the FAIL mixed. The test round leaves it alone,
-and it is no follow-up issue: it waits for the next PASS, where that rule applies as if the passing
-critic had listed it. A fix round that changes code before that PASS gets it as a blocking defect. A
-test round is a fix round whose builder writes tests and changes no code outside the tests. Write
-that into the part's section as
-`**Decided (dispatcher, <date>):** fix round <N> writes tests and changes no code outside the tests; every other defect that needs code is a follow-up issue, except a reproduced defect that a later PASS sends to a fix round`,
+are `SURVIVED` or `NO-COVERAGE`. Every other blocking defect with no cause makes the FAIL mixed: a
+failure of the suite, a check, a CI job, or another gate step or row, or a comment of CodeRabbit. A
+mixed FAIL gets an ordinary fix builder, or the arbitrator where it is the second FAIL or where it
+stops the loop. A reproduced defect in code that the branch causes, also one outside every clause,
+does not make the FAIL mixed when a critic lists it without blocking on it. The test round leaves it
+alone, and it is no follow-up issue: it waits for the next PASS, where step 4 gives its route as if
+the passing critic had listed it. A fix round that changes code before that PASS gets it: as a
+blocking defect where it gives a wrong result inside the range of a clause, and as an other defect
+elsewhere. A test round is a fix round whose builder writes tests and changes no code outside the
+tests. Write that into the part's section as
+`**Decided (dispatcher, <date>):** fix round <N> writes tests and changes no code outside the tests; a reproduced defect in code that the branch causes waits for the next PASS, and every other defect that needs code is a follow-up issue`,
 commit the task file, write the bundle again, and name the line in the prompt. A verify round
 judges the tests. The FAIL that gets a test round does not count: not towards `second FAIL`, not
 towards `blocked`, and not towards the end of the second loop of a `fresh build`. The limit is one

@@ -2065,6 +2065,13 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   Merge `origin/main`, re-grep `test/` for `@allocated` and `@allocations`, and re-derive every
   file and assertion count against the merged tree (P5 and P6 round 1, *Make the allocation checks
   robust*)
+- **one rule on a process that several passages state:** a fix of one passage leaves the others with
+  the old condition, and each round finds the next one. Before the text, write the table of every
+  event against every state, with one outcome per cell; let one passage own the rule, and let the
+  others point to it (B round 1 and verify 2, *Find defects before the pull request opens*)
+- **a phrase check of a rule text whose phrase leaves out the condition or the verb:** an exchange
+  of two routes, or a reversed verb, keeps the phrase and passes. Take the phrase from the condition
+  to the outcome (B round 1 and verify 3, *Find defects before the pull request opens*)
 
 ## A port of formal proofs
 

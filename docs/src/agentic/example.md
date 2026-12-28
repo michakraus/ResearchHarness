@@ -50,7 +50,8 @@ spec-delta format, holds requirements such as this one:
 ```markdown
 ### Requirement: The step factor stays in its bounds
 
-The controller SHALL return a factor in [0.2, 5.0] for every finite error estimate.
+The controller SHALL return a factor in [0.2, 5.0] for an error estimate of zero and for each one
+in [1e-12, 1e3], in `Float32` and in `Float64`.
 
 #### Scenario: A zero error estimate
 
@@ -66,7 +67,10 @@ of part A, in short:
 - an error estimate of `NaN` or `Inf`: the factor is `0.2`, the smallest step;
 - an error estimate of `0.0`: the factor is `5.0`, the largest step;
 - `Float32` input: the factor is a `Float32`; every constant is converted with `T(…)`;
-- a subnormal error estimate: treated as `0.0`.
+- an error estimate at an end of the range, `1e-12` or `1e3`: the factor is `5.0` or `0.2`.
+
+A subnormal error estimate lies outside the range that the requirement states, so the spec decides
+nothing for it. A critic can still probe it, and a failure there does not block the round.
 
 The `catches:` lines and the mutant table of the spec name the mutants that the tests must catch,
 such as MU1, the upper bound removed, and MU2, the `NaN` branch deleted.
@@ -129,9 +133,9 @@ When CI passes on that head, `build-part` marks the pull request ready with `gh 
 decision, no ruling.
 
 The defect of round 1 is inside the domain of a decided edge, so it adds nothing to the edge
-catalogue. Had the critic found a failure outside every clause, for example on an error estimate
-of `-0.0`, it would have recorded it as found late, and `build-part` would have added its class to
-the catalogue after the loop.
+catalogue. Had the critic found a failure outside every clause, it would have recorded it as found
+late. For a class that the catalogue does not list, `build-part` would then have added the class
+after the loop.
 
 ## 5. Decide and review
 

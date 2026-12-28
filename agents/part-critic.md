@@ -105,6 +105,17 @@ reproducer that fails now and passes when the defect is fixed: a probe file or a
 with rows under *Left for the dispatcher* holds on the condition that each row gives its expected
 result.
 
+**Every blocking defect has one cause**, which the dispatcher reads to choose the next step:
+
+| cause | the defect |
+|:--|:--|
+| `wrong result` | a wrong output, an unmet clause or a hidden failure, in code that round 1 judged |
+| `evidence` | the code is right on every input you tried, but a test cannot fail or a mutant survives |
+| `spec` | the clause or an edge is undecided, or two rules disagree on what the branch must do |
+| `fix regression` | verify rounds: the defect is in lines that the fix diff adds or changes |
+| `neighbour` | verify rounds: a new input of a class that an earlier round's defect names, where the code predicts what another tool reads or does |
+| `harness` | a tool, the environment, a prompt or a moved `main`, not the branch |
+
 ## Output — use exactly this shape
 
 ```
@@ -118,7 +129,7 @@ Judged: <base sha7>...<head sha7>
 |:--|:--|:--|:--|:--|:--|
 
 ### Blocking defects
-1. <file:line> — <what is wrong> — <the evidence> — <the reproducer> — <the fix>
+1. <file:line> — <cause> — <what is wrong> — <the evidence> — <the reproducer> — <the fix>
 
 ### Other defects
 1. <kind> — <file:line> — <what is wrong> — <the evidence or reproducer>

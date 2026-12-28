@@ -27,7 +27,7 @@ critic probes at ordinary magnitudes and at `1e±8`.
 | a tool that reads files or a tree | 79 |
 | a step that runs a user's script | 20 |
 | a lint cleanup | 5 |
-| a migration of tests or of text | 98 |
+| a migration of tests or of text | 100 |
 | a port of formal proofs | 3 |
 
 An entry names the class of input. Most entries also give the mechanism of the failure and the
