@@ -761,7 +761,8 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
             ),
             models,
         ).encode()
-        files.append((config, frontends.relocate(text, root), None, "opencode.jsonc", True))
+        # Native provider options can contain credentials. Write the config privately from the first byte.
+        files.append((config, frontends.relocate(text, root), 0o600, "opencode.jsonc", True))
     # OpenCode loads the first that exists of AGENTS.md in its configuration directory and
     # ~/.claude/CLAUDE.md, so this file replaces the Claude Code one and leaves the directory-scoped
     # CLAUDE.md files alone.
@@ -1633,6 +1634,10 @@ def install_cases(check, tmp):
     delta = (REPO / "adapters" / "opencode" / "OPENCODE-DELTA.md").read_bytes()
     line = re.compile(r"^AGENTS\.md from OPENCODE-DELTA\.md\s+(\S+)", re.M)
     base, claude, tree = fresh()
+    provider_path = base / "providers.toml"
+    provider_path.write_text(
+        provider_path.read_text() + '\n[example-cloud.opencode.options]\napiKey = "test-only-native-key"\n'
+    )
     code, text = run(base)
     applied, text2 = run(base, "--apply")
     again, text3 = run(base)
@@ -1645,6 +1650,24 @@ def install_cases(check, tmp):
             f"the cases after it do not run",
         )
         return
+
+    config_path = base / "opencode" / "opencode.jsonc"
+    config_bytes = config_path.read_bytes()
+    case(
+        lambda: b'"apiKey": "test-only-native-key"' in config_bytes and mode(config_path) == 0o600,
+        "a newly installed opencode.jsonc preserves the native provider key and has mode 0600",
+    )
+    config_path.chmod(0o644)
+    repaired, repair_text = run(base, "--apply")
+    case(
+        lambda: (
+            repaired == 0
+            and re.search(r"^opencode\.jsonc\s+MODE 0644 -> 0600$", repair_text, re.M) is not None
+            and mode(config_path) == 0o600
+            and config_path.read_bytes() == config_bytes
+        ),
+        "install repairs an existing opencode.jsonc at mode 0644 even when its bytes already match",
+    )
 
     def instructions():
         jsonc = (base / "opencode" / "opencode.jsonc").read_text()
