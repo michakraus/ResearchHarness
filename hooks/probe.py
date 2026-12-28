@@ -7836,6 +7836,32 @@ def quoted_reserved_cases(report: Callable[..., None]) -> None:
         )
 
 
+def env_split_cases(report: Callable[..., None]) -> None:
+    """The nested command reader sees the split string after GNU env short option clusters."""
+    sys.path.insert(0, HOOKS)
+    try:
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    for options, want in (
+        ('-S "printf hello"', True),
+        ('--split-string="printf hello"', True),
+        ('-iS "printf hello"', True),
+        ('-viS"printf hello"', True),
+        ('-iu NAME -S "printf hello"', True),
+        ('-iaS -S "printf hello"', True),
+        ('-iuS "printf hello"', False),
+        ('-iu "-Sprintf hello" printenv', False),
+        ('-- -S "printf hello"', False),
+        ("-iS", False),
+    ):
+        got = any(
+            ["printf", "hello"] in shell.commands(tokens)
+            for tokens in shell.readings(f"env {options}", nested=True)
+        )
+        report(ok=got == want, line=f"exp {want} got {got}  [env      ]  {options}")
+
+
 def launcher_cases(report: Callable[..., None]) -> None:
     """The launcher check of Claude Code's table, run as the frontend runs the guard, and the check
     itself in this process with an explicit platform, so that its answers on macOS are tested on
@@ -8267,6 +8293,7 @@ def command_cases():
         report(ok=got == expected, line=f"exp {expected} got {got}  [guard    ]  {stdin[:200]!r}{named}")
     launcher_cases(report)
     quoted_reserved_cases(report)
+    env_split_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.
