@@ -3,8 +3,7 @@
   changes no code outside the tests. Such a FAIL does not count towards the second FAIL, `blocked` or
   the end of the second loop of a `fresh build`. A second one in a row goes to the arbitrator, and so
   does a test that shows wrong code after a verify round. A named mutant that survives in the gate
-  or in a row of a critic's *Left for the dispatcher* counts as `evidence`. So does a test that
-  cannot fail, or a surviving mutant, in a report of `part-critic`, which gives no causes.
+  or in a row of a critic's *Left for the dispatcher* counts as `evidence`.
 - **`build-part` fixes a reproduced defect that a passing critic lists before the finish.** The
   defect gets a fix round and a verify round when it gives a wrong result inside the range of a
   clause and the branch causes it. The rule holds at every PASS. A FAIL on such a fix stops the loop

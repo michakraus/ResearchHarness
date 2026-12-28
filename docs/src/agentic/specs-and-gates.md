@@ -43,7 +43,8 @@ scenarios with commands:
 ```markdown
 ### Requirement: The step factor stays in its bounds
 
-The controller SHALL return a factor in [0.2, 5.0] for every finite error estimate.
+The controller SHALL return a factor in [0.2, 5.0] for an error estimate of zero and for each one
+in [1e-12, 1e3], in `Float32` and in `Float64`.
 
 #### Scenario: A zero error estimate
 

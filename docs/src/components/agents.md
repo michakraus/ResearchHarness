@@ -163,7 +163,8 @@ part. It judges the part blind against its *Done when* and returns `PASS` or `FA
 It writes its own evidence table, runs the gate that §V and §L name, breaks each named mutant in a
 copy, and probes each clause's domain. It writes probes only under a scratch directory. A defect
 blocks only when it is a failure inside a clause's domain, a test that cannot fail, a surviving
-named mutant, or a hidden failure. Every other defect goes into the report for the record.
+named mutant, or a hidden failure. Each blocking defect has one of the causes of `julia-critic`.
+Every other defect goes into the report for the record.
 
 It edits nothing in the directory of the work and does not start a sub-agent. Use `julia-critic`
 or `python-critic` for a part of part tier `build`, and `julia-pr-reviewer` for a pull request
