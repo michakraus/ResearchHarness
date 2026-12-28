@@ -324,8 +324,6 @@ SHOWN = 120
 # only that a longer one becomes, which zsh reads as any directories below, through a link too.
 SPANS = frozenset({"*", DOT_STAR, DEEP})
 STARS = "***"
-# A pattern that matches no name: the segment of a glob word that matches no name (fitted).
-NEVER = re.compile(r"(?!)")
 # The programs after which a glob of the same command is listed as it stands (writes): they write
 # no file and move the shell only where `directories` follows it. Any other program, a command word
 # with a `$` or a backquote, and a source of a file (SOURCING) can write into a directory first or
@@ -802,12 +800,66 @@ def fitted(word: str) -> int:
     return TOO_LONG if long else FITS
 
 
-def segment_glob(segment: str) -> re.Pattern[str] | None:
+type NameMatcher = Callable[[str], bool]
+
+
+def no_name(_name: str) -> bool:
+    """The prefix matcher for a glob that cannot match any filename (NO_NAME)."""
+    return False
+
+
+def match_runs(runs: tuple[re.Pattern[str], ...], name: str, *, dotall: bool) -> bool:
+    """Match fixed-width runs separated by stars. Keep only the reachable positions after each
+    run, merging all ways of reaching a position. Each run tries each position at most once."""
+    first = runs[0].match(name)
+    if first is None:
+        return False
+    ends = {first.end()}
+    for run in runs[1:]:
+        following: set[int] = set()
+        star = False
+        for at in range(min(ends), len(name) + 1):
+            star = at in ends or (star and (dotall or name[at - 1] != "\n"))
+            if star and (found := run.match(name, at)) is not None:
+                following.add(found.end())
+        if not following:
+            return False
+        ends = following
+    return len(name) in ends
+
+
+def compile_name(pieces: list[str | None], *, leading: bool, flags: re.RegexFlag) -> NameMatcher | None:
+    """Compile fixed-width pieces separated by stars (None), with a direct regex for a name
+    with at most one star, where there is no competing repetition to backtrack into."""
+    runs: list[list[str]] = [[]]
+    try:
+        for piece in pieces:
+            if piece is None:
+                if runs[-1] or len(runs) == 1:
+                    runs.append([])
+            else:
+                if piece.startswith("["):
+                    # A malformed class must not consume syntax from a later piece.
+                    re.compile(piece, flags)
+                runs[-1].append(piece)
+        runs[0].insert(0, "" if leading else r"(?!\.)")
+        patterns = ["".join(run) for run in runs]
+        stars = len(patterns) - 1
+        if stars <= 1:
+            simple = re.compile(".*".join(patterns), flags)
+            return lambda name: simple.fullmatch(name) is not None
+        compiled = tuple(re.compile(pattern, flags) for pattern in patterns)
+        return functools.partial(match_runs, compiled, dotall=bool(flags & re.DOTALL))
+    except re.error:
+        return None
+
+
+def segment_glob(segment: str) -> NameMatcher | None:
     """The shell glob `segment`, one name of a path, as a pattern that ignores case: `*` any text, a
     leading dot too, `?` one character, `[…]` a bracket expression, `\\x` the character x, DOT_STAR
     any text. None for a segment that it cannot read, a brace expansion, a DEEP and a bracket
     expression that holds a `[`, as `[[:lower:]]`, included, which then reaches every name."""
-    out: list[str] = []
+    out: list[str | None] = []
     index = 0
     while index < len(segment):
         char = segment[index]
@@ -818,7 +870,7 @@ def segment_glob(segment: str) -> re.Pattern[str] | None:
         elif char in ("{", DEEP) or (end >= 0 and "[" in segment[index + 1 : end]):
             return None
         elif char in ("*", "?", DOT_STAR):
-            out.append("." if char == "?" else ".*")
+            out.append("." if char == "?" else None)
         elif end >= 0:
             body = segment[index + 1 : end]
             out.append("[" + ("^" + body[1:] if body.startswith("!") else body).replace("\\", "\\\\") + "]")
@@ -826,10 +878,7 @@ def segment_glob(segment: str) -> re.Pattern[str] | None:
         else:
             out.append(re.escape(char))
         index += 1
-    try:
-        return re.compile("".join(out), re.IGNORECASE)
-    except re.error:
-        return None
+    return compile_name(out, leading=True, flags=re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1197,12 +1246,12 @@ def bracket_pattern(body: str) -> str:
 
 
 @functools.lru_cache(maxsize=4096)
-def name_pattern(segment: str, *, dots: bool) -> re.Pattern[str] | None:
+def name_pattern(segment: str, *, dots: bool) -> NameMatcher | None:
     """The shell glob `segment`, one name of a path, as a pattern that ignores case, as the shell
     matches it against the names of a directory: `*` and DOT_STAR any text, `?` one character, `[…]`
     a bracket expression, `\\x` the character x; a wildcard matches no leading dot unless `dots`, or
     the segment starts with a `.` or a DOT_STAR. None for a segment that it cannot read."""
-    out: list[str] = []
+    out: list[str | None] = []
     index = 0
     while index < len(segment):
         char = segment[index]
@@ -1211,7 +1260,7 @@ def name_pattern(segment: str, *, dots: bool) -> re.Pattern[str] | None:
             out.append(re.escape(segment[index + 1]))
             index += 1
         elif char in ("*", DOT_STAR):
-            out.append(".*")
+            out.append(None)
         elif char == "?":
             out.append(".")
         elif end >= 0:
@@ -1221,10 +1270,7 @@ def name_pattern(segment: str, *, dots: bool) -> re.Pattern[str] | None:
             out.append(re.escape(char))
         index += 1
     leading = dots or segment.startswith((".", "\\.", DOT_STAR))
-    try:
-        return re.compile(("" if leading else r"(?!\.)") + "".join(out), re.IGNORECASE | re.DOTALL)
-    except re.error:
-        return None
+    return compile_name(out, leading=leading, flags=re.IGNORECASE | re.DOTALL)
 
 
 def walked(start: str, pattern: list[str], budget: list[int], *, dots: bool) -> list[str] | None:
@@ -1260,14 +1306,12 @@ def walked(start: str, pattern: list[str], budget: list[int], *, dots: bool) -> 
             return None
         last = index + 1 == len(pattern)
         if matcher is not None and segment.startswith((".", "\\.")):
-            todo.extend(
-                (directory + "/" + name, index + 1, depth) for name in (".", "..") if matcher.fullmatch(name)
-            )
+            todo.extend((directory + "/" + name, index + 1, depth) for name in (".", "..") if matcher(name))
         for name, is_dir, itself in entries:
             hidden = segment == ALL_DEPTHS or dots or not name.startswith(".")
             if recursive and (itself if segment == "**" else is_dir) and hidden:
                 todo.append((directory + "/" + name, index, depth + 1))
-            if matcher is not None and matcher.fullmatch(name) and (last or is_dir):
+            if matcher is not None and matcher(name) and (last or is_dir):
                 todo.append((directory + "/" + name, index + 1, depth))
     return found
 
@@ -1400,8 +1444,8 @@ def refused_path(
         if disk.expands and glob is not None and fit == FITS
         else ([], SETTLED)
     )
-    names: list[tuple[str, bool, re.Pattern[str] | None]] = [(target, wide, None)]
-    concrete: list[tuple[str, bool, re.Pattern[str] | None]] = [(path, wide, None) for path in found]
+    names: list[tuple[str, bool, NameMatcher | None]] = [(target, wide, None)]
+    concrete: list[tuple[str, bool, NameMatcher | None]] = [(path, wide, None) for path in found]
     concrete.append((anchored(raw, cwd), wide, None))
     if glob is not None:
         cut = shape.rfind("/", 0, glob.start())
@@ -1409,7 +1453,9 @@ def refused_path(
         segment = None
         if disk.by_segment:
             segment = (
-                NEVER if fit == NO_NAME else segment_glob(shape[cut + 1 : len(shape) if after < 0 else after])
+                no_name
+                if fit == NO_NAME
+                else segment_glob(shape[cut + 1 : len(shape) if after < 0 else after])
             )
         directory = (shape[:cut] or "/") if cut >= 0 else "."
         concrete.append((anchored(directory, cwd), True, segment))
@@ -1427,7 +1473,7 @@ def refused_path(
             if (
                 reads_below
                 and prefix.startswith(under)
-                and (segment is None or segment.fullmatch(prefix[len(under) :].split("/")[0]))
+                and (segment is None or segment(prefix[len(under) :].split("/")[0]))
             ):
                 return (
                     f"the call reads below {path}, which holds {prefix}, which the {kind} rule {name} covers"

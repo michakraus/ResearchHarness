@@ -2112,6 +2112,7 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ../glob-keys/**"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "\"c\"d ../glob-keys && cat *"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "CDPATH=@@GLOBKEYS@@ cd sub && cat *.k*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@GLOBKEYS@@/*[sS]*[rR]*.???"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find -L . -name 'serv*'"}, "workspace": "@@GLOBLINK@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat **/*.py"}, "workspace": "@@GLOBLINK@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find ../glob-full -name '.e*' -exec cat {} +"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
