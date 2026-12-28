@@ -13,7 +13,9 @@ meets the `edit` list, whose match refuses, and then the `ask` list, whose match
 `edit` and `ask` both match is refused. Its globs are OpenCode's: `**` any depth, `*` and `?` within
 one segment; `X/**` covers X too; the match ignores case. A path is checked as an absolute path: a
 leading `~`, `~user`, `$HOME` or `${HOME}` expanded, a relative path joined to the working directory
-of the call and normalised as text, so no file is read. A relative path of a call that names no
+of the call and normalised as text. Concrete paths, including shell and program matches, also
+meet the rules after resolving symbolic links; the guard only checks the paths before the call
+runs. A relative path of a call that names no
 working directory is refused, since the check cannot place it. A path with a glob character, GLOB,
 is checked as it is, against each rule as a glob (overlaps), and again cut to its directory before
 the glob character. The glob is refused when it can match a path of the rule in which a literal
@@ -702,14 +704,26 @@ def kept(path: str) -> str:
     return posixpath.normpath(path)
 
 
-def absolute(raw: str, cwd: str | None) -> str:
-    """`raw` as an absolute, normalised path: a home form expanded, a relative path joined to `cwd`."""
+def anchored(raw: str, cwd: str | None) -> str:
+    """Expand a home form and join a relative path to `cwd`, keeping components for resolution."""
     path = expanded(raw)
     if not path.startswith("/"):
         if cwd is None:
             raise NeedsCwdError(raw)
         path = cwd + "/" + path
-    return normal(path)
+    return path
+
+
+def absolute(raw: str, cwd: str | None) -> str:
+    """`raw` as an absolute, lexically normalised path."""
+    return normal(anchored(raw, cwd))
+
+
+def policy_names(path: str) -> tuple[str, ...]:
+    """The lexical and resolved names of an absolute path, keeping either name's restrictions."""
+    lexical = normal(path)
+    resolved = paths.place(path, "real").text()
+    return (lexical,) if resolved == lexical else (lexical, resolved)
 
 
 def glob_tokens(name: str) -> list[str]:
@@ -1344,11 +1358,9 @@ def on_disk(raw: str, disk: Disk, *, wide: bool) -> tuple[list[str], int]:
             state = max(state, LOOSE)
             continue
         listed = walked(start, pattern, budget, dots=disk.dots or wide)
-        whole = (
-            walked(start, names[first:], [LISTED], dots=disk.dots) is not None if wide else listed is not None
-        )
-        state = state if whole else UNLISTED
-        found.extend(listed or ())
+        whole = walked(start, names[first:], [LISTED], dots=disk.dots) if wide else listed
+        state = state if whole is not None else UNLISTED
+        found.extend((listed if listed is not None else whole) or ())
     return found, state
 
 
@@ -1381,6 +1393,21 @@ def free_texts(shape: str, cwd: str | None) -> list[str]:
         return [absolute(shape, cwd)]
     deep = VARIABLE.sub(DEEP, shape)
     return ["/" + deep] if VARIABLE.match(shape) else [absolute(deep, cwd)]
+
+
+def other_targets(raw: str, cwd: str | None, disk: Disk) -> list[str]:
+    """Targets reached through aliases from other possible shell directories. These directories
+    are an overestimate, so do not reinterpret the lexical operands of the moves themselves."""
+    return (
+        []
+        if raw.startswith("/")
+        else [
+            name
+            for base in disk.directories or ()
+            if base != cwd
+            for name in policy_names(anchored(raw, base))[1:]
+        ]
+    )
 
 
 def refused_path(
@@ -1420,7 +1447,9 @@ def refused_path(
         if disk.expands and glob is not None and fit == FITS
         else ([], SETTLED)
     )
-    paths: list[tuple[str, bool, NameMatcher | None]] = [(target, wide, None)]
+    names: list[tuple[str, bool, NameMatcher | None]] = [(target, wide, None)]
+    concrete: list[tuple[str, bool, NameMatcher | None]] = [(path, wide, None) for path in found]
+    concrete.append((anchored(raw, cwd), wide, None))
     if glob is not None:
         cut = shape.rfind("/", 0, glob.start())
         after = shape.find("/", glob.start())
@@ -1431,9 +1460,15 @@ def refused_path(
                 if fit == NO_NAME
                 else segment_glob(shape[cut + 1 : len(shape) if after < 0 else after])
             )
-        paths.append((absolute((shape[:cut] or "/") if cut >= 0 else ".", cwd), True, segment))
-    paths.extend((normal(path), wide, None) for path in found)
-    for path, reads_below, segment in paths:
+        directory = (shape[:cut] or "/") if cut >= 0 else "."
+        concrete.append((anchored(directory, cwd), True, segment))
+    names.extend(
+        (name, reads_below, segment)
+        for spelling, reads_below, segment in dict.fromkeys(concrete)
+        for name in policy_names(spelling)
+    )
+    names.extend((name, wide, None) for name in other_targets(raw, cwd, disk))
+    for path, reads_below, segment in dict.fromkeys(names):
         under = "/" if path == "/" else path.lower() + "/"
         for name, pattern, prefix in rules:
             if pattern.fullmatch(path):
@@ -1554,9 +1589,11 @@ def program_paths(start: str, shown: str, glob: ProgramGlob, budget: list[int]) 
         """The text of the path that the pattern matches."""
         if glob.target == "name":
             return path.rsplit("/", 1)[-1]
-        return {"shown": display, "relative": relative}.get(glob.target, path)
+        if glob.target == "absolute":
+            return normal(path)
+        return display if glob.target == "shown" else relative
 
-    found = [start] if matches(target(start, shown, "")) else []
+    found = [start] if matches(target(normal(start), shown, "")) else []
     if not is_directory(start):
         return found
     # A directory is walked by each path that reaches it, so that a pattern of the path, as
@@ -1626,14 +1663,17 @@ def program_starts(glob: ProgramGlob, disk: Disk) -> tuple[list[tuple[str, str]]
         if any(char in text for char in "$`") or text.startswith("~"):
             unplaced.append("/" + DEEP)
         elif text.startswith("/"):
-            placed.append((normal(text), text))
+            placed.append((text, text))
         elif disk.directories is None:
             unplaced.extend(["/" + DEEP] if alone else [])
         else:
             shown = text[2:] if isinstance(start, LiteralTilde) else text
-            placed.extend((normal(directory + "/" + text), shown) for directory in disk.directories)
+            placed.extend((directory + "/" + text, shown) for directory in disk.directories)
     starts = [(path, shown) for path, shown in placed if paths.names_file(path)]
-    unplaced.extend(path for path, _shown in placed if alone and not paths.names_file(path))
+    if alone:
+        unplaced.extend(
+            name for path, _shown in placed if not paths.names_file(path) for name in policy_names(path)
+        )
     return starts, unplaced
 
 
@@ -1662,11 +1702,15 @@ def program_refused(
     for start, shown in dict.fromkeys(starts):
         found = program_paths(start, shown, glob, budget) if budget[0] > 0 else None
         if found is None:
-            bases.append(start)
+            bases.extend(policy_names(start))
         for path in found or ():
-            for name, pattern, _prefix in rules:
-                if pattern.fullmatch(normal(path)):
-                    return f"{path} matches the {kind} rule {name}, and the command's own pattern reaches it"
+            for checked in policy_names(path):
+                for name, pattern, _prefix in rules:
+                    if pattern.fullmatch(checked):
+                        return (
+                            f"{checked} matches the {kind} rule {name}, "
+                            "and the command's own pattern reaches it"
+                        )
     left[0] = max(0, left[0] - (allowed - budget[0]))
     for text in program_free_texts(glob, list(dict.fromkeys(bases))):
         shape = collapsed(text)

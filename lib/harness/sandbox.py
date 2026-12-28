@@ -2358,7 +2358,9 @@ def forge_guard_cases(check: Check) -> None:
     lists = {
         "opencode": profile_module.render_file(opencode, profile),
         "omp": frontends.adapter("omp").guard_paths(profile),
-        "antigravity": frontends.adapter("antigravity").guard_paths(profile),
+        "antigravity": frontends.adapter("antigravity").guard_paths(
+            profile, pathlib.Path(profile.home) / ".gemini"
+        ),
     }
     for name, text in lists.items():
         deny = cast("dict[str, list[str]]", jsonio.loads(text, where=name))["deny"]
@@ -2390,7 +2392,9 @@ def dotfiles_guard_cases(check: Check) -> None:
     lists = {
         "opencode": profile_module.render_file(opencode, profile),
         "omp": frontends.adapter("omp").guard_paths(profile),
-        "antigravity": frontends.adapter("antigravity").guard_paths(profile),
+        "antigravity": frontends.adapter("antigravity").guard_paths(
+            profile, pathlib.Path(profile.home) / ".gemini"
+        ),
     }
     for name, text in lists.items():
         deny = cast("dict[str, list[str]]", jsonio.loads(text, where=name))["deny"]
@@ -2444,7 +2448,9 @@ def sealed_guard_cases(check: Check) -> None:
     lists = {
         "opencode": profile_module.render_file(opencode, profile),
         "omp": frontends.adapter("omp").guard_paths(profile),
-        "antigravity": frontends.adapter("antigravity").guard_paths(profile),
+        "antigravity": frontends.adapter("antigravity").guard_paths(
+            profile, pathlib.Path(profile.home) / ".gemini"
+        ),
     }
     for name, text in lists.items():
         guard = cast("dict[str, list[str]]", jsonio.loads(text, where=name))["deny"]
