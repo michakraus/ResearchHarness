@@ -191,9 +191,11 @@ THINKING_LEVELS = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 RESERVED = {"main", "sub"}
 
 
-def agent_dir():
+def agent_dir(home: pathlib.Path | None = None) -> pathlib.Path:
     """oh-my-pi's agent directory: $PI_CODING_AGENT_DIR, else ~/.omp/agent."""
-    return pathlib.Path(os.environ.get("PI_CODING_AGENT_DIR") or pathlib.Path.home() / ".omp" / "agent")
+    return pathlib.Path(
+        os.environ.get("PI_CODING_AGENT_DIR") or (home or pathlib.Path.home()) / ".omp" / "agent"
+    )
 
 
 def bash_patterns(permissions: dict[str, list[str]]) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:

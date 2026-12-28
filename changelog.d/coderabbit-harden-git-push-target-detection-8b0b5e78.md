@@ -1,0 +1,1 @@
+- **Harden `git push --no-verify` target detection.** The maintenance-push guard now refuses abbreviated bulk options (`--tag`, `--follow-tag`), `--repo` overrides, `remote.*.mirror`, and `push.followTags`.
