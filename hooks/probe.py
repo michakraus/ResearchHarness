@@ -1635,7 +1635,7 @@ def boxed_undo_case(hook: types.ModuleType, report: Callable[[object, str], None
         kept = list(pathlib.Path(WT_STAGES).glob(f"rollback-*/{made.name}/locked"))
         for path in [locked, *kept]:
             if path.is_dir():
-                path.chmod(0o700)
+                path.chmod(0o700)  # not private: restoring fixture directory permissions for cleanup
     lines = [line for line in err.getvalue().splitlines() if str(made) in line]
     report(
         outcome == "returned"
