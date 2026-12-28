@@ -8056,6 +8056,25 @@ def eval_script_cases(report: Callable[..., None]) -> None:
         report(ok=got == expected, line=f"exp {expected} got {got}  [eval     ]  {command!r}")
 
 
+def redirected_script_cases(report: Callable[..., None]) -> None:
+    """Nested script readings keep the builtin's arguments, redirections and command boundary."""
+    shell: Any = importlib.import_module("guard.shell")
+    for command, expected in (
+        ("eval 'printf %s' 2>&1 marker; true", "eval >&1; printf %s marker; ; true"),
+        ("eval 'printf %s' '2'>/dev/null; true", "eval >/dev/null; printf %s 2; ; true"),
+        (
+            "trap 2>&1 -- 'printf handler' >/dev/null EXIT; true",
+            "trap >&1 -- >/dev/null; printf handler; ; true",
+        ),
+        ("trap -- 2>&1 EXIT; true", "trap -- >&1 EXIT; true"),
+    ):
+        got, _ = shell.scripts(shell.lex(command))
+        report(
+            ok=got == shell.lex(expected),
+            line=f"exp {expected!r} got {got}  [scripts  ]  {command!r}",
+        )
+
+
 def time_wrapper_cases(report: Callable[..., None]) -> None:
     """Read time's command word without running either the wrapper or the command."""
     sys.path.insert(0, HOOKS)
@@ -8565,6 +8584,7 @@ def command_cases():
     launcher_cases(report)
     quoted_reserved_cases(report)
     eval_script_cases(report)
+    redirected_script_cases(report)
     startup_source_cases(report)
     time_wrapper_cases(report)
     fsmonitor_ignore_cases(report)
