@@ -140,7 +140,8 @@ function added_lines(d::Diff)
         if startswith(line, "+++ ")
             rest = SubString(line, 5)
             # Git appends a trailing tab to unquoted paths that contain spaces.
-            endswith(rest, '\t') && (rest = SubString(rest, 1, prevind(rest, lastindex(rest))))
+            endswith(rest, '\t') &&
+                (rest = SubString(rest, 1, prevind(rest, lastindex(rest))))
             raw = unquote_git_path(rest)
             path = startswith(raw, "b/") ? raw[3:end] : nothing
         elseif path !== nothing &&
