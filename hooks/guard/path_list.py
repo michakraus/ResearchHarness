@@ -126,6 +126,7 @@ from .shell import (
     Tokens,
     command_word,
     commands,
+    joined,
     lex,
     program,
     readings,
@@ -273,8 +274,8 @@ GLOB_TOTAL = 64 * 1024
 # A name of a glob that stands for any directories below, hidden ones and links included: what a
 # program that reads below adds before its word (on_disk).
 ALL_DEPTHS = chr(0xE003)
-# The words that move the shell to another directory, and a text that holds one of them once its
-# quotes and backslashes (QUOTING) are removed, as in `"c"d` or `c\d`.
+# The words that move the shell to another directory, and a prefilter for them in the shell's
+# joined readings, as in `"c"d` or `c\d`.
 CHANGERS = frozenset({"cd", "pushd", "popd", "chdir"})
 CHANGER = re.compile(r"(?<![\w.-])(?:cd|pushd|popd|chdir)(?![\w.-])")
 QUOTING = re.compile(r"\\\n|[\\'\"]")
@@ -287,7 +288,7 @@ UNPLACED = re.compile(r"[$`*?\[{]|^~|^[-+]\d+$")
 DIRECTORIES = 16
 # A text that lets a wildcard match a leading dot: bash's `dotglob` or `GLOBIGNORE`, zsh's
 # `GLOB_DOTS` in any case and with any underscores, or a zsh glob qualifier that holds `D`; the
-# check reads it in the command with its quotes and backslashes removed (QUOTING).
+# check reads it in the shell's joined readings.
 DOT_OPTIONS = r"(?i:dot_?glob|g_*l_*o_*b_*d_*o_*t_*s|globignore)"
 DOTS = re.compile(DOT_OPTIONS + r"|\((?:#q)?[^()|\s]*D[^()|\s]*\)")
 # The options of DOTS alone, as a startup file names them (startup_dots).
@@ -2152,7 +2153,7 @@ def moves(text: str, level: int = 0, *, homed: bool = True) -> list[str | None]:
     """The directory of each `cd`, `pushd`, `popd` or `chdir` of `text` in any reading, and of each
     text that it runs inside it to NESTING levels (move_target, `homed` passed on), up to the first
     that the check cannot place, None; [None] for a text that names one and that no reading reads."""
-    if CHANGER.search(QUOTING.sub("", text)) is None:
+    if CHANGER.search(joined(text)) is None:
         return []
     read = readings(text, nested=True)
     if read is None:
@@ -2189,11 +2190,11 @@ def directories(command: str, cwd: str | None) -> tuple[str, ...] | None:
     command that can set `HOME` (home_set); or more than DIRECTORIES."""
     if cwd is None:
         return None
-    plain = QUOTING.sub("", command)
+    plain = joined(command)
     if CHANGER.search(plain) is None:
         return (cwd,)
     targets = moves(command, homed=not home_set(command))
-    repeating = REPEATING.search(command) is not None
+    repeating = REPEATING.search(plain) is not None
     cdpath = "CDPATH" in os.environ or "CDPATH" in plain
     found = [cwd]
     for target in targets or [None]:
@@ -3162,10 +3163,10 @@ def check(call: Call, location: str, reading: Reading | None = None) -> Verdict:
     return ruled(call.command, location) if call.action == "shell" else PASS
 
 
-def lettered_dots(command: str) -> bool:
-    """Whether a part of `command` gives zsh's single-letter option `4`, `GLOB_DOTS`, after a word
-    of LETTERED, as in `set -4` or `setopt -x4`, its quotes and backslashes removed (QUOTING)."""
-    for part in PART_BREAK.split(QUOTING.sub("", command)) if "4" in command else ():
+def lettered_dots(text: str) -> bool:
+    """Whether `text`, the shell's joined readings, gives zsh's single-letter option `4`,
+    `GLOB_DOTS`, after a word of LETTERED, as in `set -4` or `setopt -x4`."""
+    for part in PART_BREAK.split(text) if "4" in text else ():
         lettered = False
         for word in part.split():
             if lettered and LETTER_DOTS.fullmatch(word):
@@ -3178,8 +3179,8 @@ def lettered_dots(command: str) -> bool:
 def startup_dots() -> bool:
     """Whether the frontend's shell lets a wildcard match a leading dot before it reads a command:
     a `GLOBIGNORE` in this process's environment, which the shell inherits, or a startup file of a
-    non-interactive shell that names an option of STARTUP_DOTS, its quotes and backslashes removed
-    (QUOTING), or gives `-4` (lettered_dots): the
+    non-interactive shell whose joined readings name an option of STARTUP_DOTS or give `-4`
+    (lettered_dots): the
     file of `$BASH_ENV`, ZSHENV, `~/.zshenv` and `$ZDOTDIR/.zshenv`, and each file that a
     `source` or `.` of one of them names (SOURCE_LINE, sourced), to SOURCED_DEPTH files, each read
     once through `paths.startup_text`. A file that is there and cannot be read counts, and so does
@@ -3205,7 +3206,10 @@ def startup_dots() -> bool:
             continue
         seen.add(file)
         text = paths.startup_text(file)
-        if text is None or STARTUP_DOTS.search(QUOTING.sub("", text)) is not None or lettered_dots(text):
+        if text is None:
+            return True
+        plain = joined(text)
+        if STARTUP_DOTS.search(plain) is not None or lettered_dots(plain):
             return True
         for found in SOURCE_LINE.finditer(text):
             target = sourced(found.group(1))
@@ -3248,13 +3252,12 @@ def denied(call: Call, deny: tuple[Rule, ...], reading: Reading | None = None) -
             return refused
     if call.action != "shell":
         return None
+    plain = joined(call.command)
     disk = Disk(
         by_segment=reading.segment_glob,
         expands=True,
         directories=directories(call.command, call.cwd),
-        dots=DOTS.search(QUOTING.sub("", call.command)) is not None
-        or lettered_dots(call.command)
-        or startup_dots(),
+        dots=DOTS.search(plain) is not None or lettered_dots(plain) or startup_dots(),
         spent=[0],
     )
     disks = {False: disk, True: replace(disk, loose=True)}
