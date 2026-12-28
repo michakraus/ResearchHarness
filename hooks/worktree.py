@@ -528,30 +528,37 @@ def remote_url(value: str) -> bool:
 
 def linked_checkout(dot: Path, top: Path) -> Path:
     """The main checkout `<X>` of the linked worktree whose `.git` file is `dot`: its one line must
-    be `gitdir: <X>/.git/worktrees/<name>`, with `<X>` below `top` and `<X>/.git` a directory that
-    is not a link, and that admin directory must hold `commondir` `../..` and `gitdir` `dot`, as
-    git writes them."""
+    be `gitdir: <X>/.git/worktrees/<name>`, with `<X>` below `top` and no symlinks in the admin
+    path. The admin directory must hold regular files `commondir` with `../..` and `gitdir` with
+    `dot`, as git writes them."""
     line = one_line(dot)
     admin = Path(line.removeprefix("gitdir: "))
     if (
         not line.startswith("gitdir: ")
+        or "\0" in line
         or not admin.is_absolute()
         or ".." in admin.parts
         or admin.parent.name != "worktrees"
         or admin.parent.parent.name != ".git"
     ):
         raise Refusal(f"{dot} holds {line!r}, not `gitdir: <repository>/.git/worktrees/<name>`")
-    repo = admin.parent.parent.parent.resolve()
-    common = repo / ".git"
+    repo = admin.parent.parent.parent
     if repo == top or not repo.is_relative_to(top):
         raise Refusal(f"{dot} names the repository {repo}, which is not below {top}")
-    if common.is_symlink() or not common.is_dir():
-        raise Refusal(f"{common}, which {dot} names, is not a directory")
-    admin = common / "worktrees" / admin.name
-    if one_line(admin / "commondir") != "../..":
-        raise Refusal(f"{admin / 'commondir'} does not hold `../..`, as git writes it")
-    if one_line(admin / "gitdir") != str(dot):
-        raise Refusal(f"{admin / 'gitdir'} does not name {dot}")
+    # Git resolves ../.. from the physical admin directory, including in worktree remove's
+    # status subprocess. Require it to lead back to the same .git whose config we check.
+    try:
+        physical = admin.resolve(strict=True)
+    except OSError as err:
+        raise Refusal(f"{admin} cannot be resolved: {err}") from None
+    if physical != admin or not admin.is_dir():
+        raise Refusal(f"{admin} is not a directory with a symlink-free path")
+    for name, expected in (("commondir", "../.."), ("gitdir", str(dot))):
+        entry = admin / name
+        if not entry.is_file(follow_symlinks=False):
+            raise Refusal(f"{entry} is not a regular file")
+        if one_line(entry) != expected:
+            raise Refusal(f"{entry} does not hold {expected!r}, as git writes it")
     return repo
 
 

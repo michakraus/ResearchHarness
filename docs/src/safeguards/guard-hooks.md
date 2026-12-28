@@ -1016,9 +1016,11 @@ the remove of a worktree that holds a `.githooks` or a `.claude` can finish.
 **The hook finds the repository by reading files, before any `git` runs.** The directory, `cwd`
 or the worktree to remove, must lie below `~/Research`. The first `.git` above it must be a
 directory, or the `.git` file of a linked worktree, `gitdir: <repository>/.git/worktrees/<name>`,
-whose admin directory holds `commondir` `../..` and `gitdir` that names the worktree, as git
-writes them. A `.git` that is a symbolic link is refused, and so is a worktree path that is a
-symbolic link. A worktree made with `--relative-paths`, or in a repository or git config with
+whose admin directory holds regular files `commondir` with `../..` and `gitdir` naming the
+worktree, as git writes them. Symlinks in the admin path or either metadata file are refused,
+so Git resolves `../..` to the same `.git` directory whose config the hook checks.
+A symlink at `.git` or at the worktree path is also refused.
+A worktree made with `--relative-paths`, or in a repository or git config with
 `worktree.useRelativePaths=true`, is refused, even one the hook made itself; leave the setting
 off. A repository whose `.git` holds a `commondir` is refused too, because git would read the
 config of the directory that it names. `git` then runs only in the main checkout, and every `git`
