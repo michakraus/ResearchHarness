@@ -7909,7 +7909,7 @@ def eval_script_cases(report: Callable[..., None]) -> None:
     ):
         got = [
             simple.words
-            for simple in shell.builtin_commands(shell.scripts(shell.lex(command)))
+            for simple in shell.builtin_commands(shell.scripts(shell.lex(command))[0])
             if simple.words[0] != "eval"
         ]
         report(ok=got == expected, line=f"exp {expected} got {got}  [eval     ]  {command!r}")
