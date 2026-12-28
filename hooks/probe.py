@@ -6667,6 +6667,44 @@ def agy_handler_cases(report: AgyReport, fixture: AgyFixture, home: str) -> None
         )
 
 
+def agy_link_cases(report: AgyReport) -> None:
+    """The path list checks both the requested name and the target of an existing link."""
+    sys.path.insert(0, HOOKS)
+    try:
+        path_list: Any = importlib.import_module("guard.path_list")
+        contract: Any = importlib.import_module("guard.contract")
+    finally:
+        sys.path.remove(HOOKS)
+    tree = pathlib.Path(FIXTURE.name, "path-links")
+    (tree / "data" / "child").mkdir(parents=True)
+    (tree / "scan").mkdir()
+    (tree / "data" / "private.key").touch()
+    (tree / "data" / "private.log").touch()
+    (tree / "data" / "public.txt").touch()
+    (tree / "document.txt").symlink_to("data/private.key")
+    (tree / "restricted.key").symlink_to("data/public.txt")
+    (tree / "public.txt").symlink_to("data/public.txt")
+    (tree / "folder").symlink_to("data/child")
+    (tree / "scan" / "match.txt").symlink_to("../data/private.key")
+    deny = tuple(
+        (rule, path_list.rule(rule), path_list.literal_prefix(rule).lower())
+        for rule in ("**/*.key", str(tree.resolve() / "data" / "private.log"))
+    )
+    for label, action, command, operands, expected in (
+        ("direct target", "read", "", ("document.txt",), "private.key"),
+        ("parent after link", "read", "", ("folder/../private.log",), "private.log"),
+        ("original name", "read", "", ("restricted.key",), "restricted.key"),
+        ("allowed target", "read", "", ("public.txt",), None),
+        ("shell operand", "shell", "cat document.txt", (), "private.key"),
+        ("shell operand after a move", "shell", "cd scan && cat match.txt", (), "private.key"),
+        ("shell glob", "shell", "cat doc*.txt", (), "private.key"),
+        ("program pattern", "shell", "fd -F atch.tx scan", (), "command's own pattern reaches it"),
+    ):
+        got = path_list.denied(contract.Call(action, command, operands, str(tree), "main"), deny)
+        ok = got is None if expected is None else got is not None and expected in got
+        report(ok=ok, line=f"exp {expected} got {got}  [agy-links] {label}")
+
+
 def agy_walk_cases(report: AgyReport) -> None:
     """The walks of the program globs of one call list at most `WALKS` times `WALKED` entries, and
     one listing more: with `WALKED` at 40, the walks of `rg` with 20 globs in a tree of 30 names
@@ -6855,6 +6893,7 @@ def agy_cases() -> tuple[int, int]:
     agy_timed_cases(report, home)
     agy_work_cases(report, home)
     agy_rules_cases(report, home)
+    agy_link_cases(report)
     agy_walk_cases(report)
     agy_handler_cases(report, fixture, home)
     agy_unit_cases(report, home)
