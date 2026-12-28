@@ -8490,6 +8490,34 @@ def mib_cases():
     return total, wrong
 
 
+def startup_source_cases(report: Callable[..., None]) -> None:
+    """Check startup source resolution without running a shell or reading real startup files."""
+    path_list = importlib.import_module("guard.path_list")
+    startup = "/fixture/startup"
+    for argument, expected_path, inner, expected_dots in (
+        ('"/fixture/shell options"', "/fixture/shell options", "shopt -s dotglob\n", True),
+        (r"/fixture/shell\ options; true", "/fixture/shell options", "export X=1\n", False),
+        ('"$HOME/shell options"', "/fixture/shell options", "export X=1\n", False),
+        ('"/fixture/shell options', None, "", True),
+    ):
+        files = {startup: f"source {argument}\n", "/fixture/.zshenv": ""}
+        if expected_path is not None:
+            files[expected_path] = inner
+        with (
+            mock.patch.dict(os.environ, {"BASH_ENV": startup}, clear=True),
+            mock.patch.multiple(path_list, HOME="/fixture", ZSHENV=()),
+            mock.patch.object(path_list.paths, "startup_text", side_effect=files.get) as read,
+        ):
+            dots = path_list.startup_dots.__wrapped__()
+        targets = [
+            call.args[0] for call in read.call_args_list if call.args[0] not in (startup, "/fixture/.zshenv")
+        ]
+        report(
+            ok=dots == expected_dots and targets == ([] if expected_path is None else [expected_path]),
+            line=f"exp {expected_path!r}, dots={expected_dots} got {targets!r}, dots={dots}  [startup  ]",
+        )
+
+
 def fsmonitor_ignore_cases(report: Callable[..., None]) -> None:
     """`git check-ignore` probes disable `core.fsmonitor` before `-C`."""
     sys.path.insert(0, HOOKS)
@@ -8537,6 +8565,7 @@ def command_cases():
     launcher_cases(report)
     quoted_reserved_cases(report)
     eval_script_cases(report)
+    startup_source_cases(report)
     time_wrapper_cases(report)
     fsmonitor_ignore_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
