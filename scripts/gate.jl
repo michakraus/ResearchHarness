@@ -110,7 +110,13 @@ function scan_hits(code, out, err)
     occursin("No ast-grep project configuration", err) &&
         return "no sgconfig.yml in the repository or a directory above it"
     code in (0, 1) || return "ast-grep exited with status $code"
-    any(m -> parse(Int, m[1]) > 0, eachmatch(r"appliedRuleCount=(\d+)", err)) ||
+    occursin(r"^ERROR:"m, err) &&
+        return "ast-grep could not read a file of the range"
+    (occursin(r"^sg: entity\|file\|.*: skipped="m, err) ||
+     any(m -> parse(Int, m[1]) > 0, eachmatch(r"skippedFileCount=(\d+)", err))) &&
+        return "ast-grep skipped a file of the range"
+    counts = [parse(Int, m[1]) for m in eachmatch(r"appliedRuleCount=(\d+)", err)]
+    (!isempty(counts) && all(>(0), counts)) ||
         return "ast-grep applied no rule to the files of the range"
     hits = [Hook.hit(JSON, l) for l in split(out, '\n'; keepempty = false)]
     return any(isnothing, hits) ? "its output is not one JSON object per line" : hits

@@ -112,6 +112,22 @@ end
     @test no_verdict(Gate.scan_hits(128 + 9, "", ""), "status 137")
     @test no_verdict(Gate.scan_hits(0, "", "sg: entity|file|src/a.jl: appliedRuleCount=0\n"), "applied no rule")
     @test no_verdict(Gate.scan_hits(0, "", ""), "applied no rule")
+    @test no_verdict(
+        Gate.scan_hits(0, "", "sg: entity|file|src/a.jl: appliedRuleCount=5\nsg: entity|file|src/big.jl: skipped=fileTooLarge\nsg: summary|file: scannedFileCount=2,skippedFileCount=1\n"),
+        "skipped a file",
+    )
+    @test no_verdict(
+        Gate.scan_hits(0, "", "sg: entity|file|src/a.jl: appliedRuleCount=5\nsg: summary|file: scannedFileCount=2,skippedFileCount=1\n"),
+        "skipped a file",
+    )
+    @test no_verdict(
+        Gate.scan_hits(0, "", "ERROR: src/missing.jl: No such file or directory\nsg: entity|file|src/a.jl: appliedRuleCount=5\n"),
+        "could not read",
+    )
+    @test no_verdict(
+        Gate.scan_hits(0, "", "sg: entity|file|src/a.jl: appliedRuleCount=5\nsg: entity|file|src/b.jl: appliedRuleCount=0\n"),
+        "applied no rule",
+    )
     @test no_verdict(Gate.scan_hits(1, "$line\nno JSON\n", applied), "not one JSON object per line")
     # exits 0 and 1 give a verdict
     @test Gate.scan_hits(0, "", applied) == [] && length(Gate.scan_hits(1, "$line\n$line\n", applied)) == 2

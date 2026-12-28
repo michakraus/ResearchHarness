@@ -666,5 +666,21 @@ const CODE = "src/Fixture.jl" => "module Fixture\n\n# A comment.\nf(x) = 2x\n\ne
         m = Module()
         Base.include(m, SCRIPT)
         @test isdefined(m, :range_stages) && isdefined(m, :staged_stages)
+
+        @testset "added_lines preserves prefixes, spaces and quoted paths" begin
+            repo, env = fixture([
+                Dict(
+                    "src/a\"b.jl" => "x = 1\ny = 2\n",
+                    "src/a b.jl" => "z = 3\n",
+                ) => "special filenames",
+            ])
+            run(pipeline(setenv(`git -C $repo config diff.noprefix true`, env); stdout = devnull))
+            got = cd(repo) do
+                withenv(env...) do
+                    Base.invokelatest(m.added_lines, Base.invokelatest(m.range_diff, "main", "topic"))
+                end
+            end
+            @test got == Dict("src/a\"b.jl" => [1:2], "src/a b.jl" => [1:1])
+        end
     end
 end
