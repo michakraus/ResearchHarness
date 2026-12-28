@@ -1497,6 +1497,12 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log --format=\"%h"}, "decision": "force_ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "julia --version", "BypassSandbox": true}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status", "BypassSandbox": false}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git difftool --extcmd", "BypassSandbox": true}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C x fetch --upload-pack"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status && git fetch --upload-p"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git pull -- origin --upload-pack"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git fetch --prune origin"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log --oneline -- --extcmd"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ../.netrc", "Cwd": "."}, "workspace": "@@AGYHOME@@/sub", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .netrc", "Cwd": "~"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .ne*"}, "workspace": "@@AGYHOME@@", "decision": "deny", "bypass": null}

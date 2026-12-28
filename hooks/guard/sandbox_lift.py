@@ -18,8 +18,8 @@ The other screens keep inside a command that the rule lifts but whose program is
 reads: a `#` anywhere in the line, which PLAIN admits only inside quotes, kept inside so that no
 reading of a comment can differ from a shell's; a part that `exposed` or `path_screened` refuses;
 an assignment or a path in front of a program, unless the part is a `cd` to the working directory;
-and a git option before the subcommand that takes a value, `-C` aside, or `--config-env`, which
-can name a program to run or another repository.
+and a Git subcommand or option outside the lift allowlist. Git can select a program to run
+through its own arguments even when the shell sees only a plain Git call.
 
 One more line is lifted, which Claude Code's rule keeps inside: the installed worktree hook's
 `add <name>` or `remove <path>` (`worktree_call`), so that Antigravity can make and remove a
@@ -45,11 +45,12 @@ define such a function, and the lift must not apply.
 """
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 from .contract import PASS, Call, Verdict
 from .paths import Place, place
-from .sandbox_semantics import TAKES_VALUE, exposed, into_cwd, part_head, parts, path_screened, top_level
+from .sandbox_semantics import exposed, into_cwd, part_head, parts, path_screened, top_level
 from .shell import Tokens, readings
 
 # A command line that sh, bash and zsh split into the same commands: commands joined by `&&`, `||`,
@@ -60,9 +61,48 @@ from .shell import Tokens, readings
 WORD = r"""(?:2>&1|(?:[A-Za-z0-9_./:@%+,=~^-]|'[^'\x00\x80-\U0010ffff]*'|"[^"$`\\!\x00\x80-\U0010ffff]*")+)"""
 COMMAND = rf"{WORD}(?:[ \t]+{WORD})*"
 PLAIN = re.compile(rf"[ \t]*{COMMAND}(?:[ \t]*(?:&&|\|\||;|\|)[ \t]*{COMMAND})*[ \t]*")
-# The git options before the subcommand that keep a command inside: each that takes a value but
-# `-C`, and `--config-env`.
-VALUED = (TAKES_VALUE - {"-C"}) | {"--config-env"}
+# Only exact option spellings are lifted. In particular, don't guess how Git interprets
+# an abbreviated long option, a short option cluster or an unrecognized subcommand.
+GIT_GLOBAL = frozenset({"-P", "--no-pager", "--no-optional-locks", "--no-replace-objects"})
+GIT_TRANSPORT = frozenset({"fetch", "pull", "push"})
+GIT_FLAGS = {
+    "add": "-n --dry-run -u --update -v --verbose",
+    "branch": "-a --all -r --remotes -v -vv --verbose --list --show-current",
+    "checkout": "--detach",
+    "cherry-pick": "--continue --abort --skip --quit -x -n --no-commit",
+    "commit": "-a --all --amend --no-edit --dry-run -s --signoff",
+    "diff": "--cached --staged --stat --shortstat --name-only --name-status --check --no-ext-diff",
+    "fetch": "--all --prune -p --tags --no-tags --dry-run",
+    "log": "--oneline --graph --all --decorate --no-decorate --stat --name-only --name-status",
+    "merge": "--ff --ff-only --no-ff --no-edit --no-commit --abort --continue",
+    "pull": "--ff-only --no-rebase --rebase",
+    "push": "--dry-run --set-upstream -u --force-with-lease --tags",
+    "rebase": "--continue --abort --skip --quit",
+    "reset": "--soft --mixed",
+    "restore": "--staged -S --worktree -W",
+    "rev-parse": "--show-toplevel --is-inside-work-tree --show-prefix --git-dir --verify --short",
+    "show": "--stat --oneline --name-only --name-status",
+    "status": "-s --short -b --branch --porcelain --show-stash",
+    "switch": "--detach",
+}
+# Options that take a separate value, and options that accept a value via '='.
+GIT_VALUE = {
+    "checkout": "-b",
+    "commit": "-m --message -F --file",
+    "log": "-n --max-count",
+    "merge": "-m",
+    "restore": "-s --source",
+    "switch": "-c",
+}
+GIT_ATTACHED = {
+    "commit": "--message --file",
+    "diff": "--diff-filter",
+    "log": "--format --pretty --max-count",
+    "push": "--force-with-lease",
+    "rev-parse": "--short",
+    "show": "--format --pretty",
+    "status": "--porcelain --untracked-files",
+}
 LIFT = Verdict("pass", sandbox="lift")
 # The one argument of a lifted worktree hook call: a branch name or a path of plain characters,
 # which no shell expands.
@@ -93,6 +133,42 @@ def worktree_call(command: str) -> bool:
     return re.fullmatch(line, command) is not None
 
 
+def git_options_allowed(subcommand: str, words: Iterator[str]) -> bool:
+    """Check every option before the end-of-options marker."""
+    flags = GIT_FLAGS[subcommand].split()
+    valued = GIT_VALUE.get(subcommand, "").split()
+    attached = GIT_ATTACHED.get(subcommand, "").split()
+    for argument in words:
+        if argument == "--":
+            # Git pull can forward positionals to fetch without preserving this marker.
+            return subcommand not in GIT_TRANSPORT or all(not word.startswith("-") for word in words)
+        if not argument.startswith("-") or argument in flags or argument == "-":
+            continue
+        option, equals, _ = argument.partition("=")
+        if equals and option in attached:
+            continue
+        # Never skip another option or the end-of-options marker as a value.
+        if argument in valued and (value := next(words, "")) and not value.startswith("-"):
+            continue
+        return False
+    return True
+
+
+def git_lifted(arguments: list[str]) -> bool:
+    """Whether the Git invocation uses a known subcommand and approved options."""
+    if arguments in (["--version"], ["-v"]):
+        return True
+    words = iter(arguments)
+    for word in words:
+        if word == "-C":
+            directory = next(words, "")
+            if not directory or directory.startswith("-"):
+                return False
+        elif word not in GIT_GLOBAL:
+            return word in GIT_FLAGS and git_options_allowed(word, words)
+    return False
+
+
 def lifted(command: str, tokens: Tokens, cwd: Place | None) -> bool:
     """Whether the rule lifts the reading `tokens` of `command`, and no screen of a reading applies."""
     classified = top_level(tokens, cwd)
@@ -105,14 +181,7 @@ def lifted(command: str, tokens: Tokens, cwd: Place | None) -> bool:
         head, arguments = part_head(words)
         if words[0] != head and not into_cwd(head, arguments, cwd):
             return False
-    for head, arguments in heads:
-        index = 0
-        while head == "git" and index < len(arguments) and arguments[index].startswith("-"):
-            option = arguments[index]
-            if option in VALUED or option.startswith(tuple(name + "=" for name in VALUED)):
-                return False
-            index += 2 if option in TAKES_VALUE else 1
-    return True
+    return all(head != "git" or git_lifted(arguments) for head, arguments in heads)
 
 
 def check(call: Call) -> Verdict:
