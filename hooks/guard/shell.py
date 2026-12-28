@@ -148,6 +148,12 @@ WRAPPERS = {
     "rtk": Wrapper(),
 }
 
+# GNU time accepts unique prefixes of its long options. Apple's time also accepts -l
+# and uses -h for human-readable output; only -o takes a value in its short options.
+TIME_LONG_VALUE = ("format", "output")
+TIME_LONG_FLAG = ("append", "portability", "quiet", "verbose", "help", "version")
+TIME_SHORT_FLAG = frozenset("ahlpqvV")
+
 # An operator of a redirection, whose target is the next word: `>`, `>>`, `<`, `<<`, `<<<`, `<>`,
 # `>&`, `<&`, `>|`, `&>`, `&>>`. A process substitution `<(` or `>(` is none.
 REDIRECTION = re.compile(r"&>>?|[<>]{1,3}[&|]?")
@@ -815,18 +821,58 @@ def after_wrapper(words: list[str], at: int, wrapper: Wrapper) -> int | None:
     return at + wrapper.operands
 
 
+def after_time(words: list[str], at: int) -> int | None:
+    """Read the option prefix of external time (also accepts the shell keyword's -p).
+
+    A value can be attached or in the next word, even when that word starts with a dash.
+    Return None for an unrecognised option rather than guessing where the command starts.
+    """
+    at += 1
+    while at < len(words):
+        word = words[at]
+        if word == "--":
+            return at + 1
+        if word == "-" or not word.startswith("-"):
+            break
+        if word.startswith("--"):
+            name, equals, _ = word[2:].partition("=")
+            if name and any(option.startswith(name) for option in TIME_LONG_VALUE):
+                at += 1 if equals else 2
+            elif name and not equals and any(option.startswith(name) for option in TIME_LONG_FLAG):
+                at += 1
+            else:
+                return None
+        else:
+            at += 1
+            for index, flag in enumerate(word[1:], start=1):
+                if flag in "fo":
+                    at += index == len(word) - 1
+                    break
+                if flag not in TIME_SHORT_FLAG:
+                    return None
+    return at
+
+
 def command_word(words: list[str]) -> int | None:
     """The index of the command word of the simple command `words`, or None when it runs nothing:
     the first word after the reserved words of RESERVED, the assignments, and each wrapper of
-    WRAPPERS with its options and operands, as in `env X=1 sudo -u u git`."""
+    WRAPPERS with its options and operands, as in `env X=1 sudo -u u git`. Keep `time`
+    itself if its options cannot be read."""
     at = 0
     while at < len(words):
         if words[at] in RESERVED or ASSIGNMENT.match(words[at]):
             at += 1
             continue
-        wrapper = WRAPPERS.get(program(words[at]))
+        head = program(words[at])
+        wrapper = WRAPPERS.get(head)
         if wrapper is None:
             return at
+        if head == "time":
+            found = after_time(words, at)
+            if found is None:
+                return at
+            at = found
+            continue
         found = after_wrapper(words, at, wrapper)
         if found is None:
             return None
