@@ -5,6 +5,7 @@ import os
 import re
 import stat
 import sys
+import tomllib
 from collections.abc import Generator
 from pathlib import Path
 from typing import BinaryIO, TypedDict, cast
@@ -44,11 +45,6 @@ def regular(parent: int, name: str) -> BinaryIO:
 
 def copy_manifest(repo: Path, path: Path) -> None:
     """Seed only an absent manifest, without following links or reopening the checked bytes."""
-    try:
-        import tomllib  # noqa: PLC0415 -- older Python still creates the worktree
-    except ImportError:
-        print("worktree hook: no Manifest.toml copied: this Python has no tomllib", file=sys.stderr)
-        return
     try:
         try:
             with directory(repo) as repo_fd, regular(repo_fd, "Manifest.toml") as source:
