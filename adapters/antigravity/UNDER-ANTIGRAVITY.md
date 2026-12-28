@@ -25,3 +25,7 @@ The `Agent` tool is `invoke_subagent` here, with the agent's name as `TypeName` 
 ## pr
 
 **Your caller opens the pull request.** `gh pr create` and `gh pr edit` can need a grant. Where the text below says to open a pull request or to replace its body, do everything before it: stage, commit, push the branch, and write the body file. Then return one command to your caller in your report, with the body file's absolute path after `--body-file`: where the branch has a draft or an open pull request, `gh pr edit <NN> --repo <owner>/<repo>`, and where it has none, `gh pr create` with `--repo <owner>/<repo>` first and `--title '<title>'`. Name `gh pr edit for the caller` or `gh pr create for the caller` as the blocker of your verdict, and stop. The caller runs it.
+
+## git
+
+**Run `git -C <worktree> …` as the whole line.** Antigravity's guard lifts `git` out of the sandbox only when the line holds no pipe, no redirection, no `cd` and none of the refused characters: a `#` or a non-ASCII character anywhere, a `$`, `!`, backtick or backslash outside single quotes, or a glob or brace outside quotes. Use the options of `git` to shorten its output. Where the text below says `git archive <base> | tar`, read the files of the base with `git -C <worktree> show <ref>:<path>`. This rule replaces each `cd <worktree> && git …` and each "never `git -C`" of the text below.

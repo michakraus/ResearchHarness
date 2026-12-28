@@ -50,9 +50,10 @@ USAGE = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens
 
 TEXT = (
     "Context: {k}k tokens, above the hand-off mark of {mark}k. Each model call reads the whole "
-    "context again. Finish the current step, and start no new body of work in this session. Write "
-    "the state of the work where the work lives: the task file, or a hand-off note. Then propose a "
-    "new session with a short brief that names that file, and stop."
+    "context again. A session that dispatches parts writes the state where the work lives — the "
+    "task file or a hand-off note — and starts a new session itself without asking, with a short "
+    "brief that names that file. A session with one task finishes it in place and starts no new "
+    "body of work."
 )
 
 

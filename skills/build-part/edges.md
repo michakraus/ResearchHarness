@@ -777,8 +777,8 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
   stability decision means, and a fixture in `docs/test/` that a page generator calls still
   asserted the old meaning. The suite stayed green, the critic passed the head, and only CI's
   Documenter run failed. Where the diff changes a function that a docs generator or a test under
-  `docs/` calls, run the docs build, its tests included, on the head before the critic, and count
-  a PASS without it as an open gate (R4 verify 2, *a Runge–Kutta diagnostics plan*)
+  `docs/` calls, check the pull request's Documentation workflow, its tests included, and count a
+  PASS without that run as an open gate (R4 verify 2, *a Runge–Kutta diagnostics plan*)
 - **a wrapper that widens coordinate or derivative-order arguments and forwards them unchanged:** an
   evaluator on `(x::Real, y::Real)` or `d::NTuple{2, Integer}` throws `MethodError` on `(0, 0.5f0)`
   or `(Int32(1), Int32(0))` when the inner routine needs one coordinate type or `Int` orders. Call
@@ -1630,7 +1630,8 @@ neighbour of the last one. Decide the design before the build, in *Decided at th
 - a `[compat]` bump of a dependency whose docstrings the manual renders through `@docs` or
   `@autodocs`: the new version's docstrings bring their own `@ref` links, and a target that the
   manual does not render fails the build where `:cross_references` is a hard error, while the
-  suite stays green. Run the docs build on such a head, and link to the owner's manual through
+  suite stays green. Check the pull request's Documentation workflow on such a head (or build the
+  docs in any session other than `julia-builder`), and link to the owner's manual through
   `InterLinks` and an explicit `ExternalFallbacks` entry with `automatic = false`, not through
   more `@docs` entries, which pull in the owner's API link by link (R2 verify 2, the plan that adds
   order and stability diagnostics to the tableau package)

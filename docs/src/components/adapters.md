@@ -643,9 +643,9 @@ A case of `harness test` fails when the file has more than 5,632 bytes, the budg
 
 The text of the "Under Antigravity" section that the Antigravity adapter puts before the body of
 an agent. The file has one level-2 section for each mechanism: `intro`, `skills`, `worktree`,
-`agent`, `background`, `mcp` and `pr`. `render_agent` takes `intro`, then the section of each
-mechanism that the agent uses: preloaded skills, worktree isolation, the `Agent` tool, a
-`run_in_background` in the body, a Kaimon tool, or a body that says to open a pull request. In
-`skills`, `{skills}` becomes the names of the agent's skills. An agent that uses none of these
-mechanisms gets no section. When a section that the adapter needs is missing, the install exits
-with status 2.
+`agent`, `background`, `mcp`, `pr` and `git`. `render_agent` takes `intro`, then the section of
+each mechanism that the agent uses: preloaded skills, worktree isolation, the `Agent` tool, a
+`run_in_background` in the body, a Kaimon tool, a body that says to open a pull request, or the
+shell tool. In `skills`, `{skills}` becomes the names of the agent's skills. An agent that uses
+none of these mechanisms gets no section. When a section that the adapter needs is missing, the
+install exits with status 2.
