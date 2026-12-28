@@ -4,8 +4,8 @@ The check follows the working directory through each `cd` of the command and res
 operand. A `cd` that can fail, and one that one shell runs as its own and another in a child,
 leave either directory, and the check reads the commands after it in both (`moved_to`). A sure
 `cd` (`shell.flow`) leaves only the new one up to the end of its scope: the rest of its `&&`
-list, every command after an outermost `cd x || exit`, or the `then` of `if cd x`. A `popd` returns to the
-directory before its `pushd`, and a `pushd` alone swaps the two (`moved_by`). Past DIRECTORIES,
+list, every command after an outermost `cd x || exit`, or the `then` of `if cd x`. Plain `pushd`
+and `popd` follow the known part of the directory stack (`moved_by`). Past DIRECTORIES,
 the check reads the first directory and an unknown one. A recursive `rm` of a relative operand
 after a `cd` to a directory that the check cannot know asks, and so does one whose operands need
 more than EXTRA further resolutions (TOO_MANY). The body of each command substitution, also one
@@ -86,9 +86,8 @@ worktree, `~/Research/.worktrees/<name>/`, and below `~/Research/.scratch/`.
 UNREADABLE = "rm-scope could not read a command that mentions rm or merge."
 
 UNKNOWN_DIRECTORY = (
-    "`{segment}` removes a relative path after a `cd` to a directory that the check cannot know, "
-    "such as `cd $X` or `cd -`, or after more `cd`s that can fail than the check follows, so it "
-    "cannot tell what the removal reaches. Join each `cd` with `&&`."
+    "`{segment}` removes a relative path, but the check cannot determine the working directory. "
+    "Use an absolute removal path or enter a known directory with `cd <dir> &&`."
 )
 
 TOO_MANY = (
@@ -318,22 +317,36 @@ def moved_to(simple: Simple, cwds: list[Cwd], *, sure: bool) -> list[Cwd]:
 
 
 def moved_by(simple: Simple, cwds: list[Cwd], stack: list[list[Cwd]], *, sure: bool) -> list[Cwd]:
-    """The directories after the `cd`, `pushd` or `popd` `simple` from `cwds` (`moved_to`), with
-    the stack of `pushd` in `stack`. A `pushd` with no operand swaps the top two directories of the
-    stack, and a `popd` returns to the top one; with no `pushd` before it in the command, the
-    directory cannot be known. A child's `pushd` or `popd` leaves both as they were."""
+    """Track the working directory and the known top of the saved directory stack."""
     head = program(simple.words[0])
     if head == "cd" or simple.runs == "child":
         return moved_to(simple, cwds, sure=sure)
-    unknown: list[Cwd] = [None]
-    if head == "popd":
-        return stack.pop() if stack else unknown
-    if len(simple.words) == 1:
-        top = stack.pop() if stack else unknown
-        stack.append(cwds)
-        return top if sure else distinct([*top, *cwds])
-    stack.append(cwds)
-    return moved_to(simple, cwds, sure=sure)
+
+    arguments = simple.words[1:]
+    if head == "popd" and arguments == ["-n"]:
+        # Bash removes a saved entry; zsh can leave the stack alone. Neither changes cwd.
+        stack.clear()
+        return cwds
+    if not arguments:
+        moved: list[Cwd] = stack.pop() if stack else [None]
+        if not sure:
+            stack.clear()
+            return distinct([*moved, *cwds])
+        if head == "pushd":
+            stack.append(cwds)
+        return moved
+    if head == "pushd" and len(arguments) == 1:
+        target = expand(arguments[0])
+        if target and not target.startswith(("-", "+")) and not GLOB.intersection(target):
+            if sure:
+                stack.append(cwds)
+            else:
+                stack.clear()
+            return moved_to(simple, cwds, sure=sure)
+
+    # Indexed forms, expansions and options can change both cwd and the stack.
+    stack.clear()
+    return [None]
 
 
 def distinct(cwds: list[Cwd]) -> list[Cwd]:
@@ -385,25 +398,35 @@ def note(reached: list[Cwd] | None, cwds: list[Cwd]) -> None:
         reached[:] = distinct([*reached, *cwds])
 
 
+def rejoin(cwds: list[Cwd], returning: list[list[Cwd]], stack: list[list[Cwd]]) -> list[Cwd]:
+    """Restore possible directories at a scope boundary, where the stack may also differ."""
+    for before in returning:
+        stack.clear()
+        cwds = distinct([*cwds, *before])
+    return cwds
+
+
 def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
     """The verdict on one reading of the command, with each directory where a part of it can run
     added to `reached` (note): each simple command from its command word on (`shell.commands`), so
     also an `rm` behind `sudo`, `env` or `then`, or spelled `RM`. A `cd` moves the directory as
     `moved_to` reads it, and each command after it is read in each directory where it can run:
-    after a sure move (`shell.flow`), the directories before it come back where its scope ends. A
-    `popd` returns to the directories before its `pushd`, or to one that the check cannot know. A
-    recursive `rm` of a relative operand in a directory that the check cannot know asks, and so does
-    one whose operands, read in every such directory, would take more than EXTRA resolutions
-    besides one per operand: it is then read only where every `cd` succeeded."""
+    after a sure move (`shell.flow`), the directories before it come back where its scope ends.
+    `moved_by` tracks the directory stack. A recursive `rm` of a relative operand in an unknown
+    directory asks, as does one whose operands would take more than EXTRA resolutions besides
+    one per operand: it is then read only where every `cd` succeeded."""
     cwds: list[Cwd] = [cwd]
     stack: list[list[Cwd]] = []
     unknown, extra = None, 0
     simples = builtin_commands(tokens)
-    plan = flow(simples)
+    plan = flow(simples, track_popd=True)
     returning: dict[int, list[list[Cwd]]] = {}
+    depth = 0
     for index, simple in enumerate(simples):
-        for before in returning.pop(index, []):
-            cwds = distinct([*cwds, *before])
+        if simple.depth != depth:
+            stack.clear()
+            depth = simple.depth
+        cwds = rejoin(cwds, returning.pop(index, []), stack)
         note(reached, cwds)
         words = simple.words
         head = program(words[0])

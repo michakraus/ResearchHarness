@@ -446,7 +446,11 @@ there takes no `fi` from an `if` around it, and no `cd` there is sure. A `cd` in
 loop is read as one move, though it runs once for each pass, as in `repeat 2 cd ..` (K216). A
 `;` inside a `{ … }` group, an `if`, a loop or a `case`, and a backtick, end the `&&` list early
 (K211). A `popd` returns to the directory before the matching `pushd`, and a `pushd` with no
-operand swaps the top two directories. The check follows at most 4 directories; past that, it
+operand swaps the top two directories, when the saved directory is known. A `popd -n` leaves the
+working directory in place and discards the check's stack history, since Bash and zsh can leave
+different stacks. Other directory stack options and indexed forms leave the working directory
+unknown. A plain `popd` that can fail also leaves the previous directory possible. The check
+follows at most 4 directories; past that, it
 reads the commands after the last `cd` in the first directory and in an unknown one. In a
 nesting such as `cd x && (cd y && (…` whose scopes take more than 65,536 commands to read, the
 check reads the outer `cd`s as ones that can fail. The body of each command substitution that the

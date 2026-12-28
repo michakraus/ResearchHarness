@@ -888,7 +888,7 @@ def in_group(before: str, then: str) -> bool:
     return before.rstrip("\n")[-1:] in ("(", "|") and then[:1] in (")", "|")
 
 
-def sure_kind(simples: list[Simple], index: int, outer: list[bool]) -> Sure | None:
+def sure_kind(simples: list[Simple], index: int, outer: list[bool], *, track_popd: bool) -> Sure | None:
     """How the commands after the `cd` or `pushd` `simples[index]` run only where it moved to, or
     None when they can run where the shell was. The shell runs it as its own (`Runs`), no `!`
     before it turns its failure into success, as in `! cd x && y`, and no `||`, `|` or backtick
@@ -904,7 +904,8 @@ def sure_kind(simples: list[Simple], index: int, outer: list[bool]) -> Sure | No
     after which zsh may close a group (`Simple.shut`), as in `repeat 0 { true; cd x } && y`,
     where the group may never run, and bash's `cd` fails."""
     simple = simples[index]
-    moves = program(simple.words[0]) in ("cd", "pushd") and DEFINED not in simple.lead
+    movers = ("cd", "pushd", "popd") if track_popd else ("cd", "pushd")
+    moves = program(simple.words[0]) in movers and DEFINED not in simple.lead
     if simple.runs != "shell" or "!" in simple.lead or not moves or simple.shut:
         return None
     if index > 0:
@@ -1080,7 +1081,7 @@ def in_background(simples: list[Simple], starts: set[int]) -> set[int]:
 SCAN_STEPS = 65536
 
 
-def flow(simples: list[Simple]) -> Flow:
+def flow(simples: list[Simple], *, track_popd: bool = False) -> Flow:
     """The `Flow` of `simples`: for each `cd` or `pushd`, whether it is sure (`sure_kind`) and the
     index where that ends (`scope_end`, `if_ends`), from the last command to the first, so that
     each move reuses the end of the next one of its kind in as many parentheses. Once the `list`
@@ -1088,7 +1089,9 @@ def flow(simples: list[Simple]) -> Flow:
     as one that can fail, which only makes the checks read more directories. An `exit` move whose
     list a `&` puts in the background (`in_background`) can fail too."""
     outer = outermost(simples)
-    kinds: list[Sure | None] = [sure_kind(simples, index, outer) for index in range(len(simples))]
+    kinds: list[Sure | None] = [
+        sure_kind(simples, index, outer, track_popd=track_popd) for index in range(len(simples))
+    ]
     if "exit" in kinds:
         # The `exit` after each `exit` move starts its list, so `background` holds only those.
         background = in_background(simples, {index + 1 for index, kind in enumerate(kinds) if kind == "exit"})
