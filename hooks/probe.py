@@ -7140,6 +7140,8 @@ def fixture():
     # A link in a scratch zone to a guarded directory: a recursive `rm` of the link removes the link,
     # and of the link with a trailing `/` the directory.
     pathlib.Path(SCRATCH, "link-out").symlink_to("/")
+    pathlib.Path(SCRATCH, "nested", "inner").mkdir(parents=True)
+    pathlib.Path(SCRATCH, "link-in").symlink_to("nested/inner")
     own_profile(home)
     profiles = pathlib.Path(FIXTURE.name, "profiles")
     profiles.mkdir()

@@ -472,7 +472,12 @@ passes when every operand is strictly below a worktree, `~/Research/.worktrees/<
 strictly below `~/Research/.scratch/`. It refuses a recursive `rm` of `/`, of the parent
 directory of the home directories, `/Users` or `/home`, or of any path below it. So a
 worktree itself goes through `git worktree remove`. A
-plain `rm`, and an operand that it cannot resolve, get no decision. The check reads `git` in git's
+plain `rm`, and an operand with an unknown variable or substitution, get no decision unless the
+recursive operand also contains a glob the check cannot place. The check follows symlinks in
+ancestors before processing `..`, and keeps a final symlink as an entry unless the operand ends
+in a slash or `/.`. A simple `*` or `?` pattern in the last component stays in its resolved parent
+directory. Other glob patterns ask for approval when the check cannot establish their scope.
+The check reads `git` in git's
 directory: the working directory, moved by each `-C <dir>` as a `cd` moves it, so
 `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`. In a directory other than
 the call's, Antigravity lifts git out of its sandbox only in the `-C` form. A `-C` whose directory the check cannot know, such as one with
