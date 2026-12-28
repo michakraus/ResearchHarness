@@ -63,7 +63,7 @@ paths, the paths below which the call reads, the working directory and the calle
 Antigravity, oh-my-pi and OpenCode also run the path-list check `path_list.py`, which reads the
 frontend's `guard-paths.json`; Antigravity's table runs the lift check `sandbox_lift.py` on a shell
 call that it does not deny, which lifts a command out of the sandbox only where the line matches a
-closed grammar and Claude Code's sandbox rule lifts it. One module per check reads that call: the
+closed grammar, passes Claude Code's syntax screens and runs only `ps`. One module per check reads that call: the
 staging, write, sandbox, `gh api`, `gh pr create`, `gh` watcher, agentbox worktree, GPU shell, rm, archive, git write, push
 deletion, no-verify, web, token, Kaimon and directory checks below. Each check gives `deny`, `ask`, `allow` or `pass` with a reason. The
 guard answers the first of `deny`, `ask`, `allow` and `pass` that a check gives, with that check's
@@ -183,43 +183,12 @@ Claude Code a
 in the agent's root and leaves a repository in another working tree. Each refusal gives the form
 that works, for example a separate Bash call.
 
-**Antigravity's lift check lifts one more line**, which Claude Code's rule keeps inside: the
-installed worktree hook's `add <name>` or `remove <path>`, exactly
+**Antigravity only lifts eligible `ps` commands.** Git, `gh`, `glab` and the installed worktree
+hook stay in the terminal sandbox. They can use Git metadata, and install-time path rules do
+not guarantee its integrity for every checkout. The guard still refuses lines with a top-level
+Git command when they fail the syntax screens. The
+[adapters page](../components/adapters.md) describes the sandbox and permission rules.
 
-```text
-/usr/bin/env -i -C <repo> HOME=<home> PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin <home>/.local/share/research-harness/python/bin/python -E -s <home>/.claude/hooks/worktree.py add <name>
-/usr/bin/env -i -C <repo> HOME=<home> PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin <home>/.local/share/research-harness/python/bin/python -E -s <home>/.claude/hooks/worktree.py remove <path>
-```
-
-with `<home>` the guard's home directory written out, single spaces, and one argument of letters,
-digits, `.`, `_`, `-` and `/`. `-C <repo>` is optional: an absolute path of the same characters,
-in which `env` runs the hook. The main agent's `run_command` has no `Cwd`, so this option is how
-it names the repository; a sub-agent can also set its `Cwd`. A `-C` in any other place, a second
-`-C` or a relative directory keeps the line inside. A `~`, a `$`, a quote, a `cd`, another assignment, a redirection, a
-pipe, a second command or a second argument keeps the line inside, and so does any other
-interpreter or hook path, another `HOME` or `PATH`, a missing `-i`, `-E` or `-s`, and `sweep`. The
-lifted call runs with the environment of the agent's process. `env -i` clears every inherited
-variable, so no `PATH`, `HOME`, `XDG_CONFIG_HOME` or `GIT_*` reaches the hook's `git`; `-E` makes
-the interpreter ignore the `PYTHON*` variables, and `-s` the user site directory. The `PATH` is
-that of the nightly sweep. The lift also needs a new shell for each call: a shell that persists
-between calls keeps a function or an alias that an earlier call defines, and a function named
-`/usr/bin/env` would run in place of the program, outside the sandbox. Antigravity, the app and
-`agy` alike, runs each `run_command` in a new shell: a probe that exports a variable and defines a
-function in one call finds neither in the next. Antigravity has no worktree hook, and the sandbox
-of its terminal denies the writes to `.git` and `.githooks` that a worktree needs. Its sandbox
-mounts only the workspace and the paths that a grant names, so it cannot write the hook or the
-interpreter. With the new shell of each call, the lifted program is the installed one. The hook
-takes its working directory from `-C`, else from the call's `Cwd`, and checks the name, the path
-and the repository itself: a directory outside the repositories below `~/Research` is refused.
-The Antigravity adapter grants exactly the lifted line with one `command(regex:…)` allow rule, so
-the app runs it with no prompt, as Claude Code runs its `WorktreeCreate` hook; a line that the
-lift keeps inside matches no such rule.
-
-**Antigravity's table refuses a git line that the lift keeps inside**: a line with a top-level
-part that `git` leads, after any assignment or directory. Its sandbox mounts only the workspace, so
-git there cannot read `~/.gitconfig`. The reason names `git -C <repository> …` as the whole command;
-[the adapters page](../components/adapters.md) gives the rule in the section on
-`antigravity/adapter.py`.
 
 ### The `gh api` check
 
@@ -474,8 +443,7 @@ directory of the home directories, `/Users` or `/home`, or of any path below it.
 worktree itself goes through `git worktree remove`. A
 plain `rm`, and an operand that it cannot resolve, get no decision. The check reads `git` in git's
 directory: the working directory, moved by each `-C <dir>` as a `cd` moves it, so
-`git -C <worktree> merge …` is read as `cd <worktree> && git merge …`. In a directory other than
-the call's, Antigravity lifts git out of its sandbox only in the `-C` form. A `-C` whose directory the check cannot know, such as one with
+`git -C <worktree> merge …` is read as `cd <worktree> && git merge …`. A `-C` whose directory the check cannot know, such as one with
 a variable or a glob, is outside every worktree. A `git rm` gets an `ask` decision outside a
 worktree, with `-f` or `--force`, or with `--git-dir` or `--work-tree`. A `git merge` in a worktree
 passes: the merge is local, and `git reset --hard ORIG_HEAD` undoes it. Outside a worktree, or
@@ -982,9 +950,8 @@ gives both events 480 seconds, more than a fetch (300) and the broker's answer (
 is the `WorktreeCreate` of `name` with the working directory as `cwd`. `worktree.py remove <path>`
 is the `WorktreeRemove` of `path`, placed against the working directory where it is relative.
 `worktree.py sweep [--apply]` is the sweep. The broker's forms, `--listen` and `--boxed`, follow
-below. Any other arguments exit 1 with the usage line. The guard lifts the first
-two, under `/usr/bin/env -i` on the harness's interpreter with `-E -s` and by absolute paths, out
-of Antigravity's terminal sandbox ([the sandbox check](#the-sandbox-check)).
+below. Any other arguments exit 1 with the usage line. Antigravity keeps these commands in its
+terminal sandbox. If worktree creation or removal is blocked there, use a trusted terminal.
 
 **The sweep removes the worktrees that are finished.** It lists each directory directly below
 `~/Research/.worktrees`, hidden names left out, one line each, `<kind>  <path>  <why>`:

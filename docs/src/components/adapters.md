@@ -514,10 +514,9 @@ Then in `allow`, the first word of each command of the template's `sandbox.exclu
 which Claude Code runs outside its sandbox, becomes a `command(<word>)` rule, unless the list
 holds it: `command(gh)`, `command(git)`, `command(glab)` and `command(ps)`, in the CLI's settings
 and in the app's grants. Last in `allow`, one `command(regex:…)` rule matches exactly the worktree
-hook line that the guard lifts,
-`/usr/bin/env -i [-C <repo>] HOME=<home> PATH=… <python> -E -s <hook> add|remove <word>`, so
-that the app makes and removes a worktree with no prompt, as Claude Code runs its
-`WorktreeCreate` hook. No `unsandboxed(…)` rule is written. The guard applies the template's
+hook line,
+`/usr/bin/env -i [-C <repo>] HOME=<home> PATH=… <python> -E -s <hook> add|remove <word>`.
+These grants do not decide the sandbox. No `unsandboxed(…)` rule is written. The guard applies the template's
 Bash denies and asks before these rules, so `git push --force` and `git add -A` are still refused,
 and `gh pr merge` still asks. The guard's path list refuses a write to `config/config.json` by a
 tool that writes or edits a file, so an agent cannot widen its own grants with one. A command that
@@ -546,36 +545,26 @@ read, a path list that
 is missing or malformed, and a relative path of a call with no workspace give `deny`, and a guard
 that raises prints no decision, which Antigravity reads as a block. A `run_command` that it does
 not deny, a `force_ask` included, also gets `"overwrite": {"BypassSandbox": …}`: true only when
-the guard's lift check lifts the command, where Claude Code's sandbox rule lifts it, the whole line
-matches a closed grammar and none of the screens applies, or where the line is the installed
-worktree hook's `add` or `remove` alone, under `env -i`, else false; a deny and a call of any other tool carry no
-`overwrite`. A line that stays in the sandbox and has a top-level part that `git` leads, after any
-assignment or directory, is a `deny`: the app's sandbox mounts only the workspace, so git cannot
-read `~/.gitconfig` there and stops with `Operation not permitted`, and a retry with
-`GIT_CONFIG_GLOBAL=/dev/null` in front matches no grant, so the app asks the user. The reason
-names the forms that the lift takes, `git -C <repository> …` alone or joined by `&&`, and
-`commit -F <file>` for a message that the grammar does not admit. A git inside `$( … )`,
-backticks or a compound command such as a loop is no top-level part, and runs in the sandbox;
-`x=$(git …)` is a `deny`, because its reading has `x=$` as an assignment before `git`.
+every parsed program is `ps` and the line passes the syntax screens, otherwise false. A deny
+and a call of any other tool carry no `overwrite`. Git, `gh`, `glab` and the worktree hook stay
+in the sandbox because they can use repository metadata that workspace code can change. The guard
+still refuses top-level Git when the line fails the syntax screens. If the sandbox blocks an
+operation, ask the user to run it from a trusted terminal.
 
 Last in `deny`, each entry of the template's `sandbox.filesystem.denyWrite`, the paths that Claude
 Code's sandbox does not let a command write, becomes a `read_file(<path>)` rule, with `~` as the
 home directory, unless the list holds it, when the entry is at or below the research root. An
 entry outside the research root, such as `~/.gitconfig`, renders no rule and no warning: the
 app's sandbox mounts only the workspace, so a sandboxed command cannot write there anyway. The
-guard lifts `git` out of the app's sandbox, so a `.git/hooks` or `.git/config` that a sandboxed
-command could write would run outside it. The rule is a `read_file` deny because of a probe in the
-app. A `write_file` deny of a path below the workspace hid much more than its path, all of
-`~/Research/.scratch` in the probe. A `read_file` deny of `<repo>/.git/hooks` and
-`<repo>/.git/config` stopped a sandboxed command from reading `.git/config` and from writing either
-path, and left the rest of the workspace readable. It also hides the two paths from a sandboxed
-read. A sandboxed `git` cannot read `~/.gitconfig` and fails anyway, and a lifted `git` runs
-outside the sandbox; a sandboxed tool that reads `.git/config` itself, such as a library that
-finds a repository's remote, can no longer read it. The app honours no wildcard in a path, so an
+rules protect selected paths in repositories known at install time. A `write_file` deny of a path
+below the workspace hid more than its path in an app probe. A `read_file` deny of
+`<repo>/.git/hooks` and `<repo>/.git/config` stopped a sandboxed command from writing those paths
+and left the rest of the workspace readable. It also hides those paths from sandboxed reads,
+which can cause Git commands to fail. The app honours no wildcard in a path, so an
 entry `~/Research/**/<rest>` becomes one rule `<repo>/<rest>` for each directory at or below the
 research root that holds a `.git` directory, nested repositories included. The walk is the one of
 `harness trust`: it skips `.git`, `.scratch`, `.worktrees` and `node_modules`, and follows no
-symbolic link. A worktree, whose `.git` is a file, is covered by its main repository. The rules
+symbolic link. A linked worktree's `.git` pointer is outside that inventory. The rules
 name each repository by its real path. One warning of the dry run names the number of
 repositories that these rules cover. A repository cloned after the install is covered after the
 next install, and the dry run then shows the changed number and `config/config.json` as a change.
@@ -617,12 +606,8 @@ It states the facts of Antigravity:
 - in the app, a call of a subagent that needs a grant shows the app's dialog, as a call of the
   main agent does;
 - Antigravity runs no RTK rewrite, so a command runs as typed;
-- there is no worktree hook, and a `git worktree add` fails in the sandbox: make the worktree with
-  the installed hook's `worktree.py add <branch>` on the harness's interpreter with `-E -s`, both
-  by absolute path, under `/usr/bin/env -i -C <repo> HOME=<home> PATH=<the sweep's PATH>`, which
-  the guard lifts out of the sandbox (`-C` names the repository, because the main agent's
-  `run_command` has no `Cwd`), and leave it to the nightly
-  worktree sweep;
+- Antigravity has no worktree creation event, and the installed hook stays in the sandbox.
+  Ask the caller for a worktree before starting work that requires one;
 - the `Agent` tool is `invoke_subagent`, a subagent replies through `send_message`, and no agent
   sets an effort;
 - each agent's model is the Antigravity tier of `[antigravity]`, and a council has no seat;

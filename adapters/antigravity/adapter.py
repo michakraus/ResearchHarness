@@ -124,7 +124,7 @@ template's order:
 
 MCP_CONFIG is a `read_file` deny after the template's, and LAYER and MCP_CONFIG are `write_file`
 denies after that. Last in `allow`, one `command(regex:…)` rule matches exactly the worktree hook
-line that the guard lifts out of the sandbox (worktree_rule). The app needs one grant per Kaimon
+line (worktree_rule). These grants do not set the guard's sandbox overwrite. The app needs one grant per Kaimon
 tool, and no wildcard covers them, so each Kaimon tool of the template is its own rule. Every other entry is dropped, with its reason. A
 dropped `Read(**/X)` deny is still in the `deny` list of the guard, and a dropped Edit entry in its
 `edit` or `ask` list. A command with `$(…)` or a backtick matches only a full-line rule in
@@ -184,8 +184,7 @@ REGEX_SPECIAL = re.compile(r"[\\.^$|?*+()\[\]{}]")
 # The text of a `*` in an `allow` regex rule: no character that ends a segment, opens a
 # substitution or redirects, so that an allow rule never matches across a segment.
 SEGMENT_TEXT = r"[^;&|\n`$()<>]*"
-# The PATH and the argument of the worktree hook line that the guard lifts out of the sandbox, as
-# `worktree_call` of hooks/guard/sandbox_lift.py reads them.
+# The PATH and argument syntax used in the exact worktree hook grant.
 WORKTREE_PATH = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 WORKTREE_WORD = r"[A-Za-z0-9._/-]+"
 DELTA = SOURCE / "ANTIGRAVITY-DELTA.md"
@@ -486,9 +485,8 @@ def command_rule(body, allow=False):
 def worktree_rule(home: str) -> str:
     """The `allow` rule of the worktree hook line for the home directory `home`: exactly the line
     `/usr/bin/env -i [-C <directory>] HOME=<home> PATH=<WORKTREE_PATH> <python> -E -s <hook>
-    add|remove <word>` that the guard lifts out of the sandbox, with `<python>` the interpreter of
-    the harness's Python environment and `<hook>` the installed worktree hook. Without it, the app
-    asks the user for each worktree that an agent makes or removes."""
+    add|remove <word>`, with `<python>` the interpreter of the harness's Python environment and
+    `<hook>` the installed worktree hook. This grant does not lift the command out of the sandbox."""
 
     def literal(text: str) -> str:
         """`text` as a regex that matches it alone, escaped as command_rule escapes: the app's RE2
@@ -532,9 +530,8 @@ def render_permissions(
     grant per MCP tool, and no wildcard covers them. Claude Code runs the commands of
     `excludedCommands` outside its sandbox, and these rules let Antigravity run them with no
     prompt; the guard applies the template's Bash denies and asks to each of them before
-    Antigravity's rules. Claude Code runs the worktree hook as its `WorktreeCreate` hook, with no
-    prompt; the guard lifts the hook line, and its rule lets Antigravity run it with no prompt
-    too."""
+    Antigravity's rules. The guard decides the sandbox independently; the worktree hook and Git
+    commands stay inside it."""
     rules: dict[str, list[str]] = {key: [] for key in LISTS}
     dropped: list[tuple[str, str, str | None]] = []
     kaimon: dict[str, list[str]] = {key: [] for key in LISTS}
@@ -981,8 +978,8 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     claude = frontends.adapter("claude")
     cfg = claude.settings_template(ctx.profile, profile_module.network_path(ctx.args.profile))
     rules, _ = render_permissions(cfg, ctx.profile)
-    # Claude Code's sandbox keeps a command from writing these paths, and the guard lifts git out
-    # of Antigravity's sandbox, where it would run a hook or an alias that a sandboxed command planted.
+    # Keep the template's protections for discovered paths as a separate sandbox control.
+    # The guard does not use this install-time inventory to authorize sandbox bypass.
     denies, notes = deny_write(
         cfg.get("sandbox", {}).get("filesystem", {}).get("denyWrite", []),
         str(pathlib.Path.home()),
@@ -1673,8 +1670,9 @@ def instruction_cases(scratch):
                     "sandbox",
                     "config/hooks/guard",
                     "No RTK rewrite",
-                    "/usr/bin/env -i -C <repo> HOME=<home> PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin <home>/.local/share/research-harness/python/bin/python -E -s <home>/.claude/hooks/worktree.py add <branch>",
-                    "~/Research/.worktrees/",
+                    "Run Git as a separate sandboxed command.",
+                    "keeps Git and the installed worktree hook in the terminal sandbox",
+                    "Ask your caller for an existing",
                     "invoke_subagent",
                     "effort",
                     "CLAUDE.md",
@@ -2031,7 +2029,7 @@ def rule_cases(case):
             and worktree.startswith("command(regex:^/usr/bin/env -i ")
             and all(REGEX_SPECIAL.fullmatch(c) for c in escapes)
         ),
-        f"the worktree hook rule matches the three lines that the guard lifts and none of eleven near "
+        f"the worktree hook rule matches the three exact hook invocations and none of eleven near "
         f"misses, and escapes only regex characters: {matched}, {sorted(set(escapes))}",
     )
     case(

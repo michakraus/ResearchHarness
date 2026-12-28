@@ -23,17 +23,14 @@ path checks, answers `allow` too. It never
 answers `{}`, which Antigravity reads as a deny with an empty reason.
 
 A `run_command` that it does not deny also gets `"overwrite": {"BypassSandbox": …}`, which replaces
-that argument of the call: true only when the check `sandbox_lift` lifts the command, else false.
+that argument of the call: true only for eligible lines that run only `ps`, else false.
 So the guard, not the agent, decides the sandbox of a command, as Claude Code's
-`sandbox.excludedCommands` does, and an agent's own `BypassSandbox` on any other command is dropped.
+`sandbox.excludedCommands` does. An agent's own `BypassSandbox` is overwritten.
 A deny, and a call of any other tool, carries no `overwrite`.
 
-A line that stays in the sandbox and has a top-level part that `git` leads, in any reading, is
-refused (`git_kept`): the sandbox mounts only the workspace, so git cannot read `~/.gitconfig` and
-stops with `Operation not permitted`, and a retry with `GIT_CONFIG_GLOBAL=/dev/null` in front
-matches no grant, so the app asks the user. The reason names the forms that the lift takes. Git
-inside `$( … )`, backticks or a compound command such as a loop is no top-level part and runs in
-the sandbox; `x=$(git …)` is refused, because its reading has `x=$` as an assignment before `git`.
+A line with a top-level Git command that fails the syntax screens is refused (`git_kept`).
+Eligible Git commands run inside the sandbox. Git inside a substitution or compound command
+also stays inside, subject to the other guard checks.
 
 THE CALL. The working directory is the call's `Cwd`, its home form expanded and resolved against
 the first of `workspacePaths`, else that first path (a sub-agent's `run_command` has a `Cwd`, the
@@ -158,23 +155,11 @@ BROWSER_TOOLS: frozenset[str] = frozenset(("webview_browser",))
 # The tools on which a pass answers `allow`.
 ALLOWED_TOOLS: frozenset[str] = UI_TOOLS | AGENT_TOOLS | SEARCH_TOOLS | BROWSER_TOOLS
 # The reason of `git_kept`.
-GIT_KEPT_MESSAGE = """Refused: git in a line that stays in Antigravity's sandbox
+GIT_KEPT_MESSAGE = """Refused: Git combined with command syntax this guard does not admit.
 
-The sandbox mounts only the workspace, so git cannot read ~/.gitconfig there and stops with
-`Operation not permitted`. A `cd`, an assignment such as `GIT_CONFIG_GLOBAL=/dev/null`, a
-redirection to a file or another program on the line keeps it in the sandbox. So does a `#` or
-non-ASCII character anywhere on the line, a `$`, `!`, backtick or backslash outside single quotes,
-a glob or brace outside quotes, and a git option before the subcommand that takes a value, `-C`
-aside.
-
-Run git as the whole command, which the guard runs outside the sandbox and `command(git)` grants:
-
-    git -C <repository> <subcommand> ...
-
-Several git commands may share the line, joined by `&&`. With the call's `Cwd` set to the
-repository, `-C` is not needed. Run any other program in a call of its own. For a commit message
-with such a character, write the message to a file in the workspace and run
-`git -C <repository> commit -F <file>`."""
+Run Git as a separate sandboxed command, using `git -C <repository> <subcommand> ...` or
+setting the call's working directory. If the sandbox blocks an operation, ask the user to
+run it from a trusted terminal."""
 GIT_KEPT = Verdict("deny", GIT_KEPT_MESSAGE)
 
 
@@ -302,7 +287,7 @@ def call_of(name: str, args: dict[str, JsonValue], workspace: str | None) -> Cal
 def git_kept(command: str) -> Verdict:
     """`deny` for `command` when a top-level part of any of its readings has the program `git`, a
     leading assignment or directory skipped; else `PASS`, also for a line that no reading reads.
-    The caller asks only for a line that stays in the sandbox."""
+    The caller asks only for a line that does not pass the syntax screens."""
     for tokens in readings(command) or ():
         if any(part_head(words)[0] == "git" for words in parts(tokens)[0]):
             return GIT_KEPT
@@ -311,18 +296,19 @@ def git_kept(command: str) -> Verdict:
 
 def decide(data: bytes) -> tuple[Verdict, bool, bool]:
     """The guard's verdict on the payload bytes `data`, the strongest verdict of the tool's checks,
-    with the `sandbox` of `sandbox_lift` on a shell call that it does not deny, and `git_kept` on
-    one that stays in the sandbox; whether the call is a shell call; and whether a pass answers
+    with a lift for eligible shell calls that run only `ps`, and `git_kept` on a shell call that
+    fails the syntax screens; whether the call is a shell call; and whether a pass answers
     `allow` (true for `ALLOWED_TOOLS` alone)."""
     name, args, workspace = read(data)
     call = call_of(name, args, workspace)
     verdict = strongest(check(call) for check in CHECKS[call.action])
     shell = call.action == "shell"
     if shell and verdict.decision != "deny":
-        sandbox = sandbox_lift.check(call).sandbox
-        if sandbox == "keep":
+        programs = sandbox_lift.programs(call)
+        if not programs:
             verdict = strongest((verdict, git_kept(call.command)))
-        verdict = replace(verdict, sandbox=sandbox)
+        elif programs <= sandbox_lift.ALLOWED:
+            verdict = replace(verdict, sandbox="lift")
     return verdict, shell, name in ALLOWED_TOOLS
 
 

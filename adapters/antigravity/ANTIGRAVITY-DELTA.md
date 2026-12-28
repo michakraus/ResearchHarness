@@ -16,7 +16,8 @@ that cannot run refuses the call. Change a file with the edit tool, never with `
 `perl -pi`.
 
 The guard hook decides the sandbox of each command (`BypassSandbox`); do not set it.
-Run git as `git -C <repo> …` alone.
+Run Git as a separate sandboxed command. If the sandbox blocks an operation, ask the user to
+run it from a trusted terminal.
 
 In the app, a call of a subagent that needs a grant shows the app's dialog, as a call of the main
 agent does.
@@ -40,24 +41,12 @@ the job runs, and ends its turn.
 Antigravity runs no RTK hook: a command runs as typed, so the rewrite facts of `RTK.md` do not
 apply, and `grep` returns every match.
 
-## Worktrees: make them yourself, through the worktree hook
+## Worktrees
 
-There is no `WorktreeCreate` hook, no `EnterWorktree` and no `isolation: "worktree"`, and
-`git worktree add` fails in the sandbox. The guard lifts exactly this line out of it. `<home>` is
-your home and `<repo>` the repository's main checkout, both written out: no `~`, `$HOME`, `cd` or
-other word.
-
-```bash
-/usr/bin/env -i -C <repo> HOME=<home> PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin <home>/.local/share/research-harness/python/bin/python -E -s <home>/.claude/hooks/worktree.py add <branch>
-```
-
-It makes `~/Research/.worktrees/<Repository>-<slug>` on `<branch>` (letters, digits, `.`, `_`, `-`,
-`/`) from `origin/HEAD` and prints its path. The nightly sweep removes a merged worktree. To
-remove one now, run the same line with `remove <home>/Research/.worktrees/<Repository>-<slug>` in
-place of `add <branch>`.
-
-Where a text says that your caller made the worktree, read it as the worktree that you or your
-caller made with this command. Report its path.
+Antigravity has no `WorktreeCreate` hook, `EnterWorktree` or `isolation: "worktree"`. The guard
+keeps Git and the installed worktree hook in the terminal sandbox. Ask your caller for an existing
+worktree or ask the user to create one from a trusted terminal before starting work that needs it.
+Use the supplied path and report it with your work.
 
 ## Subagents
 

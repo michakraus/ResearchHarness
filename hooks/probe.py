@@ -6354,8 +6354,8 @@ def agy_policy_cases(report: AgyReport, fixture: AgyFixture, home: str) -> None:
 
 def agy_worktree_grant_cases(report: AgyReport, fixture: AgyFixture, home: str) -> None:
     """The worktree hook rule of the allow rules rendered for the home `home` matches each worktree
-    hook line of the corpus exactly when its record says that the guard lifts it: a lifted line
-    runs with no prompt, and the rule grants no other line that names the hook."""
+    hook line of the corpus marked for that grant. The guard's sandbox decision is independent
+    of the grant and is checked by agy_record_cases."""
     rules = fixture.adapter.render_permissions(fixture.settings, replace(fixture.dummy, home=home))[0]
     rule = fixture.adapter.worktree_rule(home)
     report(ok=rule in rules["allow"], line=f"exp True got {rule in rules['allow']}  [agy-grant]  {rule}")
@@ -6364,10 +6364,10 @@ def agy_worktree_grant_cases(report: AgyReport, fixture: AgyFixture, home: str) 
         if not isinstance(command, str) or "/.claude/hooks/worktree.py" not in command:
             continue
         granted = bool(fixture.adapter.rule_matches(rule, command))
-        lifted = record["decision"] == "ask" and record["bypass"] is True
+        expected = record.get("worktree_grant") is True
         report(
-            ok=granted == lifted,
-            line=f"exp {lifted} got {granted}  [agy-grant]  the worktree hook rule matches {command[:160]}",
+            ok=granted == expected,
+            line=f"exp {expected} got {granted}  [agy-grant]  the worktree hook rule matches {command[:160]}",
         )
 
 
@@ -6443,13 +6443,13 @@ def agy_home_cases(report: AgyReport, fixture: AgyFixture) -> None:
             ok=got.decision == "deny",
             line=f"exp deny got {got.decision}  [agy-guard]  cat *v in {GLOB_FULL}, a ~/.zshenv {name}",
         )
-    # The lift reads the package's own rule: a copy of it that also lifts julia lifts `julia --version`.
+    # A Claude Code exclusion cannot widen Antigravity's separate lift allow list.
     julia = fixture.home("agy-home-julia", excluded=AGY_EXCLUDED.replace('"ps"', '"ps", "julia"'))
     got = agy_reply(julia, agy_payload("run_command", {"CommandLine": "julia --version"}))
     report(
-        ok=bypass_of(got.overwrite) is True,
-        line=f"exp True got {bypass_of(got.overwrite)}  [agy-bypass]  julia --version, with a rule that "
-        f"lifts julia",
+        ok=bypass_of(got.overwrite) is False,
+        line=f"exp False got {bypass_of(got.overwrite)}  [agy-bypass]  julia --version, with a Claude Code "
+        f"exclusion for julia",
     )
 
 
@@ -6703,7 +6703,7 @@ def agy_handler_cases(report: AgyReport, fixture: AgyFixture, home: str) -> None
         if payload == status:
             got, ok = (
                 proc.stdout.strip(),
-                proc.stdout.strip() == '{"decision": "ask", "overwrite": {"BypassSandbox": true}}',
+                proc.stdout.strip() == '{"decision": "ask", "overwrite": {"BypassSandbox": false}}',
             )
         else:
             got, ok = (
