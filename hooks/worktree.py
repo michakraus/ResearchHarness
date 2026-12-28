@@ -170,6 +170,7 @@ import time
 import urllib.parse
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from types import FrameType
 from typing import BinaryIO
@@ -659,65 +660,122 @@ def add_arguments(repo: Path, name: str, target: Path, profile: Path | None) -> 
     return ["worktree", "add", "--no-track", "-b", name, str(target), base_ref(repo, profile)]
 
 
-def same_device(a: Path, b: Path, stat: Callable[[Path], os.stat_result] = os.stat) -> bool:
-    """Whether `a` and `b` lie on one device, so that `os.rename` moves one into the other."""
-    return stat(a).st_dev == stat(b).st_dev
-
-
-def stage_of(profile: Path) -> Path:
-    """The staging directory of the boxed child whose profile is `profile`: `<pid>` beside
-    `<pid>.json`, refused where it is a link or no directory, where ROOT is a link or no directory,
-    or where the two lie on different devices. ROOT is made where it is missing, `~/Research`
-    itself not; `mkdir` with `exist_ok` refuses a ROOT that exists and is no directory."""
-    stage = profile.with_suffix("")
-    if stage.is_symlink() or not stage.is_dir():
-        raise Refusal(f"the staging directory {stage} is a symbolic link or no directory")
-    if ROOT.is_symlink():
-        raise Refusal(f"{ROOT} is a symbolic link; the worktrees' root must be a directory")
+def directory(
+    path: Path,
+    handles: contextlib.ExitStack,
+    *,
+    parent: int | None = None,
+) -> int:
+    """Pin a directory without following a link at its own entry."""
     try:
-        ROOT.mkdir(exist_ok=True)
+        fd = os.open(
+            path if parent is None else path.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
+        )
     except OSError as err:
-        raise Refusal(f"{ROOT} is no directory and cannot be made one: {err}") from None
-    if not same_device(stage, ROOT):
+        raise Refusal(f"{path} is a symbolic link or no directory: {err}") from None
+    handles.callback(os.close, fd)
+    return fd
+
+
+def root_directory(handles: contextlib.ExitStack, *, create: bool = False) -> int:
+    """Open ROOT relative to its configured parent; never follow a replacement at ROOT."""
+    try:
+        parent = os.open(ROOT.parent, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as err:
+        raise Refusal(f"{ROOT} cannot be opened: {err}") from None
+    handles.callback(os.close, parent)
+    if create:
+        try:
+            os.mkdir(ROOT.name, dir_fd=parent)
+        except FileExistsError:
+            pass
+        except OSError as err:
+            raise Refusal(f"{ROOT} cannot be made: {err}") from None
+    return directory(ROOT, handles, parent=parent)
+
+
+def stage_of(profile: Path, root: int, handles: contextlib.ExitStack) -> tuple[Path, int]:
+    """Pin the broker's staging directory and require it to share ROOT's device."""
+    stage = profile.with_suffix("")
+    fd = directory(stage, handles)
+    if os.fstat(fd).st_dev != os.fstat(root).st_dev:
         raise Refusal(
             f"the staging directory {stage} and {ROOT} lie on different devices; a worktree is moved, "
             "never copied, between them"
         )
-    return stage
+    return stage, fd
 
 
-def plain_directory(path: Path) -> bool:
-    """Whether `path` is a directory and no symbolic link."""
-    return not path.is_symlink() and path.is_dir()
-
-
-def move(source: Path, target: Path) -> None:
-    """Rename the directory `source` to `target`, which must not exist; refused where `source` is
-    a link or no directory, where `target` exists or is a link, and where the rename fails. On
-    macOS a rename replaces an empty directory that appears at `target` after the test, and fails
-    on any other entry there."""
-    if not plain_directory(source):
-        raise Refusal(f"{source} is a symbolic link or no directory")
-    if target.exists(follow_symlinks=False):
-        raise Refusal(f"{target} exists; a worktree is moved only to a new path")
+def entry(path: Path, parent: int) -> os.stat_result | None:
+    """Look up the immediate child of a pinned parent without following links."""
     try:
-        source.rename(target)
+        return os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def same_entry(found: os.stat_result | None, expected: os.stat_result) -> bool:
+    return found is not None and os.path.samestat(found, expected)
+
+
+def move(
+    source: Path,
+    target: Path,
+    *,
+    src: int,
+    dst: int,
+    expected: os.stat_result,
+) -> None:
+    """Rename a checked directory between pinned parents, to a name that must be absent.
+
+    POSIX rename can still replace an empty directory inserted after the existence check.
+    The caller checks the moved worktree's identity before passing its path to Git.
+    """
+    try:
+        if not stat.S_ISDIR(expected.st_mode) or not same_entry(entry(source, src), expected):
+            raise Refusal(f"{source} is no longer the expected directory")
+        if entry(target, dst) is not None:
+            raise Refusal(f"{target} exists; a worktree is moved only to a new path")
+        os.rename(source.name, target.name, src_dir_fd=src, dst_dir_fd=dst)
     except OSError as err:
         raise Refusal(f"{source} cannot be renamed to {target}: {err}") from None
 
 
-def moved(target: Path) -> None:
-    """Refuse a `target` of `move` that is a symbolic link or no directory after the rename."""
-    if not plain_directory(target):
-        raise Refusal(f"{target} is a symbolic link or no directory after the rename")
+def named_directory(path: Path, expected: os.stat_result) -> None:
+    """Check that the pathname to be passed to sandboxed Git still names the pinned directory."""
+    try:
+        found = path.stat(follow_symlinks=False)
+    except OSError:
+        found = None
+    if not same_entry(found, expected):
+        raise Refusal(f"{path} is no longer the expected directory")
 
 
-def discard(path: Path) -> None:
-    """Remove `path`, a directory that this child made: a link there is unlinked, never followed."""
-    if path.is_symlink() or (path.exists() and not path.is_dir()):
-        path.unlink()
-    elif path.is_dir():
-        shutil.rmtree(path)
+def discard(path: Path, parent: int, expected: os.stat_result, stage: Path) -> None:
+    """Quarantine a rollback candidate outside the srt write paths before inspecting it."""
+    if not same_entry(entry(path, parent), expected):
+        raise Refusal(f"{path} changed; leaving it in place")
+    if not shutil.rmtree.avoids_symlink_attacks:
+        raise Refusal("this Python cannot safely remove a directory tree")
+    # The profile grants write access to stage, not its broker-owned parent. Keep this
+    # directory outside stage so the candidate cannot be exchanged after the identity check.
+    quarantine = Path(tempfile.mkdtemp(prefix="rollback-", dir=stage.parent))
+    try:
+        with contextlib.ExitStack() as handles:
+            private = directory(quarantine, handles)
+            os.rename(path.name, path.name, src_dir_fd=parent, dst_dir_fd=private)
+            if not same_entry(entry(path, private), expected):
+                raise Refusal(f"{path} changed; preserving the moved entry at {quarantine / path.name}")
+            if stat.S_ISDIR(expected.st_mode):
+                shutil.rmtree(path.name, dir_fd=private)
+            else:
+                os.unlink(path.name, dir_fd=private)
+    except OSError as err:
+        raise Refusal(f"{path} cannot be removed; check {quarantine}: {err}") from None
+    finally:
+        # A nonempty quarantine is deliberately kept for recovery.
+        with contextlib.suppress(OSError):
+            quarantine.rmdir()
 
 
 def staged_add(repo: Path, name: str, final: Path, profile: Path) -> None:
@@ -730,38 +788,61 @@ def staged_add(repo: Path, name: str, final: Path, profile: Path) -> None:
     under srt, deletes the branch `name` where this child's `git branch` made it, the add's failure
     included, and raises the step's refusal. A `git branch` that refuses deletes nothing; one that
     times out is not undone."""
-    made: Path | None = None
     branch: str | None = None
     done = False
-    try:
-        stage = stage_of(profile)
-        staged = stage / final.name
-        if staged.exists(follow_symlinks=False):
-            raise Refusal(f"{staged} exists; the staging directory holds no worktree between requests")
-        made = staged
-        arguments = add_arguments(repo, name, staged, profile)
-        if arguments[2:4] == ["--no-track", "-b"]:
-            git("branch", "--no-track", name, arguments[-1], repo=repo, profile=profile)
-            branch = name
-            git("worktree", "add", str(staged), name, repo=repo, profile=profile)
-        else:
-            git(*arguments, repo=repo, profile=profile)
-        copy_boxed_manifest(repo, staged, profile)
-        move(staged, final)
-        made = final
-        moved(final)
-        git("worktree", "repair", str(final), repo=repo, profile=profile)
-        dot = final.resolve() / ".git"
+    cleanup: Callable[[], None] | None = None
+    with contextlib.ExitStack() as handles:
         try:
-            owner = linked_checkout(dot, RESEARCH.resolve())
-        except Refusal as err:
-            raise Refusal(f"the repaired {dot} does not name {repo}: {err}") from None
-        if owner != repo:
-            raise Refusal(f"the repaired {dot} names {owner}, not {repo}")
-        done = True
-    finally:
-        if not done:
-            undo(repo, made, profile, branch)
+            root = root_directory(handles, create=True)
+            stage, staging = stage_of(profile, root, handles)
+            staged = stage / final.name
+            if entry(staged, staging) is not None:
+                raise Refusal(f"{staged} exists; the staging directory holds no worktree between requests")
+            arguments = add_arguments(repo, name, staged, profile)
+            if arguments[2:4] == ["--no-track", "-b"]:
+                git("branch", "--no-track", name, arguments[-1], repo=repo, profile=profile)
+                branch = name
+                arguments = ["worktree", "add", str(staged), name]
+            try:
+                git(*arguments, repo=repo, profile=profile)
+            finally:
+                # The staging name was empty: Git may have made an entry even on failure.
+                cleanup = partial(discard_partial, staged, staging, stage)
+            made = os.fstat(directory(staged, handles, parent=staging))
+            cleanup = partial(discard, staged, staging, made, stage)
+            copy_boxed_manifest(repo, staged, profile)
+            named_directory(ROOT, os.fstat(root))
+            move(staged, final, src=staging, dst=root, expected=made)
+            cleanup = partial(discard, final, root, made, stage)
+            named_directory(final, made)
+            git("worktree", "repair", str(final), repo=repo, profile=profile)
+            named_directory(final, made)
+            dot = final.resolve() / ".git"
+            try:
+                owner = linked_checkout(dot, RESEARCH.resolve())
+            except Refusal as err:
+                raise Refusal(f"the repaired {dot} does not name {repo}: {err}") from None
+            if owner != repo:
+                raise Refusal(f"the repaired {dot} names {owner}, not {repo}")
+            done = True
+        except OSError as err:
+            raise Refusal(f"cannot stage {final}: {err}") from None
+        finally:
+            if not done:
+                undo(repo, cleanup, profile, branch)
+
+
+def discard_partial(staged: Path, parent: int, stage: Path) -> None:
+    """Clean up a partial add in staging, where no entry existed before Git ran."""
+    with contextlib.ExitStack() as handles:
+        made = entry(staged, parent)
+        if made is None:
+            return
+        if stat.S_ISDIR(made.st_mode):
+            pinned = os.fstat(directory(staged, handles, parent=parent))
+            if not same_entry(made, pinned):
+                raise Refusal(f"{staged} changed; leaving it in place")
+        discard(staged, parent, made, stage)
 
 
 def copy_boxed_manifest(repo: Path, stage: Path, profile: Path) -> None:
@@ -792,16 +873,21 @@ def copy_boxed_manifest(repo: Path, stage: Path, profile: Path) -> None:
         print(f"worktree hook: no Manifest.toml copied: {err}", file=sys.stderr)
 
 
-def undo(repo: Path, made: Path | None, profile: Path, branch: str | None = None) -> None:
-    """Remove `made`, where given, run `git worktree prune` under srt, and then, where given, delete
+def undo(
+    repo: Path,
+    cleanup: Callable[[], None] | None,
+    profile: Path,
+    branch: str | None = None,
+) -> None:
+    """Run `cleanup`, where given, run `git worktree prune` under srt, and then, where given, delete
     `branch` with `git branch -D` under srt. A failed removal, a prune that cannot start or times
-    out, and a deletion that fails each write one stderr line that names `made`, the repository or
-    the branch; the prune's own stderr passes through. Raises nothing: the earlier step refuses."""
-    if made is not None:
+    out, and a deletion that fails each write one stderr line that names the path, repository or
+    branch; the prune's own stderr passes through. Raises nothing: the earlier step refuses."""
+    if cleanup is not None:
         try:
-            discard(made)
-        except OSError as err:
-            sys.stderr.write(f"worktree hook: {made} cannot be removed: {err}\n")
+            cleanup()
+        except (OSError, Refusal) as err:
+            sys.stderr.write(f"worktree hook: {err}\n")
     try:
         proc = run_git("worktree", "prune", repo=repo, profile=profile)
     except (Refusal, subprocess.TimeoutExpired) as err:
@@ -834,18 +920,26 @@ def remove(payload: dict[str, JsonValue], profile: Path | None = None) -> None:
         raise Refusal(f"the hook input's worktree_path {where!r} is not a string")
     if "\0" in where:
         raise Refusal(f"{where!r} holds a NUL byte, which no path holds")
-    path = Path(where).resolve()
-    if path.parent != ROOT.resolve():
-        raise Refusal(f"{path} is not directly under {ROOT}; this hook removes only the worktrees it creates")
-    repo = main_checkout(str(path), RESEARCH)
-    checked_config(repo, profile)
-    if not registered(repo, path, profile):
-        raise Refusal(f"{path} is not a registered worktree of {repo}")
-    if profile is None:
-        deletable(path)
-        git("worktree", "remove", str(path), repo=repo)
-    else:
-        staged_remove(repo, path, profile)
+    with contextlib.ExitStack() as handles:
+        root = None if profile is None else root_directory(handles)
+        path = Path(where).resolve()
+        if path.parent != ROOT.resolve():
+            raise Refusal(
+                f"{path} is not directly under {ROOT}; this hook removes only the worktrees it creates"
+            )
+        expected = None if root is None else os.fstat(directory(path, handles, parent=root))
+        if expected is not None:
+            named_directory(path, expected)
+        repo = main_checkout(str(path), RESEARCH)
+        checked_config(repo, profile)
+        if not registered(repo, path, profile):
+            raise Refusal(f"{path} is not a registered worktree of {repo}")
+        if profile is None:
+            deletable(path)
+            git("worktree", "remove", str(path), repo=repo)
+        elif root is not None and expected is not None:
+            named_directory(ROOT, os.fstat(root))
+            staged_remove(repo, path, profile, (root, expected), handles)
 
 
 def deletable(tree: Path) -> None:
@@ -871,26 +965,36 @@ def deletable(tree: Path) -> None:
                 ) from None
 
 
-def staged_remove(repo: Path, path: Path, profile: Path) -> None:
+def staged_remove(
+    repo: Path,
+    path: Path,
+    profile: Path,
+    pinned: tuple[int, os.stat_result],
+    handles: contextlib.ExitStack,
+) -> None:
     """Remove the worktree `path` through the staging directory of `profile`: a rename there without
     git, then `git worktree repair` and `git worktree remove`, without `--force`, under srt. Where
     a later step refuses, srt or git cannot start included, or git times out, the worktree is
     renamed back and repaired, and that error is raised; a repair after the rename back that
     refuses or times out writes one stderr line and does not replace it. Where the rename back
     fails, the refusal names the staged path."""
-    stage = stage_of(profile)
+    root, expected = pinned
+    stage, staging = stage_of(profile, root, handles)
     staged = stage / path.name
-    move(path, staged)
+    move(path, staged, src=root, dst=staging, expected=expected)
     try:
-        moved(staged)
+        named_directory(staged, expected)
         git("worktree", "repair", str(staged), repo=repo, profile=profile)
+        named_directory(staged, expected)
         git("worktree", "remove", str(staged), repo=repo, profile=profile)
     except Refusal, subprocess.TimeoutExpired:
         try:
-            move(staged, path)
+            named_directory(ROOT, os.fstat(root))
+            move(staged, path, src=staging, dst=root, expected=expected)
         except Refusal as err:
             raise Refusal(f"the worktree stays at {staged}, since it cannot be moved back: {err}") from None
         try:
+            named_directory(path, expected)
             sys.stderr.write(run_git("worktree", "repair", str(path), repo=repo, profile=profile).stderr)
         except (Refusal, subprocess.TimeoutExpired) as err:
             sys.stderr.write(
