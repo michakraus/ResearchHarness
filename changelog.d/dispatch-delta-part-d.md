@@ -7,7 +7,7 @@
   under its shorter path.
 - **`dispatch-delta.jl` reports uses of removed names in tests, docs, scripts, examples, benchmarks,
   extensions and `README.md`.** Names defined by the package or its loaded extensions on the base
-  that no module of the package defines on the head (at least four characters by `length` and not
+  that no module of the package binds on the head (at least four characters by `length` and not
   operators) are searched as whole words in `.jl` files and in Markdown code spans and fenced code
   blocks, skipping `docs/build/`, `CHANGELOG.md`, `changelog.d/` and `KNOWN_ISSUES.md`, and
   reported as `INFO: gone name still used: <name> at <file>:<line>`. `--api` prints neither new

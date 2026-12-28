@@ -1534,10 +1534,22 @@ end
     h2 = merge(side("head"), Dict("public" => [rec("A.Deep", "shared", "Pkg.A.Deep"), rec("B", "shared", "Pkg.A.Deep")]))
     @test lines(join(DD.compare(b, h2), '\n'), "FAIL: new undocumented public name: ") ==
           ["FAIL: new undocumented public name: B.shared"]
+    # fewer dots beats fewer characters, shorter length beats earlier alphabetical order, and
+    # alphabetical order breaks ties of equal dot count and length
+    h3 = merge(side("head"), Dict("public" => [rec("A.B", "f", "Pkg.A.B"), rec("LongMod", "f", "Pkg.A.B")]))
+    @test lines(join(DD.compare(b, h3), '\n'), "FAIL: new undocumented public name: ") ==
+          ["FAIL: new undocumented public name: LongMod.f"]
+    h4 = merge(side("head"), Dict("public" => [rec("AA.Long", "f", "Pkg.AA.Long"), rec("Z.B", "f", "Pkg.AA.Long")]))
+    @test lines(join(DD.compare(b, h4), '\n'), "FAIL: new undocumented public name: ") ==
+          ["FAIL: new undocumented public name: Z.B.f"]
+    h5 = merge(side("head"), Dict("public" => [rec("BB", "f", "Pkg.BB"), rec("AA", "f", "Pkg.BB")]))
+    @test lines(join(DD.compare(b, h5), '\n'), "FAIL: new undocumented public name: ") ==
+          ["FAIL: new undocumented public name: AA.f"]
 end
 
-# Uses of removed names: a renamed function, a removed macro, a moved function, a name re-bound
-# through `using X: f`, a gone name in an extension, short names, an operator, Markdown prose vs
+# Uses of removed names: a renamed function, a removed macro, a moved function (to a submodule or
+# extension), names re-bound through `using X: f` and `import X: f`, a gone name in an extension,
+# Unicode identifier boundaries and normalization, short names, an operator, Markdown prose vs
 # code spans and fenced blocks, and ignored directories and changelog files.
 const GONE_PROJECT = """
 
@@ -1562,7 +1574,10 @@ macro old_mac(x)
     x
 end
 moved_fn(x) = x
+ext_moved(x) = x
 chkstride1(x) = x
+checksquare(x) = x
+μold(x) = x
 abc(x) = x
 αβγ(x) = x
 αβγδ(x) = x
@@ -1572,8 +1587,10 @@ sub_stay(x) = x
 end""")
 const GONE_HEAD = mod("DDGone", """
 using LinearAlgebra: chkstride1
+import LinearAlgebra: checksquare
 solve_new(x) = x
 use_chk(A) = chkstride1(A)
+use_csq(A) = checksquare(A)
 module Sub
 sub_stay(x) = x
 moved_fn(x) = x
@@ -1592,6 +1609,18 @@ DDGone.@old_mac 2
 @old_mac! 3
 DDGone.moved_fn(1)
 DDGone.chkstride1([1])
+DDGone.checksquare([1;;])
+ext_moved(1)
+solve_old′(1)
+solve_old″(1)
+solve_old‴(1)
+solve_old⁗(1)
+solve_old‵(1)
+solve_old⁺(1)
+solve_old⁻(1)
+solve_old₊(1)
+🐱solve_old(1)
+µold(1)
 """
 const GONE_DOC = """
 The old solve_old function and @old_mac macro in prose do not match.
@@ -1606,7 +1635,7 @@ const GONE = fixture("DDGone",
     ["src/DDGone.jl" => GONE_BASE,
      "ext/DDGoneStatisticsExt.jl" => mod("DDGoneStatisticsExt", "using DDGone, Statistics\next_gone(x) = x")],
     ["src/DDGone.jl" => GONE_HEAD,
-     "ext/DDGoneStatisticsExt.jl" => mod("DDGoneStatisticsExt", "using DDGone, Statistics"),
+     "ext/DDGoneStatisticsExt.jl" => mod("DDGoneStatisticsExt", "using DDGone, Statistics\next_moved(x) = x"),
      "scripts/run.jl" => GONE_SCRIPT,
      "test/runtests.jl" => "ext_gone(1)\n",
      "docs/src/guide.md" => GONE_DOC,
@@ -1652,14 +1681,18 @@ end
 @testset "a moved name is not gone" begin
     gs = lines(GN.out, "INFO: gone name still used: ")
     @test !any(l -> occursin("moved_fn", l), gs)
+    @test !any(l -> occursin("ext_moved", l), gs)
     @test !any(l -> occursin("chkstride1", l), gs)
+    @test !any(l -> occursin("checksquare", l), gs)
 end
 
 @testset "a gone name is matched as a whole word in code" begin
     gs = lines(GN.out, "INFO: gone name still used: ")
-    # solve_old! (line 3) and resolve_old (line 4) do not match solve_old
+    # solve_old! (line 3), resolve_old (line 4), and Unicode extensions (lines 16–24) do not match solve_old
     @test lines(GN.out, "INFO: gone name still used: solve_old at scripts/run.jl:") ==
           ["INFO: gone name still used: solve_old at scripts/run.jl:2"]
+    # micro sign `µold` (line 25) normalizes to Greek `μold` as Julia's parser does
+    @test "INFO: gone name still used: μold at scripts/run.jl:25" in gs
     # short names (< 4 chars by length, including 3-char Unicode) and operators do not match; 4-char Unicode does
     @test !any(l -> occursin(": abc ", l) || occursin(": αβγ ", l) || occursin("<-->", l), gs)
     @test "INFO: gone name still used: αβγδ at scripts/run.jl:7" in gs
@@ -1669,28 +1702,48 @@ end
            "INFO: gone name still used: @old_mac at scripts/run.jl:10"]
     # Markdown prose lines (guide.md:1, README.md:1) do not match
     @test !any(l -> occursin("docs/src/guide.md:1", l) || occursin("README.md:1", l), gs)
-    # unit checks for Markdown code extraction, duplicate hits on one line, and boundary edges
+    # unit checks for Markdown code extraction, duplicate hits on one line, Unicode normalization,
+    # boundary edges, and large removal sets
     t = mktempdir(ROOT)
     files!(t, [
-        "scripts/edge.jl" => "solve_old(solve_old(1))\n@solve_old 1\nuser@old_mac\n",
+        "scripts/edge.jl" => "solve_old(solve_old(1))\n@solve_old 1\nuser@old_mac\n@@old_mac 1\n" *
+                             "solve_old'\n123solve_old\nsolve_old\u0301(1)\n" *
+                             "e\u0301old(1)\nPkg.@µold 1\nremoved_func_2500(1)\n" *
+                             "user@solve_old\n" * String(UInt8[0xff]) * " solve_old(1)\n",
         "docs/edge.md" => "Unmatched `backtick with solve_old.\n\nEscaped \\`solve_old\\`.\n\n" *
                           "Double ``solve_old``.\n~~~julia\nsolve_old(1)\n~~~\n" *
                           "````md\n```julia\nsolve_old(2)\n```\n````\n" *
-                          "Multi `Pkg.solve_old(\n    @old_mac)`.\n",
+                          "Multi `Pkg.solve_old(\n    @old_mac)`.\n\n" *
+                          "!!! note\n    Prose solve_old.\n\n    ```julia\n    a = 1\n\n    solve_old(3)\n    ```\n\n" *
+                          "    ```julia\n    x = 1\n\nprose solve_old\n\n" *
+                          "\t```julia\n\ty = 1\n\nprose solve_old\n\n" *
+                          "> ```julia\n> a = 1\n>\n> solve_old(4)\n> ```\n\n" *
+                          "> ```julia\n> b = 1\n\nprose solve_old\n\n" *
+                          "> Unmatched `x\n>\n> prose solve_old `y`\n",
     ])
-    @test DD.gone_uses(t, ["solve_old", "@old_mac"]) == [
+    big_gone = vcat(["solve_old", "@old_mac", "éold", "@μold"], ["removed_func_$(k)" for k in 1:3000])
+    @test DD.gone_uses(t, big_gone) == [
         ("@old_mac", "docs/edge.md", 15),
+        ("@μold", "scripts/edge.jl", 9),
+        ("removed_func_2500", "scripts/edge.jl", 10),
         ("solve_old", "docs/edge.md", 5),
         ("solve_old", "docs/edge.md", 7),
         ("solve_old", "docs/edge.md", 11),
         ("solve_old", "docs/edge.md", 14),
+        ("solve_old", "docs/edge.md", 23),
+        ("solve_old", "docs/edge.md", 39),
         ("solve_old", "scripts/edge.jl", 1),
+        ("solve_old", "scripts/edge.jl", 5),
+        ("solve_old", "scripts/edge.jl", 12),
+        ("éold", "scripts/edge.jl", 8),
     ]
 end
 
 @testset "the API mode prints no docstring line and no use of a gone name" begin
     da = dd(DOC, "HEAD~1", "--api")
     ga = dd(GONE, "HEAD~1", "--api")
+    @test da.code == 1 && startswith(verdict(da.out), "Verdict: FAIL — ")
+    @test "FAIL: gone public name: moved_undoc" in lines(da.out, "FAIL: ")
     @test !occursin("undocumented public name", da.out)
     @test !occursin("gone name still used", da.out)
     @test !occursin("undocumented public name", ga.out)

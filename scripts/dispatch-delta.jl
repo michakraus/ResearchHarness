@@ -61,7 +61,7 @@
 #                                                       <module>.<name>
 #   INFO: gone stale import: <module>: <name>
 #   INFO: gone name still used: <name> at <file>:<line> a name defined by an own module on the base
-#                                                       and defined in no own module on the head,
+#                                                       and bound in no own module on the head,
 #                                                       still used in code of test/, docs/,
 #                                                       scripts/, examples/, benchmark/,
 #                                                       benchmarks/, ext/ or README.md
@@ -122,7 +122,7 @@
 #
 # Each side also records every name without a leading `#` that an own module defines (by
 # `Base.binding_module`) and every name without a leading `#` that is `isdefined` in any own
-# module. Without `--api`, each base-defined name that no own module defines on the head, that has
+# module. Without `--api`, each base-defined name that no own module binds on the head, that has
 # at least four characters by `length` and is no operator, is searched as a whole word in the `.jl`
 # files and the backtick spans and fenced code blocks of the `.md` files under test/, docs/
 # (without docs/build/), scripts/, examples/, benchmark/, benchmarks/, ext/ and README.md of the
@@ -152,6 +152,7 @@ using Dates: Dates
 using Pkg: Pkg
 using Test: Test
 using TOML: TOML
+using Unicode: Unicode
 
 const SCRIPT = @__FILE__
 const HARNESS_ENV = RunTests.HARNESS_ENV
@@ -592,7 +593,36 @@ end
 function searchable_name(name)
     length(name) >= 4 || return false
     s = startswith(name, '@') ? chopprefix(name, '@') : name
-    return !Base.isoperator(Symbol(s)) && Base.isidentifier(s)
+    return Base.isidentifier(s)
+end
+
+"Leading visual column width of `s` with 4-column tab stops."
+function indent_width(s)
+    w = 0
+    for c in s
+        if c == ' '
+            w += 1
+        elseif c == '\t'
+            w += 4 - (w % 4)
+        else
+            break
+        end
+    end
+    return w
+end
+
+"Strip `depth` leading Markdown blockquote `>` markers from `line`, or return `nothing`."
+function strip_bq(line, depth)
+    i, n = firstindex(line), lastindex(line)
+    for _ in 1:depth
+        while i <= n && (line[i] == ' ' || line[i] == '\t')
+            i = nextind(line, i)
+        end
+        (i <= n && line[i] == '>') || return nothing
+        i = nextind(line, i)
+        i <= n && line[i] == ' ' && (i = nextind(line, i))
+    end
+    return i <= n ? SubString(line, i, n) : ""
 end
 
 """
@@ -601,7 +631,7 @@ blocks and inline backtick code spans outside fences, leaving out prose.
 """
 function md_code_chunks(lines)
     chunks = Tuple{Int, String}[]
-    fence_char, fence_len = '\0', 0
+    fence_char, fence_len, fence_bq, fence_indent = '\0', 0, 0, 0
     para = Tuple{Int, String}[]
     function flush_para()
         isempty(para) && return
@@ -654,21 +684,29 @@ function md_code_chunks(lines)
     end
     for (lineno, line) in enumerate(lines)
         if fence_len > 0
-            m = match(r"^[ \t]*(`{3,}|~{3,})[ \t]*$", line)
-            if m !== nothing && first(m[1]) == fence_char && length(m[1]) >= fence_len
-                fence_char, fence_len = '\0', 0
+            inner = fence_bq > 0 ? strip_bq(line, fence_bq) : line
+            if inner === nothing || (fence_indent >= 4 && !isempty(strip(inner)) && indent_width(inner) < fence_indent)
+                fence_char, fence_len, fence_bq, fence_indent = '\0', 0, 0, 0
             else
-                push!(chunks, (lineno, line))
+                m = match(r"^[ \t]*(`{3,}|~{3,})[ \t]*$", inner)
+                if m !== nothing && first(m[1]) == fence_char && length(m[1]) >= fence_len
+                    fence_char, fence_len, fence_bq, fence_indent = '\0', 0, 0, 0
+                else
+                    push!(chunks, (lineno, String(inner)))
+                end
+                continue
             end
-            continue
         end
-        m = match(r"^[ \t]*(`{3,}|~{3,})(.*)$", line)
-        if m !== nothing && (first(m[1]) == '~' || !occursin('`', m[2]))
+        m = match(r"^((?:[ \t]*>)*)([ \t]*)(`{3,}|~{3,})(.*)$", line)
+        if m !== nothing && (first(m[3]) == '~' || !occursin('`', m[4]))
             flush_para()
-            fence_char, fence_len = first(m[1]), length(m[1])
+            fence_bq = count('>', m[1])
+            ws = fence_bq > 0 && startswith(m[2], ' ') ? chopprefix(m[2], ' ') : m[2]
+            fence_indent = indent_width(ws)
+            fence_char, fence_len = first(m[3]), length(m[3])
             continue
         end
-        if isempty(strip(line))
+        if isempty(strip(replace(line, r"^(?:[ \t]*>)+" => "")))
             flush_para()
         else
             push!(para, (lineno, line))
@@ -678,6 +716,55 @@ function md_code_chunks(lines)
     return chunks
 end
 
+"Normalize a Julia identifier (with optional leading `@`) as Julia's parser does."
+normalize_id(s) = isascii(s) ? String(s) :
+                  Unicode.normalize(s; compose = true, stable = true, chartransform = Unicode.julia_chartransform)
+
+"Add `(name, rel, lineno)` hits for each Julia identifier or macro token in `text` that `targets` maps."
+function scan_identifiers!(hits, text, targets, rel, lineno)
+    i, n = firstindex(text), lastindex(text)
+    prev_id = false
+    prev_at = false
+    while i <= n
+        c = text[i]
+        if c == '@'
+            j = nextind(text, i)
+            if !prev_id && !prev_at && j <= n && isvalid(text[j]) && Base.is_id_start_char(text[j])
+                k = nextind(text, j)
+                while k <= n && isvalid(text[k]) && Base.is_id_char(text[k])
+                    k = nextind(text, k)
+                end
+                tok = SubString(text, i, prevind(text, k))
+                hit = get(targets, isascii(tok) ? tok : normalize_id(tok), nothing)
+                hit === nothing || push!(hits, (hit, rel, lineno))
+                i = k
+                prev_id, prev_at = true, false
+                continue
+            end
+            prev_id, prev_at = false, true
+            i = j
+        elseif isvalid(c) && Base.is_id_start_char(c)
+            k = nextind(text, i)
+            while k <= n && isvalid(text[k]) && Base.is_id_char(text[k])
+                k = nextind(text, k)
+            end
+            if !prev_id && !prev_at
+                tok = SubString(text, i, prevind(text, k))
+                hit = get(targets, isascii(tok) ? tok : normalize_id(tok), nothing)
+                hit === nothing || push!(hits, (hit, rel, lineno))
+            end
+            i = k
+            prev_id, prev_at = true, false
+        elseif isvalid(c) && Base.is_id_char(c)
+            prev_id, prev_at = true, false
+            i = nextind(text, i)
+        else
+            prev_id, prev_at = false, false
+            i = nextind(text, i)
+        end
+    end
+end
+
 """
 Uses of the removed names `gone` in the `.jl` and `.md` files of `USE_DIRS` (without
 `docs/build/`) and `README.md` under `tree`, as sorted `(name, file, line)` tuples (1-based).
@@ -685,8 +772,10 @@ Uses of the removed names `gone` in the `.jl` and `.md` files of `USE_DIRS` (wit
 function gone_uses(tree, gone)
     names_to_find = filter(searchable_name, gone)
     isempty(names_to_find) && return Tuple{String, String, Int}[]
-    alts = join(["\\Q$n\\E" for n in sort(names_to_find; by = length, rev = true)], "|")
-    re = Regex("(?<![\\w@])(?:$alts)(?![\\w!′])")
+    targets = Dict{String, String}()
+    for n in sort(names_to_find)
+        get!(targets, normalize_id(n), n)
+    end
     files = String[]
     for d in USE_DIRS
         append!(files, walk_files(tree, d; skip = ("docs/build",)))
@@ -697,9 +786,7 @@ function gone_uses(tree, gone)
         ls = readlines(joinpath(tree, rel))
         chunks = endswith(rel, ".md") ? md_code_chunks(ls) : [(i, l) for (i, l) in enumerate(ls)]
         for (lineno, text) in chunks
-            for m in eachmatch(re, text)
-                push!(hits, (String(m.match), rel, lineno))
-            end
+            scan_identifiers!(hits, text, targets, rel, lineno)
         end
     end
     return sort!(collect(hits))
@@ -761,10 +848,10 @@ two files uses, `manifest` says whether the side's tree held a `Manifest.toml` w
 record per public name of `public_bindings`, with whether its docstring is missing by
 `Docs.undocumented_names`, whether the root module's tree defines it by `Base.binding_module`, and
 its defining module (`owner`). `defined` holds every name without a leading `#` that an own module
-defines by `Base.binding_module`, and `bound` holds every such name that is `isdefined` in any own
-module. `fields` holds one record per field of the root
-module's tree whose type is not concrete up to type variables, by `concrete_field_violations` of
-concrete-fields.jl, with its type printed by `show`. With `basejson`, the path of the base's
+defines by `Base.binding_module`, and `bound` holds every name without a leading `#` that is
+`isdefined` in any own module (`import` and `using` included). `fields` holds one record per field
+of the root module's tree whose type is not concrete up to type variables, by
+`concrete_field_violations` of concrete-fields.jl, with its type printed by `show`. With `basejson`, the path of the base's
 records, the file also holds the head's `cover` of them. Where `ei`, the loaded ExplicitImports or
 the error text of its load, is no `nothing`, `stale` holds the `stale_imports` of the root module
 and of each extension.
@@ -979,7 +1066,7 @@ end
 
 """
 The lines that report uses of removed names in `tree`: names defined by an own module on the base
-that are defined in no own module on the head.
+that are bound in no own module on the head.
 """
 function compare_gone(b, h, tree)
     tree === nothing && return String[]

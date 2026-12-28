@@ -52,9 +52,9 @@ supplies the discipline that keeps a fix from becoming a second change.
 | an allocation | re-measure in a **fresh process**, `--check-bounds=auto` |
 
 A docstring edit needs checks beyond `Pkg.test()`: `dispatch-delta.jl` catches a public name left
-without a docstring, the `docstring-comment` ast-grep rule catches a comment between a docstring
-and its definition, and a **docs build** catches a detached docstring on an internal name or a
-docstring that no page holds.
+without a docstring, the `docstring-comment` ast-grep rule catches a comment between a
+triple-quoted docstring and its definition, and a **docs build** catches a detached docstring on an
+internal name or a docstring that no page holds.
 
 ## What stops the loop
 
