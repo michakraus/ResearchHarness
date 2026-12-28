@@ -15,8 +15,9 @@ reaches (`judged`); past BODY_BYTES of such bodies and of the scripts that hold 
 asks (TOO_MANY_BODIES).
 
   * **`rm`**: pass when every operand lies strictly below a worktree, `~/Research/.worktrees/<name>/`,
-    or strictly below `~/Research/.scratch/`. Deny a **recursive** `rm` of any other path under the
-    parent of the home directory (`/Users` on macOS, `/home` on Linux), or of `/` or that parent
+    or strictly below `~/Research/.scratch/`. Ask when a preceding command in the same reading
+    may change a zone path before a recursive removal. Deny a **recursive** `rm` of any other path
+    under the parent of the home directory (`/Users` on macOS, `/home` on Linux), or of `/` or that parent
     itself. A plain `rm` outside the zones, and an operand the check cannot resolve (a variable
     other than `$HOME`, a command substitution), pass: the sandbox and the rules decide.
   * **`git rm`**: pass when git's directory lies in a worktree and no `-f`/`--force` is given;
@@ -41,7 +42,7 @@ from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .paths import Place, place
-from .path_list import inner_texts, substitution_bodies
+from .path_list import READ_ONLY, inner_texts, substitution_bodies
 from .shell import DEPTH, Simple, Tokens, builtin_commands, cut_heredocs, flow, joined, program, readings
 
 HOME = str(Path.home().resolve())
@@ -53,6 +54,9 @@ USERS = PurePosixPath(HOME).parent.parts
 LEADING_HOME = re.compile(r"^\$(?:HOME|\{HOME\})(?=/|$)")
 GLOB = frozenset("*?[{")
 RECURSIVE = "--recursive"
+# These commands cannot create or install a replacement ancestor. The shell reader also
+# retains function and repeat headers as simple commands; their bodies are read separately.
+NO_REPLACEMENT = READ_ONLY | {"exit", "rm", "function", "repeat"}
 # The directories in which `moved_to` follows a command; a `cd` that can fail doubles them.
 DIRECTORIES = 4
 # The resolutions of `rm` operands that `decide` makes besides one per operand, in the other
@@ -82,6 +86,11 @@ worktree, `~/Research/.worktrees/<name>/`, and below `~/Research/.scratch/`.
     starts, since the shell runs a command there where it was when the `cd` fails. Join the
     commands to the `cd` with `&&`, or write `cd <dir> || exit` first.
 """
+
+CHANGED_PATH = (
+    "`{segment}` uses a path another command in this call may change before removal. "
+    "Run the removal in a separate shell call so the guard can check the path again."
+)
 
 UNREADABLE = "rm-scope could not read a command that mentions rm or merge."
 
@@ -364,18 +373,25 @@ def unknown_operand(operand: str, cwd: Cwd) -> bool:
     return cwd is None and path is not None and not path.startswith("/")
 
 
-def removal(words: list[str], operands: list[str], cwds: list[Cwd]) -> Verdict | None:
+def removal(words: list[str], operands: list[str], cwds: list[Cwd], *, may_change: bool) -> Verdict | None:
     """The verdict on the recursive `rm` `words` with `operands`, each read in each directory of
     `cwds`: deny for an operand outside the zones (`guarded`), ask for a relative operand in a
-    directory that the check cannot know (`unknown_operand`), or None."""
-    unknown = None
+    directory that the check cannot know (`unknown_operand`) or for a zone path that an earlier
+    command may change, or None."""
+    ask = None
     for operand, here in ((operand, here) for operand in operands for here in cwds):
         path = resolve(operand, here)
-        if path is not None and not in_zone(path) and guarded(path):
-            return Verdict("deny", MESSAGE.format(segment=" ".join(words), operand=operand, path=path.text()))
-        if unknown is None and unknown_operand(operand, here):
-            unknown = Verdict("ask", UNKNOWN_DIRECTORY.format(segment=" ".join(words)))
-    return unknown
+        if path is not None:
+            if in_zone(path):
+                if ask is None and may_change:
+                    ask = Verdict("ask", CHANGED_PATH.format(segment=" ".join(words)))
+            elif guarded(path):
+                return Verdict(
+                    "deny", MESSAGE.format(segment=" ".join(words), operand=operand, path=path.text())
+                )
+        elif ask is None and unknown_operand(operand, here):
+            ask = Verdict("ask", UNKNOWN_DIRECTORY.format(segment=" ".join(words)))
+    return ask
 
 
 def note(reached: list[Cwd] | None, cwds: list[Cwd]) -> None:
@@ -401,12 +417,19 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
     simples = builtin_commands(tokens)
     plan = flow(simples)
     returning: dict[int, list[list[Cwd]]] = {}
+    may_change = False
     for index, simple in enumerate(simples):
         for before in returning.pop(index, []):
             cwds = distinct([*cwds, *before])
         note(reached, cwds)
         words = simple.words
         head = program(words[0])
+        # An earlier program may replace an ancestor, even one that exists at preflight.
+        # Keep the flag through directory changes: those are resolved against the same snapshot.
+        changed_before = may_change
+        may_change = may_change or (
+            words[0] not in NO_REPLACEMENT and not simple.then.startswith("()") and words != ["git", "status"]
+        )
         end = plan.ends[index]
         if end is not None:
             returning.setdefault(end, []).append(cwds)
@@ -417,7 +440,7 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
             if not recursive:
                 continue
             extra += (len(cwds) - 1) * len(operands)
-            found = removal(words, operands, cwds if extra <= EXTRA else cwds[:1])
+            found = removal(words, operands, cwds if extra <= EXTRA else cwds[:1], may_change=changed_before)
             if found is not None and found.decision == "deny":
                 return found
             if extra > EXTRA:
