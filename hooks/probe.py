@@ -435,19 +435,20 @@ def load_module(name: str, path: str) -> types.ModuleType:
 
 
 def manifest_cases():
-    """`worktree.py`'s `compat_ranges` and `copy_manifest`: (number of cases, number wrong)."""
+    """Manifest compatibility and copying, and the hook timeout: (cases, wrong)."""
     hook = load_module("worktree_hook", WORKTREE)
+    seed = load_module("worktree_manifest_probe", HOOKS + "worktree_manifest.py")
     total = wrong = 0
     for version, entry, expected in COMPAT_CASES:
-        ranges = hook.compat_ranges(entry)
-        v = hook.parse_version(version)
+        ranges = seed.compat_ranges(entry)
+        v = seed.parse_version(version)
         got = None if ranges is None else any(lo <= v < hi for lo, hi in ranges)
         total, wrong = total + 1, wrong + (got != expected)
         print(
             f"{'ok ' if got == expected else 'BAD'} exp {expected} got {got}  [worktree ]  {version} in [compat] {entry!r}"
         )
     for bad in ("1.\u00b2", "\u0661.0"):
-        v = hook.parse_version(bad)
+        v = seed.parse_version(bad)
         total, wrong = total + 1, wrong + (v is not None)
         print(f"{'ok ' if v is None else 'BAD'} exp None got {v}  [worktree ]  parse_version({bad!r})")
     for k, (deps, names, compat, expected) in enumerate(MANIFEST_CASES):
@@ -476,6 +477,27 @@ def manifest_cases():
         print(
             f"{'ok ' if got == expected else 'BAD'} exp {expected} got {got}  [worktree ]  manifest {deps} for {names} {compat}"
         )
+    repo = pathlib.Path(FIXTURE.name, "manifest-0", "repo")
+    tree = pathlib.Path(FIXTURE.name, "manifest-0", "wt")
+    target = tree / "Manifest.toml"
+    missing = tree.parent / "missing"
+    target.unlink()
+    target.symlink_to(missing)
+    seed.copy_manifest(repo, tree)
+    ok = target.is_symlink() and not missing.exists()
+    total, wrong = total + 1, wrong + (not ok)
+    print(f"{'ok ' if ok else 'BAD'} [worktree ] a dangling manifest link is left alone")
+    target.unlink()
+
+    def manifest_appeared(project: object, manifest: object) -> None:
+        del project, manifest
+        target.write_bytes(b"already here")
+
+    with mock.patch.object(seed, "manifest_fits", side_effect=manifest_appeared):
+        seed.copy_manifest(repo, tree)
+    ok = target.read_bytes() == b"already here"
+    total, wrong = total + 1, wrong + (not ok)
+    print(f"{'ok ' if ok else 'BAD'} [worktree ] a manifest created during validation is left alone")
     # A git that runs longer than its timeout fails closed: exit 1 and one line that names it. The
     # fake git outlives its SIGTERM and its SIGKILL, which go to a recorder.
     err = io.StringIO()
@@ -701,7 +723,8 @@ def worktree_fixture() -> None:
     hook.write_text(f"#!/bin/sh\n: > '{WT_MARKER}'\n", encoding="utf-8")
     hook.chmod(0o755)
     run("init", "-q", "-b", "main", str(source))
-    run("-C", str(source), "add", ".githooks")
+    (source / "Project.toml").write_text('name = "Fixture"\n', encoding="utf-8")
+    run("-C", str(source), "add", ".githooks", "Project.toml")
     run("-C", str(source), "commit", "-q", "-m", "fixture")
     run("clone", "-q", "--bare", str(source), WT_ORIGIN)
     pathlib.Path(WT_ROOT).mkdir(parents=True)
@@ -1502,7 +1525,26 @@ def boxed_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -
     `boxed_step_cases`, `boxed_dirty_case` and `boxed_undo_case`."""
     marker = pathlib.Path(WT_MARKER)
     final = pathlib.Path(WT_ROOT, "Repo-boxed")
-    proc, started, boxed = boxed_run(create("boxed"))
+    manifest = 'manifest_format = "2.0"\n'
+    source = pathlib.Path(WT_REPO, "Manifest.toml")
+    source.write_text(manifest, encoding="utf-8")
+    try:
+        proc, started, boxed = boxed_run(create("boxed"))
+    finally:
+        source.unlink()
+    seeded = final / "Manifest.toml"
+    report(
+        seeded.is_file()
+        and seeded.read_text(encoding="utf-8") == manifest
+        and any(
+            line.startswith(f"--settings {WT_PROFILE} -- {sys.executable} -I -S - ")
+            and line.endswith(f" {WT_STAGE}/Repo-boxed")
+            for line in boxed
+        ),
+        "the compatible manifest is seeded through srt before the worktree leaves the stage",
+    )
+    seeded.unlink(missing_ok=True)
+    boxed = [line for line in boxed if not line.startswith(f"--settings {WT_PROFILE} -- {sys.executable} ")]
     report(
         proc is not None
         and proc.returncode == 0
@@ -1603,9 +1645,7 @@ def boxed_undo_case(hook: types.ModuleType, report: Callable[[object, str], None
 
 
 def boxed_recorded_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
-    """A boxed create and remove of `Repo` in this process: every process that they start starts
-    with WT_BOXED, the config read included, and the add and the remove name the path below the
-    staging directory."""
+    """Every Git and manifest process of a boxed create and remove uses the same srt profile."""
     profile = pathlib.Path(WT_PROFILE)
 
     def recorded() -> object:
@@ -1614,15 +1654,23 @@ def boxed_recorded_cases(hook: types.ModuleType, report: Callable[[object, str],
         return path
 
     outcome, seen = inprocess(hook, recorded)
+    gits = [a for a in seen if a[: len(WT_BOXED)] == WT_BOXED]
+    worker = [
+        *WT_BOXED[:4],
+        sys.executable,
+        "-I",
+        "-S",
+        "-",
+        str(pathlib.Path(WT_REPO).resolve()),
+        f"{WT_STAGE}/Repo-boxrec",
+    ]
     report(
         outcome.startswith("done: ")
-        and seen
-        and all(a[: len(WT_BOXED)] == WT_BOXED for a in seen)
-        and any(a[len(WT_BOXED) : len(WT_BOXED) + 2] == ["config", "--file"] for a in seen),
-        f"every process that a boxed create and remove start in this process starts with "
-        f"{' '.join(WT_BOXED)}, the config read included: {outcome}, {seen}",
+        and [a for a in seen if a not in gits] == [worker]
+        and any(a[len(WT_BOXED) : len(WT_BOXED) + 2] == ["config", "--file"] for a in gits),
+        f"the config read, other git commands and manifest worker use the same srt profile: {outcome}, {seen}",
     )
-    verbs = {" ".join(a[len(WT_BOXED) : len(WT_BOXED) + 2]): a[len(WT_BOXED) + 2 :] for a in seen}
+    verbs = {" ".join(a[len(WT_BOXED) : len(WT_BOXED) + 2]): a[len(WT_BOXED) + 2 :] for a in gits}
     add = verbs.get("worktree add", [])
     report(
         any(x == f"{WT_STAGE}/Repo-boxrec" for x in add),
