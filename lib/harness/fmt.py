@@ -131,7 +131,7 @@ if not os.read(skiplist, 100):
 print("would reformat: 1 of 2 tracked files")
 """
         )
-        julia.chmod(0o700)
+        julia.chmod(0o755)
         out = root / "diagnostics"
         out.mkdir()
         env = {"FMT_OUT": str(out), "PATH": os.pathsep.join((tmp, os.environ.get("PATH", os.defpath)))}
