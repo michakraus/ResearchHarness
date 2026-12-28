@@ -4874,6 +4874,39 @@ def sweep_run(
         return None
 
 
+def linked_metadata_cases(report: Callable[[object, str], None]) -> None:
+    """Sweep judgment and direct removal refuse redirected metadata before starting Git."""
+    hook = load_module("worktree_linked_metadata", WORKTREE)
+    tree = pathlib.Path(SW_ROOT, "Repo-old").resolve()
+    admin = pathlib.Path(SW_REPO, ".git", "worktrees", tree.name).resolve()
+    for path in (admin.parent, admin, admin / "commondir", admin / "gitdir"):
+        original = path.with_name(f"{path.name}-saved")
+        is_dir = path.is_dir()
+        path.rename(original)
+        path.symlink_to(original, target_is_directory=is_dir)
+        try:
+            with (
+                mock.patch.object(hook, "ROOT", tree.parent),
+                mock.patch.object(hook, "RESEARCH", tree.parent.parent),
+                mock.patch.object(
+                    hook, "run_git", return_value=subprocess.CompletedProcess([], 1, "", "")
+                ) as git,
+            ):
+                found = hook.judge(tree, time.time())
+                try:
+                    hook.remove({"worktree_path": str(tree)})
+                    why = ""
+                except hook.Refusal as err:
+                    why = str(err)
+            report(
+                found.kind == "kept" and str(path) in found.why and str(path) in why and not git.called,
+                f"sweep and removal refuse a symlink at {path} before Git: {found.why!r}, {why!r}",
+            )
+        finally:
+            path.unlink()
+            original.rename(path)
+
+
 def worktree_sweep_cases() -> tuple[int, int]:
     """`worktree.py`'s command-line forms: `add <name>` and `remove <path>` on the fixture of
     `worktree_fixture`, wrong arguments, and `sweep` on the fixture of `sweep_fixture`: the dry run
@@ -4918,6 +4951,7 @@ def worktree_sweep_cases() -> tuple[int, int]:
         )
 
     sweep_fixture()
+    linked_metadata_cases(report)
     proc = sweep_run(("sweep",))
     lines = proc.stdout.splitlines() if proc is not None else []
     listed = {words[1]: words[0] for words in (line.split() for line in lines[:-1])}

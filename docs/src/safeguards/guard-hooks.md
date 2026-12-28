@@ -1012,12 +1012,18 @@ or `SIGHUP` ends the sweep before the next removal. The launch agent and systemd
 `worktree-sweep` run `worktree.py sweep --apply` every night at 05:00, outside any sandbox, where
 the remove of a worktree that holds a `.githooks` or a `.claude` can finish.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:bfd3434b5d67944e465888e917d3f07842a9616727aa8cec1271cf625fba6cfb -->
+
 **The hook finds the repository by reading files, before any `git` runs.** The directory, `cwd`
 or the worktree to remove, must lie below `~/Research`. The first `.git` above it must be a
 directory, or the `.git` file of a linked worktree, `gitdir: <repository>/.git/worktrees/<name>`,
-whose admin directory holds `commondir` `../..` and `gitdir` that names the worktree, as git
-writes them. A `.git` that is a symbolic link is refused, and so is a worktree path that is a
-symbolic link. A worktree made with `--relative-paths`, or in a repository or git config with
+whose admin directory holds regular files `commondir` with `../..` and `gitdir` naming the
+worktree, as git writes them. Symlinks in the admin path or either metadata file are refused,
+so Git resolves `../..` to the same `.git` directory whose config the hook checks.
+A symlink at `.git` or at the worktree path is also refused.
+A worktree made with `--relative-paths`, or in a repository or git config with
 `worktree.useRelativePaths=true`, is refused, even one the hook made itself; leave the setting
 off. A repository whose `.git` holds a `commondir` is refused too, because git would read the
 config of the directory that it names. `git` then runs only in the main checkout, and every `git`
@@ -1028,6 +1034,8 @@ Every `git` also gets `GIT_DIR=<repository>/.git`, and none of the caller's `GIT
 looks for the repository itself. A `.git` that `git` does not take as a repository then makes it
 walk up to a parent's, and a directory with a `HEAD`, `objects` and `refs` makes it take that
 directory as a bare repository, whose config the hook does not check.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 **The hook checks the repository's git config before any other `git`.** A program inside a
 sandbox can rename a directory of its own into place as `.git`, with a `config` that it chose,
