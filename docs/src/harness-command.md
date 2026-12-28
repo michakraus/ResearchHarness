@@ -1529,11 +1529,12 @@ directories that it writes on Linux only; `profile` leaves `linux_write` out, so
 profiles do not change. `load` refuses a Linux path that is not `/` and segments, none of them
 empty, `.` or `..`, a `linux_links` entry below the root's first level, and a `linux_write` path
 that is not below `~/`. `bwrap_args` gives the arguments of one job: `--unshare-all --share-net
---die-with-parent`, a new `/proc`, the host's `/dev`, `/sys` read-only and a new `/tmp`; each path
+--die-with-parent`, a new `/proc`, a private `/dev` and `devpts`, `/sys` read-only and a new `/tmp`; each path
 of `linux_read` read-only where it exists; each entry of `linux_links` as the host has it
 (`linux_root`), a link or a read-only directory; an empty home; then the job's `~/` and `$HARNESS`
 paths, the reads, the writes and `linux_write` with the pins (`pins`) among them, the write denies
-read-only and the files written back. A pin is a path from a write path of the job down to a bind
+read-only and the files written back; then, for Kaimon, individual GPU compute devices present
+at render time. A pin is a path from a write path of the job down to a bind
 source of the other job, its pins included, that is no effective mount point of the job yet. The
 job binds it onto itself with `--bind`, before any of its write binds below it, so that it cannot
 rename or remove it while it runs; a pin below the job's own write deny raises `HarnessError`.
