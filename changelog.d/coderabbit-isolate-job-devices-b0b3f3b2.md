@@ -1,0 +1,1 @@
+- **Isolate Linux job sandbox devices.** `harness render` replaces `--dev-bind /dev /dev` with a private `/dev` (`--dev /dev`) and binds only detected CUDA and ROCm compute character devices for Kaimon.
