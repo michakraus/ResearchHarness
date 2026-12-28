@@ -41,9 +41,9 @@ GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXP
     directory. The query asks when the check cannot read it: a call with no working directory and
     a relative path, a command with a `cd`, `pushd` or `popd`, which moves the directory that `gh`
     reads from, a file whose name another part of the command holds, which can write the file
-    before `gh` reads it, standard input (`-`), a path that names no regular file, a file that is
-    not UTF-8, an `--input` that is no JSON object with a string `query`, and a call with more than
-    one query.
+    before `gh` reads it, a shell output redirection to a file other than `/dev/null`, standard input
+    (`-`), a path that names no regular file, a file that is not UTF-8, an `--input` that is no JSON
+    object with a string `query`, and a call with more than one query.
   * **Any other write**: ask, so the user sees a prompt. That includes an edit of a comment outside
     an own organisation, because the token can edit other people's comments there.
 
@@ -62,6 +62,7 @@ from typing import cast
 from . import HarnessError
 from .contract import PASS, Call, Verdict, strongest
 from .jsonio import loads
+from .no_shell_file_write import split
 from .paths import contents, regular_text
 from .shell import Tokens, commands, joined, program, readings
 
@@ -159,7 +160,7 @@ GRAPHQL_MESSAGE = (
     "gh api graphql holds a mutation outside the review and comment operations, or a query that the "
     "check cannot read: give the query with -f query=…, -F query=@<file> or --input <file>.json, "
     "with a path that is absolute or relative to the working directory, no cd in the command, and "
-    "a query file that no other part of the command names: write the file in a call of its own."
+    "a query file that no other part of the command names, without shell output redirection to a file."
 )
 
 FOREIGN_MESSAGE = (
@@ -335,12 +336,13 @@ def selection_fields(text: str, start: int) -> set[str]:
     return names
 
 
-def file_text(path: str, cwd: str | None, others: tuple[str, ...]) -> str | None:
+def file_text(path: str, cwd: str | None, others: tuple[str, ...] | None) -> str | None:
     """The UTF-8 text of the regular file `path`, a relative one resolved against `cwd`; None when
     it cannot be read: `-`, a relative path with no `cwd`, no regular file, or no UTF-8 text. None
     also when a word of `others`, the other parts of the command, holds the file's name: such a
-    part can write the file before `gh` reads it."""
-    if path == "-" or any(PurePosixPath(path).name in word for word in others):
+    part can write the file before `gh` reads it. None for `others` means the shell can redirect
+    output to a file, which might be the request file under another name."""
+    if path == "-" or others is None or any(PurePosixPath(path).name in word for word in others):
         return None
     found = PurePosixPath(path)
     if not found.is_absolute():
@@ -350,7 +352,7 @@ def file_text(path: str, cwd: str | None, others: tuple[str, ...]) -> str | None
     return regular_text(str(found))
 
 
-def input_query(path: str, cwd: str | None, others: tuple[str, ...]) -> str | None:
+def input_query(path: str, cwd: str | None, others: tuple[str, ...] | None) -> str | None:
     """The string `query` of the JSON object in the file `path` (`file_text`), or None."""
     text = file_text(path, cwd, others)
     if text is None:
@@ -362,9 +364,9 @@ def input_query(path: str, cwd: str | None, others: tuple[str, ...]) -> str | No
     return query if isinstance(query, str) else None
 
 
-def graphql(call: Request, cwd: str | None, others: tuple[str, ...]) -> str | None:
+def graphql(call: Request, cwd: str | None, others: tuple[str, ...] | None) -> str | None:
     """None to pass a GraphQL call, or 'ask'; `cwd` is None when a relative path is unreadable, and
-    `others` holds the words of the command's other parts (`file_text`)."""
+    `others` holds the words of the command's other parts, or None for file redirections (`file_text`)."""
     queries: list[str | None] = []
     for flag, field in call.fields:
         key, _, value = field.partition("=")
@@ -381,7 +383,7 @@ def graphql(call: Request, cwd: str | None, others: tuple[str, ...]) -> str | No
     return "ask"
 
 
-def decide(call: Request, cwd: str | None, others: tuple[str, ...], *, tool: str) -> str | None:
+def decide(call: Request, cwd: str | None, others: tuple[str, ...] | None, *, tool: str) -> str | None:
     """None to pass, 'deny', 'ask', 'unread' for a call with a flag that the check cannot read, or
     'foreign' for a write of REVIEW_WRITES that is no `own_review_write`, before the own Git Data
     writes (`own_git_write`)."""
@@ -407,13 +409,20 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
     found_parts = commands(tokens)
     if any(program(words[0]) in MOVES for words in found_parts):
         cwd = None
+    redirects_to_file = any(kind == "op" and ">" in word for kind, word in tokens) and any(
+        target != "/dev/null" for _, targets, _ in split(tokens, {}) for target in targets
+    )
     best = PASS
     for index, words in enumerate(found_parts):
         tool = program(words[0])
         if tool not in TOOLS or words[1:2] != ["api"]:
             continue
         api = request(words[2:])
-        others = tuple(word for at, part in enumerate(found_parts) if at != index for word in part)
+        others = (
+            None
+            if redirects_to_file
+            else tuple(word for at, part in enumerate(found_parts) if at != index for word in part)
+        )
         found = decide(api, cwd, others, tool=tool)
         if found == "ask" and own_git_write(api.method, api.endpoint, hosted=api.hosted):
             found = None

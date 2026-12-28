@@ -262,8 +262,9 @@ it is; the file of `-F query=@<path>`; and the string `query` of the JSON object
 check cannot read asks: a relative path in a call with no working directory, or in a command with
 a `cd`, `pushd` or `popd`; a file whose name a word of another part of the command holds, because
 that part can write the file before `gh` reads it, as `cp other.graphql q.graphql && gh api graphql
--F query=@q.graphql` would; standard input (`-`); a path that names no regular file; a file that
-is not UTF-8; an `--input` that is no JSON object with a string `query`; and a call with more than
+-F query=@q.graphql` would; any shell output redirection to a file other than `/dev/null`,
+which could refer to the request file under a different name; standard input (`-`); a path that
+names no regular file; a file that is not UTF-8; an `--input` that is no JSON object with a string `query`; and a call with more than
 one query. So write the query file in a call of its own. The check reads the file before `gh`
 runs, so a file that another process changes in between is not the file that it decided on.
 
