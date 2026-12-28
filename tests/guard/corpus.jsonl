@@ -1012,6 +1012,10 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cd $X && sed -i s/a/b/ f.txt"}, "cwd": "@@CWD@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "rm -rf @@SCRATCH@@/link-out"}, "cwd": "@@CWD@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "rm -rf @@SCRATCH@@/link-out/"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "ln -s @@PKG@@ @@SCRATCH@@/new-parent && rm -rf @@SCRATCH@@/new-parent/build"}, "cwd": "@@CWD@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "echo \"$(ln -s @@PKG@@ @@SCRATCH@@/new-parent)\" && rm -rf @@SCRATCH@@/new-parent/build"}, "cwd": "@@CWD@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "mv staging @@WT@@/parent; cd @@WT@@ && rm -rf parent/build"}, "cwd": "@@SCRATCH@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "ln -s @@PKG@@ @@SCRATCH@@/new-parent && rm -rf @@PKG@@/build"}, "cwd": "@@CWD@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove --force @@R@@/.worktrees/Own-pushed"}, "cwd": "@@R@@/Packages/Own"}, "decision": "allow"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove -f ../../.worktrees/Own-pushed"}, "cwd": "@@R@@/Packages/Own"}, "decision": "allow"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove @@R@@/.worktrees/Own-pushed --force"}, "cwd": "@@R@@/Packages/Own"}, "decision": "allow"}
