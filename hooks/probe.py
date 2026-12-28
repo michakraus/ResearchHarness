@@ -8028,6 +8028,26 @@ def env_split_cases(report: Callable[..., None]) -> None:
         report(ok=got == want, line=f"exp {want} got {got}  [env      ]  {options}")
 
 
+def time_wrapper_cases(report: Callable[..., None]) -> None:
+    """Read time's command word without running either the wrapper or the command."""
+    sys.path.insert(0, HOOKS)
+    try:
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    for command, expected in (
+        ("time -p echo ok", ["echo", "ok"]),
+        ("/usr/bin/time -f '%e seconds' echo ok", ["echo", "ok"]),
+        ("env time --out /dev/null --fo=%e echo ok", ["echo", "ok"]),
+        ("time -vo /dev/null -f%e echo ok", ["echo", "ok"]),
+        ("/usr/bin/time -lo/dev/null echo ok", ["echo", "ok"]),
+        ("/usr/bin/time -f -- -- echo -o", ["echo", "-o"]),
+        ("time --unknown value echo ok", ["time", "--unknown", "value", "echo", "ok"]),
+    ):
+        got = shell.commands(shell.lex(command))
+        report(ok=got == [expected], line=f"exp {[expected]} got {got}  [time     ]  {command!r}")
+
+
 def launcher_cases(report: Callable[..., None]) -> None:
     """The launcher check of Claude Code's table, run as the frontend runs the guard, and the check
     itself in this process with an explicit platform, so that its answers on macOS are tested on
@@ -8490,6 +8510,7 @@ def command_cases():
     quoted_reserved_cases(report)
     eval_script_cases(report)
     env_split_cases(report)
+    time_wrapper_cases(report)
     fsmonitor_ignore_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
