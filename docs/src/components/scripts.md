@@ -302,7 +302,8 @@ of bad arguments (`julia --startup-file=no gate-test.jl`). It does not run the w
 ## `dispatch-delta.jl` and `dispatch-delta-test.jl`
 
 `dispatch-delta.jl` loads the base and the head of a package side by side and compares their
-method tables, ambiguities, piracies, abstract fields, stale explicit imports and JET reports.
+method tables, ambiguities, piracies, abstract fields, stale explicit imports, undocumented public
+names, uses of removed names and JET reports.
 
 ```bash
 julia --startup-file=no dispatch-delta.jl <package> <base> [--timeout <s>] [--no-jet] [--api]
@@ -320,9 +321,10 @@ once (with `--api`, one after the other), as `run-tests.jl` loads a driver: `--p
 the harness environment last in `LOAD_PATH`, then `TestEnv.activate()`. Each side writes
 `<side>.json`: the package, the side, the Julia version, whether its tree held a `Manifest.toml`,
 the versions of Aqua and the dependencies, the packages that the side has loaded, its public
-names, one record per own method, the ambiguities and piracies, the abstract fields, and, without
-`--api`, the stale explicit imports. Then it runs JET into `<side>-jet.json`. Its output goes to
-`<side>.log`.
+names (with whether each docstring is missing and its defining module), the names defined and
+bound by its own modules, one record per own method, the ambiguities and piracies, the abstract
+fields, and, without `--api`, the stale explicit imports. Then it runs JET into `<side>-jet.json`.
+Its output goes to `<side>.log`.
 The script removes the base tree at its end and keeps the JSON files and the logs.
 
 The own methods of a side are the methods of the package's module tree and of each extension that
@@ -363,6 +365,23 @@ import that moves to another line is not new. `used` names each of `test/`, `doc
 caller reaches the name through the import. The comparison leaves out each module that either side
 has as unknown, and each module below it.
 
+Each public name of `public_bindings` also records whether its docstring is missing, by
+`Docs.undocumented_names` called on each module, and which module defines the binding, by
+`Base.binding_module`. Without `--api`, a public name defined by a module of the root module's
+tree that has no docstring on the head and is no undocumented public name of the base at the same
+public path fails. One binding that is public at two paths gives one line, with the shorter path.
+Re-exported names of other packages or `Base` do not fail, aliases of documented bindings count as
+documented, and a new public submodule without a module docstring fails.
+
+Each side also records `defined`, every name without a leading `#` that an own module (the root
+module's tree and the loaded extensions) defines by `Base.binding_module`, and `bound`, every such
+name that is `isdefined` in any own module. Without `--api`, each name in the base's `defined` and
+not in the head's `bound` that has at least four characters by `length` and is no operator is
+searched as a whole word in the `.jl` files and the backtick spans and fenced code blocks of the
+`.md` files under `test/`, `docs/` (without `docs/build/`), `scripts/`, `examples/`, `benchmark/`,
+`benchmarks/`, `ext/` and `README.md` of the head. Each hit is information and does not change the
+verdict.
+
 | line | means | exit |
 |:--|:--|:--|
 | `FAIL: new own-own ambiguity: <key> \| <key>` | `Test.detect_ambiguities` finds a new pair of own methods | 1 |
@@ -370,6 +389,7 @@ has as unknown, and each module below it.
 | `FAIL: new piracy: <key> at <file>:<line>` | Aqua's piracy hunt on the package's module tree, not on `ext/`; no argument exempts a piracy | 1 |
 | `FAIL: new abstract field: <type>.<field>::<field type>` | a field of the package's module tree, not of `ext/`, whose type is not concrete up to type variables and that the base lacks | 1 |
 | `FAIL: new stale import: <module>: <name> at <file>:<line>` | a stale import that the base lacks, and that no file of `test/`, `docs/`, `scripts/` or `ext/` names as `<module>.<name>` | 1 |
+| `FAIL: new undocumented public name: <module.>name` | a public name defined by the root module's tree that has no docstring on the head and is no undocumented public name of the base at the same public path | 1 |
 | `FAIL: the head does not load: <error>` | with a `log:` line; also where an extension whose triggers the test environment provides does not load | 1 |
 | `UNKNOWN: the base does not load: <error>` | with a `log:` line | 3 |
 | `UNKNOWN: <side> does not resolve: <error>` | `TestEnv.activate()` failed | 3 |
@@ -386,6 +406,7 @@ has as unknown, and each module below it.
 | `INFO: gone abstract field: <type>.<field>::<field type>` | an abstract field of the base that the head lacks | — |
 | `INFO: new stale import, used in <dirs>: <module>: <name>` | a new stale import that a file of those directories names as `<module>.<name>`; the caller changes, the import goes | — |
 | `INFO: gone stale import: <module>: <name>` | a stale import of the base that the head lacks | — |
+| `INFO: gone name still used: <name> at <file>:<line>` | a name defined by an own module on the base and defined in no own module on the head, still used in code under `test/`, `docs/` (without `docs/build/`), `scripts/`, `examples/`, `benchmark/`, `benchmarks/`, `ext/` or `README.md` | — |
 | `INFO: dependency drift: <name> <base> -> <head>` | a dependency or a tool of another version on each side | — |
 
 The last line is `Verdict: <PASS|FAIL|UNKNOWN> — <f> FAIL, <u> UNKNOWN, <i> INFO`. The exit status

@@ -1,6 +1,6 @@
-# The dispatch delta of a head against a base: what a branch adds to the method table, and the new
-# ambiguities, piracies, abstract fields and stale explicit imports, from both trees loaded side by
-# side.
+# The dispatch delta of a head against a base: what a branch adds to the method table, the new
+# ambiguities, piracies, abstract fields, stale explicit imports and undocumented public names, and
+# the uses of removed names, from both trees loaded side by side.
 #
 #   julia --startup-file=no dispatch-delta.jl <package> <base> [--timeout <s>] [--no-jet] [--api]
 #
@@ -30,6 +30,10 @@
 #   FAIL: new stale import: <module>: <name> at <file>:<line>
 #                                                       no file of test/, docs/, scripts/ or ext/
 #                                                       names <module>.<name>
+#   FAIL: new undocumented public name: <module.>name   a public name defined by the root module's
+#                                                       tree that has no docstring on the head and
+#                                                       is no undocumented public name of the base
+#                                                       at the same public path
 #   FAIL: the head does not load: <error>               also an extension whose triggers the test
 #                                                       environment provides and that does not load
 #   UNKNOWN: the base does not load: <error>
@@ -56,11 +60,18 @@
 #                                                       a file of those directories names
 #                                                       <module>.<name>
 #   INFO: gone stale import: <module>: <name>
+#   INFO: gone name still used: <name> at <file>:<line> a name defined by an own module on the base
+#                                                       and defined in no own module on the head,
+#                                                       still used in code of test/, docs/,
+#                                                       scripts/, examples/, benchmark/,
+#                                                       benchmarks/, ext/ or README.md
 #   INFO: dependency drift: <name> <base version> -> <head version>
 #   Verdict: <PASS|FAIL|UNKNOWN> — <f> FAIL, <u> UNKNOWN, <i> INFO
 #
 # Each side also records its public names: those with Base.ispublic that are defined in the root
-# module and in each submodule that is a public name of its parent, recursively. A method is API
+# module and in each submodule that is a public name of its parent, recursively, together with
+# whether each has no docstring by `Docs.undocumented_names` and its defining module by
+# `Base.binding_module`. A method is API
 # where its generic is the value of a public name of those modules (a function, a callable object,
 # or a type's constructor), or an external generic; its record holds its keyword names. --api
 # compares the API of the head with that of the base, typically the last release tag: the base side
@@ -69,7 +80,8 @@
 # where an own method of the head takes its signature (`sig <: m.sig`); its key is evaluated in
 # the head's root module, with each leading qualifier that the root does not bind and that names a
 # loaded package replaced by that package. --api runs no JET, records no stale import, and prints
-# these lines in place of the comparison lines above; the lines of a side that gives no records
+# these lines in place of the comparison lines above (including no undocumented public name line
+# and no gone-name use line); the lines of a side that gives no records
 # stay:
 #
 #   FAIL: gone public name: <module.>name            the head does not define it in that module
@@ -107,6 +119,14 @@
 # new. A new one that a file of test/, docs/, scripts/ or ext/ of the side's tree names as
 # <module>.<name>, word bounded, in a .jl or .md file, is information: such a caller reaches the name
 # through the import, and the caller is what changes.
+#
+# Each side also records every name without a leading `#` that an own module defines (by
+# `Base.binding_module`) and every name without a leading `#` that is `isdefined` in any own
+# module. Without `--api`, each base-defined name that no own module defines on the head, that has
+# at least four characters by `length` and is no operator, is searched as a whole word in the `.jl`
+# files and the backtick spans and fenced code blocks of the `.md` files under test/, docs/
+# (without docs/build/), scripts/, examples/, benchmark/, benchmarks/, ext/ and README.md of the
+# head; each hit is information.
 #
 # Exit 0: PASS. 1: a FAIL line. 2: bad arguments. 3: no verdict — a base that does not load, a side
 # that does not resolve or that timed out, an `UNKNOWN: key` line, or a missing ExplicitImports —
@@ -314,6 +334,40 @@ function kind(m, n)
 end
 
 """
+One record per public name of `pub`, with its `module` (path below the root module), `name`,
+`kind`, whether its docstring is missing by `Docs.undocumented_names`, whether a module of
+`tree_set` defines it by `Base.binding_module`, and the name of that defining module (`owner`).
+"""
+function public_records(pub, tree_set)
+    undoc = Dict(m => Set(Docs.undocumented_names(m)) for m in unique(m for (_, m, _) in pub))
+    return map(pub) do (p, m, n)
+        bm = Base.binding_module(m, n)
+        Dict("module" => p, "name" => string(n), "kind" => kind(m, n),
+            "undocumented" => n in undoc[m], "own" => bm in tree_set, "owner" => string(bm))
+    end
+end
+
+"Every name without a leading `#` that a module of `own` defines, by `Base.binding_module`."
+function defined_names(own)
+    ns = Set{String}()
+    for m in own, n in names(m; all = true)
+        s = string(n)
+        !startswith(s, '#') && isdefined(m, n) && Base.binding_module(m, n) === m && push!(ns, s)
+    end
+    return sort!(collect(ns))
+end
+
+"Every name without a leading `#` that is `isdefined` in any module of `own`, `using`s included."
+function bound_names(own)
+    ns = Set{String}()
+    for m in own, n in names(m; all = true, imported = true, usings = true)
+        s = string(n)
+        !startswith(s, '#') && isdefined(m, n) && push!(ns, s)
+    end
+    return sort!(collect(ns))
+end
+
+"""
 Whether the function type `ft` of a generic is that of the value of a public name among the
 bindings `pub` of `public_bindings`: a function, a callable object, or a type's constructor.
 """
@@ -495,6 +549,34 @@ const NO_EXPLICIT_IMPORTS = "ExplicitImports does not load"
 "The directories of a tree where a name that a module imports can be reached as `<module>.<name>`."
 const REACH_DIRS = ("test", "docs", "scripts", "ext")
 
+"The directories of a head tree that are searched for uses of removed names."
+const USE_DIRS = ("test", "docs", "scripts", "examples", "benchmark", "benchmarks", "ext")
+
+"""
+Relative paths of `.jl` and `.md` files under `dir` of `tree`, sorted, skipping any relative
+directory in `skip`.
+"""
+function walk_files(tree, dir; skip = ())
+    out = String[]
+    function visit(rel)
+        rel in skip && return
+        full = joinpath(tree, rel)
+        isdir(full) || return
+        for entry in readdir(full)
+            p = joinpath(full, entry)
+            r = "$rel/$entry"
+            if isdir(p) && !islink(p)
+                visit(r)
+            elseif (endswith(entry, ".jl") || endswith(entry, ".md")) && isfile(p)
+                # a dangling link names no file
+                push!(out, r)
+            end
+        end
+    end
+    visit(dir)
+    return sort!(out)
+end
+
 """
 The directories of `REACH_DIRS` under `tree` where a `.jl` or `.md` file holds the text `q`, word
 bounded: no letter, digit, `_` or `.` before it, and no letter, digit, `_` or `!` after it.
@@ -502,16 +584,125 @@ bounded: no letter, digit, `_` or `.` before it, and no letter, digit, `_` or `!
 function reached_in(tree, q)
     re = Regex("(?<![\\w.])\\Q$q\\E(?![\\w!])")
     filter(REACH_DIRS) do d
-        dir = joinpath(tree, d)
-        isdir(dir) || return false
-        any(walkdir(dir)) do (path, _, files)
-            any(files) do f
-                p = joinpath(path, f)
-                # a dangling link names no file
-                (endswith(f, ".jl") || endswith(f, ".md")) && isfile(p) && occursin(re, read(p, String))
+        any(r -> occursin(re, read(joinpath(tree, r), String)), walk_files(tree, d))
+    end
+end
+
+"Whether a removed name is searched in the head's files: at least four characters, not an operator."
+function searchable_name(name)
+    length(name) >= 4 || return false
+    s = startswith(name, '@') ? chopprefix(name, '@') : name
+    return !Base.isoperator(Symbol(s)) && Base.isidentifier(s)
+end
+
+"""
+The code chunks of a Markdown file as `(line, text)` pairs (1-based): lines inside fenced code
+blocks and inline backtick code spans outside fences, leaving out prose.
+"""
+function md_code_chunks(lines)
+    chunks = Tuple{Int, String}[]
+    fence_char, fence_len = '\0', 0
+    para = Tuple{Int, String}[]
+    function flush_para()
+        isempty(para) && return
+        starts = Int[]
+        buf = IOBuffer()
+        for (idx, (_, l)) in enumerate(para)
+            idx > 1 && write(buf, '\n')
+            push!(starts, position(buf) + 1)
+            write(buf, l)
+        end
+        text = String(take!(buf))
+        i, n = firstindex(text), lastindex(text)
+        line_of(pos) = para[searchsortedlast(starts, pos)][1]
+        while i <= n
+            if text[i] == '\\' && i < n
+                i = nextind(text, nextind(text, i))
+            elseif text[i] == '`'
+                j = i
+                while j <= n && text[j] == '`'
+                    j = nextind(text, j)
+                end
+                ticks = j - i
+                k, closed = j, false
+                while k <= n
+                    if text[k] == '`'
+                        k2 = k
+                        while k2 <= n && text[k2] == '`'
+                            k2 = nextind(text, k2)
+                        end
+                        if k2 - k == ticks
+                            lineno = line_of(j)
+                            for part in split(SubString(text, j, prevind(text, k)), '\n')
+                                push!(chunks, (lineno, String(part)))
+                                lineno += 1
+                            end
+                            i, closed = k2, true
+                            break
+                        end
+                        k = k2
+                    else
+                        k = nextind(text, k)
+                    end
+                end
+                closed || (i = j)
+            else
+                i = nextind(text, i)
+            end
+        end
+        empty!(para)
+    end
+    for (lineno, line) in enumerate(lines)
+        if fence_len > 0
+            m = match(r"^[ \t]*(`{3,}|~{3,})[ \t]*$", line)
+            if m !== nothing && first(m[1]) == fence_char && length(m[1]) >= fence_len
+                fence_char, fence_len = '\0', 0
+            else
+                push!(chunks, (lineno, line))
+            end
+            continue
+        end
+        m = match(r"^[ \t]*(`{3,}|~{3,})(.*)$", line)
+        if m !== nothing && (first(m[1]) == '~' || !occursin('`', m[2]))
+            flush_para()
+            fence_char, fence_len = first(m[1]), length(m[1])
+            continue
+        end
+        if isempty(strip(line))
+            flush_para()
+        else
+            push!(para, (lineno, line))
+        end
+    end
+    flush_para()
+    return chunks
+end
+
+"""
+Uses of the removed names `gone` in the `.jl` and `.md` files of `USE_DIRS` (without
+`docs/build/`) and `README.md` under `tree`, as sorted `(name, file, line)` tuples (1-based).
+"""
+function gone_uses(tree, gone)
+    names_to_find = filter(searchable_name, gone)
+    isempty(names_to_find) && return Tuple{String, String, Int}[]
+    alts = join(["\\Q$n\\E" for n in sort(names_to_find; by = length, rev = true)], "|")
+    re = Regex("(?<![\\w@])(?:$alts)(?![\\w!′])")
+    files = String[]
+    for d in USE_DIRS
+        append!(files, walk_files(tree, d; skip = ("docs/build",)))
+    end
+    isfile(joinpath(tree, "README.md")) && push!(files, "README.md")
+    hits = Set{Tuple{String, String, Int}}()
+    for rel in files
+        ls = readlines(joinpath(tree, rel))
+        chunks = endswith(rel, ".md") ? md_code_chunks(ls) : [(i, l) for (i, l) in enumerate(ls)]
+        for (lineno, text) in chunks
+            for m in eachmatch(re, text)
+                push!(hits, (String(m.match), rel, lineno))
             end
         end
     end
+    return sort!(collect(hits))
 end
 
 "The modules of `own` that are the root of their tree, in their order: the package's root module and each extension."
@@ -567,7 +758,11 @@ end
 The records of a side, written into `<rundir>/<side>.json`. Beside the keys that a reader of the
 two files uses, `manifest` says whether the side's tree held a `Manifest.toml` when the side began.
 `loaded` names each package that the side has loaded when it writes the file. `public` holds one
-record per public name of `public_bindings`. `fields` holds one record per field of the root
+record per public name of `public_bindings`, with whether its docstring is missing by
+`Docs.undocumented_names`, whether the root module's tree defines it by `Base.binding_module`, and
+its defining module (`owner`). `defined` holds every name without a leading `#` that an own module
+defines by `Base.binding_module`, and `bound` holds every such name that is `isdefined` in any own
+module. `fields` holds one record per field of the root
 module's tree whose type is not concrete up to type variables, by `concrete_field_violations` of
 concrete-fields.jl, with its type printed by `show`. With `basejson`, the path of the base's
 records, the file also holds the head's `cover` of them. Where `ei`, the loaded ExplicitImports or
@@ -583,7 +778,9 @@ function record(s, rundir, tree, name, root, tree_mods, own, aqua, manifest, bas
         "tools" => Dict("Aqua" => string(pkgversion(aqua))),
         "dependencies" => Dict(i.name => (i.version === nothing ? nothing : string(i.version)) for i in values(Pkg.dependencies())),
         "loaded" => sort!([p.name for p in keys(Base.loaded_modules)]),
-        "public" => [Dict("module" => p, "name" => string(n), "kind" => kind(m, n)) for (p, m, n) in pub],
+        "public" => public_records(pub, Set(tree_mods)),
+        "defined" => defined_names(own),
+        "bound" => bound_names(own),
         "methods" => method_records(ownset, root, tree, pub),
         "ambiguities" => ambiguities(own, ownset, root),
         "piracies" => piracies,
@@ -756,8 +953,45 @@ function error_line(log, msg)
     return m === nothing ? first(split(msg, '\n')) : String(m[1])
 end
 
+"The public path `<module.>name` of a record of `public`."
+qual(r) = isempty(r["module"]) ? r["name"] : "$(r["module"]).$(r["name"])"
+
+"""
+The lines that compare the undocumented public names of the two sides: each own public name of the
+head without a docstring that is no undocumented public name of the base at the same public path,
+deduplicated per binding to the shorter public path.
+"""
+function compare_undocumented(b, h)
+    b_undoc = Set(qual(r) for r in get(b, "public", ()) if get(r, "undocumented", false))
+    by_binding = Dict{Tuple{String, String}, String}()
+    for r in get(h, "public", ())
+        get(r, "undocumented", false) && get(r, "own", false) || continue
+        q = qual(r)
+        q in b_undoc && continue
+        bk = (get(r, "owner", r["module"]), r["name"])
+        prev = get(by_binding, bk, nothing)
+        if prev === nothing || (count('.', q), length(q), q) < (count('.', prev), length(prev), prev)
+            by_binding[bk] = q
+        end
+    end
+    return ["FAIL: new undocumented public name: $q" for q in sort!(collect(values(by_binding)))]
+end
+
+"""
+The lines that report uses of removed names in `tree`: names defined by an own module on the base
+that are defined in no own module on the head.
+"""
+function compare_gone(b, h, tree)
+    tree === nothing && return String[]
+    bdef = get(b, "defined", nothing)
+    hbnd = get(h, "bound", nothing)
+    (bdef === nothing || hbnd === nothing) && return String[]
+    gone = setdiff(bdef, Set(hbnd))
+    return ["INFO: gone name still used: $n at $f:$l" for (n, f, l) in gone_uses(tree, gone)]
+end
+
 "The lines that compare the records of the two sides."
-function compare(b, h)
+function compare(b, h; tree = nothing)
     out = String[]
     for field in ("dependencies", "tools"), n in sort!(collect(union(keys(b[field]), keys(h[field]))))
         bv, hv = get(b[field], n, nothing), get(h[field], n, nothing)
@@ -797,7 +1031,9 @@ function compare(b, h)
         push!(out, "INFO: added method: $(m["key"]) at $(m["file"]):$(m["line"])")
         foreach(o -> push!(out, "  other: $(o["key"]) at $(o["file"]):$(o["line"])"), m["others"])
     end
-    return append!(out, compare_stale(b["stale"], h["stale"]))
+    append!(out, compare_stale(b["stale"], h["stale"]))
+    append!(out, compare_undocumented(b, h))
+    return append!(out, compare_gone(b, h, tree))
 end
 
 """
@@ -826,7 +1062,6 @@ takes on the base, from its API methods, and on the head, from all its methods.
 """
 function compare_api(b, h)
     out = String[]
-    qual(r) = isempty(r["module"]) ? r["name"] : "$(r["module"]).$(r["name"])"
     for r in sort(h["cover"]["names"]; by = qual)
         r["status"] == "gone" && push!(out, "FAIL: gone public name: $(qual(r))")
         r["status"] == "demoted" && push!(out, "FAIL: no longer public: $(qual(r))")
@@ -869,7 +1104,7 @@ line last, and the exit code. A side whose JSON exists has its records; with JET
 a clean exit after that is the JET step's alone. With `api`, the lines compare the API alone, and a
 side that `ends` lacks did not start.
 """
-function analyse(rundir, ends; timeout, jet, api = false)
+function analyse(rundir, ends; timeout, jet, api = false, tree = nothing)
     out, data, decisive = String[], Dict{String, Any}(), false
     jet_lost = Set{String}()
     for s in ("base", "head")
@@ -903,7 +1138,7 @@ function analyse(rundir, ends; timeout, jet, api = false)
     end
     if haskey(data, "base") && haskey(data, "head")
         pushfirst!(out, "json: $(joinpath(rundir, "base.json")) $(joinpath(rundir, "head.json"))")
-        append!(out, api ? compare_api(data["base"], data["head"]) : compare(data["base"], data["head"]))
+        append!(out, api ? compare_api(data["base"], data["head"]) : compare(data["base"], data["head"]; tree))
         jet && isempty(jet_lost) && append!(out,
             compare_jet((JSON.parsefile(joinpath(rundir, "$s-jet.json")) for s in ("base", "head"))...))
     end
@@ -960,7 +1195,7 @@ function main(args)
             println("manifest: the head has no Manifest.toml, so each side resolves its own")
         end
         ends = run_sides(rundir, Dict("base" => basetree, "head" => head), name, timeout, jet; api)
-        out, status = analyse(rundir, ends; timeout, jet, api)
+        out, status = analyse(rundir, ends; timeout, jet, api, tree = head)
         foreach(println, out)
         return status
     finally
