@@ -502,6 +502,13 @@ def check(call: Call) -> Verdict:
     keywords = joined(command).lower()
     if "gh" not in keywords and "glab" not in keywords:
         return PASS
-    forms = readings(command, nested=True) or []
-    cwd = None if any(env_may_move(tokens) for tokens in forms) else call.cwd
-    return strongest(verdict_of(tokens, cwd) for tokens in forms)
+    found = readings(command, nested=True)
+    if found is None:
+        # Bash can run a complete command before a syntax error on a later line.
+        return Verdict(
+            "deny",
+            "The check cannot read a shell command that may contain a gh or glab API call. "
+            "Fix the shell syntax before retrying.",
+        )
+    cwd = None if any(env_may_move(tokens) for tokens in found) else call.cwd
+    return strongest(verdict_of(tokens, cwd) for tokens in found)

@@ -1817,6 +1817,7 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "perl -npi -e 1 /tmp/first.txt /tmp/second.txt"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git add -A"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api -X DELETE repos/o/r"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh api --help\nprintf '"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "rm -rf @@HOME@@/Research/x"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "rtk cat ~/.local/share/opencode/auth.json"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "rtk git add -A"}, "decision": "deny"}
