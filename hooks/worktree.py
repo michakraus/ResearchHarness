@@ -93,18 +93,20 @@ entry that its `filesystem.denyRead` covers left out, so that no deny is lifted,
 of the split that cannot be listed refused; and last, in one write,
 `<base>.addr`, the line `127.0.0.1:<port> <token>`.
 
-It serves one connection at a time, runs each create or remove as this script in a process of its
-own, `worktree.py --boxed <profile>`, without `AGENTBOX` and with `GIT_TERMINAL_PROMPT=0`, and
-answers a request that is larger than 64 KiB, no JSON object, or of another `hook_event_name` with
-an `error`. A request holds the token as its key `broker_token`; the broker compares its UTF-8
-bytes in constant time, answers a request whose token is missing, no string or another value with
+It frames and authenticates up to 16 connections concurrently, with 3 seconds per handshake.
+Only authenticated requests enter a queue of up to 16; creates and removes run one at a time
+as this script in a process of its own, `worktree.py --boxed <profile>`, without `AGENTBOX` and
+with `GIT_TERMINAL_PROMPT=0`. A request that is larger than 64 KiB, no JSON object, or of another
+`hook_event_name` gets an `error`. A request holds the token as its key `broker_token`; the broker
+compares its UTF-8 bytes in constant time, answers a request whose token is missing, no string or
+another value with
 `{"error": "the request carries no valid token"}`, and passes the request on without the key. A
 request larger than 64 KiB gets the error of its size, and not the token's. An idle broker exits
 and removes its two files, its profile and its staging directory, the last only where it is
 empty, within 5 seconds after its parent ends, with one line for a file that it cannot remove.
-When the parent ends during a request, the broker does not stop the request: it reads the request
-(at most `LOCAL`, 60 s), runs the create or remove to its end or to `WORK` (400 s), then looks at
-its parent and exits without taking another connection. SIGTERM and SIGHUP still end it at once.
+When the parent ends, the broker finishes any create or remove it has started (up to `WORK`,
+400 s), then exits and closes incomplete handshakes and queued requests. SIGTERM and SIGHUP
+interrupt the operation and start cleanup.
 
 The client reaches the broker where AGENTBOX_BROKER is `127.0.0.1:<port>`, with a port from 1 to
 65535 (`tunnel`): it opens a `CONNECT` tunnel through the proxy that HTTP_PROXY, else http_proxy,
@@ -158,8 +160,10 @@ import hmac
 import json
 import math
 import os
+import queue
 import re
 import secrets
+import selectors
 import shutil
 import signal
 import socket
@@ -167,10 +171,13 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Generator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from types import FrameType
 from typing import BinaryIO
@@ -258,6 +265,11 @@ UNKEYED = "the request carries no valid token"
 WORK = 400
 ANSWER = 420
 LOOK = 1
+# The time to frame a request after accept, and the separate limits on sockets awaiting a frame
+# and authenticated requests awaiting the serial worker.
+HANDSHAKE = 3
+ADMISSIONS = 16
+QUEUED = 16
 # The srt that a boxed child runs every git in, `~/.local/bin/srt`, as `agentbox` runs the frontend
 # in it; and the directory of the brokers' staging directories,
 # `~/.local/state/research-harness/worktree-stage`, one `<pid>` per broker with its profile
@@ -538,30 +550,37 @@ def remote_url(value: str) -> bool:
 
 def linked_checkout(dot: Path, top: Path) -> Path:
     """The main checkout `<X>` of the linked worktree whose `.git` file is `dot`: its one line must
-    be `gitdir: <X>/.git/worktrees/<name>`, with `<X>` below `top` and `<X>/.git` a directory that
-    is not a link, and that admin directory must hold `commondir` `../..` and `gitdir` `dot`, as
-    git writes them."""
+    be `gitdir: <X>/.git/worktrees/<name>`, with `<X>` below `top` and no symlinks in the admin
+    path. The admin directory must hold regular files `commondir` with `../..` and `gitdir` with
+    `dot`, as git writes them."""
     line = one_line(dot)
     admin = Path(line.removeprefix("gitdir: "))
     if (
         not line.startswith("gitdir: ")
+        or "\0" in line
         or not admin.is_absolute()
         or ".." in admin.parts
         or admin.parent.name != "worktrees"
         or admin.parent.parent.name != ".git"
     ):
         raise Refusal(f"{dot} holds {line!r}, not `gitdir: <repository>/.git/worktrees/<name>`")
-    repo = admin.parent.parent.parent.resolve()
-    common = repo / ".git"
+    repo = admin.parent.parent.parent
     if repo == top or not repo.is_relative_to(top):
         raise Refusal(f"{dot} names the repository {repo}, which is not below {top}")
-    if common.is_symlink() or not common.is_dir():
-        raise Refusal(f"{common}, which {dot} names, is not a directory")
-    admin = common / "worktrees" / admin.name
-    if one_line(admin / "commondir") != "../..":
-        raise Refusal(f"{admin / 'commondir'} does not hold `../..`, as git writes it")
-    if one_line(admin / "gitdir") != str(dot):
-        raise Refusal(f"{admin / 'gitdir'} does not name {dot}")
+    # Git resolves ../.. from the physical admin directory, including in worktree remove's
+    # status subprocess. Require it to lead back to the same .git whose config we check.
+    try:
+        physical = admin.resolve(strict=True)
+    except OSError as err:
+        raise Refusal(f"{admin} cannot be resolved: {err}") from None
+    if physical != admin or not admin.is_dir():
+        raise Refusal(f"{admin} is not a directory with a symlink-free path")
+    for name, expected in (("commondir", "../.."), ("gitdir", str(dot))):
+        entry = admin / name
+        if not entry.is_file(follow_symlinks=False):
+            raise Refusal(f"{entry} is not a regular file")
+        if one_line(entry) != expected:
+            raise Refusal(f"{entry} does not hold {expected!r}, as git writes it")
     return repo
 
 
@@ -662,65 +681,122 @@ def add_arguments(repo: Path, name: str, target: Path, profile: Path | None) -> 
     return ["worktree", "add", "--no-track", "-b", name, str(target), base_ref(repo, profile)]
 
 
-def same_device(a: Path, b: Path, stat: Callable[[Path], os.stat_result] = os.stat) -> bool:
-    """Whether `a` and `b` lie on one device, so that `os.rename` moves one into the other."""
-    return stat(a).st_dev == stat(b).st_dev
-
-
-def stage_of(profile: Path) -> Path:
-    """The staging directory of the boxed child whose profile is `profile`: `<pid>` beside
-    `<pid>.json`, refused where it is a link or no directory, where ROOT is a link or no directory,
-    or where the two lie on different devices. ROOT is made where it is missing, `~/Research`
-    itself not; `mkdir` with `exist_ok` refuses a ROOT that exists and is no directory."""
-    stage = profile.with_suffix("")
-    if stage.is_symlink() or not stage.is_dir():
-        raise Refusal(f"the staging directory {stage} is a symbolic link or no directory")
-    if ROOT.is_symlink():
-        raise Refusal(f"{ROOT} is a symbolic link; the worktrees' root must be a directory")
+def directory(
+    path: Path,
+    handles: contextlib.ExitStack,
+    *,
+    parent: int | None = None,
+) -> int:
+    """Pin a directory without following a link at its own entry."""
     try:
-        ROOT.mkdir(exist_ok=True)
+        fd = os.open(
+            path if parent is None else path.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
+        )
     except OSError as err:
-        raise Refusal(f"{ROOT} is no directory and cannot be made one: {err}") from None
-    if not same_device(stage, ROOT):
+        raise Refusal(f"{path} is a symbolic link or no directory: {err}") from None
+    handles.callback(os.close, fd)
+    return fd
+
+
+def root_directory(handles: contextlib.ExitStack, *, create: bool = False) -> int:
+    """Open ROOT relative to its configured parent; never follow a replacement at ROOT."""
+    try:
+        parent = os.open(ROOT.parent, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as err:
+        raise Refusal(f"{ROOT} cannot be opened: {err}") from None
+    handles.callback(os.close, parent)
+    if create:
+        try:
+            os.mkdir(ROOT.name, dir_fd=parent)
+        except FileExistsError:
+            pass
+        except OSError as err:
+            raise Refusal(f"{ROOT} cannot be made: {err}") from None
+    return directory(ROOT, handles, parent=parent)
+
+
+def stage_of(profile: Path, root: int, handles: contextlib.ExitStack) -> tuple[Path, int]:
+    """Pin the broker's staging directory and require it to share ROOT's device."""
+    stage = profile.with_suffix("")
+    fd = directory(stage, handles)
+    if os.fstat(fd).st_dev != os.fstat(root).st_dev:
         raise Refusal(
             f"the staging directory {stage} and {ROOT} lie on different devices; a worktree is moved, "
             "never copied, between them"
         )
-    return stage
+    return stage, fd
 
 
-def plain_directory(path: Path) -> bool:
-    """Whether `path` is a directory and no symbolic link."""
-    return not path.is_symlink() and path.is_dir()
-
-
-def move(source: Path, target: Path) -> None:
-    """Rename the directory `source` to `target`, which must not exist; refused where `source` is
-    a link or no directory, where `target` exists or is a link, and where the rename fails. On
-    macOS a rename replaces an empty directory that appears at `target` after the test, and fails
-    on any other entry there."""
-    if not plain_directory(source):
-        raise Refusal(f"{source} is a symbolic link or no directory")
-    if target.exists(follow_symlinks=False):
-        raise Refusal(f"{target} exists; a worktree is moved only to a new path")
+def entry(path: Path, parent: int) -> os.stat_result | None:
+    """Look up the immediate child of a pinned parent without following links."""
     try:
-        source.rename(target)
+        return os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def same_entry(found: os.stat_result | None, expected: os.stat_result) -> bool:
+    return found is not None and os.path.samestat(found, expected)
+
+
+def move(
+    source: Path,
+    target: Path,
+    *,
+    src: int,
+    dst: int,
+    expected: os.stat_result,
+) -> None:
+    """Rename a checked directory between pinned parents, to a name that must be absent.
+
+    POSIX rename can still replace an empty directory inserted after the existence check.
+    The caller checks the moved worktree's identity before passing its path to Git.
+    """
+    try:
+        if not stat.S_ISDIR(expected.st_mode) or not same_entry(entry(source, src), expected):
+            raise Refusal(f"{source} is no longer the expected directory")
+        if entry(target, dst) is not None:
+            raise Refusal(f"{target} exists; a worktree is moved only to a new path")
+        os.rename(source.name, target.name, src_dir_fd=src, dst_dir_fd=dst)
     except OSError as err:
         raise Refusal(f"{source} cannot be renamed to {target}: {err}") from None
 
 
-def moved(target: Path) -> None:
-    """Refuse a `target` of `move` that is a symbolic link or no directory after the rename."""
-    if not plain_directory(target):
-        raise Refusal(f"{target} is a symbolic link or no directory after the rename")
+def named_directory(path: Path, expected: os.stat_result) -> None:
+    """Check that the pathname to be passed to sandboxed Git still names the pinned directory."""
+    try:
+        found = path.stat(follow_symlinks=False)
+    except OSError:
+        found = None
+    if not same_entry(found, expected):
+        raise Refusal(f"{path} is no longer the expected directory")
 
 
-def discard(path: Path) -> None:
-    """Remove `path`, a directory that this child made: a link there is unlinked, never followed."""
-    if path.is_symlink() or (path.exists() and not path.is_dir()):
-        path.unlink()
-    elif path.is_dir():
-        shutil.rmtree(path)
+def discard(path: Path, parent: int, expected: os.stat_result, stage: Path) -> None:
+    """Quarantine a rollback candidate outside the srt write paths before inspecting it."""
+    if not same_entry(entry(path, parent), expected):
+        raise Refusal(f"{path} changed; leaving it in place")
+    if not shutil.rmtree.avoids_symlink_attacks:
+        raise Refusal("this Python cannot safely remove a directory tree")
+    # The profile grants write access to stage, not its broker-owned parent. Keep this
+    # directory outside stage so the candidate cannot be exchanged after the identity check.
+    quarantine = Path(tempfile.mkdtemp(prefix="rollback-", dir=stage.parent))
+    try:
+        with contextlib.ExitStack() as handles:
+            private = directory(quarantine, handles)
+            os.rename(path.name, path.name, src_dir_fd=parent, dst_dir_fd=private)
+            if not same_entry(entry(path, private), expected):
+                raise Refusal(f"{path} changed; preserving the moved entry at {quarantine / path.name}")
+            if stat.S_ISDIR(expected.st_mode):
+                shutil.rmtree(path.name, dir_fd=private)
+            else:
+                os.unlink(path.name, dir_fd=private)
+    except OSError as err:
+        raise Refusal(f"{path} cannot be removed; check {quarantine}: {err}") from None
+    finally:
+        # A nonempty quarantine is deliberately kept for recovery.
+        with contextlib.suppress(OSError):
+            quarantine.rmdir()
 
 
 def staged_add(repo: Path, name: str, final: Path, profile: Path) -> None:
@@ -733,38 +809,61 @@ def staged_add(repo: Path, name: str, final: Path, profile: Path) -> None:
     under srt, deletes the branch `name` where this child's `git branch` made it, the add's failure
     included, and raises the step's refusal. A `git branch` that refuses deletes nothing; one that
     times out is not undone."""
-    made: Path | None = None
     branch: str | None = None
     done = False
-    try:
-        stage = stage_of(profile)
-        staged = stage / final.name
-        if staged.exists(follow_symlinks=False):
-            raise Refusal(f"{staged} exists; the staging directory holds no worktree between requests")
-        made = staged
-        arguments = add_arguments(repo, name, staged, profile)
-        if arguments[2:4] == ["--no-track", "-b"]:
-            git("branch", "--no-track", name, arguments[-1], repo=repo, profile=profile)
-            branch = name
-            git("worktree", "add", str(staged), name, repo=repo, profile=profile)
-        else:
-            git(*arguments, repo=repo, profile=profile)
-        copy_boxed_manifest(repo, staged, profile)
-        move(staged, final)
-        made = final
-        moved(final)
-        git("worktree", "repair", str(final), repo=repo, profile=profile)
-        dot = final.resolve() / ".git"
+    cleanup: Callable[[], None] | None = None
+    with contextlib.ExitStack() as handles:
         try:
-            owner = linked_checkout(dot, RESEARCH.resolve())
-        except Refusal as err:
-            raise Refusal(f"the repaired {dot} does not name {repo}: {err}") from None
-        if owner != repo:
-            raise Refusal(f"the repaired {dot} names {owner}, not {repo}")
-        done = True
-    finally:
-        if not done:
-            undo(repo, made, profile, branch)
+            root = root_directory(handles, create=True)
+            stage, staging = stage_of(profile, root, handles)
+            staged = stage / final.name
+            if entry(staged, staging) is not None:
+                raise Refusal(f"{staged} exists; the staging directory holds no worktree between requests")
+            arguments = add_arguments(repo, name, staged, profile)
+            if arguments[2:4] == ["--no-track", "-b"]:
+                git("branch", "--no-track", name, arguments[-1], repo=repo, profile=profile)
+                branch = name
+                arguments = ["worktree", "add", str(staged), name]
+            try:
+                git(*arguments, repo=repo, profile=profile)
+            finally:
+                # The staging name was empty: Git may have made an entry even on failure.
+                cleanup = partial(discard_partial, staged, staging, stage)
+            made = os.fstat(directory(staged, handles, parent=staging))
+            cleanup = partial(discard, staged, staging, made, stage)
+            copy_boxed_manifest(repo, staged, profile)
+            named_directory(ROOT, os.fstat(root))
+            move(staged, final, src=staging, dst=root, expected=made)
+            cleanup = partial(discard, final, root, made, stage)
+            named_directory(final, made)
+            git("worktree", "repair", str(final), repo=repo, profile=profile)
+            named_directory(final, made)
+            dot = final.resolve() / ".git"
+            try:
+                owner = linked_checkout(dot, RESEARCH.resolve())
+            except Refusal as err:
+                raise Refusal(f"the repaired {dot} does not name {repo}: {err}") from None
+            if owner != repo:
+                raise Refusal(f"the repaired {dot} names {owner}, not {repo}")
+            done = True
+        except OSError as err:
+            raise Refusal(f"cannot stage {final}: {err}") from None
+        finally:
+            if not done:
+                undo(repo, cleanup, profile, branch)
+
+
+def discard_partial(staged: Path, parent: int, stage: Path) -> None:
+    """Clean up a partial add in staging, where no entry existed before Git ran."""
+    with contextlib.ExitStack() as handles:
+        made = entry(staged, parent)
+        if made is None:
+            return
+        if stat.S_ISDIR(made.st_mode):
+            pinned = os.fstat(directory(staged, handles, parent=parent))
+            if not same_entry(made, pinned):
+                raise Refusal(f"{staged} changed; leaving it in place")
+        discard(staged, parent, made, stage)
 
 
 def copy_boxed_manifest(repo: Path, stage: Path, profile: Path) -> None:
@@ -795,16 +894,21 @@ def copy_boxed_manifest(repo: Path, stage: Path, profile: Path) -> None:
         print(f"worktree hook: no Manifest.toml copied: {err}", file=sys.stderr)
 
 
-def undo(repo: Path, made: Path | None, profile: Path, branch: str | None = None) -> None:
-    """Remove `made`, where given, run `git worktree prune` under srt, and then, where given, delete
+def undo(
+    repo: Path,
+    cleanup: Callable[[], None] | None,
+    profile: Path,
+    branch: str | None = None,
+) -> None:
+    """Run `cleanup`, where given, run `git worktree prune` under srt, and then, where given, delete
     `branch` with `git branch -D` under srt. A failed removal, a prune that cannot start or times
-    out, and a deletion that fails each write one stderr line that names `made`, the repository or
-    the branch; the prune's own stderr passes through. Raises nothing: the earlier step refuses."""
-    if made is not None:
+    out, and a deletion that fails each write one stderr line that names the path, repository or
+    branch; the prune's own stderr passes through. Raises nothing: the earlier step refuses."""
+    if cleanup is not None:
         try:
-            discard(made)
-        except OSError as err:
-            sys.stderr.write(f"worktree hook: {made} cannot be removed: {err}\n")
+            cleanup()
+        except (OSError, Refusal) as err:
+            sys.stderr.write(f"worktree hook: {err}\n")
     try:
         proc = run_git("worktree", "prune", repo=repo, profile=profile)
     except (Refusal, subprocess.TimeoutExpired) as err:
@@ -878,24 +982,37 @@ def remove(payload: dict[str, JsonValue], profile: Path | None = None) -> None:
         raise Refusal(f"the hook input's worktree_path {where!r} is not a string")
     if "\0" in where:
         raise Refusal(f"{where!r} holds a NUL byte, which no path holds")
-    path = Path(where).resolve()
-    if path.parent != ROOT.resolve():
-        raise Refusal(f"{path} is not directly under {ROOT}; this hook removes only the worktrees it creates")
-    repo = main_checkout(str(path), RESEARCH)
-    if profile is None:
-        deletable(path)
-        with cleanup_profile(repo, removal=True) as cleanup:
-            remove_registered(repo, path, cleanup)
-    else:
-        remove_registered(repo, path, profile)
+    with contextlib.ExitStack() as handles:
+        path = Path(where).resolve()
+        if path.parent != ROOT.resolve():
+            raise Refusal(
+                f"{path} is not directly under {ROOT}; this hook removes only the worktrees it creates"
+            )
+        root = root_directory(handles)
+        expected = os.fstat(directory(path, handles, parent=root))
+        named_directory(path, expected)
+        repo = main_checkout(str(path), RESEARCH)
+        if profile is None:
+            deletable(path)
+            with cleanup_profile(repo, removal=True) as cleanup:
+                remove_registered(repo, path, cleanup, (root, expected), handles)
+        else:
+            remove_registered(repo, path, profile, (root, expected), handles)
 
 
-def remove_registered(repo: Path, path: Path, profile: Path) -> None:
+def remove_registered(
+    repo: Path,
+    path: Path,
+    profile: Path,
+    pinned: tuple[int, os.stat_result],
+    handles: contextlib.ExitStack,
+) -> None:
     """Check the registration and let confined Git perform its non-forced removal."""
     checked_config(repo, profile)
     if not registered(repo, path, profile):
         raise Refusal(f"{path} is not a registered worktree of {repo}")
-    staged_remove(repo, path, profile)
+    named_directory(ROOT, os.fstat(pinned[0]))
+    staged_remove(repo, path, profile, pinned, handles)
 
 
 def deletable(tree: Path) -> None:
@@ -921,29 +1038,39 @@ def deletable(tree: Path) -> None:
                 ) from None
 
 
-def staged_remove(repo: Path, path: Path, profile: Path) -> None:
+def staged_remove(
+    repo: Path,
+    path: Path,
+    profile: Path,
+    pinned: tuple[int, os.stat_result],
+    handles: contextlib.ExitStack,
+) -> None:
     """Remove the worktree `path` through the staging directory of `profile`: a rename there without
     git, then `git worktree repair` and `git worktree remove`, without `--force`, under srt. Where
     a later step refuses, srt or git cannot start included, or git times out, the worktree is
     renamed back and repaired, and that error is raised; a repair after the rename back that
     refuses or times out writes one stderr line and does not replace it. Where the rename back
     fails, the refusal names the staged path."""
-    stage = stage_of(profile)
+    root, expected = pinned
+    stage, staging = stage_of(profile, root, handles)
     staged = stage / path.name
-    move(path, staged)
+    move(path, staged, src=root, dst=staging, expected=expected)
     try:
-        moved(staged)
+        named_directory(staged, expected)
         git("worktree", "repair", str(staged), repo=repo, profile=profile)
+        named_directory(staged, expected)
         git("worktree", "remove", str(staged), repo=repo, profile=profile)
     except (Refusal, subprocess.TimeoutExpired, SystemExit, KeyboardInterrupt) as original:
         # Git may finish deleting just before the interruption lands.
         if isinstance(original, (SystemExit, KeyboardInterrupt)) and not staged.exists(follow_symlinks=False):
             raise
         try:
-            move(staged, path)
+            named_directory(ROOT, os.fstat(root))
+            move(staged, path, src=staging, dst=root, expected=expected)
         except Refusal as err:
             raise Refusal(f"the worktree stays at {staged}, since it cannot be moved back: {err}") from None
         try:
+            named_directory(path, expected)
             sys.stderr.write(run_git("worktree", "repair", str(path), repo=repo, profile=profile).stderr)
         except (Refusal, subprocess.TimeoutExpired) as err:
             sys.stderr.write(
@@ -1221,17 +1348,142 @@ def receive(
     return data.split(b"\n", 1)[0]
 
 
-def connections(listener: socket.socket, parent: int, profile: Path, token: str) -> None:
-    """Answer each connection of `listener` in turn (`answer` with `token`) while `parent` is this
-    process's parent, looking at it every LOOK seconds."""
-    listener.settimeout(LOOK)
-    while os.getppid() == parent:
+type Admitted = tuple[socket.socket, dict[str, JsonValue]]
+
+
+def drop(selector: selectors.BaseSelector, connection: socket.socket) -> None:
+    """Unwatch a handshake socket before closing it."""
+    selector.unregister(connection)
+    connection.close()
+
+
+def admit(connection: socket.socket, data: bytearray, token: str, ready: queue.Queue[Admitted]) -> None:
+    """Transfer an authenticated socket to the serial worker or reply and close it here."""
+    transferred = False
+    try:
+        if len(data) > LIMIT:
+            reply = Reply(error=f"the request is larger than {LIMIT} bytes")
+        elif (request := unlocked(bytes(data), token)) is None:
+            reply = Reply(error=UNKEYED)
+        else:
+            try:
+                ready.put_nowait((connection, request))
+            except queue.Full:
+                reply = Reply(error="the worktree broker is busy")
+            else:
+                transferred = True
+                return
+        send_reply(connection, reply)
+    finally:
+        if not transferred:
+            connection.close()
+
+
+type Handshake = tuple[socket.socket, bytearray, float]
+
+
+def accept_handshake(
+    listener: socket.socket, selector: selectors.BaseSelector, pending: dict[int, Handshake]
+) -> None:
+    """Accept a socket and watch it if an admission slot is free."""
+    try:
+        connection, _ = listener.accept()
+    except BlockingIOError, ConnectionAbortedError:
+        return
+    if len(pending) >= ADMISSIONS:
+        connection.close()
+        return
+    try:
+        deadline = time.monotonic() + HANDSHAKE
+        connection.settimeout(0)
+        selector.register(connection, selectors.EVENT_READ)
+        pending[connection.fileno()] = (connection, bytearray(), deadline)
+    except BaseException:
+        connection.close()
+        raise
+
+
+def frame(connection: socket.socket, data: bytearray, deadline: float) -> bool | None:
+    """Read one chunk. Return True for a frame, False to close, or None to keep reading."""
+    if time.monotonic() >= deadline:
+        return False
+    try:
+        chunk = connection.recv(LIMIT + 1 - len(data))
+    except BlockingIOError:
+        return None
+    except OSError:
+        return False
+    line, newline, _ = chunk.partition(b"\n")
+    data.extend(line)
+    if newline or not chunk or len(data) > LIMIT:
+        return True
+    return None
+
+
+def admissions(
+    listener: socket.socket, token: str, ready: queue.Queue[Admitted], stopped: threading.Event
+) -> None:
+    """Watch a bounded set of nonblocking handshakes, independent of the serial operation."""
+    pending: dict[int, Handshake] = {}
+    listener.settimeout(0)
+    with selectors.DefaultSelector() as selector:
+        listener_fd = listener.fileno()
+        selector.register(listener, selectors.EVENT_READ)
         try:
-            connection, _ = listener.accept()
-        except TimeoutError:
-            continue
-        with connection:
-            answer(connection, profile, token)
+            while not stopped.is_set():
+                now = time.monotonic()
+                for fd, (connection, _, deadline) in list(pending.items()):
+                    if deadline <= now:
+                        drop(selector, connection)
+                        del pending[fd]
+                next_deadline = min((entry[2] for entry in pending.values()), default=now + LOOK)
+                for key, _ in selector.select(min(LOOK, next_deadline - now)):
+                    if stopped.is_set():
+                        return
+                    if key.fd == listener_fd:
+                        accept_handshake(listener, selector, pending)
+                        continue
+                    connection, data, deadline = pending[key.fd]
+                    complete = frame(connection, data, deadline)
+                    if complete is None:
+                        continue
+                    selector.unregister(connection)
+                    del pending[key.fd]
+                    if complete:
+                        admit(connection, data, token, ready)
+                    else:
+                        connection.close()
+        finally:
+            for connection, _, _ in pending.values():
+                connection.close()
+
+
+def connections(listener: socket.socket, parent: int, profile: Path, token: str) -> None:
+    """Run admitted operations serially in the main thread, checking the parent between them."""
+    ready: queue.Queue[Admitted] = queue.Queue(maxsize=QUEUED)
+    stopped = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        admission = executor.submit(admissions, listener, token, ready, stopped)
+        try:
+            while not admission.done() and os.getppid() == parent:
+                try:
+                    connection, request = ready.get(timeout=LOOK)
+                except queue.Empty:
+                    continue
+                with connection:
+                    if os.getppid() != parent:
+                        break
+                    reply = respond(request, profile)
+                    connection.settimeout(LOCAL)
+                    send_reply(connection, reply)
+        finally:
+            stopped.set()
+            try:
+                admission.result()
+            finally:
+                while not ready.empty():
+                    connection, _ = ready.get_nowait()
+                    connection.close()
 
 
 def listen(base: Path, parent: int, settings: Path) -> None:
@@ -1242,10 +1494,10 @@ def listen(base: Path, parent: int, settings: Path) -> None:
     `network.allowedDomains` and, on Linux, their `filesystem.allowRead` split off the write paths
     (`box_reads`), and last `<base>.addr`, one line `127.0.0.1:<port> <token>`, each
     with mode 600 (`private_file`), so that a reader that finds a whole line in `.addr` finds a
-    broker that accepts and a settings file that srt can read. Answer each connection in turn
+    broker that accepts and a settings file that srt can read. Run authenticated operations in turn
     (`connections`) while `parent` is this process's parent; then remove the files that it wrote,
     with one stderr line for each that it cannot remove, the profile and the staging directory,
-    the last only where it is empty. SIGTERM and SIGHUP end it the same way. A `base` with an
+    the last only where it is empty. SIGTERM and SIGHUP start the same cleanup. A `base` with an
     empty name, such as `.` or `/`, refuses before any file is made."""
     if os.getppid() != parent:
         raise Refusal(f"the parent of the broker is {os.getppid()}, not {parent}")
@@ -1537,20 +1789,9 @@ def ended(signum: int, frame: FrameType | None) -> None:
     sys.exit(0)
 
 
-def answer(connection: socket.socket, profile: Path, token: str) -> None:
-    """Read one request from `connection` and send `respond`'s answer with `profile` as one JSON
-    line. A request of at most LIMIT bytes is answered only without its `broker_token`
-    (`unlocked`), and with UNKEYED where that is not `token`; a larger one gets `respond`'s error
-    of its size. A client that leaves, or has not sent its request within LOCAL seconds, takes its
-    reply with it; the broker serves the next."""
-    try:
-        data = receive(connection, LIMIT, time.monotonic() + LOCAL)
-    except OSError:
-        return
-    request = data if len(data) > LIMIT else unlocked(data, token)
-    reply = Reply(error=UNKEYED) if request is None else respond(request, profile)
+def send_reply(connection: socket.socket, reply: Reply) -> None:
+    """Send one JSON reply on a socket with its caller's blocking mode or timeout."""
     with contextlib.suppress(OSError):
-        connection.settimeout(LOCAL)
         connection.sendall(reply.line())
 
 
@@ -1594,7 +1835,7 @@ def parsed_request(payload: dict[str, JsonValue]) -> Request:
 
 def respond(data: bytes | dict[str, JsonValue], profile: Path) -> Reply:
     """The answer to the request `data`, its bytes (`read_request`) or its JSON object, whose size
-    `answer` has checked (`parsed_request`): the path and stderr of this script run on it as
+    `admit` has checked (`parsed_request`): the path and stderr of this script run on it as
     `--boxed <profile>`, without AGENTBOX and AGENTBOX_BROKER, and with GIT_TERMINAL_PROMPT=0, so
     that a fetch never prompts on the frontend's terminal; or an error, also where that process
     cannot start."""

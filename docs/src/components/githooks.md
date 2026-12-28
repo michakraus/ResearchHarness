@@ -86,11 +86,19 @@ you interrupt the hook, it kills that group on its way out. A commit with no sta
 and no change below `test/` passes with no check.
 `git commit --no-verify` skips the hook.
 
-Stage 2.7 runs `ast-grep scan --custom-languages allow` once over the staged `.jl` files, from the
-root of the repository. ast-grep uses the `sgconfig.yml` that it finds there or in a directory
-above it, such as `~/Research/sgconfig.yml`, a copy of
-[`research-sgconfig.yml`](other.md#research-sgconfig-yml). A hit of severity `error` refuses the
-commit when a line of the hit is one that the commit adds: the stage prints
+Stage 2.7 runs `ast-grep scan --config <file> --custom-languages allow` once over the staged
+`.jl` files from the repository root. By default, the hook searches parent directories strictly
+above the repository root for `sgconfig.yml`, such as `~/Research/sgconfig.yml` copied from
+[`research-sgconfig.yml`](other.md#research-sgconfig-yml). Set `RESEARCH_HARNESS_AST_GREP_CONFIG`
+in the environment that launches Git to override this lookup with the absolute path of a trusted
+configuration file outside the checkout. In both cases, the hook resolves symbolic links and
+refuses any configuration inside the checkout, so a repository's own `sgconfig.yml` cannot enable
+native parser loading or shadow a parent configuration. Keep the configuration, its parser library
+and their symlink targets in a location contributors cannot modify; when scanning Harness itself,
+use a separately installed copy of its parser.
+
+A hit of severity `error` refuses the commit when a line of the hit is one that the commit adds:
+the stage prints
 `ast-grep: FAILED` and one line per hit, `<file>:<line>: <rule-id>: <message>`. A hit of severity
 `error` on lines that the commit does not add only warns, so the hits that a file already holds do
 not block an unrelated commit; a pure rename adds no line. The stage takes the added lines from
@@ -106,14 +114,15 @@ The stage scans the working tree, which holds the staged text of each staged
 severity `info`, such as one of `parse-error`, is not printed. The stage prints `ast-grep: clean`
 when no hit has severity `error`, `warning` or `hint`. To silence one hit, write
 `# ast-grep-ignore: <rule-id>` at the end of its line or on the line above. Without `ast-grep` on
-the `PATH`, with an `ast-grep` that cannot start, without an `sgconfig.yml`, with a configuration
-that applies no rule to the staged files, on an exit code other than 0 and 1, on an output that
+the `PATH`, with an `ast-grep` that cannot start, without a trusted configuration above the
+checkout or in `RESEARCH_HARNESS_AST_GREP_CONFIG`, when no rule
+applies to the staged files, on an exit code other than 0 and 1, on an output that
 is not one JSON object per line, without a JSON package that loads, or when the limit runs out,
 the stage prints one line that starts `ast-grep: skipped —` and names the reason, and the commit
 passes. ast-grep and its parser are installed on each machine, and a machine without them must
 still commit. The stage reads the JSON output with JSON from the harness's Julia environment. The
 step `static` of [`gate.jl`](scripts.md#gate-jl-and-gate-test-jl) includes `pre-commit.jl` for its
-time box and its reader of a hit, and gives no verdict where this stage skips.
+scan command, its time box and its reader of a hit, and gives no verdict where this stage skips.
 
 `pre-commit-test.jl` runs both hooks, unchanged, in fixture package repositories
 (`julia --startup-file=no pre-commit-test.jl`). For `pre-commit`: a formatted file, also under a
@@ -144,9 +153,13 @@ driver, a `-diff` attribute, `diff.interHunkContext`, `GIT_DIFF_OPTS`, `GIT_ICAS
 `GIT_GLOB_PATHSPECS` or glob characters in a path; a
 hit of severity `warning` or `hint` warns on an added line; a `parse-error` hit and a silenced
 hit are not printed; an interrupt while JSON loads is no skip; and each case of a skip gives its
-one line. Each fixture of the stage holds an `sgconfig.yml` that names the rules of the tree
-under test and the parser by absolute path: `ast-grep/julia.dylib` of the tree where it exists,
-as in CI, else the one of the research tree's `Harness/`. It checks the time limits of the lint
+one line.
+
+The scan fixtures configure a file outside the checkout that names the rules and the
+parser by absolute path: `ast-grep/julia.dylib` of the tree where it exists,
+as in CI, else the one of the research tree's `Harness/`.
+
+It checks the time limits of the lint
 stage and the load test, also for a child that holds the output and for a process that leaves
 the group, that the time box sends no SIGKILL after it returns, and that `pre-commit.jl`,
 `pre-push.jl` and `check.jl` are in SciML style. A tense hit in the staged diff warns and the

@@ -567,18 +567,21 @@ def script_tokens(script: str, dialect: Dialect) -> Tokens | None:
     return None
 
 
-def scripts(tokens: Tokens, depth: int = DEPTH) -> Tokens:
+def scripts(tokens: Tokens, depth: int = DEPTH) -> tuple[Tokens, bool]:
     """`tokens` with the script of each shell call, each `eval` and each `trap` (`script_of`)
     spliced in where it stands, as parts of their own between `;` operators; a script inside a
     script is read to `depth` levels. A script is read in each of its `dialects`, and the readings
     follow one another as parts. The words after a script, such as the arguments of `sh -c` or the
     `{} \\;` of a `find -exec`, form a part of their own; the signals after the script of a `trap`
     form none (`trap_script`). A script with an open quote is read with the quote
-    closed (`script_tokens`). With no script, it is `tokens` itself."""
+    closed (`script_tokens`). With no script, it is `tokens` itself. The second result says whether
+    a script remains at the depth limit."""
     result: list[Token] = []
-    index, spliced = 0, False
+    index, spliced, limited = 0, False, False
     while index < len(tokens):
-        found = script_of(tokens, index) if tokens[index][0] == "word" and depth > 0 else None
+        found = script_of(tokens, index) if tokens[index][0] == "word" else None
+        if found is not None and depth == 0:
+            return tokens, True
         inner = [] if found is None else [script_tokens(found[0], dialect) for dialect in dialects(found[0])]
         read = list(dict.fromkeys(reading for reading in inner if reading is not None))
         if found is None or not read:
@@ -588,10 +591,12 @@ def scripts(tokens: Tokens, depth: int = DEPTH) -> Tokens:
         _, start, stop = found
         result.extend(tokens[index:start])
         for reading in read:
-            result.extend((("op", ";"), *scripts(reading, depth - 1)))
+            expanded, inner_limited = scripts(reading, depth - 1)
+            result.extend((("op", ";"), *expanded))
+            limited = limited or inner_limited
         result.append(("op", ";"))
         index, spliced = stop, True
-    return tuple(result) if spliced else tokens
+    return (tuple(result) if spliced else tokens), limited
 
 
 def cut_heredocs(command: str) -> str:
@@ -619,12 +624,20 @@ def readings(text: str, *, nested: bool = False) -> list[Tokens] | None:
     the same command, so the readings are made once (`cached_readings`); each caller gets a list of
     its own."""
     found = cached_readings(text, nested=nested)
-    return None if found is None else list(found)
+    return None if found is None else list(found.tokens)
+
+
+@dataclass(frozen=True, slots=True)
+class Inspection:
+    """The available readings, and whether any reading reached the script inspection limit."""
+
+    tokens: tuple[Tokens, ...]
+    limited: bool
 
 
 @functools.lru_cache(maxsize=4)
-def cached_readings(text: str, *, nested: bool) -> tuple[Tokens, ...] | None:
-    """The readings of `readings`, made once for each text."""
+def cached_readings(text: str, *, nested: bool) -> Inspection | None:
+    """The readings in `readings` and their script inspection status, made once for each text."""
     if lex(text, "bash") is None:
         return None
     found: list[Tokens] = []
@@ -645,9 +658,11 @@ def cached_readings(text: str, *, nested: bool) -> tuple[Tokens, ...] | None:
             tokens = script_tokens(cut, dialect)
             if tokens is not None:
                 add(tokens)
+    limited = False
     if nested:
         for reading in list(found):
-            spliced = scripts(reading)
+            spliced, reading_limited = scripts(reading)
+            limited = limited or reading_limited
             if spliced is reading:
                 # No script: the reading and its operator reading are in `found` already.
                 continue
@@ -656,7 +671,7 @@ def cached_readings(text: str, *, nested: bool) -> tuple[Tokens, ...] | None:
                     found.append(extra)
     # A `Quoted` word equals its plain text, so `in` would find each bash reading in `found`.
     found.extend(marked for reading in list(found) if (marked := redirected(reading)) is not None)
-    return tuple(found)
+    return Inspection(tuple(found), limited)
 
 
 def parts(tokens: Tokens) -> list[list[str]]:
@@ -1189,19 +1204,20 @@ def cached_commands(tokens: Tokens) -> tuple[Simple, ...]:
     return commands_of(tokens, tuple(isinstance(text, Quoted) for _, text in tokens))
 
 
+# Keep token boundaries and the pending part together in this pass.
 @functools.lru_cache(maxsize=4)
-def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]:
+def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]:  # noqa: PLR0915
     """The simple commands of `cached_commands`, for the reading `tokens` whose quoted words
     `_quoted` marks; only the key of the cache reads it."""
     found: list[Simple] = []
     current: list[str] = []
     lead: list[str] = []
     # `shut`: whether zsh may close a group after the current part (`closings`).
-    depth, before, shut = 0, "", False
+    depth, before, shut, prefix = 0, "", False, 0
     body = Defined()
 
     def close(then: str) -> None:
-        nonlocal current, lead, depth, before, body, shut
+        nonlocal current, lead, depth, before, body, shut, prefix
         body, (current, cut), short = unwaited(body, current), unrepeated(current), repeats(current, then)
         if (at := command_word(current)) is not None:
             # The body of a function that zsh's short form defines, or of a `repeat`, may run
@@ -1234,7 +1250,16 @@ def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]
                 )
         body = carried(body, current, then, depth, short=short)
         depth += then.count("(") - then.count(")")
-        current, before, shut = [], then, False
+        current, before, shut, prefix = [], then, False, 0
+
+    def word(text: str) -> None:
+        nonlocal prefix
+        # Bash permits `for name do ...; done` without a separator before `do`.
+        if text == "do" and len(current) == prefix + 2 and current[prefix] in ("for", "select"):
+            close("")
+        if len(current) == prefix and leads(text):
+            prefix += 1
+        current.append(text)
 
     # A pattern of a `case` runs nothing, and its `(` and `)` open and close no parenthesis.
     pattern: Pattern = None
@@ -1258,7 +1283,7 @@ def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]
                 pattern = "start"
             continue
         if "`" not in text:
-            current.append(text)
+            word(text)
             continue
         for index, piece in enumerate(text.split("`")):
             if index > 0:

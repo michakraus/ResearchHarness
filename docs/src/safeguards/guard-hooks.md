@@ -262,8 +262,9 @@ it is; the file of `-F query=@<path>`; and the string `query` of the JSON object
 check cannot read asks: a relative path in a call with no working directory, or in a command with
 a `cd`, `pushd` or `popd`; a file whose name a word of another part of the command holds, because
 that part can write the file before `gh` reads it, as `cp other.graphql q.graphql && gh api graphql
--F query=@q.graphql` would; standard input (`-`); a path that names no regular file; a file that
-is not UTF-8; an `--input` that is no JSON object with a string `query`; and a call with more than
+-F query=@q.graphql` would; any shell output redirection to a file other than `/dev/null`,
+which could refer to the request file under a different name; standard input (`-`); a path that
+names no regular file; a file that is not UTF-8; an `--input` that is no JSON object with a string `query`; and a call with more than
 one query. So write the query file in a call of its own. The check reads the file before `gh`
 runs, so a file that another process changes in between is not the file that it decided on.
 
@@ -1018,9 +1019,11 @@ the hook keeps the worktree.
 **The hook finds the repository by reading files, before any `git` runs.** The directory, `cwd`
 or the worktree to remove, must lie below `~/Research`. The first `.git` above it must be a
 directory, or the `.git` file of a linked worktree, `gitdir: <repository>/.git/worktrees/<name>`,
-whose admin directory holds `commondir` `../..` and `gitdir` that names the worktree, as git
-writes them. A `.git` that is a symbolic link is refused, and so is a worktree path that is a
-symbolic link. A worktree made with `--relative-paths`, or in a repository or git config with
+whose admin directory holds regular files `commondir` with `../..` and `gitdir` naming the
+worktree, as git writes them. Symlinks in the admin path or either metadata file are refused,
+so Git resolves `../..` to the same `.git` directory whose config the hook checks.
+A symlink at `.git` or at the worktree path is also refused.
+A worktree made with `--relative-paths`, or in a repository or git config with
 `worktree.useRelativePaths=true`, is refused, even one the hook made itself; leave the setting
 off. A repository whose `.git` holds a `commondir` is refused too, because git would read the
 config of the directory that it names. `git` then runs only in the main checkout, and every `git`
@@ -1067,11 +1070,13 @@ and the broker runs the create or the remove above in a process of its own,
 `worktree.py --boxed <profile>`, with `GIT_TERMINAL_PROMPT=0`, and replies with the path or the
 error. The broker answers a request
 larger than 64 KiB, one that is no JSON object, one of another event, and one whose process
-cannot start with an error. An idle broker exits and removes its files within 5 seconds after
-its parent ends. When the parent ends during a request, the broker does not stop the request: it
-reads the request (at most `LOCAL`, 60 s), runs the create or remove to its end or to `WORK`
-(400 s), then looks at its parent and exits without taking another connection. `SIGTERM` and
-`SIGHUP` still end it at once. The broker covers the worktrees of the hook only: a `git pull`,
+cannot start with an error. The broker frames and authenticates up to 16 connections concurrently
+with a 3 second handshake deadline. It closes excess connections and queues up to 16 authenticated
+requests for one worker. A valid request arriving when that queue is full receives a busy error.
+An idle broker exits and removes its files within 5 seconds after its parent ends. If a create or
+remove is running, the broker lets it finish (up to `WORK`, 400 s) before exiting. It closes
+incomplete handshakes and queued requests on exit. `SIGTERM` and `SIGHUP` interrupt the current
+operation and start cleanup. The broker covers the worktrees of the hook only: a `git pull`,
 `git switch` or `git rebase` inside `agentbox` that changes `.githooks/` still fails.
 
 **The broker listens on TCP.** On Linux, the seccomp filter of `srt` refuses
