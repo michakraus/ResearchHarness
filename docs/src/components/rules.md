@@ -148,11 +148,11 @@ This rule says what breaks a Documenter build and how to check it. It loads on t
 Only a `makedocs` run checks the docstrings, the cross-references and `checkdocs`; `Pkg.test()`
 and the CI Doctests job do not. `julia-builder` leaves the docs build to the Documentation
 workflow of the pull request, and a critic counts a PASS without that run as an open gate; any
-other session that changes docs runs the build. The rule lists the traps: a gap between a docstring and its definition, a submodule with no `@docs`
-block, and an unqualified `@ref` to a name that two modules export. A local build cannot finish
-when `docs/make.jl` uses InterLinks, because the sandbox blocks the fetch. The agent then reads
-the CI job. The rule says which marker shows a complete build, and how to confirm a deploy from
-`origin/gh-pages`.
+other session that changes docs runs the build. The rule lists the traps: a gap between a
+docstring and its definition, a submodule with no `@docs` block, and an unqualified `@ref` to a
+name that two modules export. A local build cannot finish when `docs/make.jl` uses InterLinks,
+because the sandbox blocks the fetch. The agent then reads the CI job. The rule says which marker
+shows a complete build, and how to confirm a deploy from `origin/gh-pages`.
 
 ## `python-code`
 
