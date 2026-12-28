@@ -1012,10 +1012,6 @@ or `SIGHUP` ends the sweep before the next removal. The launch agent and systemd
 `worktree-sweep` run `worktree.py sweep --apply` every night at 05:00, outside any sandbox, where
 the remove of a worktree that holds a `.githooks` or a `.claude` can finish.
 
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:bfd3434b5d67944e465888e917d3f07842a9616727aa8cec1271cf625fba6cfb -->
-
 **The hook finds the repository by reading files, before any `git` runs.** The directory, `cwd`
 or the worktree to remove, must lie below `~/Research`. The first `.git` above it must be a
 directory, or the `.git` file of a linked worktree, `gitdir: <repository>/.git/worktrees/<name>`,
@@ -1034,8 +1030,6 @@ Every `git` also gets `GIT_DIR=<repository>/.git`, and none of the caller's `GIT
 looks for the repository itself. A `.git` that `git` does not take as a repository then makes it
 walk up to a parent's, and a directory with a `HEAD`, `objects` and `refs` makes it take that
 directory as a bare repository, whose config the hook does not check.
-
-<!-- /coderabbit-ai-generated:v1 -->
 
 **The hook checks the repository's git config before any other `git`.** A program inside a
 sandbox can rename a directory of its own into place as `.git`, with a `config` that it chose,
