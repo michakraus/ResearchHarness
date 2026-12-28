@@ -91,7 +91,8 @@ A gate is a command with an exit status. The loop moves on only when the gate pa
 |:--|:--|:--|:--|
 | [`spec-gate.py`](../components/scripts.md#spec-gate-py) | before a `build` part starts | the spec holds *Decided at the edges* and *Tests catch*; its files lie in one repository; a spec-delta spec passes `spec-validate.py` | `PASS` or `EXEMPT` 0; `MISSING`, `INVALID` or `SPANS` 1; `UNMEASURED` 2 |
 | [`spec-validate.py --head`](../components/scripts.md#spec-validate-py) | each critic round of a spec-delta part | every `check:` of the delta on the branch head | 0 when every check passes |
-| [`gate.jl`](../components/scripts.md#gate-jl-and-gate-test-jl) | beside each critic round of a Julia part, run by the dispatcher of `build-part` with `--no-sweep` | the affected tests, the named mutants, the generated mutants, the [dispatch delta](static-checks.md#what-a-change-adds-to-the-method-table), the format | 0 pass, 1 fail, 2 bad arguments, 3 no verdict |
+| [`gate.jl --quick`](../components/scripts.md#gate-jl-and-gate-test-jl) | before the critics of each round of a Julia part, run by the dispatcher of `build-part` | the changelog and tense stages of `check.jl`, the ast-grep rules, the format, the [dispatch delta](static-checks.md#what-a-change-adds-to-the-method-table), the doctests | 0 pass, 1 fail, 2 bad arguments, 3 no verdict |
+| [`gate.jl`](../components/scripts.md#gate-jl-and-gate-test-jl) | beside each critic round of a Julia part, run by the dispatcher of `build-part` with `--no-sweep` | the steps of `--quick`, the affected tests, the named mutants, the generated mutants | 0 pass, 1 fail, 2 bad arguments, 3 no verdict |
 | [`harness test`](../harness-command.md#test) | every round of a part in the harness itself | the whole Python suite, the hook probe and the verb sweep | 0 when every case passes |
 | the test suite | beside each critic round | the full suite of the repository, run by `julia-test-runner` | the suite's own |
 | CI | each critic round of each `build` part with a pull request, which is a draft from round 1 on, and of a `reviewed` part with a spec-delta spec | every job of the repository's workflows | the job conclusions |
@@ -99,24 +100,33 @@ A gate is a command with an exit status. The loop moves on only when the gate pa
 A round passes only when the critic says PASS and the suite is green, for a Julia part also when
 `gate.jl` exits 0, for a spec-delta part also when every check passes, and for a part with a pull
 request also when every CI job of the head passes and
-[CodeRabbit is read](review.md#the-draft-pull-request). A failed gate step, check or CI job goes to
-the fix builder as a blocking defect, verbatim, beside the critic's defects.
+[CodeRabbit is read](review.md#the-draft-pull-request). A failed check or CI job, or a failed step of
+the gate beside the critics, goes to the fix builder as a blocking defect, verbatim, beside the
+critic's defects. A failed step of the quick gate goes back to the last builder before a critic
+starts, and does not count as a round.
 
 ### The steps of `gate.jl`
 
-`gate.jl` runs five steps on a Julia package against a base, by default `origin/main`, and writes
-its report to `gate.md`:
+`gate.jl` runs seven steps on a Julia package against a base, by default `origin/main`, and writes
+its report to `gate.md`. The cheap steps come first, and `--quick` runs only the first four:
 
-1. **`tests`**: the test files that the diff reaches, with `run-tests.jl affected`, and the quality
+1. **`static`**: the stages `changelog` and `tense` of `check.jl` on the range from the base to the
+   head, and the [ast-grep rules](static-checks.md#syntax-rules) on its `.jl` files. A stage that
+   fails, or a hit of severity `error` on a line that the range adds, fails the step. Every other
+   hit is information. Without a verdict of ast-grep, the step gives none.
+2. **`format`**: JuliaFormatter on the `.jl` files that the range adds or changes. A file that does
+   not parse fails.
+3. **`dispatch`**: `dispatch-delta.jl` against the base: new ambiguities, piracies, abstract
+   fields and stale explicit imports fail.
+4. **`doctests`**: the test group `doctests`, where the range changes a file under `src/`, `ext/`
+   or `docs/`, or `README.md`, and the package has `test/quality/doctests.jl`.
+5. **`tests`**: the test files that the diff reaches, with `run-tests.jl affected`, and the quality
    tests.
-2. **`named`**: the named mutants, with `mutate.jl --warm`, on the test files that mirror the
+6. **`named`**: the named mutants, with `mutate.jl --warm`, on the test files that mirror the
    source files they edit. For a file with no mirror, the test files that name a function that
    the mutants change, or else a function that calls one, or else what the file alone defines,
    or else those that `affected` selects for that file. A mutant that survives fails the step.
-3. **`generated`**: a sweep of operator mutants over the diff. It reports, and never fails.
-4. **`dispatch`**: `dispatch-delta.jl` against the base: new ambiguities, piracies, abstract
-   fields and stale explicit imports fail.
-5. **`format`**: JuliaFormatter on the changed files.
+7. **`generated`**: a sweep of operator mutants over the diff. It reports, and never fails.
 
 A step that reports gives INFO, which counts as a pass. A step that gives no verdict, such as a
 base that does not load, makes the gate exit 3 when no step fails: no verdict is never a pass.

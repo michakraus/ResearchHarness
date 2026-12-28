@@ -253,6 +253,18 @@ which the finish builder resolves, the same three decide on its pushed head befo
 failure in either case reopens the loop through the arbitrator, with the trigger `stop after PASS`. A
 part that commits to the default branch has no branch to merge into.
 
+**Run the quick gate before the critics.** For a part of the Julia pair, run it in each round on the
+head that the critics will get: in round 1 after the verifier's commit, in a verify round after the
+report of the fix builder, and in both after the last merge of `origin/main` and before the push of
+the head. It takes the static checks, the format, the dispatch delta and the doctests, and runs as
+a Bash call with `run_in_background: true`:
+`julia --startup-file=no ~/Research/Harness/scripts/gate.jl <worktree> ~/Research/.scratch/gate/<worktree name>/round-<N>-quick --quick`.
+Push the head and spawn the critics only when it exits 0. On exit 1, `SendMessage` the builder that
+reported last each failed row of `gate.md` with its detail, verbatim, and nothing else. When it
+returns `ready for critic` again, run the quick gate on the new head. Such a failure is no critic
+round and does not count as one. Exit 2 is a wrong command that you correct and run again. Exit 3 is
+never a pass: read the step in `gate.md`, and repair the harness or run the quick gate again.
+
 **A draft pull request opens at round 1.** Before you spawn the critics of round 1, push the branch
 from its worktree with `git push -u origin <branch>`, then open the draft with
 `gh pr create --draft -R <owner>/<repo> --title '<title>' --body-file <file>`, each as a Bash call of
@@ -304,8 +316,8 @@ julia --startup-file=no ~/Research/Harness/scripts/gate.jl <worktree> ~/Research
 In a verify round, add `--named $TMPDIR/builder/<worktree name>/fix-<N>-mutants.toml`,
 the list of the fix round that the verify round judges, where that builder wrote one. A part whose
 *Tests catch* names no mutant has no `named.toml`: leave out that `--named`. The gate runs the
-affected tests, each list with `mutate.jl --warm`, the dispatch delta and the format, and writes
-`gate.md` in its directory.
+four steps of the quick gate, then the affected tests and each list with `mutate.jl --warm`, and
+writes `gate.md` in its directory.
 **Its exit status is the verdict on the named mutants**, and on the other steps: 0 passes, 1
 fails, 2 is a wrong command that you correct and run again, and 3 gives no verdict. Read the
 verdict of a named mutant from the gate, not from the builder's *Mutants* table. Exit 3 is never
@@ -378,11 +390,12 @@ of step 7. In each round:
 for a part of the Julia pair the gate exits 0, every row of the critics' *Left for the dispatcher*
 gives its expected result, for a spec-delta part every check passes, for every part whose repository
 runs CI on a pull request every CI job of the head passes or is not the part's, as the rule above
-says, and no comment of CodeRabbit names an open defect. A failed gate step, with its row and detail
-from `gate.md`, a failed check, a failed CI job and a defect that CodeRabbit names go to the fix
-builder as blocking defects of the round, verbatim, beside the critics' defects. Where the finish
-builder commits a change of code after the PASS, run the gate again on the pull request's head; a
-failure goes to the arbitrator with the trigger `stop after PASS`.
+says, and no comment of CodeRabbit names an open defect. A failed step of the gate that runs beside
+the critics, with its row and detail from `gate.md`, a failed check, a failed CI job and a defect
+that CodeRabbit names go to the fix builder as blocking defects of the round, verbatim, beside the
+critics' defects. Where the finish builder commits a change of code after the PASS, run the gate
+again on the pull request's head; a failure goes to the arbitrator with the trigger `stop after
+PASS`.
 
 **Run every row of each critic's list.** Once the critics return, run each row of each critic's
 *Left for the dispatcher* in a context with no call limit: for the Julia pair, spawn

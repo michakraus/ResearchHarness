@@ -323,9 +323,10 @@ class Fixture:
         self.stub.write_text(text)
 
     def install_hook(self) -> None:
-        """Put the repository's worktree hook and its guard package in place of the hook."""
+        """Install the real worktree hook with its manifest worker and guard package."""
         self.stub.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(REPO / "hooks" / "worktree.py", self.stub)
+        for name in ("worktree.py", "worktree_manifest.py"):
+            shutil.copy2(REPO / "hooks" / name, self.stub.parent / name)
         shutil.rmtree(self.stub.parent / "guard", ignore_errors=True)
         shutil.copytree(
             REPO / "hooks" / "guard", self.stub.parent / "guard", ignore=shutil.ignore_patterns("__pycache__")

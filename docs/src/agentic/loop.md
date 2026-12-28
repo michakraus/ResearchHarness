@@ -52,14 +52,16 @@ for OpenCode and oh-my-pi.
    [mutants](mutants.md) of the spec and its own. It returns `ready for critic` with a table of its
    mutants and a table of the text lines it checked. A report with an open survivor is not ready.
    Then the skill runs [the verifier of its language](review.md#before-the-pull-request) on the
-   branch, commits its fixes, and sends the builder each finding that it leaves. Last, it merges
-   `origin/main` into the branch where the branch lacks a commit of it, and opens a
-   [draft pull request](review.md#the-draft-pull-request), so that CI and CodeRabbit read the same
-   head as the critics.
+   branch, commits its fixes, and sends the builder each finding that it leaves. Then it merges
+   `origin/main` into the branch where the branch lacks a commit of it. For a Julia part, it runs
+   the quick gate, [`gate.jl --quick`](specs-and-gates.md#the-steps-of-gate-jl), on that head. It
+   sends a failed step to the builder, and no critic starts until the quick gate passes. Last, it
+   opens a [draft pull request](review.md#the-draft-pull-request), so that CI and CodeRabbit read
+   the same head as the critics.
 3. **Round 1.** Two critics judge the whole part at high effort, each blind to the other and to
    the builder. Beside them, `julia-test-runner` runs the full suite, and for a Julia part the
-   skill runs [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl), whose exit status is the
-   verdict on the named mutants. The round fails when either
+   skill runs the whole [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl), whose exit status is
+   the verdict on the named mutants. The round fails when either
    critic fails, and its findings are the union of both reports. In each round of a part with a
    pull request, a failed CI job or a comment of CodeRabbit that names a defect fails the round too,
    and goes to the fix builder beside the critics' defects; no critic sees such a comment. One draw
@@ -69,9 +71,9 @@ for OpenCode and oh-my-pi.
    other defects that its branch causes, and lists non-blocking defects for `## Follow-up issues`
    in the pull-request body in GitHub code repositories (or records them in local `KNOWN_ISSUES.md`
    in prose repositories). Before it returns, it runs the mutants of its fix diff and re-runs the
-   reproducers of every earlier round, and its report lists both. One new critic then judges only
-   the fix: it gets the earlier blocking defects
-   and their reproducers, never the builder's report.
+   reproducers of every earlier round, and its report lists both. For a Julia part, the quick gate
+   passes on the new head first. One new critic then judges only the fix: it gets the earlier
+   blocking defects and their reproducers, never the builder's report.
 5. **The arbitrator.** The second FAIL goes to the `arbitrator`, not to a third round. Two fix
    attempts that did not close mean that the approach must change. The arbitrator reads the whole
    loop and chooses one move: continue, redesign, decide, a test round, a fresh build, a rerun, a
