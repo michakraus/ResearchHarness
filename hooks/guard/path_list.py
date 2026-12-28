@@ -115,7 +115,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
 
-from . import HarnessError, paths
+from . import HarnessError, no_shell_file_write, paths
 from .contract import PASS, Call, Verdict, needs_cwd
 from .jsonio import loads
 from .paths import contents
@@ -208,9 +208,6 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # Each item of its expansion, cut at its first `#`, is still the file that an option before it opens.
 EXCLUDING = frozenset({"rsync", "tar", "gtar", "bsdtar", "grep", "egrep", "fgrep", "du"})
 EXCLUDE = frozenset({"--exclude", "--exclude-dir"})
-# A shell edit of a file in place: OpenCode's `deny` rules name these, and the refusal is short.
-IN_PLACE = re.compile(r"^(?:rtk\s+)?(?:(?:sed|gsed)\s+(?:-i|--in-place)|awk\s+-i|perl\s+-p?i)")
-IN_PLACE_PART = re.compile(r"&&|\|\||[;|\n]")
 # The most items of the expansion of one word (expansions), the longest word that is expanded, and
 # the most braces and groups of one: a word beyond any is checked whole, as a wide path, and as the
 # globs that together match each item of its expansion (starred), with its groups unexpanded.
@@ -3508,11 +3505,20 @@ def check_paths(call: Call, lists: Lists) -> Verdict:
 
 def in_place(call: Call) -> Verdict:
     """Deny a shell command that edits a file in place, such as `sed -i`, with a short reason."""
-    parts = IN_PLACE_PART.split(call.command) if call.action == "shell" else []
-    if any(IN_PLACE.match(part.strip()) for part in parts):
-        return Verdict(
-            "deny",
-            "Refused: an in-place shell edit (sed -i, perl -pi, awk -i). Change a file with the edit tool, "
-            "or write a new file with the write tool.",
-        )
+    if call.action != "shell" or not any(
+        tool in joined(call.command) for tool in no_shell_file_write.INPLACE_TOOLS
+    ):
+        return PASS
+    text, _ = no_shell_file_write.cut_heredocs(call.command)
+    for words, _, _ in no_shell_file_write.segments_of(text, {}):
+        at = command_word(words)
+        if at is None:
+            continue
+        tool = program(words[at])
+        if tool in no_shell_file_write.INPLACE_TOOLS and no_shell_file_write.inplace(tool, words[at + 1 :]):
+            return Verdict(
+                "deny",
+                "Refused: an in-place shell edit (sed -i, perl -pi, awk -i). "
+                "Change a file with the edit tool, or write a new file with the write tool.",
+            )
     return PASS

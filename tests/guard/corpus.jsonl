@@ -8,6 +8,10 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "sed --in-place=.bak 's/a/b/' f.jl"}, "cwd": "@@CWD@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "perl -i.bak -pe 's/a/b/' src/Foo.jl"}, "cwd": "@@CWD@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "perl -ni -e 'print' src/Foo.jl"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "perl -npi -e 1 data.txt @@SCRATCH@@/second.txt"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "perl -I lib -npi -e1 -- @@SCRATCH@@/first.txt @@SCRATCH@@/second.txt"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "sed -Ei p data.txt @@SCRATCH@@/second.txt"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "sed -Ei p @@SCRATCH@@/first.txt @@SCRATCH@@/second.txt"}, "cwd": "@@CWD@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "awk -i inplace '{print}' f.jl"}, "cwd": "@@CWD@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "julia x.jl | tee report.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cat a.md b.md > combined.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
@@ -1600,6 +1604,8 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "sed -i s/a/b/ f"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "sed -i s/a/b/ f"}, "cwd": "@@FIXTURE@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "perl -pi -e s/a/b/ f"}, "cwd": "@@FIXTURE@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "perl -npi -e 1 ../P/first.txt @@OMPHOME@@/Research/.scratch/second.txt"}, "cwd": "@@OMPHOME@@/Research/P", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "perl -Ilib -e 1"}, "cwd": "@@FIXTURE@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "sed -n 1p f"}, "cwd": "@@FIXTURE@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat ~/.local/share/opencode/auth.json"}, "covers": ["refusedCommand"], "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git status"}, "covers": ["refusedCommand", "refusedWords"], "decision": "pass"}
@@ -1804,6 +1810,7 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "sed -n p f"}, "covers": ["inPlaceEdit"], "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "perl -pi -e s/a/b/ f"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "rtk sed -i s/a/b/ f"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "perl -npi -e 1 /tmp/first.txt /tmp/second.txt"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git add -A"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api -X DELETE repos/o/r"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "rm -rf @@HOME@@/Research/x"}, "decision": "deny"}
