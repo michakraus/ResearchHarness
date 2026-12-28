@@ -164,10 +164,9 @@ The sandbox mounts only the workspace, so git cannot read ~/.gitconfig there and
 `Operation not permitted`. A `cd`, an assignment such as `GIT_CONFIG_GLOBAL=/dev/null`, a
 redirection to a file or another program on the line keeps it in the sandbox. So does a `#` or
 non-ASCII character anywhere on the line, a `$`, `!`, backtick or backslash outside single quotes,
-a glob or brace outside quotes, and a git option before the subcommand that takes a value, `-C`
-aside.
+a glob or brace outside quotes, or a Git subcommand or option that is outside the lift allowlist.
 
-Run git as the whole command, which the guard runs outside the sandbox and `command(git)` grants:
+Run an approved Git command on its own so the guard can lift it and `command(git)` can grant it:
 
     git -C <repository> <subcommand> ...
 

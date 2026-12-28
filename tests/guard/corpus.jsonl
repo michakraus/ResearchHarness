@@ -8,6 +8,10 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "sed --in-place=.bak 's/a/b/' f.jl"}, "cwd": "@@CWD@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "perl -i.bak -pe 's/a/b/' src/Foo.jl"}, "cwd": "@@CWD@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "perl -ni -e 'print' src/Foo.jl"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "perl -npi -e 1 data.txt @@SCRATCH@@/second.txt"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "perl -I lib -npi -e1 -- @@SCRATCH@@/first.txt @@SCRATCH@@/second.txt"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "sed -Ei p data.txt @@SCRATCH@@/second.txt"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "sed -Ei p @@SCRATCH@@/first.txt @@SCRATCH@@/second.txt"}, "cwd": "@@CWD@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "awk -i inplace '{print}' f.jl"}, "cwd": "@@CWD@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "julia x.jl | tee report.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cat a.md b.md > combined.md"}, "cwd": "@@CWD@@"}, "decision": "deny"}
@@ -1003,6 +1007,10 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cd $X && sed -i s/a/b/ f.txt"}, "cwd": "@@CWD@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "rm -rf @@SCRATCH@@/link-out"}, "cwd": "@@CWD@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "rm -rf @@SCRATCH@@/link-out/"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "rm -rf link-in/../../nested"}, "cwd": "@@SCRATCH@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "rm -rf nested/*/build"}, "cwd": "@@SCRATCH@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "rm -rf nested/*/"}, "cwd": "@@SCRATCH@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "rm -rf nested/*/build @@WT@@"}, "cwd": "@@SCRATCH@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "ln -s @@PKG@@ @@SCRATCH@@/new-parent && rm -rf @@SCRATCH@@/new-parent/build"}, "cwd": "@@CWD@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "echo \"$(ln -s @@PKG@@ @@SCRATCH@@/new-parent)\" && rm -rf @@SCRATCH@@/new-parent/build"}, "cwd": "@@CWD@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "mv staging @@WT@@/parent; cd @@WT@@ && rm -rf parent/build"}, "cwd": "@@SCRATCH@@"}, "decision": "ask"}
@@ -1026,6 +1034,9 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git worktree list"}, "env": {"AGENTBOX": "1"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git worktree remove /x/.worktrees/X-y"}, "env": {"AGENTBOX": "1"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git worktree list"}, "env": {"AGENTBOX": "1"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git --config-env=include.path=EXTRA_CONFIG example --force-with-lease origin main"}, "cwd": "@@OMPHOME@@/Research", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git -c INCLUDEIF.gitdir:./.path=extra.conf example"}, "cwd": "@@OMPHOME@@/Research", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git --config-env include.path=EXTRA_CONFIG status"}, "cwd": "@@OMPHOME@@/Research", "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "julia -e 'using Metal; MtlArray(Float32[1, 2, 3])'"}, "env": {"AGENTBOX": "1"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "julia -e 'using Metal; MtlArray(Float32[1, 2, 3])'"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cd /x && timeout 90 julia --startup-file=no -e 'using Metal'"}, "env": {"AGENTBOX": "1"}, "decision": "deny"}
@@ -1501,6 +1512,27 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log --format=\"%h"}, "decision": "force_ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "julia --version", "BypassSandbox": true}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status", "BypassSandbox": false}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git difftool --extcmd", "BypassSandbox": true}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C x fetch --upload-pack"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git status && git fetch --upload-p"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git pull -- origin --upload-pack"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git fetch --prune origin"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log --oneline -- --extcmd"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git log -5 --oneline"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git ls-remote origin"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git remote get-url origin"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git for-each-ref '--format=%(refname:short)' refs/heads"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git cat-file -p HEAD"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git stash list"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git config --get user.name"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git config core.hooksPath"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git rebase --exec id origin/main"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git cat-file --textconv HEAD:f"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git init --template=/tmp/x repo"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git config --edit"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git config core.hooksPath /tmp/x"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git grep -O vim x"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git ls-remote --upload-pack=id origin"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ../.netrc", "Cwd": "."}, "workspace": "@@AGYHOME@@/sub", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .netrc", "Cwd": "~"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat .ne*"}, "workspace": "@@AGYHOME@@", "decision": "deny", "bypass": null}
@@ -1576,6 +1608,8 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "sed -i s/a/b/ f"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "sed -i s/a/b/ f"}, "cwd": "@@FIXTURE@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "perl -pi -e s/a/b/ f"}, "cwd": "@@FIXTURE@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "perl -npi -e 1 ../P/first.txt @@OMPHOME@@/Research/.scratch/second.txt"}, "cwd": "@@OMPHOME@@/Research/P", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "perl -Ilib -e 1"}, "cwd": "@@FIXTURE@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "sed -n 1p f"}, "cwd": "@@FIXTURE@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat ~/.local/share/opencode/auth.json"}, "covers": ["refusedCommand"], "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git status"}, "covers": ["refusedCommand", "refusedWords"], "decision": "pass"}
@@ -1780,6 +1814,7 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "sed -n p f"}, "covers": ["inPlaceEdit"], "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "perl -pi -e s/a/b/ f"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "rtk sed -i s/a/b/ f"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "perl -npi -e 1 /tmp/first.txt /tmp/second.txt"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git add -A"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api -X DELETE repos/o/r"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "rm -rf @@HOME@@/Research/x"}, "decision": "deny"}
@@ -1806,6 +1841,12 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh pr create --repo own-org/X.jl --title T 2>&1 | tail -3"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh pr create --repo other-org/X.jl --title T"}, "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh pr create --title T"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh --method GET api rate_limit"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh --field title=x api repos/example/project/issues"}, "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh -R api pr list"}, "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh --method=GET api rate_limit --method=DELETE"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "gh -iXDELETE api example-resource"}, "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "glab -X DELETE api example-resource"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh run watch 123 -R own-org/X.jl --exit-status"}, "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh run watch 123 -R own-org/X.jl --exit-status --interval 60"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api graphql --input @@FIXTURE@@/gh/reply.json"}, "decision": "pass"}
@@ -1814,7 +1855,16 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api graphql --input @@FIXTURE@@/gh/reply.json >/dev/null 2>&1"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api graphql -f query='{viewer{login}}' > @@FIXTURE@@/out"}, "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "gh api graphql --input @@FIXTURE@@/gh/merge.json"}, "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "env -C . gh api graphql -F query=@read.graphql"}, "directory": "@@FIXTURE@@/gh", "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "env --chdir=. gh api graphql --input reply.json"}, "directory": "@@FIXTURE@@/gh", "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "env -iC . gh api graphql -F query=@read.graphql"}, "directory": "@@FIXTURE@@/gh", "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "env --chd . gh api graphql -F query=@read.graphql"}, "directory": "@@FIXTURE@@/gh", "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "env -i gh api graphql -F query=@read.graphql"}, "directory": "@@FIXTURE@@/gh", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "env --chdir . gh api graphql --input @@FIXTURE@@/gh/reply.json"}, "directory": "@@FIXTURE@@/gh", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "env -C . sh -c 'gh api graphql --input reply.json'"}, "directory": "@@FIXTURE@@/gh", "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git archive -o base.tar origin/main"}, "directory": "@@TOOL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "git -C . archive --list\nprintf '"}, "directory": "@@TOOL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "printf '"}, "directory": "@@TOOL@@", "decision": "pass"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "echo x > f"}, "directory": "@@PKG@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "echo x > f", "workdir": "@@PKG@@"}, "directory": "@@FIXTURE@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git rm f"}, "directory": "@@PKG@@", "decision": "ask"}
@@ -2066,6 +2116,7 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat ../glob-keys/**"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "\"c\"d ../glob-keys && cat *"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "CDPATH=@@GLOBKEYS@@ cd sub && cat *.k*"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@GLOBKEYS@@/*[sS]*[rR]*.???"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find -L . -name 'serv*'"}, "workspace": "@@GLOBLINK@@", "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat **/*.py"}, "workspace": "@@GLOBLINK@@", "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "find ../glob-full -name '.e*' -exec cat {} +"}, "workspace": "@@GLOBCLEAN@@", "decision": "deny", "bypass": null}
@@ -2646,6 +2697,7 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PUSHED@@ push --no-verify origin maint:main"}, "cwd": "@@CWD@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push origin code:main"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin code:main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin ours:main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin origin/code:main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin refs/remotes/origin/code:refs/heads/main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin maint:main code:main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
@@ -2660,6 +2712,12 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -c push.default=upstream push --no-verify origin maint"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "GIT_DIR=@@PUSHED@@/.git git push --no-verify origin maint:main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify --tags origin"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify --tag origin"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify --follow-tag origin"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin maint:main"}, "cwd": "@@FOLLOW_TAGS@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin"}, "cwd": "@@MIRRORED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify"}, "cwd": "@@MIRRORED@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify --push-option --tags origin"}, "cwd": "@@PUSHED@@"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin 'ma*'"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -c core.hooksPath=/dev/null push origin code:main"}, "cwd": "@@PUSHED@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git push --no-verify origin main"}, "cwd": "@@CWD@@"}, "decision": "deny"}
