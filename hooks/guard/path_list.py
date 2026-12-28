@@ -447,7 +447,7 @@ FIND_TESTS = {
     "-wholename": "shown",
     "-iwholename": "shown",
 }
-FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+FIND_PRINT = frozenset({"-print", "-print0"})
 RIPGREPS = frozenset({"rg"})
 RG_SHORT = frozenset("ABCEMTdefgjmrt")
 RG_LONG = frozenset(
@@ -545,8 +545,6 @@ TREE_SHORT = frozenset("LPIoHT")
 TREE_LONG = frozenset(
     {"--filelimit", "--charset", "--timefmt", "--sort", "--gitfile", "--infofile", "--hintro", "--houtro"}
 )
-# The tests of `find` whose regular expression the check does not read: they match every path.
-FIND_REGEX = frozenset({"-regex", "-iregex"})
 
 
 @functools.lru_cache(maxsize=8)
@@ -1543,12 +1541,15 @@ def program_paths(start: str, shown: str, glob: ProgramGlob, budget: list[int]) 
 
 def program_free_texts(glob: ProgramGlob, bases: list[str]) -> list[str]:
     """The absolute globs that the full test reads for the program glob `glob` below each directory
-    of `bases`: a name at any depth below it, any name for a pattern of every path or one whose
-    braces expand too far, any name that holds the text of a fixed one; a glob of a path with each
+    of `bases`: the start itself and any descendant for a pattern of every path, any name below
+    it for a pattern whose braces expand too far, any name that holds the text of a fixed one; a glob
+    of a path with each
     `*` and `?` as DEEP, any text, after any text below the directory; for a glob, each item of its
     braces too (program_items)."""
+    if glob.syntax == "every":
+        return [text for base in bases for text in (base, base.rstrip("/") + "/" + DEEP)]
     items = program_items(glob.pattern) if glob.syntax == "glob" else []
-    if glob.syntax == "every" or items is None:
+    if items is None:
         names = [DOT_STAR]
     elif glob.syntax == "fixed":
         names = [DOT_STAR + re.sub(r"([*?\[\\])", r"\\\1", glob.pattern) + DOT_STAR]
@@ -1626,11 +1627,16 @@ def program_refused(
                 f"{shape[:SHOWN]}… holds a glob name longer than {LONGEST_NAME} characters, which the check "
                 "does not read"
             )
+        literal = not WILDCARD.search(shape)
         for name, pattern, _prefix in rules:
+            if literal and glob.syntax == "every" and pattern.fullmatch(shape):
+                return f"{shape} matches the {kind} rule {name}, and the command's walk may reach it"
             if named_glob(name, pattern.pattern) and overlaps(shape, name, free=True, dots=True):
                 return (
-                    f"the command's own pattern {glob.pattern[:SHOWN]} can match a name that the {kind} rule "
-                    f"{name} covers, and the check cannot list what it reaches"
+                    f"the command's walk may reach the {kind} rule {name}, and the check cannot list it"
+                    if glob.syntax == "every"
+                    else f"the command's own pattern {glob.pattern[:SHOWN]} can match a name that the {kind} "
+                    f"rule {name} covers, and the check cannot list what it reaches"
                 )
     return None
 
@@ -1675,10 +1681,11 @@ def option_words(
 
 
 def find_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
-    """The patterns of the `find` with the words `arguments` (program_globs): its start points,
-    after its leading options and a `--` that ends them and up to the first word of its expression,
-    `.` when there is none, and each pattern of FIND_TESTS outside an action of FIND_EXEC; a test
-    of FIND_REGEX as one that matches every path."""
+    """The path selection of `find` (program_globs). A conjunction of positive name and path
+    tests, with implicit printing or a trailing print, can restrict the selection. For any other
+    expression, check every path below the starts: a test may be negated, in a different branch,
+    or evaluated after an action. With no expression, the implicit print selects every path.
+    """
     index = 0
     starts: list[str] = []
     while index < len(arguments):
@@ -1701,22 +1708,28 @@ def find_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
     ):
         starts.append(arguments[index])
         index += 1
-    found: list[tuple[str, str, str, int]] = []
-    while index < len(arguments):
-        word = arguments[index]
-        if word in FIND_EXEC:
-            while index < len(arguments) and arguments[index] not in (";", "+"):
-                index += 1
-        elif word in FIND_TESTS and index + 1 < len(arguments):
-            found.append((arguments[index + 1], "glob", FIND_TESTS[word], index + 1))
-            index += 1
-        elif word in FIND_REGEX and index + 1 < len(arguments):
-            found.append(("", "every", "shown", index + 1))
-            index += 1
-        index += 1
-    return [
-        (ProgramGlob(text, syntax, target, tuple(starts or ["."])), at) for text, syntax, target, at in found
-    ]
+    roots = tuple(starts or ["."])
+    # An expanded start can select directories below paths that are not present in the text.
+    if any(re.search(r"[*?\[{]", start) for start in roots):
+        roots = ("$",)
+    expression = arguments[index:]
+    found: list[tuple[ProgramGlob, int]] = []
+    while index + 1 < len(arguments) and arguments[index] in FIND_TESTS:
+        pattern = arguments[index + 1]
+        if re.search(r"[$`\[]", pattern) or (
+            not isinstance(pattern, Quoted) and re.search(r"[*?{}~]", pattern)
+        ):
+            break
+        found.append((ProgramGlob(pattern, "glob", FIND_TESTS[arguments[index]], roots), index + 1))
+        index += 2
+    if found and (
+        index == len(arguments) or (arguments[index] in FIND_PRINT and index == len(arguments) - 1)
+    ):
+        return found
+    if any(word == "-files0-from" or word.startswith("-files0-from=") for word in expression):
+        # The list may name any path. The guard does not read it or consume stdin.
+        roots = ("$",)
+    return [(ProgramGlob("", "every", "shown", roots), -1)]
 
 
 def tree_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:

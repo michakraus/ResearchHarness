@@ -1,0 +1,1 @@
+- **Guard all reachable paths when `find` cannot safely narrow its selection.** Only a pure conjunction of static name or path predicates (with implicit printing or a trailing `-print`/`-print0`) narrows the check; negated, branched, action-bearing, or unfiltered `find` expressions and `-files0-from` now check every reachable path.
