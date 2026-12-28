@@ -19,7 +19,9 @@ cross-references and `checkdocs`.
 - **A docstring above the wrong definition documents that one.** `@autodocs` renders it under the
   wrong name with no error; an explicit `@docs` block fails. Prefer explicit `@docs` blocks on a
   library page.
-- `julia-branch-verifier` does not run the docs build. Run it yourself.
+- `julia-builder` leaves the docs build to the Documentation workflow of the pull request, and a
+  critic counts a PASS without that run as an open gate. Any other session that changes docs runs
+  the build; `julia-branch-verifier` does not run it.
 
 ## What `checkdocs` and `@ref` see
 

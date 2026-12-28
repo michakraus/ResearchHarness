@@ -41,6 +41,9 @@ runs them.
   numerical range itself, the builders list the decisions that the user did not make, and the plan
   skill, the advisor, the edge catalogue and skills/build-part/evidence.md take the ends of the
   range that a clause states; each control that breaks one rule is a problem.
+- One rule per topic across the instruction files: `one_rule(read)` checks that each required
+  phrase stands in its file and no conflicting passage appears, and each control that restores a
+  banned passage or drops a required phrase is a problem.
 - The builder's text: no Markdown file below agents/, skills/ and instructions/ names
   `.scratch/builder/`, and none says in a "which owns" clause that `changelog-scribe` owns
   `CHANGELOG.md`.
@@ -1731,6 +1734,176 @@ def verdict_route_cases(check: Callable[[object, str], None]) -> None:
 
     gap = verdict_route(later_section)
     check(not gap, f"a banned phrase in a later section of the edge catalogue is no problem -> {gap}")
+
+
+# The nine unified rules across the instruction files: (path, place, required phrases) and
+# (path, place, banned conflicting passages).
+ONE_RULE_REQUIRED: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "rules/julia-docs.md",
+        WHOLE,
+        (
+            "`julia-builder` leaves the docs build to the Documentation workflow",
+            "open gate",
+            "Any other session that changes docs runs the build",
+        ),
+    ),
+    (
+        "rules/julia-code.md",
+        WHOLE,
+        ("of the structs that the change touches", "List the others in the report"),
+    ),
+    (
+        "skills/julia-surgical-fix/SKILL.md",
+        WHOLE,
+        ("whose own definition gives it a part or a branch to build", "the fix of a finding"),
+    ),
+    (
+        "skills/julia-performance/SKILL.md",
+        WHOLE,
+        ("Never compare two readings with `==`", "minimum of several warm readings"),
+    ),
+    (
+        "skills/julia-release/SKILL.md",
+        "## The General-registry rebase trap",
+        ("git reset --hard origin/master", "for the user", "harness refuses"),
+    ),
+    (BUILD_PART, WHOLE, ("model: large",)),
+    (
+        "agents/julia-pr-shepherd.md",
+        WHOLE,
+        ("You wait for no CI run", "10\u201330", "turn has ended"),
+    ),
+    (
+        "adapters/claude/CLAUDE.md",
+        "## Waiting is not work. Background the answer, not a sleep.",
+        ("prompt cache lives 5 minutes", "cacheTtl: 1h"),
+    ),
+    (
+        "hooks/context-handoff.py",
+        WHOLE,
+        ("without asking", "finishes it in place"),
+    ),
+    (
+        "adapters/antigravity/UNDER-ANTIGRAVITY.md",
+        "## git",
+        (
+            "git -C <worktree>",
+            "pipe",
+            "redirect",
+            "cd <worktree>",
+            "non-ASCII",
+            "backslash",
+            "glob",
+            "brace",
+            "show <ref>:<path>",
+            "never `git -C`",
+        ),
+    ),
+)
+ONE_RULE_BANNED: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("rules/julia-docs.md", WHOLE, ("Run it yourself.",)),
+    (
+        "rules/julia-code.md",
+        WHOLE,
+        (
+            "which lists each abstract field of the package, and fix each one in the same change",
+            "Beyond the abstract fields above",
+        ),
+    ),
+    (
+        "skills/julia-surgical-fix/SKILL.md",
+        WHOLE,
+        (
+            "At the first fix that would require touching a file outside the diff.",
+            "narrower than this one, never wider",
+        ),
+    ),
+    ("skills/julia-performance/SKILL.md", WHOLE, ("Assert a **ceiling or a spread**, never",)),
+    (
+        "skills/julia-release/SKILL.md",
+        "## The General-registry rebase trap",
+        ("On a local clone, from its directory:",),
+    ),
+    (BUILD_PART, WHOLE, ("session on sonnet", "model: medium")),
+    ("agents/julia-pr-shepherd.md", WHOLE, ("Your cache lives 5 minutes",)),
+    (
+        "adapters/claude/CLAUDE.md",
+        "## Waiting is not work. Background the answer, not a sleep.",
+        ("A sub-agent's prompt cache lives 5 minutes; its",),
+    ),
+    ("hooks/context-handoff.py", WHOLE, ("that names that file, and stop.", "and stop.")),
+    ("adapters/antigravity/UNDER-ANTIGRAVITY.md", "## git", ("```",)),
+)
+
+
+def one_rule(read: Callable[[str], str]) -> list[str]:
+    """The problems of the nine unified rules, with `read(relpath)` giving a file's text: one per
+    banned conflicting passage that its file holds and one per required phrase that its file
+    lacks."""
+    missing = [
+        f"{path}: {place} lacks {phrase!r}"
+        for path, place, phrases in ONE_RULE_REQUIRED
+        for phrase in phrases
+        if phrase not in text_at(read(path), place)
+    ]
+    present = [
+        f"{path}: {place} holds {phrase!r}"
+        for path, place, phrases in ONE_RULE_BANNED
+        for phrase in phrases
+        if phrase in text_at(read(path), place)
+    ]
+    return missing + present
+
+
+def one_rule_cases(check: Callable[[object, str], None]) -> None:
+    """The nine unified rules hold in the tree, and each control that drops a required phrase or
+    restores a banned passage is a problem that names the file and the phrase."""
+
+    def tree(path: str) -> str:
+        return (REPO / path).read_text()
+
+    problems = one_rule(tree)
+    check(not problems, f"the nine unified rules hold -> {problems or 'holds'}")
+
+    for path, place, phrases in ONE_RULE_REQUIRED:
+        for phrase in phrases:
+
+            def dropped(p: str, target: str = path, cut: str = phrase) -> str:
+                text = tree(p)
+                if p != target:
+                    return text
+                return re.sub(r"\s+".join(re.escape(w) for w in cut.split()), "", text)
+
+            gap = one_rule(dropped)
+            expected = f"{path}: {place} lacks {phrase!r}"
+            check(expected in gap, f"dropping {phrase!r} from {path} is a problem -> {len(gap)}")
+
+    for path, place, phrases in ONE_RULE_BANNED:
+        for phrase in phrases:
+
+            def restored(p: str, target: str = path, section: str = place, old: str = phrase) -> str:
+                text = tree(p)
+                if p != target:
+                    return text
+                if section == WHOLE:
+                    return f"{text}\n{old}\n"
+                return text.replace(f"\n{section}\n", f"\n{section}\n\n{old}\n", 1)
+
+            gap = one_rule(restored)
+            expected = f"{path}: {place} holds {phrase!r}"
+            check(expected in gap, f"restoring {phrase!r} to {path} is a problem -> {len(gap)}")
+
+    # A required phrase moved outside its target section still fails.
+    def moved_out_of_git(p: str) -> str:
+        text = tree(p)
+        if p != "adapters/antigravity/UNDER-ANTIGRAVITY.md":
+            return text
+        return text.replace("## intro\n", "## intro\n\npipe\n", 1).replace("no pipe,", "none,")
+
+    gap = one_rule(moved_out_of_git)
+    expected = "adapters/antigravity/UNDER-ANTIGRAVITY.md: ## git lacks 'pipe'"
+    check(expected in gap, f"moving 'pipe' outside ## git is still a problem -> {len(gap)}")
 
 
 # The directories of the instruction text that a builder reads, and the claim that the builder
@@ -4731,6 +4904,7 @@ def loop_text_cases(check: Callable[[object, str], None]) -> None:
     dispatcher_route_cases(check)
     round_evidence_cases(check)
     verdict_route_cases(check)
+    one_rule_cases(check)
     builders = sorted(f"agents/{p.name}" for p in (REPO / "agents").glob("*-builder.md"))
     missing = [b for b in builders if b not in FIX_ROUND_FILES]
     check(
