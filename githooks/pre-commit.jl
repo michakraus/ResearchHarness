@@ -431,10 +431,28 @@ function hit(JSON, line)
 end
 
 """
-Stage 2.7. `ast-grep scan` runs, once over the staged files, the rules of the `sgconfig.yml`
-that it finds in the repository's root or a directory above it, such as
-`~/Research/sgconfig.yml`. A hit of severity `error` blocks when a line of its range is one that
-the commit adds, and is advisory otherwise, so the hits that a file already holds do not block
+Build the shared scan command, or return the reason why it cannot run. The operator opts in
+to native loading by supplying a trusted config outside the scanned checkout and keeping
+its parser library outside contributor control.
+"""
+function ast_grep_command(root, files)
+    exe = Sys.which("ast-grep")
+    exe === nothing && return "ast-grep is not on the PATH"
+    config = get(ENV, "RESEARCH_HARNESS_AST_GREP_CONFIG", "")
+    isempty(config) && return "no trusted config (set RESEARCH_HARNESS_AST_GREP_CONFIG)"
+    isabspath(config) || return "RESEARCH_HARNESS_AST_GREP_CONFIG must be an absolute path"
+    isfile(config) || return "trusted ast-grep config is not a file"
+    config = realpath(config)
+    first(splitpath(relpath(config, realpath(root)))) == ".." ||
+        return "trusted ast-grep config must be outside the checkout"
+    cmd = `$(abspath(exe)) scan --config $config --custom-languages allow --inspect entity --json=stream -- $files`
+    return Cmd(cmd; dir = root)
+end
+
+"""
+Stage 2.7. `ast-grep scan` runs, once over the staged files, the rules of the trusted configuration
+selected by `RESEARCH_HARNESS_AST_GREP_CONFIG`. A hit of severity `error` blocks when the commit
+adds a line of its range, and is advisory otherwise, so hits that a file already holds do not block
 an unrelated commit. In a merge, a line that the commit adds is one that is new against every
 parent (see `added_lines`), so a merge does not block on the hits that the merged branch holds.
 A hit of severity `warning` or `hint` never blocks: it is printed as
@@ -450,9 +468,9 @@ per hit, which JSON of the harness environment reads.
 
 ast-grep and its parser are installed on each machine, so a run that gives no verdict skips the
 stage with one line and passes, as stage 2 does for fatou: no ast-grep on the PATH, one that
-cannot start, a run that the time box ends, an exit code other than 0 and 1 (3 for no
-`sgconfig.yml`), a run that applies no rule to any staged file, an output that is not one JSON
-object per line, and a JSON that does not load. The time box is that of stage 2.
+cannot start, no trusted config, a run that the time box ends, an exit code other than 0 and 1,
+a run that applies no rule to any staged file, an output that is not one JSON object per line,
+and a JSON that does not load. The time box is that of stage 2.
 
 The scan reads the working tree, and the added lines come from the index. The two hold the same
 text, because a staged `.jl` file with unstaged changes is refused before any stage runs (see
@@ -460,8 +478,8 @@ text, because a staged `.jl` file with unstaged changes is refused before any st
 """
 function ast_grep(files; seconds = 60)
     skip(why) = (println("$(YELLOW)ast-grep: skipped — $why$(NC)"); true)
-    Sys.which("ast-grep") === nothing && return skip("ast-grep is not on the PATH")
-    cmd = `ast-grep scan --custom-languages allow --inspect entity --json=stream -- $files`
+    cmd = ast_grep_command(pwd(), files)
+    cmd isa String && return skip(cmd)
     code, out, err = try
         run_boxed(cmd, seconds; apart = true)
     catch e
@@ -470,8 +488,6 @@ function ast_grep(files; seconds = 60)
     end
     code === nothing && return skip("ast-grep timed out after $(seconds)s")
     if code ∉ (0, 1)
-        occursin("No ast-grep project configuration", err) &&
-            return skip("no sgconfig.yml in the repository or a directory above it")
         said = filter(l -> !isempty(l) && !startswith(l, "sg: "), strip.(split(err, '\n')))
         return skip("ast-grep exited with status $code" *
                     (isempty(said) ? "" : ": " * first(said)))
