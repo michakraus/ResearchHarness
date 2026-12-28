@@ -43,8 +43,30 @@ const APPLY = "--apply" in ARGS
 const MARKER = get(ENV, "FMT_MARKER", tempname())
 const SKIPLIST = get(ENV, "FMT_SKIPLIST", "")
 
-const SKIP = isempty(SKIPLIST) || !isfile(SKIPLIST) ? Set{String}() :
-             Set(filter(!isempty, strip.(readlines(SKIPLIST))))
+# The wrapper passes the open diagnostics so a name in the output directory cannot redirect I/O.
+const MARKER_IO = haskey(ENV, "FMT_MARKER_FD") ? Base.fdio(parse(Int, ENV["FMT_MARKER_FD"])) : nothing
+
+const SKIP = let
+    lines = if haskey(ENV, "FMT_SKIPLIST_FD")
+        readlines(Base.fdio(parse(Int, ENV["FMT_SKIPLIST_FD"])))
+    elseif !isempty(SKIPLIST) && isfile(SKIPLIST)
+        readlines(SKIPLIST)
+    else
+        String[]
+    end
+    Set(filter(!isempty, strip.(lines)))
+end
+
+function mark(key)
+    if isnothing(MARKER_IO)
+        write(MARKER, key)
+    else
+        seekstart(MARKER_IO)
+        truncate(MARKER_IO, 0)
+        write(MARKER_IO, key)
+        flush(MARKER_IO)
+    end
+end
 
 function repos()
     out = String[]
@@ -98,7 +120,7 @@ function main()
                     continue
                 end
                 total += 1
-                write(MARKER, key)              # so the wrapper knows what died
+                mark(key)                      # so the wrapper knows what died
                 print("   $f "); flush(stdout)
                 before = read(f, String)
                 t = @elapsed try
@@ -127,7 +149,9 @@ function main()
         end
     end
 
-    isempty(MARKER) || (isfile(MARKER) && rm(MARKER; force = true))   # clean finish
+    if isnothing(MARKER_IO) && !isempty(MARKER) && isfile(MARKER)
+        rm(MARKER; force = true)  # the wrapper removes its own marker
+    end
     println("\n", "="^60)
     println(APPLY ? "reformatted" : "would reformat", ": $changed of $total tracked files")
     isempty(skipped_repos) || println("skipped repos (no .JuliaFormatter.toml): ",
