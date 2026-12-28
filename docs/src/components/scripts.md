@@ -297,8 +297,7 @@ round, the fix round's list; its exit status is the round's verdict on the named
 
 `gate-test.jl` checks each step on given outputs, the static step also with a stand-in for
 `ast-grep`, the order of the steps, the units of a named list on a fixture package, and the refusal
-of bad arguments (`julia --startup-file=no gate-test.jl`). It does not run the
-whole gate.
+of bad arguments (`julia --startup-file=no gate-test.jl`). It does not run the whole gate.
 
 ## `dispatch-delta.jl` and `dispatch-delta-test.jl`
 

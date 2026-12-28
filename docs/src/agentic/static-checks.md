@@ -109,9 +109,9 @@ and each rule. The pre-commit hook runs the rules on every commit, as
 [stage 2.7](../components/githooks.md#pre-commit-pre-commit-jl-and-pre-commit-test-jl). A hit of a
 rule of severity `error` on a line that the commit adds blocks the commit; every other hit only
 warns. The step `static` of [`gate.jl`](specs-and-gates.md#the-steps-of-gate-jl) runs the rules
-again on the lines that a branch adds, and there a missing `ast-grep` is no pass. The ast-grep rules take the place of their prose in the rule `julia-code` and in the edge
-catalogue ([A check in place of a rule](#a-check-in-place-of-a-rule)). The harness CI runs the
-rule tests.
+again on the lines that a branch adds, and there a missing `ast-grep` is no pass. The ast-grep
+rules take the place of their prose in the rule `julia-code` and in the edge catalogue
+([A check in place of a rule](#a-check-in-place-of-a-rule)). The harness CI runs the rule tests.
 
 ## Planned checks
 
