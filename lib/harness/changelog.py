@@ -4,7 +4,8 @@ them into `CHANGELOG.md`. Two pull requests then never edit the same lines.
     harness changelog [--root DIR] [--heading TEXT] [--apply]
     harness changelog [--root DIR] --check BASE
 
-A fragment is a file `changelog.d/*.md` other than `README.md`. The dry run prints the unreleased
+A fragment is a regular file `changelog.d/*.md` other than `README.md`. Symlinks are not fragments,
+and a symlink in place of `changelog.d/` is rejected. The dry run prints the unreleased
 block that the fragments make, newest first by the committer date of the commit that added each
 fragment; a fragment that no commit holds comes first, and ties go by file name. When fragments
 carry section suffixes (`.breaking.md`, `.feature.md`, `.fix.md`, `.changed.md`), they are grouped
@@ -31,8 +32,9 @@ import stat
 import subprocess
 import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from typing import TypeVar, cast
+from unittest import mock
 
 from . import REPO, HarnessError, fmt, outcome
 
@@ -75,16 +77,47 @@ def git(
     )
 
 
-def fragments(root: pathlib.Path) -> list[pathlib.Path]:
+@contextlib.contextmanager
+def fragment_directory(root: pathlib.Path) -> Generator[int | None]:
+    """Pin the directory used for discovery, reads and deletion; do not follow a symlink."""
+    try:
+        directory = os.open(root / DIRECTORY, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        directory = None
+    except OSError as exc:
+        raise HarnessError(f"{DIRECTORY}: {exc.strerror or exc}") from None
+    try:
+        yield directory
+    finally:
+        if directory is not None:
+            os.close(directory)
+
+
+def fragments(root: pathlib.Path, directory: int) -> list[pathlib.Path]:
     """The fragments of `root`'s changelog.d/, by file name."""
-    return sorted(p for p in (root / DIRECTORY).glob("*.md") if p.name != "README.md" and p.is_file())
+    with os.scandir(directory) as entries:
+        return sorted(
+            root / DIRECTORY / item.name
+            for item in entries
+            if is_fragment(f"{DIRECTORY}/{item.name}") and item.is_file(follow_symlinks=False)
+        )
 
 
-def entry(path: pathlib.Path, root: pathlib.Path) -> str:
+def entry(path: pathlib.Path, root: pathlib.Path, directory: int) -> str:
     """The text of one fragment, with a final newline; a fragment that is not one entry raises."""
     rel = path.relative_to(root)
     try:
-        text = path.read_bytes().decode("utf-8")
+        # The entry could change after discovery. Do not follow links or block opening a FIFO.
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise HarnessError(f"{rel}: not a regular file")
+            with os.fdopen(fd, "rb", closefd=False) as source:
+                text = source.read().decode("utf-8")
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise HarnessError(f"{rel}: {exc.strerror or exc}") from None
     except UnicodeDecodeError:
         raise HarnessError(f"{rel}: not UTF-8") from None
     if "\r" in text:
@@ -316,12 +349,15 @@ def insert_sectioned(changelog: str, sections: list[tuple[str, str]], heading: s
 
 def plan_entries(
     root: pathlib.Path,
+    directory: int | None,
     env: dict[str, str] | None = None,
     fix_heading: str = FIX_HEADING,
 ) -> tuple[list[pathlib.Path], list[tuple[str, str]] | None, str]:
     """The ordered fragments, sectioned `(heading, block)` pairs (or None if flat), and flat block."""
-    paths = fragments(root)
-    texts = {path: entry(path, root) for path in paths}
+    if directory is None:
+        return [], None, ""
+    paths = fragments(root, directory)
+    texts = {path: entry(path, root, directory) for path in paths}
     ordered = newest_first([(path, added(path, root, env)) for path in paths])
     if not ordered:
         return [], None, ""
@@ -332,7 +368,8 @@ def plan_entries(
 
 def plan(root: pathlib.Path, env: dict[str, str] | None = None) -> tuple[list[pathlib.Path], str]:
     """The fragments in the order of the block, and the block; a bad fragment raises."""
-    ordered, _, block = plan_entries(root, env)
+    with fragment_directory(root) as directory:
+        ordered, _, block = plan_entries(root, directory, env)
     return ordered, block
 
 
@@ -365,23 +402,24 @@ def write(
     existing = read_changelog(target)
     display_heading = target_heading(existing, validated)
     fix_heading = fix_heading_for(existing, validated)
-    ordered, sections, block = plan_entries(root, env, fix_heading)
-    if not ordered:
-        print("no fragments")
-        return 0
-    if not apply:
-        print(f"{display_heading}\n\n{block}", end="")
-        return len(ordered)
-    if existing is None:
-        raise HarnessError(f"{target.name}: no such file")
-    updated = (
-        insert_sectioned(existing, sections, heading=validated)
-        if sections is not None
-        else insert(existing, block, heading=validated)
-    )
-    target.write_bytes(updated.encode("utf-8"))
-    for path in ordered:
-        path.unlink()
+    with fragment_directory(root) as directory:
+        ordered, sections, block = plan_entries(root, directory, env, fix_heading)
+        if directory is None or not ordered:
+            print("no fragments")
+            return 0
+        if not apply:
+            print(f"{display_heading}\n\n{block}", end="")
+            return len(ordered)
+        if existing is None:
+            raise HarnessError(f"{target.name}: no such file")
+        updated = (
+            insert_sectioned(existing, sections, heading=validated)
+            if sections is not None
+            else insert(existing, block, heading=validated)
+        )
+        target.write_bytes(updated.encode("utf-8"))
+        for path in ordered:
+            os.unlink(path.name, dir_fd=directory)
     print(
         f"CHANGELOG.md: {len(ordered)} entries added to {display_heading}; removed "
         + ", ".join(str(path.relative_to(root)) for path in ordered)
@@ -701,10 +739,8 @@ def selftest() -> tuple[int, int]:
         (root / DIRECTORY / "sub").mkdir()
         (root / DIRECTORY / "sub" / "d.md").write_text("- **D.** d.\n")
         (root / DIRECTORY / "dir.md").mkdir()
-        check_(
-            fragments(root) == [fa, fb, fc],
-            "the fragments are the .md files of changelog.d/ but README.md; a directory dir.md is none",
-        )
+        link = root / DIRECTORY / "link.md"
+        link.symlink_to("README.md")
         ordered, block = plan(root, env)
         check_(
             ordered == [fc, fb, fa] and block == "- **C.** c.\n\n- **B.** b.\n\n- **A.** a.\n",
@@ -721,7 +757,8 @@ def selftest() -> tuple[int, int]:
             and not any(p.exists() for p in (fa, fb, fc))
             and (root / DIRECTORY / "README.md").is_file()
             and (root / DIRECTORY / "notes.txt").is_file()
-            and (root / DIRECTORY / "sub" / "d.md").is_file(),
+            and (root / DIRECTORY / "sub" / "d.md").is_file()
+            and link.is_symlink(),
             "--apply deletes the fragments and keeps README.md and every other file",
         )
         check_(
@@ -731,6 +768,38 @@ def selftest() -> tuple[int, int]:
             "--apply writes the block at the top of ## Unreleased",
         )
         check_(plan(root, env) == ([], ""), "after --apply, no fragment is left")
+
+        linked_root = repo()
+        linked_dir = linked_root / DIRECTORY
+        linked_dir.rename(linked_root / "fragments")
+        linked_dir.symlink_to("fragments", target_is_directory=True)
+        messages = [raises(lambda: write(linked_root, apply=apply, env=env)) for apply in (False, True)]
+        check_(
+            all(message and message.startswith(f"{DIRECTORY}: ") for message in messages)
+            and (linked_root / "CHANGELOG.md").read_text() == old,
+            "dry run and --apply reject a linked fragment directory",
+        )
+
+        replaced_root = repo()
+        original = fragment(replaced_root, "entry.md", "- Original.\n")
+        moved = replaced_root / "original-fragments"
+        original_insert = insert
+
+        def replace_directory(changelog: str, block: str, heading: str | None = None) -> str:
+            original.parent.rename(moved)
+            original.parent.mkdir()
+            original.write_text("- Replacement.\n")
+            return original_insert(changelog, block, heading)
+
+        with mock.patch(f"{__name__}.insert", side_effect=replace_directory):
+            count, _ = quiet(lambda: write(replaced_root, apply=True, env=env))
+        check_(
+            count == 1
+            and not (moved / original.name).exists()
+            and original.read_text() == "- Replacement.\n"
+            and "- Original.\n" in (replaced_root / "CHANGELOG.md").read_text(),
+            "--apply removes the consumed fragment from the opened directory after a replacement",
+        )
 
         for label, text in [
             ("an empty fragment", ""),
@@ -996,7 +1065,7 @@ def selftest() -> tuple[int, int]:
         check_(
             rc_apply == 0
             and (sec_root / "CHANGELOG.md").read_text() == want_sec_cl
-            and fragments(sec_root) == [],
+            and plan(sec_root, env) == ([], ""),
             "sectioned --apply writes ordered subsections into ## [Unreleased] — targeting 0.2.0 and deletes",
         )
 
