@@ -1161,32 +1161,33 @@ def deletable_cases(hook: types.ModuleType, report: Callable[[object, str], None
                 and not left,
                 f"deletable on a tree with {case}: refuses {refused}, leaves no probe file: {got!r}, {left}",
             )
-    calls: list[tuple[str, ...]] = []
+        calls: list[tuple[str, ...]] = []
 
-    def refuse(tree: pathlib.Path) -> None:
-        raise hook.Refusal(f"cannot write in {tree}")
+        def refuse(tree: pathlib.Path) -> None:
+            raise hook.Refusal(f"cannot write in {tree}")
 
-    def record(*args: str, **kwargs: object) -> str:
-        del kwargs
-        calls.append(args)
-        return ""
+        def record(*args: str, **kwargs: object) -> str:
+            del kwargs
+            calls.append(args)
+            return ""
 
-    with (
-        mock.patch.object(hook, "main_checkout", return_value=pathlib.Path("/repo")),
-        mock.patch.object(hook, "checked_config"),
-        mock.patch.object(hook, "registered", return_value=True),
-        mock.patch.object(hook, "deletable", side_effect=refuse),
-        mock.patch.object(hook, "git", side_effect=record),
-    ):
-        try:
-            hook.remove({"worktree_path": str(hook.ROOT / "Repo-x")})
-            outcome = "removed"
-        except hook.Refusal as err:
-            outcome = str(err)
-    report(
-        outcome.startswith("cannot write in") and not calls,
-        f"remove runs no git once deletable refuses: {outcome!r}, git calls {calls}",
-    )
+        with (
+            mock.patch.object(hook, "ROOT", pathlib.Path(name)),
+            mock.patch.object(hook, "main_checkout", return_value=pathlib.Path("/repo")),
+            mock.patch.object(hook, "checked_config"),
+            mock.patch.object(hook, "registered", return_value=True),
+            mock.patch.object(hook, "deletable", side_effect=refuse),
+            mock.patch.object(hook, "git", side_effect=record),
+        ):
+            try:
+                hook.remove({"worktree_path": str(tree)})
+                outcome = "removed"
+            except hook.Refusal as err:
+                outcome = str(err)
+        report(
+            outcome.startswith("cannot write in") and not calls,
+            f"remove runs no git once deletable refuses: {outcome!r}, git calls {calls}",
+        )
 
 
 def receive_deadline_cases(hook: types.ModuleType, report: Callable[[object, str], None]) -> None:
