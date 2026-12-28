@@ -70,7 +70,7 @@ of part A, in short:
 - an error estimate at an end of the range, `1e-12` or `1e3`: the factor is `5.0` or `0.2`.
 
 A subnormal error estimate lies outside the range that the requirement states, so the spec decides
-nothing for it, and no critic probes it.
+nothing for it. A critic can still probe it, and a failure there does not block the round.
 
 The `catches:` lines and the mutant table of the spec name the mutants that the tests must catch,
 such as MU1, the upper bound removed, and MU2, the `NaN` branch deleted.
@@ -133,9 +133,9 @@ When CI passes on that head, `build-part` marks the pull request ready with `gh 
 decision, no ruling.
 
 The defect of round 1 is inside the domain of a decided edge, so it adds nothing to the edge
-catalogue. Had the critic found a failure outside every clause, for example on an integer error
-estimate, it would have recorded it as found late, and `build-part` would have added its class to
-the catalogue after the loop.
+catalogue. Had the critic found a failure outside every clause, it would have recorded it as found
+late. For a class that the catalogue does not list, `build-part` would then have added the class
+after the loop.
 
 ## 5. Decide and review
 

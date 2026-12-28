@@ -1757,13 +1757,13 @@ def builder_text(root: pathlib.Path) -> list[str]:
     return problems
 
 
-# A block of shell commands in instruction text, also an indented one, a line that calls `gh` or
+# A block of shell commands in instruction text, also an indented one, a line that names `gh` or
 # `glab`, a placeholder such as `<owner>`, which a shell reads as two redirections, and the words of
-# the guard's refusals of a command that runs in the sandbox. A space inside an end of `<…>` marks
-# two real redirections, as in `< in.json > out.json`.
+# the guard's refusals of a command that runs in the sandbox. A placeholder holds words only: a dot, a
+# slash or a space inside an end of `<…>` marks two real redirections, as in `<in.json>out.json`.
 BASH_BLOCK = re.compile(r"^[ \t]*```bash[^\n]*\n(.*?)^[ \t]*```", re.MULTILINE | re.DOTALL)
-FORGE_CALL = re.compile(r"(?:^|[\s;&|(])(?:gh|glab) ")
-PLACEHOLDER = re.compile(r"<[^\s<>|&;](?:[^<>|&;\n]*[^\s<>|&;])?>")
+FORGE_CALL = re.compile(r"\b(?:gh|glab)\b")
+PLACEHOLDER = re.compile(r"<\w+(?:[ -]\w+)*>")
 SANDBOXED = re.compile(r"runs (?:the command )?sandboxed")
 GUARD = REPO / "hooks" / "guard"
 
@@ -1773,10 +1773,15 @@ def sandboxed_forge_calls(root: pathlib.Path) -> list[str]:
     skills/ and instructions/ of `root` that the guard refuses under Claude Code because they run
     in the sandbox, without a token, each as `<file>: <command>`. The guard reads each line on its
     own, with the lines that a backslash continues joined, so a loop or a quoted text over several
-    lines is not read whole."""
+    lines is not read whole. It runs in a fixture home, as in the Code tab with the sandbox on:
+    its launcher check refuses every call of a caller that no sandbox holds, for another reason."""
     problems: list[str] = []
-    for top in BUILDER_TEXT_DIRS:
-        for path in sorted((root / top).rglob("*.md")):
+    with tempfile.TemporaryDirectory(prefix="harness-forge-home-") as home:
+        (pathlib.Path(home) / ".ssh").mkdir()
+        (pathlib.Path(home) / ".claude").mkdir()
+        (pathlib.Path(home) / ".claude" / "settings.json").write_text('{"sandbox": {"enabled": true}}')
+        env = {**os.environ, "HOME": home, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"}
+        for path in (p for top in BUILDER_TEXT_DIRS for p in sorted((root / top).rglob("*.md"))):
             blocks = "".join(BASH_BLOCK.findall(path.read_text())).replace("\\\n", " ")
             for line in filter(FORGE_CALL.search, blocks.splitlines()):
                 command = PLACEHOLDER.sub("X", line)
@@ -1788,6 +1793,7 @@ def sandboxed_forge_calls(root: pathlib.Path) -> list[str]:
                     text=True,
                     check=False,
                     timeout=60,
+                    env=env,
                 )
                 if p.returncode and SANDBOXED.search(" ".join(p.stderr.split())):
                     problems.append(f"{path.relative_to(root).as_posix()}: {line}")
@@ -1796,25 +1802,36 @@ def sandboxed_forge_calls(root: pathlib.Path) -> list[str]:
 
 def forge_call_cases(check: Callable[[object, str], None]) -> None:
     """`sandboxed_forge_calls` on the repository, and on a fixture tree with a redirected call, a
-    call after a `&&`, one with a `$(`, one that reads and writes a file, one with a placeholder and
-    one over two lines, a redirected call in an indented block, and one outside a `bash` block."""
+    call after a `&&`, one with a `$(`, one between backticks, one with a tab after `gh`, two that read
+    and write a file, one with a placeholder and one over two lines, a redirected call in an indented
+    block, and one outside a `bash` block. The caller's home of the fixture run holds a readable
+    `.ssh`, as in a terminal that no sandbox holds."""
     problems = sandboxed_forge_calls(REPO)
     check(not problems, f"no gh command of the instruction text runs sandboxed -> {problems or 'holds'}")
     redirected = "gh issue list -R <owner>/<repo> --json body > ~/Research/.scratch/issues.json"
     after = "mkdir -p x && gh pr view <NN> -R <owner>/<repo>"
     substituted = 'gh pr comment <NN> --body "$(cat body.md)"'
-    both_ways = "gh api graphql --input - < in.json > out.json"
+    refused = [
+        redirected,
+        after,
+        substituted,
+        "issues=`gh issue list -R <owner>/<repo>`",
+        "gh\tissue list -R <owner>/<repo> --json body > issues.json",
+        "gh api graphql --input - < in.json > out.json",
+        "gh api graphql --input - <in.json>out.json",
+    ]
     with tempfile.TemporaryDirectory(prefix="harness-forge-calls-") as name:
         root = pathlib.Path(name)
         (root / "skills").mkdir()
+        (root / ".ssh").mkdir()
         (root / "skills" / "s.md").write_text(
-            f"```bash\n{redirected}\n{after}\n{substituted}\n{both_ways}\n"
+            "```bash\n" + "\n".join(refused) + "\n"
             f"gh pr view <NN> -R <owner>/<repo>\ngh pr view <NN> \\\n  --json state\n```\n\n"
             f"- an item\n\n  ```bash\n  {redirected}\n  ```\n\n```text\n{redirected}\n```\n"
         )
-        got = sandboxed_forge_calls(root)
-    calls = (redirected, after, substituted, both_ways, f"  {redirected}")
-    want = [f"skills/s.md: {call}" for call in calls]
+        with mock.patch.dict(os.environ, {"HOME": name, "CLAUDE_CODE_ENTRYPOINT": "cli"}):
+            got = sandboxed_forge_calls(root)
+    want = [f"skills/s.md: {call}" for call in (*refused, f"  {redirected}")]
     check(got == want, f"each call of a fixture that runs sandboxed, no other -> {got}")
 
 
