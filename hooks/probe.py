@@ -8207,6 +8207,34 @@ def mib_cases():
     return total, wrong
 
 
+def startup_source_cases(report: Callable[..., None]) -> None:
+    """Check startup source resolution without running a shell or reading real startup files."""
+    path_list = importlib.import_module("guard.path_list")
+    startup = "/fixture/startup"
+    for argument, expected_path, inner, expected_dots in (
+        ('"/fixture/shell options"', "/fixture/shell options", "shopt -s dotglob\n", True),
+        (r"/fixture/shell\ options; true", "/fixture/shell options", "export X=1\n", False),
+        ('"$HOME/shell options"', "/fixture/shell options", "export X=1\n", False),
+        ('"/fixture/shell options', None, "", True),
+    ):
+        files = {startup: f"source {argument}\n", "/fixture/.zshenv": ""}
+        if expected_path is not None:
+            files[expected_path] = inner
+        with (
+            mock.patch.dict(os.environ, {"BASH_ENV": startup}, clear=True),
+            mock.patch.multiple(path_list, HOME="/fixture", ZSHENV=()),
+            mock.patch.object(path_list.paths, "startup_text", side_effect=files.get) as read,
+        ):
+            dots = path_list.startup_dots.__wrapped__()
+        targets = [
+            call.args[0] for call in read.call_args_list if call.args[0] not in (startup, "/fixture/.zshenv")
+        ]
+        report(
+            ok=dots == expected_dots and targets == ([] if expected_path is None else [expected_path]),
+            line=f"exp {expected_path!r}, dots={expected_dots} got {targets!r}, dots={dots}  [startup  ]",
+        )
+
+
 def command_cases():
     """The guard on each record of the corpus, and on the edges that a line of it cannot hold; the
     commands of 1 MiB are the group `mib` (mib_cases)."""
@@ -8224,6 +8252,7 @@ def command_cases():
         report(ok=got == expected, line=f"exp {expected} got {got}  [guard    ]  {stdin[:200]!r}{named}")
     launcher_cases(report)
     quoted_reserved_cases(report)
+    startup_source_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.
