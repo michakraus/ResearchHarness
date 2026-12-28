@@ -7915,6 +7915,36 @@ def eval_script_cases(report: Callable[..., None]) -> None:
         report(ok=got == expected, line=f"exp {expected} got {got}  [eval     ]  {command!r}")
 
 
+def directory_builtin_cases(report: Callable[..., None]) -> None:
+    """Check directory guarantees without running any of the shell commands."""
+    sys.path.insert(0, HOOKS)
+    try:
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    for command, expected in (
+        ("cd . && pwd", True),
+        ("helper() ( : ); cd . && pwd", True),
+        ("cd() ( : ); cd . && pwd", False),
+        ("cd ( ) ( : ); cd . && pwd", False),
+        ("function cd { :; }; cd . && pwd", False),
+        ("if true; then function cd { :; }; fi; cd . && pwd", False),
+        ("function cd { :; }; builtin cd . && pwd", True),
+        ("function builtin { :; }; builtin cd . && pwd", False),
+        ("function exit { :; }; cd . || exit; pwd", False),
+        ("function pushd { :; }; pushd . && pwd", False),
+        ("function popd { :; }; popd && pwd", False),
+    ):
+        simples = shell.builtin_commands(shell.lex(command))
+        moves = shell.flow(simples, track_popd=True).sure
+        got = next(
+            sure
+            for simple, sure in reversed(list(zip(simples, moves, strict=True)))
+            if simple.words[0] in {"cd", "pushd", "popd"}
+        )
+        report(ok=got == expected, line=f"exp {expected} got {got}  [dir flow ]  {command!r}")
+
+
 def launcher_cases(report: Callable[..., None]) -> None:
     """The launcher check of Claude Code's table, run as the frontend runs the guard, and the check
     itself in this process with an explicit platform, so that its answers on macOS are tested on
@@ -8347,6 +8377,7 @@ def command_cases():
     launcher_cases(report)
     quoted_reserved_cases(report)
     eval_script_cases(report)
+    directory_builtin_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.

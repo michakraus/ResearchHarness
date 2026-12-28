@@ -33,7 +33,8 @@ import functools
 import itertools
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from collections.abc import Iterator
 from typing import Literal
 
 
@@ -818,6 +819,8 @@ def runs_of(prefix: list[str], word: str) -> Runs:
 # The builtins that end the shell, so that the commands after `cd x || exit` run only where the
 # `cd` succeeded (`flow`). Not `return`: bash goes on after a `return` outside a function.
 STOPS = frozenset({"exit"})
+# Only these builtins can narrow the directories a subsequent command runs in.
+FLOW_BUILTINS = STOPS | {"cd", "pushd", "popd"}
 # The mark that `cached_commands` puts in the reserved words of each command of the body of a
 # function that zsh's short form defines (`carried`), before the command's own reserved words, as
 # for the `cd x` of `f() cd x && y`, which does not run there, so that `y` runs where the shell
@@ -1190,12 +1193,16 @@ def cached_commands(tokens: Tokens) -> tuple[Simple, ...]:
 
 
 @functools.lru_cache(maxsize=4)
-def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]:
+def commands_of(  # noqa: PLR0915 -- one pass shares the state of shell parts and function heads
+    tokens: Tokens, _quoted: tuple[bool, ...]
+) -> tuple[Simple, ...]:
     """The simple commands of `cached_commands`, for the reading `tokens` whose quoted words
     `_quoted` marks; only the key of the cache reads it."""
     found: list[Simple] = []
     current: list[str] = []
     lead: list[str] = []
+    shadowed: set[str] = set()
+    lookups: dict[int, str] = {}
     # `shut`: whether zsh may close a group after the current part (`closings`).
     depth, before, shut = 0, "", False
     body = Defined()
@@ -1203,6 +1210,7 @@ def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]
     def close(then: str) -> None:
         nonlocal current, lead, depth, before, body, shut
         body, (current, cut), short = unwaited(body, current), unrepeated(current), repeats(current, then)
+        shadowed.update(function_names(current, then))
         if (at := command_word(current)) is not None:
             # The body of a function that zsh's short form defines, or of a `repeat`, may run
             # nothing here, and bash runs the words after `repeat` as its arguments (`DEFINED`).
@@ -1211,9 +1219,11 @@ def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]
                 + reserved_lead(current[:at])
                 + (kept_opens(current[at:]) if cut else [])
             )
-            found.append(
-                Simple(current[at:], runs_of(current[:at], current[at]), then, tuple(lead), depth, shut)
-            )
+            prefix, word = current[:at], current[at]
+            runs = runs_of(prefix, word)
+            if runs == "shell" and word in FLOW_BUILTINS:
+                lookups[len(found)] = "builtin" if "builtin" in prefix else word
+            found.append(Simple(current[at:], runs, then, tuple(lead), depth, shut))
             lead = []
         else:
             # A part that runs nothing, such as `}`, `fi` or an assignment, passes its reserved
@@ -1238,7 +1248,7 @@ def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]
 
     # A pattern of a `case` runs nothing, and its `(` and `)` open and close no parenthesis.
     pattern: Pattern = None
-    for kind, text, closing in closings(tuple(map(unreserved, tokens))):
+    for kind, text, closing in function_operators(tokens):
         shut = shut or closing
         if pattern is not None:
             pattern, inside = in_pattern(pattern, kind, text)
@@ -1266,7 +1276,26 @@ def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]
             if piece:
                 current.append(piece)
     close("")
-    return tuple(found)
+    # A definition can run on a different branch or on an earlier loop iteration. Do not
+    # infer execution order or scope from the flattened commands. A genuine `builtin`
+    # bypasses the function lookup for its operand, but itself can be shadowed.
+    return tuple(
+        replace(simple, runs="either") if lookups.get(index, "") in shadowed else simple
+        for index, simple in enumerate(found)
+    )
+
+
+def function_operators(tokens: Tokens) -> Iterator[tuple[Kind, str, bool]]:
+    """Read the empty parentheses of a function head as one operator, even with blanks."""
+    parts = iter(closings(tuple(map(unreserved, tokens))))
+    part = next(parts, None)
+    while part is not None:
+        kind, text, closing = part
+        part = next(parts, None)
+        if kind == "op" and text == "(" and part and part[0] == "op" and part[1].startswith(")"):
+            text += part[1]
+            part = next(parts, None)
+        yield kind, text, closing
 
 
 # The body of a function that zsh's short form defines (`defines`): one command, or the whole
@@ -1292,6 +1321,18 @@ def defines(current: list[str], text: str) -> Body:
     # `;` and newlines, then the body: `function f;(true)` and `function f; ;true` define `f` too.
     separators = itertools.takewhile(lambda operator: operator != "(", operators(text))
     return "list" if named and set(separators) <= {";"} else None
+
+
+def function_names(current: list[str], then: str) -> frozenset[str]:
+    """Names relevant to builtin lookup in a possible bash or zsh function head."""
+    head = list(itertools.dropwhile(leads, current))
+    if head[:1] == ["function"]:
+        names = itertools.takewhile(lambda word: word not in OPENS, head[1:])
+    elif then.startswith("()"):
+        names = iter(head)
+    else:
+        return frozenset()
+    return (FLOW_BUILTINS | {"builtin"}).intersection(names)
 
 
 @dataclass(frozen=True, slots=True)
