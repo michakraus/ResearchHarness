@@ -1,0 +1,1 @@
+- **Parse quoted startup `source` targets with the shell lexer.** `startup_dots` now lexes the full argument after `source` or `.` so quoted paths containing spaces are read rather than truncated.
