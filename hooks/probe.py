@@ -6915,7 +6915,7 @@ def fixture():
     repositories = {
         home + "/Research/Packages/Example": ["Project.toml", "CHANGELOG.md", "src/Example.jl"],
         home + "/.claude": ["CLAUDE.md"],
-        home + "/Research/Harness": [".gitignore", "hooks/probe.py"],
+        home + "/Research/Harness": [".gitignore", "hooks/probe.py", "hooks/src/example.py"],
     }
     content = {".gitignore": "__pycache__/\n"}
     for directory in (home + "/Research/.scratch", home + "/Research/.worktrees"):
