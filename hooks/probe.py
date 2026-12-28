@@ -6944,6 +6944,8 @@ def fixture():
         (GLOB_CLEAN, (".bashrc", "a.py", "sub/b.py")),
         (GLOB_KEYS, ("server.key", "sub/server.key")),
         (GLOB_LINK, ("a.py",)),
+        (FIXTURE.name + "/glob-tilde", ("~/tilde-probe/server.key", "~/tilde-probe/a.py")),
+        (OMP_HOME, ("tilde-home/server.key",)),
     ):
         for name in names:
             pathlib.Path(directory, name).parent.mkdir(parents=True, exist_ok=True)
