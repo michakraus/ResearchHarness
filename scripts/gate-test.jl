@@ -104,12 +104,25 @@ end
     # it runs in the repository's root, and its output is in the log
     @test occursin(line, read(log, String)) && occursin(basename(DIR), read(log, String))
     @test occursin("--config\n$config\n--custom-languages\nallow\n", read(log, String))
-    local_config = joinpath(DIR, "sgconfig.yml")
+    # parent-directory discovery and refusal of in-checkout configs, isolated from ~/Research/sgconfig.yml
+    isolated = realpath(mktempdir())
+    checkout = joinpath(isolated, "repo")
+    mkpath(checkout)
+    local_config = joinpath(checkout, "sgconfig.yml")
+    parent_config = joinpath(isolated, "sgconfig.yml")
     write(local_config, "ruleDirs: []\n")
-    rm(log)
-    @test no_verdict(scan(["src/a.jl"], String[]; trusted = nothing), "no trusted config")
-    @test no_verdict(scan(["src/a.jl"], String[]; trusted = local_config), "must be outside the checkout")
-    @test !isfile(log)
+    iso_log = joinpath(isolated, "ast-grep.log")
+    iso_scan(trusted) = withenv(() -> Gate.ast_grep(checkout, ["src/a.jl"], String[], iso_log),
+                                "PATH" => bin, "RESEARCH_HARNESS_AST_GREP_CONFIG" => trusted)
+    @test no_verdict(iso_scan(nothing), "no sgconfig.yml in a directory above the checkout")
+    @test no_verdict(iso_scan(local_config), "must be outside the checkout")
+    symlink(local_config, parent_config)
+    @test no_verdict(iso_scan(nothing), "must be outside the checkout")
+    @test !isfile(iso_log)
+    rm(parent_config)
+    write(parent_config, "ruleDirs: []\n")
+    @test iso_scan(nothing) == [(file = "src/a.jl", first = 4, last = 5, rule = "r", severity = "error", message = "m")]
+    @test occursin("--config\n$parent_config\n--custom-languages\nallow\n", read(iso_log, String))
     # uncommitted changes, or a git that cannot list them, stop the scan
     @test no_verdict(scan(["src/a.jl", "src/b.jl"], ["src/b.jl"]), r"^src/b\.jl .*uncommitted")
     @test no_verdict(scan(["src/a.jl"], nothing), "git cannot list")

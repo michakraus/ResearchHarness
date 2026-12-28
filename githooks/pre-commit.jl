@@ -430,20 +430,47 @@ function hit(JSON, line)
     end
 end
 
+"Whether the resolved path `path` lies strictly outside the resolved checkout `real_root`."
+outside_checkout(path, real_root) = first(splitpath(relpath(path, real_root))) == ".."
+
 """
-Build the shared scan command, or return the reason why it cannot run. The operator opts in
-to native loading by supplying a trusted config outside the scanned checkout and keeping
-its parser library outside contributor control.
+The first `sgconfig.yml` in a directory strictly above `real_root`, or `nothing` when none exists.
+Never inspects `real_root` itself, so a configuration inside the scanned checkout cannot enable
+native parser loading or shadow a parent configuration.
+"""
+function parent_ast_grep_config(real_root)
+    dir = dirname(real_root)
+    dir == real_root && return nothing
+    while true
+        candidate = joinpath(dir, "sgconfig.yml")
+        isfile(candidate) && return candidate
+        parent = dirname(dir)
+        parent == dir && return nothing
+        dir = parent
+    end
+end
+
+"""
+Build the shared scan command, or return the reason why it cannot run. When
+`RESEARCH_HARNESS_AST_GREP_CONFIG` is set, that file is used; otherwise the first `sgconfig.yml`
+in a directory strictly above `root` is used. In both cases the resolved configuration path must
+lie outside `realpath(root)`, so a file inside the scanned checkout cannot load a native parser.
 """
 function ast_grep_command(root, files)
     exe = Sys.which("ast-grep")
     exe === nothing && return "ast-grep is not on the PATH"
+    real_root = realpath(root)
     config = get(ENV, "RESEARCH_HARNESS_AST_GREP_CONFIG", "")
-    isempty(config) && return "no trusted config (set RESEARCH_HARNESS_AST_GREP_CONFIG)"
-    isabspath(config) || return "RESEARCH_HARNESS_AST_GREP_CONFIG must be an absolute path"
-    isfile(config) || return "trusted ast-grep config is not a file"
+    if !isempty(config)
+        isabspath(config) ||
+            return "RESEARCH_HARNESS_AST_GREP_CONFIG must be an absolute path"
+        isfile(config) || return "trusted ast-grep config is not a file"
+    else
+        config = parent_ast_grep_config(real_root)
+        config === nothing && return "no sgconfig.yml in a directory above the checkout"
+    end
     config = realpath(config)
-    first(splitpath(relpath(config, realpath(root)))) == ".." ||
+    outside_checkout(config, real_root) ||
         return "trusted ast-grep config must be outside the checkout"
     cmd = `$(abspath(exe)) scan --config $config --custom-languages allow --inspect entity --json=stream -- $files`
     return Cmd(cmd; dir = root)
@@ -451,7 +478,8 @@ end
 
 """
 Stage 2.7. `ast-grep scan` runs, once over the staged files, the rules of the trusted configuration
-selected by `RESEARCH_HARNESS_AST_GREP_CONFIG`. A hit of severity `error` blocks when the commit
+selected by `RESEARCH_HARNESS_AST_GREP_CONFIG` or the nearest `sgconfig.yml` strictly above the
+checkout. A hit of severity `error` blocks when the commit
 adds a line of its range, and is advisory otherwise, so hits that a file already holds do not block
 an unrelated commit. In a merge, a line that the commit adds is one that is new against every
 parent (see `added_lines`), so a merge does not block on the hits that the merged branch holds.

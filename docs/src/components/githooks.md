@@ -86,17 +86,16 @@ you interrupt the hook, it kills that group on its way out. A commit with no sta
 and no change below `test/` passes with no check.
 `git commit --no-verify` skips the hook.
 
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:2737821329ee6ccba2f5ad3fd12dcb5baf71f84b35d2e46ad8578ea46f739f09 -->
-
 Stage 2.7 runs `ast-grep scan --config <file> --custom-languages allow` once over the staged
-`.jl` files from the repository root. Set `RESEARCH_HARNESS_AST_GREP_CONFIG` in the environment
-that launches Git to the absolute path of a trusted configuration outside the checkout. Use
-[`research-sgconfig.yml`](other.md#research-sgconfig-yml) as a template. Keep the configuration,
-its parser library and their symlink targets in a location contributors cannot modify. In
-particular, when scanning Harness itself, use a separately installed copy of its parser.
-The hook does not discover configuration from the checkout or its parents.
+`.jl` files from the repository root. By default, the hook searches parent directories strictly
+above the repository root for `sgconfig.yml`, such as `~/Research/sgconfig.yml` copied from
+[`research-sgconfig.yml`](other.md#research-sgconfig-yml). Set `RESEARCH_HARNESS_AST_GREP_CONFIG`
+in the environment that launches Git to override this lookup with the absolute path of a trusted
+configuration file outside the checkout. In both cases, the hook resolves symbolic links and
+refuses any configuration inside the checkout, so a repository's own `sgconfig.yml` cannot enable
+native parser loading or shadow a parent configuration. Keep the configuration, its parser library
+and their symlink targets in a location contributors cannot modify; when scanning Harness itself,
+use a separately installed copy of its parser.
 
 A hit of severity `error` refuses the commit when a line of the hit is one that the commit adds:
 the stage prints
@@ -115,7 +114,8 @@ The stage scans the working tree, which holds the staged text of each staged
 severity `info`, such as one of `parse-error`, is not printed. The stage prints `ast-grep: clean`
 when no hit has severity `error`, `warning` or `hint`. To silence one hit, write
 `# ast-grep-ignore: <rule-id>` at the end of its line or on the line above. Without `ast-grep` on
-the `PATH`, with an `ast-grep` that cannot start, without a trusted configuration, when no rule
+the `PATH`, with an `ast-grep` that cannot start, without a trusted configuration above the
+checkout or in `RESEARCH_HARNESS_AST_GREP_CONFIG`, when no rule
 applies to the staged files, on an exit code other than 0 and 1, on an output that
 is not one JSON object per line, without a JSON package that loads, or when the limit runs out,
 the stage prints one line that starts `ast-grep: skipped —` and names the reason, and the commit
@@ -123,8 +123,6 @@ passes. ast-grep and its parser are installed on each machine, and a machine wit
 still commit. The stage reads the JSON output with JSON from the harness's Julia environment. The
 step `static` of [`gate.jl`](scripts.md#gate-jl-and-gate-test-jl) includes `pre-commit.jl` for its
 scan command, its time box and its reader of a hit, and gives no verdict where this stage skips.
-
-<!-- /coderabbit-ai-generated:v1 -->
 
 `pre-commit-test.jl` runs both hooks, unchanged, in fixture package repositories
 (`julia --startup-file=no pre-commit-test.jl`). For `pre-commit`: a formatted file, also under a
@@ -157,15 +155,9 @@ hit of severity `warning` or `hint` warns on an added line; a `parse-error` hit 
 hit are not printed; an interrupt while JSON loads is no skip; and each case of a skip gives its
 one line.
 
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:f63093bd81c6146bfaf8a74c32f028c5452703724b964c03fb6156b577681658 -->
-
-The scan fixtures opt into a configuration outside the checkout that names the rules and the
+The scan fixtures configure a file outside the checkout that names the rules and the
 parser by absolute path: `ast-grep/julia.dylib` of the tree where it exists,
 as in CI, else the one of the research tree's `Harness/`.
-
-<!-- /coderabbit-ai-generated:v1 -->
 
 It checks the time limits of the lint
 stage and the load test, also for a child that holds the output and for a process that leaves

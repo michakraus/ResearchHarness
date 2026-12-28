@@ -241,10 +241,6 @@ The steps run in this order, the cheap ones first, and each step that runs a pro
 under `<out-dir>`. `--quick` runs the first four only, the title of the report says so, and
 `--quick` with `--named` is a wrong command, because a quick run gives no verdict on a mutant.
 
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:ce2875bf095038c45c5ff604c1331244c672f2f07a66684ee700c8ea31f21448 -->
-
 1. `static`: the stages `changelog` and `tense` of
    [`check.jl`](githooks.md#check-jl-and-check-test-jl) on `<base>...HEAD`, and `ast-grep scan`, with
    a limit of 60 s, on the `.jl` files that this range adds or changes. The step fails when a stage
@@ -256,8 +252,6 @@ under `<out-dir>`. `--quick` runs the first four only, the title of the report s
    one JSON object per line. It also gives no verdict if a `.jl` file of the range has an uncommitted change, because
    ast-grep reads the file on disk and the verdict is on `HEAD`. A range with no `.jl` file runs no
    ast-grep, and the two stages decide.
-
-<!-- /coderabbit-ai-generated:v1 -->
 
 2. `format`: JuliaFormatter on the same `.jl` files. A renamed file is in the list under its new
    path, as in the `static` job of CI. A file that JuliaFormatter would change, that it cannot

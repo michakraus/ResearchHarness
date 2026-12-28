@@ -842,9 +842,10 @@ end
         repo, env = fixture(PROBE; extra = ["sgconfig.yml" => SGCONFIG], sgconfig = SGCONFIG)
         trusted = pop!(env, "RESEARCH_HARNESS_AST_GREP_CONFIG")
         local_config = joinpath(repo, "sgconfig.yml")
+        parent_config = joinpath(dirname(repo), "sgconfig.yml")
         alias = joinpath(dirname(trusted), "linked.yml")
         symlink(local_config, alias)
-        for (config, reason) in ((nothing, "no trusted config"),
+        for (config, reason) in ((nothing, "no sgconfig.yml in a directory above the checkout"),
                                  ("sgconfig.yml", "must be an absolute path"),
                                  (trusted * ".missing", "is not a file"),
                                  (local_config, "must be outside the checkout"),
@@ -855,8 +856,23 @@ end
             @test count("ast-grep: skipped — ", out * err) == 1
             @test occursin(reason, out * err)
         end
-        # A broken checkout config neither shadows the trusted one nor stops its rules.
+        pop!(env, "RESEARCH_HARNESS_AST_GREP_CONFIG")
+        # A parent symlink pointing back into the checkout is also refused.
+        symlink(local_config, parent_config)
+        code, out, err = capture(`bash $HOOK`, repo, env)
+        @test code == 0
+        @test count("ast-grep: skipped — ", out * err) == 1
+        @test occursin("must be outside the checkout", out * err)
+        rm(parent_config)
+        # A broken checkout config neither shadows a parent config nor stops its rules.
         write(local_config, "invalid: [")
+        write(parent_config, SGCONFIG)
+        code, out, err = capture(`bash $HOOK`, repo, env)
+        @test code == 1
+        @test occursin("ast-grep: FAILED", out * err)
+        @test occursin("debug-probe", out * err)
+        # RESEARCH_HARNESS_AST_GREP_CONFIG overrides a parent config.
+        write(parent_config, "invalid: [")
         env["RESEARCH_HARNESS_AST_GREP_CONFIG"] = trusted
         code, out, err = capture(`bash $HOOK`, repo, env)
         @test code == 1
