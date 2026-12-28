@@ -2344,6 +2344,10 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "grep -r --include='serv*' x ../glob-keys"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "fd serv ../glob-keys"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "fd -g 'serv*' ../glob-keys"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "fd -g --regex 'serv.*' ../glob-keys"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "fd --glob --regex 'serv.*' ../glob-keys"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "fd --regex -g 'serv*' ../glob-keys"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "fd --regex -g 'safe*' ../glob-keys"}, "cwd": "@@GLOBCLEAN@@", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cd ../glob-keys && find . -name 'serv*'"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat $D/serv*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cat $UNSET/serv*"}, "cwd": "@@GLOBCLEAN@@", "decision": "deny"}
