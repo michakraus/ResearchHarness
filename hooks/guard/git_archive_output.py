@@ -78,10 +78,14 @@ def output_option(arguments: list[str]) -> str | None:
 
 
 def check(call: Call) -> Verdict:
-    """Deny a `git archive` that writes its file with `-o` or `--output`."""
+    """Deny archive output writes and unreadable commands that may contain one."""
     if "archive" not in joined(call.command):
         return PASS
-    for tokens in readings(call.command, nested=True) or []:
+    found = readings(call.command, nested=True)
+    if found is None:
+        # Bash can run complete earlier lines before reporting a later syntax error.
+        return Verdict("deny", "Refused: the archive guard cannot parse this shell command. Fix its quoting.")
+    for tokens in found:
         for words in commands(tokens):
             arguments = archive_arguments(words)
             option = output_option(arguments) if arguments is not None else None

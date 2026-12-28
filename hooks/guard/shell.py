@@ -109,7 +109,11 @@ class Wrapper:
 
 # The wrappers, by program name (`program`), that `command_word` reads past.
 WRAPPERS = {
-    "env": Wrapper(frozenset({"-u", "-C", "-P", "-S", "--unset", "--chdir", "--split-string"})),
+    "env": Wrapper(
+        frozenset(
+            {"-u", "-C", "-P", "-S", "-a", "-f", "--unset", "--chdir", "--split-string", "--argv0", "--file"}
+        )
+    ),
     "timeout": Wrapper(frozenset({"-k", "-s", "--kill-after", "--signal"}), operands=1),
     "time": Wrapper(),
     "nice": Wrapper(frozenset({"-n", "--adjustment"})),
@@ -469,7 +473,7 @@ def script_of(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
     `eval` or the `trap` whose name is the word at `index`, or None. The script of a shell of
     SHELLS is the first word after its options when one of them is `-c`, also in a cluster such as
     `-lc`, or fish's `--command`; the value of `--command=<script>`; the script of `eval` is its
-    arguments joined by blanks, as `eval` joins them; the script of `env` is
+    arguments after an optional `--`, joined by blanks, as `eval` joins them; the script of `env` is
     the value of its `-S` or `--split-string` option (`split_string`); the script of `trap`, which
     the shell runs at a signal, is its first word after its options (`trap_script`). For these two
     builtins the span includes any trailing redirections, which `scripts` keeps on the builtin."""
@@ -530,8 +534,11 @@ def script_arguments(tokens: Tokens, index: int) -> tuple[list[int], int]:
 
 def eval_script(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
     """(the script, the index of its first token, the end of its command) of the `eval` at
-    `index`: its arguments joined by blanks; None when it has none."""
+    `index`: Bash consumes a leading `--` before joining the remaining arguments by blanks;
+    None when no script words remain."""
     arguments, end = script_arguments(tokens, index)
+    if arguments and tokens[arguments[0]][1] == "--":
+        arguments = arguments[1:]
     if not arguments:
         return None
     return " ".join(tokens[at][1] for at in arguments), arguments[0], end
@@ -768,6 +775,12 @@ class Simple:
     shut: bool = False
 
 
+def env_short_option(word: str) -> str:
+    """The short options of `env` after its leading no-value switches, for example `Cdir` in
+    `-ivCdir`. A long option is left alone."""
+    return word if word.startswith("--") else word.removeprefix("-").lstrip("i0v")
+
+
 def after_wrapper(words: list[str], at: int, wrapper: Wrapper) -> int | None:
     """The index of the first word after the wrapper at `at` with its options and operands, or
     None when a short option makes it run nothing. Each word that starts with `-` is an option,
@@ -777,7 +790,13 @@ def after_wrapper(words: list[str], at: int, wrapper: Wrapper) -> int | None:
         short = not words[at].startswith("--")
         if short and any(letter in words[at][1:] for letter in wrapper.runs_nothing):
             return None
-        at += 2 if words[at] in wrapper.valued else 1
+        option = words[at]
+        if wrapper is WRAPPERS["env"]:
+            if short:
+                option = "-" + env_short_option(option)
+            elif option != "--" and "--chdir".startswith(option):
+                option = "--chdir"
+        at += 2 if option in wrapper.valued else 1
     return at + wrapper.operands
 
 
