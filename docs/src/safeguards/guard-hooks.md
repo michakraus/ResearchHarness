@@ -609,7 +609,9 @@ For a push, the check reads in the repository of the call the commits that each 
 its destination: `git log --name-only --diff-merges=dense-combined <source> --not
 refs/remotes/<remote>/<branch>`. So a topic branch that the remote already holds still counts in
 full when it is pushed to `main`. A merge counts with the paths that it changes against every
-parent, so a merge of the default branch into a maintenance branch adds no path. The destination
+parent, so a merge of the default branch into a maintenance branch adds no path to the commit scan.
+The guard also compares the source tree directly with the destination's remote-tracking tree and
+denies the push if that update changes any path outside the maintenance list. The destination
 is the part of the refspec after `:`, without `refs/heads/`; without a `:`, it is the branch of
 the source's name, or the current branch for `HEAD`. With no refspec, the source is `HEAD` and the
 destination is the one of `@{push}`. A refspec with an empty source before a destination deletes
