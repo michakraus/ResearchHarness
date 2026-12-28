@@ -338,6 +338,8 @@ DANGLING = HOME + "/dangling"
 # `origin/maint`.
 PUSHED = R + "/Packages/Pushed"
 PUSHED_REMOTE = FIXTURE.name + "/pushed.git"
+MIRRORED = R + "/Packages/Mirrored"
+FOLLOW_TAGS = R + "/Packages/FollowTags"
 # The body files of the `gh pr create` cases, `@@BODIES@@/<name>` in the corpus, by name.
 BODIES = FIXTURE.name + "/bodies"
 BODY_FILES = {
@@ -5500,6 +5502,7 @@ def omp_cases():
             + (f" with the profile {record['profile']}" if "profile" in record else ""),
         )
     omp_local_cases(report, good)
+    omp_protected_cases(report)
     # The ask that OpenCode's permission block holds for its own sources: an edit of the harness's
     # oh-my-pi sources asks.
     source = f"{dummy.harness}/adapters/omp/guards.ts"
@@ -5583,6 +5586,29 @@ def omp_cases():
         lambda command: {"event": {"toolName": "bash", "input": {"command": command}}, "cwd": CWD},
     )
     return report.total, report.wrong
+
+
+def omp_protected_cases(report: AgyReport) -> None:
+    """The shipped extension and guard protect an install outside the default agent directory."""
+    root = pathlib.Path(plugin_home("omp", "custom [omp] agent"))
+    alias = pathlib.Path(FIXTURE.name, "omp-guard-alias")
+    alias.symlink_to(root / "hooks" / "guard", target_is_directory=True)
+    for tool, target, want in (
+        ("write", "hooks/guard/__main__.py", "deny"),
+        ("edit", "extensions/guards.mjs", "deny"),
+        ("write", "extensions/guard-paths.json", "deny"),
+        ("write", "guard-paths.json", "deny"),
+        ("edit", "harness.yml", "deny"),
+        ("write", str(alias / "__main__.py"), "deny"),
+        ("write", "Research/note.txt", "pass"),
+    ):
+        got = omp_reply(
+            str(root), (tool, {"path": target}), cwd=str(root), extra={"PI_CODING_AGENT_DIR": str(root)}
+        )
+        report(
+            ok=got.decision == want and (want == "pass" or "enforcement path" in got.reason),
+            line=f"exp {want} got {got.decision}  [omp-guard]  {tool} {target}: {got.reason}",
+        )
 
 
 def omp_local_cases(report: AgyReport, home: str) -> None:
@@ -6224,6 +6250,8 @@ def corpus_lines(extra: dict[str, str]) -> list[str]:
         "SCRATCH": SCRATCH,
         "LINK": LINK,
         "PUSHED": PUSHED,
+        "MIRRORED": MIRRORED,
+        "FOLLOW_TAGS": FOLLOW_TAGS,
         "BODIES": BODIES,
         "GLOBFULL": GLOB_FULL,
         "GLOBCLEAN": GLOB_CLEAN,
@@ -6352,6 +6380,26 @@ def agy_policy_cases(report: AgyReport, fixture: AgyFixture, home: str) -> None:
             line=f"exp {expected} got {got.decision}  [agy-grant]  {command}, which the allow rule {grant} "
             f"matches: {granted}",
         )
+
+
+def agy_git_lift_parity_cases(report: AgyReport, fixture: AgyFixture) -> None:
+    """Every `git` subcommand in Claude Code's allow and ask rules is in `sandbox_lift.GIT_FLAGS`."""
+    sys.path.insert(0, HOOKS)
+    try:
+        lift: Any = importlib.import_module("guard.sandbox_lift")
+    finally:
+        sys.path.remove(HOOKS)
+    permissions = fixture.settings.get("permissions", {})
+    missing: set[str] = set()
+    for key in ("allow", "ask"):
+        for entry in permissions.get(key, []):
+            found = re.fullmatch(r"Bash\(git(?:\s+-C\s+\*)?\s+([a-z][a-z0-9-]*)(?:\s.*)?\)", entry)
+            if found is not None and found.group(1) not in lift.GIT_FLAGS:
+                missing.add(found.group(1))
+    report(
+        ok=not missing,
+        line=f"exp [] got {sorted(missing)}  [agy-lift ]  every Claude git subcommand is in GIT_FLAGS",
+    )
 
 
 def agy_worktree_grant_cases(report: AgyReport, fixture: AgyFixture, home: str) -> None:
@@ -6939,6 +6987,7 @@ def agy_cases() -> tuple[int, int]:
         f"{record['tool']} {json.dumps(record['args'])[:120]}",
     )
     agy_policy_cases(report, fixture, home)
+    agy_git_lift_parity_cases(report, fixture)
     agy_worktree_grant_cases(report, fixture, home)
     agy_home_cases(report, fixture)
     agy_payload_cases(report, home)
@@ -7095,6 +7144,8 @@ def fixture():
     # A link in a scratch zone to a guarded directory: a recursive `rm` of the link removes the link,
     # and of the link with a trailing `/` the directory.
     pathlib.Path(SCRATCH, "link-out").symlink_to("/")
+    pathlib.Path(SCRATCH, "nested", "inner").mkdir(parents=True)
+    pathlib.Path(SCRATCH, "link-in").symlink_to("nested/inner")
     own_profile(home)
     profiles = pathlib.Path(FIXTURE.name, "profiles")
     profiles.mkdir()
@@ -7147,7 +7198,15 @@ def pushed_repository(git: str, git_env: dict[str, str]) -> None:
     run("switch", "-q", "-c", "code")
     commit("code", {"src/C.jl": "c\n"})
     run("push", "-q", "origin", "code")
+    run("switch", "-q", "-c", "ours", "origin/main~1")
+    run("merge", "-q", "-s", "ours", "--no-edit", "origin/main")
     run("switch", "-q", "maint")
+    # Configure mirroring only after creating the fixture's tracking refs.
+    shutil.copytree(PUSHED, MIRRORED)
+    run("config", "remote.origin.mirror", "true", cwd=MIRRORED)
+    run("config", "remote.origin.mirror", "false")
+    shutil.copytree(PUSHED, FOLLOW_TAGS)
+    run("config", "push.followTags", "true", cwd=FOLLOW_TAGS)
 
 
 def git_write_repositories(git: str, git_env: dict[str, str]) -> None:
@@ -7836,6 +7895,26 @@ def quoted_reserved_cases(report: Callable[..., None]) -> None:
         )
 
 
+def eval_script_cases(report: Callable[..., None]) -> None:
+    """Bash's leading eval option terminator is not part of the nested command."""
+    sys.path.insert(0, HOOKS)
+    try:
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    for command, expected in (
+        ("eval -- printf '%s marker'", [["printf", "%s", "marker"]]),
+        ("""eval "--" 'printf "%s" --'; true""", [["printf", "%s", "--"], ["true"]]),
+        ("eval --; true", [["true"]]),
+    ):
+        got = [
+            simple.words
+            for simple in shell.builtin_commands(shell.scripts(shell.lex(command)))
+            if simple.words[0] != "eval"
+        ]
+        report(ok=got == expected, line=f"exp {expected} got {got}  [eval     ]  {command!r}")
+
+
 def heredoc_boundary_cases(report: Callable[..., None]) -> None:
     """Check which shell text is kept without executing any of the commands."""
     sys.path.insert(0, HOOKS)
@@ -8285,6 +8364,7 @@ def command_cases():
         report(ok=got == expected, line=f"exp {expected} got {got}  [guard    ]  {stdin[:200]!r}{named}")
     launcher_cases(report)
     quoted_reserved_cases(report)
+    eval_script_cases(report)
     heredoc_boundary_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
@@ -8322,6 +8402,20 @@ def command_cases():
     report(
         ok=got == "deny" and "UTF-8" in output, line=f"exp deny got {got}  [guard    ]  a payload byte 0xFF"
     )
+    # Check the GraphQL comment boundary with a read-only document.
+    sys.path.insert(0, HOOKS)
+    try:
+        gh_api_writes: Any = importlib.import_module("guard.gh_api_writes")
+    finally:
+        sys.path.remove(HOOKS)
+    comment = '# a " in a comment'
+    query = 'query { search(query: "# in a string", type: ISSUE) { issueCount } }'
+    for ending in ("\r", "\n", "\r\n"):
+        got_lexemes = gh_api_writes.LEXEME.findall(comment + ending + query)
+        report(
+            ok=got_lexemes == [comment, '"# in a string"'],
+            line=f"GraphQL comment ending at {ending!r} preserves query text: {got_lexemes!r}",
+        )
     # The `gh api` check asks, and a check before it (staging) or after it (archive) refuses: the
     # answer is the refusal, with the reason of the check that refused. The first case shows that the
     # `gh api` part alone gives the phrase whose absence the others test.
