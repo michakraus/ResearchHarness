@@ -9,10 +9,8 @@ Description=Remove the finished worktrees of ~/Research
 Type=oneshot
 # The interpreter of the harness's Python environment runs the installed worktree hook, not
 # `harness`: a session can write ~/Research/Harness, and this job runs outside every sandbox, so it
-# runs only files that no session can write. No jobbox: the removals delete `.githooks` and
-# `.claude` directories of worktrees, which the session sandboxes deny, and a `git worktree remove`
-# that cannot delete them leaves the worktree without its record. `-E` ignores the PYTHON*
-# variables of the systemd user environment.
+# starts from files that no session can write. The hook confines Git in srt and moves worktrees
+# into protected staging for deletion. `-E` ignores PYTHON* variables of the user environment.
 ExecStart={home}/.local/share/research-harness/python/bin/python -E {home}/.claude/hooks/worktree.py sweep --apply
 Nice=5
 IOSchedulingClass=idle

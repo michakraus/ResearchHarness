@@ -36,6 +36,7 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Generator
 from typing import TypeVar, cast
+from unittest import mock
 
 from . import REPO, HarnessError, fmt, fsutil, outcome
 
@@ -836,6 +837,27 @@ def selftest() -> tuple[int, int]:
 
         check_symlink(linked_directory=False)
         check_symlink(linked_directory=True)
+
+        replaced_root = repo()
+        original = fragment(replaced_root, "entry.md", "- Original.\n")
+        moved = replaced_root / "original-fragments"
+        original_insert = insert
+
+        def replace_directory(changelog: str, block: str, heading: str | None = None) -> str:
+            original.parent.rename(moved)
+            original.parent.mkdir()
+            original.write_text("- Replacement.\n")
+            return original_insert(changelog, block, heading)
+
+        with mock.patch(f"{__name__}.insert", side_effect=replace_directory):
+            count, _ = quiet(lambda: write(replaced_root, apply=True, env=env))
+        check_(
+            count == 1
+            and not (moved / original.name).exists()
+            and original.read_text() == "- Replacement.\n"
+            and "- Original.\n" in (replaced_root / "CHANGELOG.md").read_text(),
+            "--apply removes the consumed fragment from the opened directory after a replacement",
+        )
 
         for label, text in [
             ("an empty fragment", ""),

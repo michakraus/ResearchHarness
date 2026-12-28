@@ -299,11 +299,10 @@ LETTER_DOTS = re.compile(r"-[A-Za-z0-9]*4[A-Za-z0-9]*")
 # `$ZDOTDIR/.zshenv` (startup_dots).
 ZSHENV = ("/etc/zshenv", "/etc/zsh/zshenv")
 # A `source` or `.` where a command starts in a startup file, also at the start of a quote, as in
-# `eval ". x"`, and the word of the file that it names; the files that one startup file sources in
-# turn, it included, that the check reads.
+# `eval ". x"`; the argument starts after the match and is read by sourced.
 SOURCE_LINE = re.compile(
     r"(?:^|[;&|({\"'`]|\b(?:then|do|else)\b)[ \t]*"
-    r"(?:(?:builtin|command)[ \t]+)?(?:source|\.)[ \t]+([^\s;&|)]+)",
+    r"(?:(?:builtin|command)[ \t]+)?(?:source|\.)[ \t]+",
     re.MULTILINE,
 )
 SOURCED_DEPTH = 4
@@ -3377,30 +3376,44 @@ def startup_dots() -> bool:
         if STARTUP_DOTS.search(plain) is not None or lettered_dots(plain):
             return True
         for found in SOURCE_LINE.finditer(text):
-            target = sourced(found.group(1))
+            start = found.end()
+            # Limit the amount lexed per match when many commands share a physical line.
+            line, newline, _rest = text[start : start + LONGEST_NAME].partition("\n")
+            target = sourced(line) if newline or len(line) < LONGEST_NAME else None
             if target is None or depth >= SOURCED_DEPTH:
                 return True
             todo.append((target, depth + 1))
     return False
 
 
-def sourced(word: str) -> str | None:
-    """The file that a `source` or `.` of a startup file names with the word `word`, its quotes and
-    backslashes removed (QUOTING): a literal absolute path, or one after a leading `~`, `~user`,
-    `$HOME`, `${HOME}`, `$ZDOTDIR` or `${ZDOTDIR}`, the last from the guard's environment; None
-    for one that the check cannot place: a relative path, another variable, a substitution or a
-    glob."""
-    path = QUOTING.sub("", word)
-    zdotdir = ZDOTDIR_VARIABLE.match(path)
-    if zdotdir is not None:
-        value = os.environ.get("ZDOTDIR", "")
-        if not value:
-            return None
-        path = value + path[zdotdir.end() :]
-    path = expanded(path)
-    if not path.startswith("/") or re.search(r"[$`*?\[]", path) is not None:
+def sourced(line: str) -> str | None:
+    """The absolute path in the first complete shell word of the rest of a source line.
+    Resolve only literal paths and the supported leading home or ZDOTDIR expansions.
+    For an incomplete line, a dialect-specific quote or another uncertain expansion, return None."""
+    tokens = None if line.endswith("\\") or "\r" in line or "\x00" in line else lex(line, "plain")
+    if tokens is None or len(tokens) == 0:
         return None
-    return path
+    if tokens[0][0] != "word" or (
+        len(tokens) > 1 and tokens[1][0] == "op" and tokens[1][1].startswith(("(", "<(", ">("))
+    ):
+        return None
+    path = tokens[0][1]
+    variable = HOME_VARIABLE.match(path) or ZDOTDIR_VARIABLE.match(path)
+    if variable is not None:
+        name = variable[0]
+        quoted = line.startswith('"' + name)
+        if not (quoted or line.startswith(name)):
+            return None
+        value = HOME if HOME_VARIABLE.fullmatch(name) else os.environ.get("ZDOTDIR", "")
+        if not value or (not quoted and any(char in value for char in " \t\n")):
+            return None
+        path = value + path[variable.end() :]
+    elif path.startswith("~"):
+        prefix = path.partition("/")[0]
+        if isinstance(path, Quoted) and path.quote_at <= len(prefix):
+            return None
+        path = expanded(path)
+    return path if path.startswith("/") and re.search(r"[$`*?\[{}^#~]", path) is None else None
 
 
 def denied(call: Call, deny: tuple[Rule, ...], reading: Reading | None = None) -> str | None:

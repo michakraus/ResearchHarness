@@ -7,11 +7,8 @@
 
     <!-- The interpreter of the harness's Python environment runs the installed worktree hook,
          ~/.claude/hooks/worktree.py, not `harness`: a session can write ~/Research/Harness, and
-         this job runs outside every sandbox, so it runs only files that no session can write.
-         It runs without a Seatbelt profile, like claude-autocommit: its removals delete
-         `.githooks` and `.claude` directories of worktrees, which the session sandboxes and the
-         daemon profile of sandbox/daemon.toml deny, and a `git worktree remove` that cannot
-         delete them leaves the worktree without its record. The hook reads each worktree's
+         this job starts from files that no session can write. The hook confines Git in srt
+         and moves worktrees into protected staging for deletion. The hook reads each worktree's
          repository and git config before any git runs, and removes only a worktree that is
          clean, whose HEAD is in origin/HEAD and that is unused for 12 hours. `-E` ignores the
          PYTHON* variables of the launchd user environment. -->
