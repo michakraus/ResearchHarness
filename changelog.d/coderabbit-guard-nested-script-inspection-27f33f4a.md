@@ -1,0 +1,1 @@
+- **Prompt when nested shell scripts exceed the inspection depth limit.** The shell guard now tracks when nested `sh -c`, `eval`, or `trap` scripts reach the depth cap and prompts for review in `rm_scope` rather than passing unread scripts.

@@ -277,7 +277,10 @@ def ignored_alone(root: str, path: str) -> bool:
         return False
     try:
         result = subprocess.run(
-            [git, "-C", root, "check-ignore", "-q", path], capture_output=True, timeout=2, check=False
+            [git, "-c", "core.fsmonitor=false", "-C", root, "check-ignore", "-q", path],
+            capture_output=True,
+            timeout=2,
+            check=False,
         )
     except OSError, subprocess.TimeoutExpired:
         return False
@@ -308,7 +311,7 @@ def asked_together(root: str, asked: dict[str, bytes]) -> dict[str, bool]:
         return dict.fromkeys(asked, False)
     try:
         result = subprocess.run(
-            [git, "-C", root, "check-ignore", "--stdin", "-z"],
+            [git, "-c", "core.fsmonitor=false", "-C", root, "check-ignore", "--stdin", "-z"],
             input=b"".join(encoded + b"\0" for encoded in asked.values()),
             capture_output=True,
             timeout=3,
