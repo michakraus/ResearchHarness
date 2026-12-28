@@ -86,7 +86,9 @@ for OpenCode and oh-my-pi.
    A FAIL whose every blocking defect has the cause `evidence` is the exception. It gets a *test
    round* at once: a builder writes tests and changes no code outside the tests. Such a FAIL does
    not count towards the second FAIL or towards the end of the loop. A second one in a row goes to
-   the arbitrator.
+   the arbitrator. When the builder finds that a test fails because the code is wrong, the test
+   round ends: after the FAIL of round 1, the defect goes to an ordinary fix round, and after a
+   later FAIL, it goes to the arbitrator.
 6. **The finish.** After a PASS on a green suite and green CI, a new builder rereads the text of the
    whole branch, runs [the verifier of its language](review.md#before-the-pull-request) and replaces
    the body of the draft. When CI passes on the finished head, the skill marks the pull request

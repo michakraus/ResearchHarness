@@ -9,10 +9,10 @@
   defect gets a fix round and a verify round when it gives a wrong result inside the range of a
   clause and the branch causes it. The rule holds at every PASS. A FAIL on such a fix stops the loop
   after a ruling, and counts towards the second FAIL otherwise; a FAIL that only lacks evidence gets
-  its test round first. A defect in code that the critic did not reproduce, that the
-  branch does not cause, or that lies at a magnitude outside the range that a clause states becomes a
-  follow-up issue. Every other reproduced defect in code or in a test that the branch causes still
-  goes to the arbitrator, through the question of the finish builder.
+  its test round first. A defect in code that the critic did not reproduce, that the branch does not
+  cause, or that lies at a magnitude outside the range that a clause states becomes a follow-up
+  issue. Every other reproduced defect in code or in a test that the branch causes still goes to the
+  arbitrator, through the question of the finish builder.
 - **The `arbitrator` narrows a numerical range itself.** It does so where the failing case overflows,
   underflows or is subnormal, neither the part nor its plan names an application that reaches a
   magnitude that the new range leaves out, and the behaviour on `NaN` and `Inf` stays. The decision
