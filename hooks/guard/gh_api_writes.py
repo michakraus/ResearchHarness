@@ -40,7 +40,8 @@ GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXP
     `--input <path>`. A relative path resolves against the call's working
     directory. The query asks when the check cannot read it: a call with no working directory and
     a relative path, a relative path in a command with `cd`, `pushd`, `popd` or an `env` option
-    that can change where `gh` reads from, a file whose name another part of the command holds,
+    that can change where `gh` reads from, a query with an unterminated string, a file whose name
+    another part of the command holds,
     which can write the file before `gh` reads it, a shell output redirection to a file other than
     `/dev/null`, standard input (`-`), a path that names no regular file, a file that is not UTF-8,
     an `--input` that is no JSON object with a string `query`, and a call with more than one query.
@@ -143,9 +144,8 @@ REVIEW_MUTATIONS = frozenset(
     }
 )
 
-STRING = re.compile(r'"""(?:.|\n)*?"""|"(?:\\.|[^"\\])*"')
-# Match strings and comments in source order. GraphQL comments end at CR, LF or EOF.
-LEXEME = re.compile(rf"{STRING.pattern}|#[^\r\n]*")
+LEXEME_START = re.compile(r'["#]')
+LINE_END = re.compile(r"[\r\n]")
 NAME = re.compile(r"[_A-Za-z][_0-9A-Za-z]*")
 
 TOOLS = ("gh", "glab")
@@ -299,9 +299,52 @@ def own_review_write(endpoint: str, *, hosted: bool) -> bool:
     return not hosted and found is not None and found.group(1).lower() in own_organisations()
 
 
-def mutation_fields(text: str) -> set[str] | None:
-    """The top-level field names of every mutation in a query, or None if it has none."""
-    text = LEXEME.sub(lambda found: "" if found.group().startswith("#") else '""', text)
+def string_end(text: str, start: int) -> int | None:
+    """The index after a GraphQL string, or None if it has no closing delimiter."""
+    block = text.startswith('"""', start)
+    delimiter = '"""' if block else '"'
+    index = start + len(delimiter)
+    while index < len(text):
+        if text.startswith(delimiter, index):
+            return index + len(delimiter)
+        if block:
+            index += 4 if text.startswith(r'\"""', index) else 1
+        elif text[index] == "\\":
+            if text.startswith(("\r", "\n"), index + 1):
+                break
+            index += 2
+        elif text[index] in "\r\n":
+            break
+        else:
+            index += 1
+    return None
+
+
+def bare_query(text: str) -> str | None:
+    """Remove comments and replace strings with empty strings, without retrying an open string."""
+    chunks: list[str] = []
+    index = 0
+    while start := LEXEME_START.search(text, index):
+        at = start.start()
+        chunks.append(text[index:at])
+        if text[at] == "#":
+            end = LINE_END.search(text, at + 1)
+            index = end.start() if end else len(text)
+        else:
+            after = string_end(text, at)
+            if after is None:
+                return None
+            chunks.append('""')
+            index = after
+    chunks.append(text[index:])
+    return "".join(chunks)
+
+
+def mutation_fields(query: str) -> set[str] | None:
+    """Mutation field names, None for no mutation, or an empty set for an unreadable string."""
+    text = bare_query(query)
+    if text is None:
+        return set()
     if not re.search(r"\bmutation\b", text):
         return None
     names: set[str] = set()
