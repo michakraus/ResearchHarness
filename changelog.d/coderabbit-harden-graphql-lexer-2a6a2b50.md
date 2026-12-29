@@ -1,0 +1,1 @@
+- **Replace the GraphQL string regex with a linear-time scanner.** The `gh api` GraphQL write guard now handles escaped block-string delimiters without catastrophic backtracking and asks for approval on unterminated strings.
