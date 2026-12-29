@@ -7359,13 +7359,17 @@ def git_write_repositories(git: str, git_env: dict[str, str]) -> None:
     (`-p p`).
     Its worktrees below `.worktrees/`: `Own-pushed`, whose HEAD commit `origin/pushed` holds, with
     an untracked file; `Own-unpushed`, with a commit on no remote ref; `Own-modified`, with a
-    modified tracked file; and `Own-staged`, with a staged new file. `Packages/Foreign` has
+    modified tracked file; `Own-staged`, with a staged new file; and two with index flags that can
+    hide changes. `Packages/Foreign` has
     `origin` in another organisation and a local branch `feature`. `Packages/Mapped` has `origin` in
     the own organisation, a local branch `feature`, and a `remote.origin.push` refspec that maps
     `feature` onto `main`. No remote is ever reached: the remote refs are written with `update-ref`.
     """
     own, foreign, mapped = R + "/Packages/Own", R + "/Packages/Foreign", R + "/Packages/Mapped"
-    worktrees = {name: R + "/.worktrees/Own-" + name for name in ("pushed", "unpushed", "modified", "staged")}
+    worktrees = {
+        name: R + "/.worktrees/Own-" + name
+        for name in ("pushed", "unpushed", "modified", "staged", "assume-unchanged", "skip-worktree")
+    }
 
     def run(directory: str, *arguments: str) -> None:
         subprocess.run(
@@ -7407,6 +7411,8 @@ def git_write_repositories(git: str, git_env: dict[str, str]) -> None:
     pathlib.Path(worktrees["modified"], "README.md").write_text("b\n", encoding="utf-8")
     pathlib.Path(worktrees["staged"], "new.md").write_text("new\n", encoding="utf-8")
     run(worktrees["staged"], "add", "--", "new.md")
+    for flag in ("assume-unchanged", "skip-worktree"):
+        run(worktrees[flag], "update-index", "--" + flag, "--", "README.md")
 
 
 def drift(env, payload="{}"):

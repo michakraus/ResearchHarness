@@ -1105,6 +1105,8 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove --force @@R@@/.worktrees/Own-unpushed"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove --force @@R@@/.worktrees/Own-modified"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove -f @@R@@/.worktrees/Own-staged"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove -f @@R@@/.worktrees/Own-assume-unchanged"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove -f @@R@@/.worktrees/Own-skip-worktree"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove --force --force @@R@@/.worktrees/Own-pushed"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove -ff @@R@@/.worktrees/Own-pushed"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove --forc @@R@@/.worktrees/Own-pushed"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}

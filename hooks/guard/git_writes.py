@@ -10,8 +10,8 @@ reads the state of the repository with `git` in the call's working directory, th
   * **`git worktree remove --force <path>`**, or `-f`, given once: allow when the path, resolved
     without following its last name, lies below `~/Research/.worktrees/`, a remote-tracking ref
     contains the worktree's HEAD (`git for-each-ref --contains HEAD refs/remotes`), and no tracked
-    file is modified or staged (`git status --porcelain --untracked-files=no`). Untracked and
-    ignored files may go. Otherwise ask, with a reason that names what would be lost. A ref that
+    file is modified or staged (`git status --porcelain --untracked-files=no`). Index flags that
+    can hide tracked changes require approval. Untracked and ignored files may go. A ref that
     contains HEAD holds every commit of HEAD; `origin/main` is one, so a HEAD that `origin/main`
     contains needs no test of its own.
   * **`git cherry-pick`**, with any arguments: allow when the working directory lies below
@@ -438,7 +438,8 @@ def worktree_path(arguments: list[str], cwd: str) -> str | None:
 
 def loss(path: str) -> str | None:
     """What a forced removal of the worktree `path` loses, as the reason to ask, or None: commits of
-    HEAD on no remote-tracking ref, and tracked files that are modified or staged."""
+    HEAD on no remote-tracking ref, tracked files that are modified or staged, or index flags
+    that can hide tracked changes."""
     head = git(path, "rev-parse", "--verify", "HEAD")
     containing = git(path, "for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/remotes")
     status = git(path, "status", "--porcelain", "--untracked-files=no")
@@ -456,6 +457,16 @@ def loss(path: str) -> str | None:
         return (
             f"The forced removal would lose changes to tracked files of `{path}`: {named}. Commit or "
             "discard them first."
+        )
+    # -v lowercases assume-unchanged tags; S marks skip-worktree. Disable sparse checkout for
+    # this read so Git reports the stored flags, and quote paths to keep one entry per line.
+    entries = git(path, "-c", "core.sparseCheckout=false", "-c", "core.quotePath=true", "ls-files", "-v")
+    if entries is None:
+        return f"The check cannot read the index flags of the worktree `{path}`."
+    if any(line[:1].islower() or line.startswith("S ") for line in entries.splitlines()):
+        return (
+            f"The index of `{path}` has assume-unchanged or skip-worktree entries, so the check "
+            "cannot rule out changes to tracked files."
         )
     return None
 
