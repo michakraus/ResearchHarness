@@ -4010,6 +4010,39 @@ def gh_token_no_token_cases(check: Callable[[object, str], None], tmp: pathlib.P
     )
 
 
+def gh_token_destination_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """Absolute API endpoints outside the token's HTTPS destinations never reach native gh."""
+    token = f"T-owner-{secrets.token_hex(4)}"
+    home = GhHome.fresh(tmp / "destination", {"example-a": token, "default": token})
+    env = {"GH_REPO": "example-a/repo", "GH_TOKEN": token, "GITHUB_TOKEN": token}
+    for args in (
+        ["api", "http://api.github.com/user"],
+        ["api", "--", "https://github.localhost/user"],
+        ["--help=false", "api", "-iX", "GET", "https://api.github.com:8443/user"],
+        ["api", "https://api.github.com@elsewhere.example/user"],
+        ["api", "https://{owner}.github.com/user"],
+        ["api", "https://[broken"],
+    ):
+        for variables in (env, {**env, "AGENTBOX_GITHUB_TOKENS": f"example-a={token} default={token}"}):
+            seen = home.run(*args, variables=variables)
+            check(
+                seen.status == GH_REFUSED and seen.runs == 0 and "absolute gh api endpoints" in seen.stderr,
+                f"gh-token.py refuses an unapproved absolute endpoint: {args}, {seen.status}, {seen.runs}",
+            )
+    for args in (
+        ["api", "https://github.com/user"],
+        ["api", "-iX", "GET", "https://API.GITHUB.COM:443/user"],
+        ["api", "--", "https://uploads.github.com/user"],
+        ["api", "--template", "https://elsewhere.example", "user"],
+        ["api", "-f", "url=https://elsewhere.example", "user"],
+    ):
+        seen = home.run(*args, variables=env)
+        check(
+            seen.status == 0 and seen.runs == 1 and seen.token == token and seen.args == args,
+            f"gh-token.py forwards an approved or relative endpoint unchanged: {args}, {seen.status}",
+        )
+
+
 def gh_token_path_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
     """scripts/gh-token.py runs the real gh, never itself: a copy of the wrapper named gh runs, with
     its own directory, or a directory with a symbolic link named gh to it, first on the PATH; the
@@ -4186,6 +4219,7 @@ def gh_token_cases(check: Callable[[object, str], None]) -> None:
         gh_token_variable_cases(check, tmp)
         gh_token_refusal_cases(check, tmp)
         gh_token_no_token_cases(check, tmp)
+        gh_token_destination_cases(check, tmp)
         gh_token_path_cases(check, tmp)
         gh_token_status_cases(check, tmp)
 

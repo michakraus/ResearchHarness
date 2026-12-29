@@ -905,6 +905,10 @@ repository of another host or owner than the one that the wrapper finds, compare
 the wrapper refuses. Such an argument whose value names no repository, as `elease` of
 `-tRelease`, counts for nothing: gh would refuse that value as the value of `-R`.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:1132e047b779a967748b2be9b38d55b39f23eb67033cd500aca34fd695b2c422 -->
+
 Where `AGENTBOX_GITHUB_TOKENS` is set, as `agentbox` sets it, the wrapper reads no store file.
 `agentbox` exports the variable beside the `http.<url>.extraHeader` entries of git's
 configuration that give git the same tokens ([The forge tokens](sandbox.md#the-forge-tokens)).
@@ -921,15 +925,22 @@ a `--`, in a non-empty `GH_HOST`, in the command's own argument, in `-R` or in `
 `origin` of another host names no owner. With no token it removes `GH_TOKEN` and `GITHUB_TOKEN`
 and sets `GH_CONFIG_DIR` to a new empty directory, so gh reads no stored login either, and removes
 the directory when gh ends. With a token, the caller's `GH_CONFIG_DIR` stays. A host other than
-`github.com` in `--hostname` or `GH_HOST` comes first: the wrapper then reads no owner and refuses
-nothing.
+`github.com` in `--hostname` or `GH_HOST` skips owner selection and its repository ambiguity
+check.
 
-It exits with status 2 and one line on stderr, and runs nothing, on the refusal above, on a store
+Absolute `gh api` endpoints must use HTTPS on `github.com`, `api.github.com`, or
+`uploads.github.com`, with the default port or explicit port 443 and no credentials in the
+URL authority. The wrapper refuses other absolute endpoints before looking up a token or
+starting gh. Relative endpoints continue to use the normal token selection.
+
+It exits with status 2 and one line on stderr, and runs nothing, on either refusal above, on a store
 file that it cannot read or whose line holds no password, on an item of `AGENTBOX_GITHUB_TOKENS`
 that is not `<owner>=<token>` with both not empty, with a line that names the variable and no
 value, and when the `PATH` holds no gh but the wrapper. It uses the standard library only, and
 runs on Python 3.9 or later, the `python3` of macOS. The `gh_token` cases of
 `lib/harness/script_cases.py` run it with a stub gh in scratch homes.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## `sealed.py`
 
