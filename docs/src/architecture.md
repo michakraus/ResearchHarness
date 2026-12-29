@@ -208,7 +208,7 @@ frontend either: `hooks/` holds the guard hooks that all four frontends call,
 | `launchagents/` | macOS launch agent templates |
 | `sandbox/` | `daemon.toml`, the file rules of the Seatbelt profiles of the Kaimon and julia-update launch agents and of their `bwrap` arguments on Linux, `jobbox`, the launcher of those two jobs under `bwrap`, and `probe-daemon.jl`, the probes of the confined server, and `shims/ps`, the `ps` first on the Kaimon job's `PATH` |
 | `systemd/` | the `systemd --user` unit templates of the same jobs, for Linux |
-| `tests/` | the queries of the skill-trigger test |
+| `tests/` | external `selftest` suites (`tests/harness/`, `tests/adapters/`, `tests/guard/`), the guard corpus (`tests/guard/corpus.jsonl`), and the queries of the skill-trigger test (`tests/skill-triggers/`) |
 | `ast-grep/`, `fatou.toml` | linter configuration |
 | `agent-workflows/` | workflow scripts that run one task over many repositories in parallel |
 | `examples/` | the example profile, model tables, providers, network overlay and repository table, and the dotfiles kit `examples/dotfiles/`, a chezmoi source with placeholder data that [`dotfiles-command.md`](dotfiles-command.md) describes |
