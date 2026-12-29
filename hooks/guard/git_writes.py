@@ -7,8 +7,8 @@ bash and zsh run the words that the check read; any other text that it would all
 reads the state of the repository with `git` in the call's working directory, the payload's
 `cwd`.
 
-  * **`git worktree remove --force <path>`**, or `-f`, given once: allow when the path, resolved
-    without following its last name, lies below `~/Research/.worktrees/`, a remote-tracking ref
+  * **`git worktree remove --force <path>`**, or `-f`, given once: allow when the path identifies
+    a registered linked worktree below `~/Research/.worktrees/`, a remote-tracking ref
     contains the worktree's HEAD (`git for-each-ref --contains HEAD refs/remotes`), and no tracked
     file is modified or staged (`git status --porcelain --untracked-files=no`). Untracked and
     ignored files may go. Otherwise ask, with a reason that names what would be lost. A ref that
@@ -80,13 +80,15 @@ rule for these forms and the check answers both ways.
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Iterator
-from pathlib import PurePosixPath
+from os import fsdecode
+from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, strongest
 from .gh_api_writes import own_organisations
-from .paths import Place, place
-from .rm_scope import TAKES_VALUE, WORKTREES, below, expand, resolve
+from .paths import Place, is_directory, physical_path, place
+from .rm_scope import GLOB, TAKES_VALUE, WORKTREES, below, expand
 from .sandbox_lift import PLAIN
 from .shell import Tokens, command_word, joined, parts, program, readings, unredirected
 
@@ -360,13 +362,12 @@ def git(directory: str, *arguments: str) -> str | None:
         result = subprocess.run(
             [executable, "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", directory, *arguments],
             capture_output=True,
-            text=True,
             timeout=TIMEOUT,
             check=False,
         )
     except OSError, subprocess.TimeoutExpired:
         return None
-    return result.stdout if result.returncode == 0 else None
+    return fsdecode(result.stdout) if result.returncode == 0 else None
 
 
 ALIASES: dict[tuple[str, str], bool] = {}
@@ -424,16 +425,63 @@ def own_origin(directory: str) -> bool:
     return all(found is not None and found.group(1).lower() in own_organisations() for found in owners)
 
 
+def registered_removal(cwd: str, operand: str, path: str) -> bool:
+    """Check that both of Git's lookup modes can select only the directory we inspected."""
+    listing = git(cwd, "worktree", "list", "--porcelain", "-z")
+    if not listing or not listing.endswith("\0\0"):
+        return False
+    paths = [
+        field.removeprefix("worktree ") for field in listing.split("\0") if field.startswith("worktree ")
+    ]
+    # The first entry is the main worktree. Require a single registration with a canonical path.
+    if path not in paths[1:] or paths.count(path) != 1:
+        return False
+    # Git tries a suffix of the registered path before resolving the operand. Account for
+    # case-insensitive matching and reject alternative registrations for the same physical path.
+    folded_operand = operand.casefold()
+    folded_path = path.casefold()
+    for other in paths:
+        if other == path:
+            continue
+        name = other.casefold()
+        if not Path(other).is_absolute() or name == folded_operand or name.endswith("/" + folded_operand):
+            return False
+        physical = physical_path(other, allow_missing=True)
+        if physical.casefold() == folded_path:
+            return False
+    return True
+
+
 def worktree_path(arguments: list[str], cwd: str) -> str | None:
-    """The path text of the worktree of `git worktree remove <arguments>`, or None: anything but one
-    force flag and one path below `~/Research/.worktrees/`. The path is resolved against `cwd`
-    without following its last name, as `rm_scope.resolve` does."""
+    """The physical path selected by a single force flag and literal worktree operand, or None."""
     forces = [word for word in arguments if word in ("--force", "-f")]
     operands = [word for word in arguments if not word.startswith("-")]
     if len(forces) != 1 or len(operands) != 1 or len(forces) + len(operands) != len(arguments):
         return None
-    found = resolve(operands[0], place(cwd, "real"))
-    return found.text() if found is not None and in_worktree(found) else None
+    operand = operands[0]
+    # The shell readings do not preserve whether a tilde or glob was quoted.
+    if (
+        not (cwd.startswith("/") and operand)
+        or operand.startswith("~")
+        or not (GLOB | EXPANSIONS).isdisjoint(operand)
+    ):
+        return None
+    try:
+        # Git on macOS can precompose non-ASCII operands and repository-relative prefixes.
+        if sys.platform == "darwin" and (
+            not operand.isascii() or (not operand.startswith("/") and not physical_path(cwd).isascii())
+        ):
+            return None
+        # Keep the original components until resolution, including any symlink before a "..".
+        absolute = operand if operand.startswith("/") else f"{cwd}/{operand}"
+        path = physical_path(absolute)
+        root = Path(*WORKTREES)
+        found = Path(path)
+        if found == root or not found.is_relative_to(root) or not is_directory(path):
+            return None
+        return path if registered_removal(cwd, operand, path) else None
+    except OSError, ValueError:
+        return None
 
 
 def loss(path: str) -> str | None:
@@ -467,7 +515,7 @@ def worktree_remove(arguments: list[str], cwd: str) -> Verdict:
         return Verdict(
             "ask",
             "The check allows `git worktree remove` only with one `--force` or `-f` and one path "
-            "below `~/Research/.worktrees/`.",
+            "that identifies a registered linked worktree below `~/Research/.worktrees/`.",
         )
     reason = loss(path)
     if reason is not None:

@@ -1029,6 +1029,8 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove --force @@R@@/.worktrees/Own-pushed"}, "cwd": "@@R@@/Packages/Own"}, "decision": "allow"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove -f ../../.worktrees/Own-pushed"}, "cwd": "@@R@@/Packages/Own"}, "decision": "allow"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove @@R@@/.worktrees/Own-pushed --force"}, "cwd": "@@R@@/Packages/Own"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove --force @@R@@/.worktrees/Own-alias"}, "cwd": "@@R@@/Packages/Own"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove --force @@R@@/.worktrees/Own-pushed/subdir"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove @@R@@/.worktrees/X-y"}, "cwd": "@@CWD@@"}, "env": {"AGENTBOX": "1"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree remove --force @@R@@/.worktrees/Own-pushed"}, "cwd": "@@R@@/Packages/Own"}, "env": {"AGENTBOX": "1"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git worktree add X-y -b y origin/main"}, "cwd": "@@CWD@@"}, "env": {"AGENTBOX": "1"}, "decision": "deny"}
