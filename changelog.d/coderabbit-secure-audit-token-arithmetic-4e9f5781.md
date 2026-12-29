@@ -1,0 +1,1 @@
+- **Validate token counts and totals in `scripts/audit/crosscheck.sh`.** Reject non-integer or out-of-range jq token values and guard shell arithmetic totals against overflow.
