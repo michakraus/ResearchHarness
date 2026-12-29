@@ -96,6 +96,16 @@ runs them.
   token streams, truncates reported passages to 300 characters, exits 0 without modifying any PDF
   or `metadata.json`, refuses non-localhost Ollama URLs before any network request, and produces
   cold-process `measurement.md` reports with a one-line D1/D2 verdict.
+- adapters/claude/statusline-command.sh: preserves empty rate-limit fields without shifting
+  `seven_day` into `five_hour` and formats numeric values under `LC_ALL=C` even when invoked under
+  `LC_ALL=de_DE.UTF-8`.
+- scripts/audit/crosscheck.sh: exits 0 under `/bin/bash` when `$HOME/.claude/projects` holds no
+  failing transcripts, and prints each unparsable file when present.
+- scripts/parts-table.awk: parses `## Parts` and `### File collisions` rows both with and without
+  a trailing `|`, skipping separator rows and preserving the last column and pipes inside code spans.
+- scripts/session-tokens.py: exits 0 on an empty `$HOME/.claude/projects`, a 0-byte `.jsonl`, and
+  zero calls/cost/carried totals, and detects subagents by `"subagents" in Path(path).parts` rather
+  than substring matching.
 """
 
 import importlib.util
@@ -132,6 +142,11 @@ PROBE = REPO / "scripts" / "probe-agentbox.py"
 GH_TOKEN = REPO / "scripts" / "gh-token.py"
 MIGRATE_KNOWN_ISSUES = REPO / "scripts" / "migrate-known-issues.py"
 SCREEN_PDF = REPO / "scripts" / "screen-pdf.py"
+STATUSLINE = REPO / "adapters" / "claude" / "statusline-command.sh"
+CROSSCHECK = REPO / "scripts" / "audit" / "crosscheck.sh"
+PARTS_TABLE = REPO / "scripts" / "parts-table.awk"
+SESSION_TOKENS = REPO / "scripts" / "session-tokens.py"
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 # A minimal test-only PyMuPDF stub that parses uncompressed PDF 1.4 content streams
 # (`Tf`, `rg`, `g`, `Tj`) from real PDF files on disk into `page.get_text("dict")` span dicts.
 SCREEN_FITZ_STUB = r"""
@@ -8236,6 +8251,251 @@ def screen_pdf_cases(check: Callable[[object, str], None]) -> None:
         screen_pdf_measure_edge_cases(check, tmp, stub_dir)
 
 
+def statusline_cases(check: Callable[[object, str], None]) -> None:
+    """adapters/claude/statusline-command.sh preserves empty fields and formats under LC_ALL=C."""
+    sh = shutil.which("sh") or "/bin/sh"
+    if shutil.which("jq") is None:
+        print("skip  scripts: no jq on the PATH; statusline-command.sh cases skipped")
+        return
+
+    def run_status(payload: str, *, locale: str = "de_DE.UTF-8") -> tuple[int, str, str]:
+        p = subprocess.run(
+            [sh, str(STATUSLINE)],
+            input=payload + "\n",
+            env={**os.environ, "LC_ALL": locale},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        return p.returncode, ANSI_ESCAPE.sub("", p.stdout), p.stderr
+
+    # Missing five_hour must not shift seven_day into 5h, and de_DE.UTF-8 must not break floats.
+    payload = (
+        '{"model":{"display_name":"M"},"effort":{"level":"high"},'
+        '"context_window":{"total_input_tokens":1500,"total_output_tokens":5},'
+        '"rate_limits":{"seven_day":{"used_percentage":42.5}}}'
+    )
+    rc, out, err = run_status(payload)
+    check(
+        rc == 0
+        and err == ""
+        and "1.5k" in out
+        and "1,5k" not in out
+        and "5h -" in out
+        and re.search(r"week (42|43)%", out) is not None,
+        f"statusline keeps empty five_hour and formats floats under de_DE.UTF-8 -> rc={rc}, {out!r}, {err!r}",
+    )
+
+    # Empty resets_at must not shift seven_day into reset.
+    payload_no_reset = (
+        '{"model":{"display_name":"M"},"effort":{"level":"low"},'
+        '"context_window":{"total_input_tokens":1500000,"total_output_tokens":12},'
+        '"rate_limits":{"five_hour":{"used_percentage":55.4},"seven_day":{"used_percentage":85.2}}}'
+    )
+    rc, out, err = run_status(payload_no_reset)
+    check(
+        rc == 0
+        and err == ""
+        and "1.5M" in out
+        and re.search(r"5h 55%", out) is not None
+        and "week 85%" in out,
+        f"statusline handles missing resets_at and M-scale tokens -> rc={rc}, {out!r}, {err!r}",
+    )
+
+    # Both rate limits absent: both print "-"; embedded newline in model name does not shift fields.
+    payload_empty = '{"model":{"display_name":"Claudé\\nPro"},"effort":{"level":"medium"}}'
+    rc, out, err = run_status(payload_empty)
+    check(
+        rc == 0
+        and err == ""
+        and "Claudé Pro" in out
+        and "medium" in out
+        and "5h -" in out
+        and "week -" in out,
+        f"statusline handles UTF-8, newline in model, and absent rate limits -> rc={rc}, {out!r}, {err!r}",
+    )
+
+
+def crosscheck_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """scripts/audit/crosscheck.sh under /bin/bash on empty and malformed transcript trees."""
+    if shutil.which("jq") is None:
+        print("skip  scripts: no jq on the PATH; crosscheck.sh cases skipped")
+        return
+    bash = "/bin/bash"
+    empty_home = tmp / "crosscheck-empty"
+    (empty_home / ".claude" / "projects").mkdir(parents=True)
+    p = subprocess.run(
+        [bash, str(CROSSCHECK), "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"],
+        env={**os.environ, "HOME": str(empty_home)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    check(
+        p.returncode == 0
+        and "context tokens, all Claude Code runs: 0" in p.stdout
+        and "cache reads, julia-builder runs: 0" in p.stdout
+        and "files jq could not parse: 0" in p.stdout,
+        f"crosscheck exits 0 under /bin/bash when failed is empty -> "
+        f"rc={p.returncode}, {p.stdout!r}, {p.stderr!r}",
+    )
+
+    bad_home = tmp / "crosscheck-bad"
+    bad_file = bad_home / ".claude" / "projects" / "proj" / "broken.jsonl"
+    bad_file.parent.mkdir(parents=True)
+    bad_file.write_text("{not-json\n", encoding="utf-8")
+    p_bad = subprocess.run(
+        [bash, str(CROSSCHECK), "2020-01-01T00:00:00Z", "2099-01-01T00:00:00Z"],
+        env={**os.environ, "HOME": str(bad_home)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    check(
+        p_bad.returncode == 0
+        and "files jq could not parse: 1" in p_bad.stdout
+        and f"  {bad_file}" in p_bad.stdout.splitlines(),
+        f"crosscheck prints unparsable files when failed is non-empty -> "
+        f"rc={p_bad.returncode}, {p_bad.stdout!r}",
+    )
+
+
+def parts_table_cases(check: Callable[[object, str], None]) -> None:
+    """scripts/parts-table.awk parses tables both with and without trailing pipes."""
+    awk = shutil.which("awk") or "/usr/bin/awk"
+
+    def run_awk(text: str) -> tuple[int, str, str]:
+        p = subprocess.run(
+            [awk, "-f", str(PARTS_TABLE)],
+            input=text,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        return p.returncode, p.stdout, p.stderr
+
+    no_pipe_parts = (
+        "## Parts\n\n"
+        "| part | repository | sections | what it is | tier | state\n"
+        "|:--|:--|:--|:--|:--|:--\n"
+        "| **A** | Repo | §1 | x | build | open\n"
+    )
+    rc, out, err = run_awk(no_pipe_parts)
+    check(
+        rc == 0 and out == "PART\tA\tRepo\t§1\tbuild\topen\n",
+        f"parts-table.awk parses ## Parts without trailing '|' -> rc={rc}, {out!r}, {err!r}",
+    )
+
+    no_pipe_collisions = (
+        "## Parts\n\n"
+        "### File collisions\n\n"
+        "| repository | file | parts\n"
+        "|:--|:--|:--\n"
+        "| Harness | `a.py` | A, B\n"
+    )
+    rc, out, err = run_awk(no_pipe_collisions)
+    check(
+        rc == 0 and out == "COLLISION\tHarness\ta.py\tA, B\n",
+        f"parts-table.awk parses ### File collisions without trailing '|' -> rc={rc}, {out!r}, {err!r}",
+    )
+
+    with_pipes_and_code = (
+        "## Parts\n\n"
+        "| part | repository | sections | what it is | tier | state |\n"
+        "|:--|:--|:--|:--|:--|:--|\n"
+        "| **B** | Repo | `§2` | `max|r|` | reviewed | `foo|`\n"
+    )
+    rc, out, err = run_awk(with_pipes_and_code)
+    check(
+        rc == 0 and out == "PART\tB\tRepo\t§2\treviewed\tfoo|\n",
+        f"parts-table.awk preserves code-span '|' and trailing-pipe tables -> rc={rc}, {out!r}, {err!r}",
+    )
+
+
+def session_tokens_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """scripts/session-tokens.py on empty trees, zero totals, and subagents path-part detection."""
+
+    def run_tokens(home: pathlib.Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SESSION_TOKENS)],
+            env={**os.environ, "HOME": str(home)},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+    empty_home = tmp / "tokens-empty"
+    (empty_home / ".claude" / "projects").mkdir(parents=True)
+    p = run_tokens(empty_home)
+    check(
+        p.returncode == 0 and "0 transcripts" in p.stdout,
+        f"session-tokens exits 0 on empty projects dir -> rc={p.returncode}, {p.stderr.strip()!r}",
+    )
+
+    zero_byte_home = tmp / "tokens-zero-byte"
+    empty_jsonl = zero_byte_home / ".claude" / "projects" / "empty.jsonl"
+    empty_jsonl.parent.mkdir(parents=True)
+    empty_jsonl.write_text("", encoding="utf-8")
+    p = run_tokens(zero_byte_home)
+    check(
+        p.returncode == 0 and "1 transcripts" in p.stdout,
+        f"session-tokens exits 0 on 0-byte jsonl -> rc={p.returncode}, {p.stderr.strip()!r}",
+    )
+
+    # Zero cost + zero carried tool result (exercises total_cost == 0 and total_carried == 0).
+    zero_cost_home = tmp / "tokens-zero-cost"
+    zc_jsonl = zero_cost_home / ".claude" / "projects" / "proj" / "zero.jsonl"
+    zc_jsonl.parent.mkdir(parents=True)
+    zc_jsonl.write_text(
+        '{"type":"assistant","requestId":"r1","message":{"model":"claude-opus-4","usage":'
+        '{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},'
+        '"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.py"}}]}}\n'
+        '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":""}]}}\n',
+        encoding="utf-8",
+    )
+    p = run_tokens(zero_cost_home)
+    check(
+        p.returncode == 0 and "1 transcripts" in p.stdout and "Read" in p.stdout,
+        f"session-tokens exits 0 with zero cost and zero carried tokens -> rc={p.returncode}, "
+        f"{p.stderr.strip()!r}",
+    )
+
+    # Substring "subagents" in a project folder name must stay main sessions, not subagents.
+    sub_home = tmp / "tokens-subagents-name"
+    main_file = sub_home / ".claude" / "projects" / "my-subagents-project" / "main.jsonl"
+    main_file.parent.mkdir(parents=True)
+    record = (
+        '{"type":"assistant","requestId":"r1","message":{"model":"claude-opus-4","usage":'
+        '{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":1000},"content":[]}}\n'
+    )
+    main_file.write_text(record, encoding="utf-8")
+    p_main = run_tokens(sub_home)
+    check(
+        p_main.returncode == 0
+        and "main sessions 100.0%" in p_main.stdout
+        and "subagents" not in p_main.stdout,
+        f"session-tokens classifies my-subagents-project as main sessions -> rc={p_main.returncode}, "
+        f"{p_main.stdout!r}",
+    )
+
+    # Actual "subagents" path segment classifies as subagents.
+    agent_home = tmp / "tokens-subagents-part"
+    agent_file = agent_home / ".claude" / "projects" / "proj" / "subagents" / "a.jsonl"
+    agent_file.parent.mkdir(parents=True)
+    agent_file.write_text(record, encoding="utf-8")
+    p_agent = run_tokens(agent_home)
+    check(
+        p_agent.returncode == 0 and "subagents 100.0%" in p_agent.stdout,
+        f"session-tokens classifies .../subagents/... as subagents -> rc={p_agent.returncode}, "
+        f"{p_agent.stdout!r}",
+    )
+
+
 def selftest() -> tuple[int, int]:
     """The copies leave out each name that the sandbox denies to read, and the spec gate refuses a
     part that spans repositories: (number of cases, number wrong)."""
@@ -8265,6 +8525,11 @@ def selftest() -> tuple[int, int]:
     sealed_cases(check)
     migrate_known_issues_cases(check)
     screen_pdf_cases(check)
+    statusline_cases(check)
+    parts_table_cases(check)
+    with tempfile.TemporaryDirectory(prefix="harness-script-b2-") as tmp:
+        crosscheck_cases(check, pathlib.Path(tmp))
+        session_tokens_cases(check, pathlib.Path(tmp))
     with tempfile.TemporaryDirectory(prefix="harness-script-timeouts-") as tmp:
         timeout_cases(check, pathlib.Path(tmp))
     with tempfile.TemporaryDirectory(prefix="harness-script-include-") as tmp:

@@ -2,7 +2,7 @@
 # The `ps` of the Kaimon job, first on the PATH of its plist. Under a Seatbelt profile the exec of
 # the setuid /bin/ps fails, and Kaimon reads every failure of `ps -o state= -p PID` as a dead
 # session. This shim answers that check with `kill -0` and lists no process. It accepts two forms,
-# the options in either order, and PID only as digits:
+# the options in either order, and a positive PID of digits:
 #
 #   ps -o state= -p PID       prints S and exits 0 when `kill -0 PID` succeeds, else exits 1
 #   ps -o rss=,%cpu= -p PID   exits 1, as ps does for a missing process; Kaimon then reports no
@@ -26,6 +26,10 @@ else
 fi
 case $pid in
     '' | *[!0-9]*) refuse ;;
+esac
+case $pid in
+    *[!0]*) ;;
+    *) refuse ;;
 esac
 case $format in
     state=)

@@ -236,6 +236,34 @@ def more_cases(case: Case, tmp: pathlib.Path) -> None:
         and f.git("rev-list", "--count", "HEAD") == "1",
     )
 
+    f = Fixture(tmp / "copy")
+    stub = f.home / "stub"
+    stub.mkdir()
+    (stub / "git").write_text(
+        '#!/bin/sh\n[ "$1" = status ] && { printf "$STUB_STATUS"; exit 0; }\n'
+        f'exec "{git_program()}" "$@"\n',
+        encoding="utf-8",
+    )
+    (stub / "git").chmod(0o755)
+    for label, status in (
+        ("a copy", f"C  {MEMORY}/copied.md\\0{MEMORY}/MEMORY.md\\0"),
+        ("a copy with worktree edit", f"CM {MEMORY}/copied.md\\0{MEMORY}/MEMORY.md\\0"),
+    ):
+        p = f.run(
+            "--dry-run",
+            extra={"PATH": f"{stub}{os.pathsep}{f.env['PATH']}", "STUB_STATUS": status},
+        )
+        case(
+            f"{label} exits 1 with one ERROR line and commits nothing",
+            ok=p.returncode == 1
+            and p.stdout == ""
+            and p.stderr.splitlines()[-1].endswith(
+                f"ERROR: copy under memory/ ({MEMORY}/copied.md) — commit it by hand"
+            )
+            and len(p.stderr.splitlines()) == 1
+            and f.git("rev-list", "--count", "HEAD") == "1",
+        )
+
     for cap, code in (("1", 0), ("0", 1)):
         f = Fixture(tmp / f"deletion-{cap}")
         (f.repo / MEMORY / "MEMORY.md").unlink()

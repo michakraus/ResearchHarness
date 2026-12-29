@@ -1781,6 +1781,52 @@ def absorb_by_hand():
     )
 
 
+def absorb_failed_source_check():
+    """A failing `chezmoi state` or `chezmoi cat`, or empty `written`/`rendered` strings, inside
+    `unchanged_in_source` must never compare equal and silently re-add the live edit."""
+    for label, exit_code in (("failing chezmoi state/cat", 1), ("empty state/hash output", 0)):
+        w = absorb_world(f"absorb-failed-{exit_code}")
+        base = w.head()
+        (w.home / ".plain").write_text("plain live\n")
+        stub = (w.bindir / "chezmoi").read_text()
+        (w.bindir / "chezmoi").write_text(
+            stub.replace(
+                "exec ",
+                f'[ "$1" = state ] && exit {exit_code}\n[ "$1" = cat ] && exit {exit_code}\nexec ',
+                1,
+            )
+        )
+        for hasher in ("sha256sum", "shasum"):
+            tool = w.bindir / hasher
+            tool.write_text(f"#!/bin/sh\nexit {exit_code}\n")
+            tool.chmod(0o755)
+        code, out = w.run("dotfiles-absorb", answers="y\n")
+        check(
+            code == 0 and "chezmoi merge ~/.plain" in out and "[y/N]" not in out and remote_absorbs(w) == [],
+            f"absorb, {label} treats file as changed in both sides: exit {code}, "
+            f"branches {remote_absorbs(w)}",
+        )
+        source_kept(w, f"absorb, after {label}", base)
+
+    # An empty managed file whose `chezmoi cat` fails must not match sha256("") of empty stdout.
+    w = absorb_world("absorb-failed-cat-empty")
+    w.commit("empty file", key="listed", files={"empty_dot_empty": ""})
+    w.push()
+    w.sync()
+    must(["chezmoi", "--no-tty", "apply"], w.env, w.home)
+    base = w.head()
+    (w.home / ".empty").write_text("empty live\n")
+    stub = (w.bindir / "chezmoi").read_text()
+    (w.bindir / "chezmoi").write_text(stub.replace("exec ", '[ "$1" = cat ] && exit 1\nexec ', 1))
+    code, out = w.run("dotfiles-absorb", answers="y\n")
+    check(
+        code == 0 and "chezmoi merge ~/.empty" in out and "[y/N]" not in out and remote_absorbs(w) == [],
+        f"absorb, failing chezmoi cat on empty file treats file as changed in both sides: exit {code}, "
+        f"branches {remote_absorbs(w)}",
+    )
+    source_kept(w, "absorb, after failed cat on empty file", base)
+
+
 def absorb_edges():
     print("\n== 17: dotfiles-absorb, the stops")
     w = absorb_world("absorb-edges")
@@ -2007,6 +2053,7 @@ def main():
             absorb_requests,
             absorb_by_hand,
             absorb_edges,
+            absorb_failed_source_check,
         ):
             try:
                 case()
