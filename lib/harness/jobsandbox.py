@@ -2050,6 +2050,39 @@ def jobbox_home_cases(case: Case, box: JobboxRoot) -> None:
     )
 
 
+def jobbox_alias_cases(case: Case, box: JobboxRoot) -> None:
+    """The shipped Kaimon binds refuse overlapping aliases and keep aligned depot overlays."""
+    for name, target in (
+        ("depot-inside-research", "Research/depot"),
+        ("depot-is-research", "Research"),
+        ("separate-depot", "Research depot"),
+    ):
+        home = box.rendered(name, "kaimon")
+        depot = home / target
+        (home / "Research").mkdir()
+        for part in ("bin", "config", "juliaup"):
+            (depot / part).mkdir(parents=True)
+        (depot / "juliaup" / ".juliaup-lock").touch()
+        (home / ".julia").symlink_to(depot)
+        if name != "separate-depot":
+            box.refused(name, home, home / "Research")
+            continue
+        p, got = box.run(home)
+        lock = str(home / ".julia" / "juliaup" / ".juliaup-lock")
+        case(
+            f"a separate linked depot retains its read-only overlays and writable lock: {p.stderr!r}",
+            ok=p.returncode == 0
+            and triple(tuple(got), "--ro-bind", str(home / ".julia" / "config")) >= 0
+            and triple(tuple(got), "--bind-try", lock) >= 0,
+        )
+
+    home = box.rendered("research-inside-depot-config", "kaimon")
+    config = home / ".julia" / "config"
+    (config / "research").mkdir(parents=True)
+    (home / "Research").symlink_to(config / "research")
+    box.refused("a writable research source inside protected config", home, home / "Research")
+
+
 def jobbox_text_cases(case: Case) -> None:
     """`sandbox/jobbox` is an executable POSIX `sh` script that names no /run/user and passes
     shellcheck; without shellcheck on the PATH, a skip line for that check."""
@@ -3697,6 +3730,7 @@ def selftest() -> tuple[int, int]:
         box.make()
         jobbox_link_cases(case, box)
         jobbox_home_cases(case, box)
+        jobbox_alias_cases(case, box)
         jobbox_text_cases(case)
         server_cases(case, root)
         server_path_cases(case, root)
