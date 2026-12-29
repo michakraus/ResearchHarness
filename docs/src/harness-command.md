@@ -525,8 +525,8 @@ harness repos push [SELECTION ...] [--apply] [--no-verify] [--include-topic-bran
 ```
 
 Fetches, then pushes each branch that is ahead of its upstream, one repository at a time. It
-checks each push against the remote ref, as `git ls-remote` reports it, not by the exit status of
-`git push`. It skips a branch with no upstream, and a branch that is also behind its upstream:
+checks both the exit status of `git push` and the remote ref, as `git ls-remote` reports it. It
+skips a branch with no upstream, and a branch that is also behind its upstream:
 pull or rebase it first. It skips a branch that is not the default branch, because a commit on a
 topic branch does not reach the required checks. The dry run names up to three `.jl` files of
 each push.
@@ -786,7 +786,9 @@ harness worktree sweep [--apply]
 ```
 
 Makes or removes a worktree through the worktree hook that `install` puts at
-`~/.claude/hooks/worktree.py`, for a frontend that has no `WorktreeCreate` event, OpenCode and
+`~/.claude/hooks/worktree.py` (or this checkout's `hooks/worktree.py` when a non-Claude frontend
+is installed without `~/.claude/hooks/worktree.py`), for a frontend that has no `WorktreeCreate`
+event, OpenCode and
 oh-my-pi, and for every frontend under `agentbox`, where a `git worktree` command runs inside srt
 and the guard refuses it. The subcommand sends the hook the payload of Claude Code's event on its
 standard input, so the hook decides where the worktree goes and runs the git; under `agentbox`
@@ -1155,8 +1157,11 @@ Then the script chooses the interpreter of the command. The Python environment o
 at `$RESEARCH_HARNESS_PYTHON`, an absolute path, or else at
 `~/.local/share/research-harness/python/`; it is working when its `bin/python` exists and starts.
 
-- With a working environment, the command runs on its `bin/python`. On another interpreter, the
-  script starts itself there with the same arguments, in the same process.
+- With a working environment whose `.harness-sync` stamp matches `uv.lock` (either `dev` or
+  `no-dev`), the command runs on its `bin/python`, or starts itself there with the same arguments,
+  in the same process. Outside a session, a missing or stale stamp re-syncs through `uv` before
+  starting the command, preserving a `dev` stamp. Inside a session, an existing working
+  environment is used as-is without starting `uv`.
 - In a session, where `SANDBOX_RUNTIME` or `CLAUDECODE` is set, with no working environment, the
   command runs on the interpreter that started it, after one line on stderr that names the
   environment and `harness install --apply`; on an interpreter older than 3.14 the script exits
@@ -1447,7 +1452,8 @@ The subcommand `harness update [--apply]`. It works on the checkout that runs it
 is `main` with the upstream `origin/main`. It fetches, prints the new commits and their files,
 and exits 1 when there is one. `--apply` needs a terminal: it shows the whole diff, asks `y/N`,
 merges `--ff-only` and runs `harness install --apply` in a process of its own, from the merged
-checkout. It stops at a detached HEAD, a pinned checkout, at changes to tracked files, and at
+checkout with `RESEARCH_HARNESS_INTERPRETER` cleared so `bin/harness` checks `uv.lock`. It stops
+at a detached HEAD, a pinned checkout, at changes to tracked files, and at
 commits that `origin/main` lacks. The `selftest` runs it on a scratch remote and its clone.
 
 ### `setup.py`
@@ -1682,7 +1688,9 @@ The dry run counts the files that the script would format, from its summary line
 
 The subcommand `harness worktree add <name>`, `harness worktree remove <path>` and `harness
 worktree sweep`, each with `--apply`. It runs the installed hook `~/.claude/hooks/worktree.py`,
-below the home of `HOME`, with `sys.executable`: for `add` and `remove` it writes the JSON payload
+below the home of `HOME` (falling back to the checkout's `hooks/worktree.py` when a non-Claude
+frontend is installed without `~/.claude/hooks/worktree.py`), with `sys.executable`: for `add` and
+`remove` it writes the JSON payload
 of a `WorktreeCreate` or `WorktreeRemove` event to its standard input, and for `sweep` it runs the
 hook as `worktree.py sweep [--apply]` with an empty standard input. It runs no git itself; the
 sweep's logic is the hook's. The hook runs in a session of its own, so

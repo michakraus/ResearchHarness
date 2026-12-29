@@ -546,7 +546,7 @@ def start_cases(case, tmp):
             and len(lines) == 1
             and lines[0] == f"sync --locked --project {REPO} --no-dev | {b.env_dir} | 3.14"
             and (b.env_dir / "bin" / "python").is_file()
-            and stamp.read_text() == install.boot().stamp_text(False)
+            and stamp.read_text() == install.boot().stamp_text(dev=False)
         ),
         f"no environment: one uv sync --locked --no-dev into {b.env_dir} on Python 3.14, the stamp without the dev "
         f"group, then the command: {code}, uv {lines}, {err}",
@@ -606,10 +606,11 @@ def start_cases(case, tmp):
             code == 0
             and out.strip() == str(b.home / "Research" / "Harness")
             and not b.uv_lines()
-            and stamp.read_text() == install.boot().stamp_text(True)
+            and stamp.read_text() == install.boot().stamp_text(dev=True)
             and err == []
         ),
-        f"a working environment with a current dev stamp keeps it without syncing: {code}, uv {b.uv_lines()}, {err}",
+        f"a working environment with a current dev stamp keeps it without syncing: "
+        f"{code}, uv {b.uv_lines()}, {err}",
     )
 
     # A stale uv.lock stamp outside a session triggers uv sync (preserving dev/no-dev); in a
@@ -643,7 +644,7 @@ def start_cases(case, tmp):
             code == 0
             and out.strip() == str(b.home / "Research" / "Harness")
             and len(b.uv_lines()) == 1
-            and stamp.read_text() == install.boot().stamp_text(False)
+            and stamp.read_text() == install.boot().stamp_text(dev=False)
         ),
         f"started on the environment's interpreter with a stale stamp: re-syncs and updates the stamp: "
         f"{code}, uv {b.uv_lines()}, {err}",
@@ -810,7 +811,7 @@ def start_cases(case, tmp):
     clean = {k: v for k, v in os.environ.items() if k not in UNSET}
     synced_dir = pathlib.Path(cast("pathlib.Path", tmp), "marker-synced")
     synced_dir.mkdir()
-    (synced_dir / boot.STAMP).write_text(boot.stamp_text(False))
+    (synced_dir / boot.STAMP).write_text(boot.stamp_text(dev=False))
     with (
         mock.patch.dict(os.environ, {**clean, "RESEARCH_HARNESS_PYTHON": str(synced_dir)}, clear=True),
         mock.patch.object(boot, "interpreter", lambda environment: sys.executable),
@@ -842,7 +843,7 @@ def start_cases(case, tmp):
     # the restarted process exits 2 instead of restarting again.
     b = box()
     (b.env_dir / "bin").mkdir(parents=True)
-    (b.env_dir / install.boot().STAMP).write_text(install.boot().stamp_text(False))
+    (b.env_dir / install.boot().STAMP).write_text(install.boot().stamp_text(dev=False))
     wrapper = b.env_dir / "bin" / "python"
     wrapper.write_text(f"#!/bin/sh\nexec '{sys.executable}' \"$@\"\n")
     wrapper.chmod(0o755)

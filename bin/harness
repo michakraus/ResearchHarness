@@ -164,7 +164,7 @@ def stamp_dev(environment):
 
 def synced_any(environment):
     """Whether the stamp of `environment` names this uv.lock, with or without the dev group."""
-    return synced(environment, False) or synced(environment, True)
+    return synced(environment, dev=False) or synced(environment, dev=True)
 
 
 def platform_of():

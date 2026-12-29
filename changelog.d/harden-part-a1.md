@@ -1,5 +1,5 @@
-- **Fix eight core library, CLI bootstrap, and worktree hook defects.** `harness repos push` now
-  runs `git push` without a 60 s cutoff, resolves the upstream's configured remote and merge ref
+- **Fix eight core library, CLI bootstrap, and worktree hook defects.** `harness repos push` runs
+  `git push` without a 60 s cutoff, resolves the upstream's configured remote and merge ref
   instead of hardcoding `origin`, and requires a zero exit status plus non-empty matching local and
   remote SHAs before reporting success. Non-Claude `[setup]` profiles skip loading `[claude]`
   models when `models.toml` omits `[claude]`, and `harness worktree` falls back to the checkout's

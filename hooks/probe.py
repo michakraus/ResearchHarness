@@ -5100,7 +5100,8 @@ def linked_metadata_cases(report: Callable[[object, str], None]) -> None:
                 why = str(err)
         report(
             "empty" in why and tree.is_dir(),
-            f"remove refuses empty worktree_path {empty!r} from inside a worktree without deleting it: {why!r}",
+            f"remove refuses empty worktree_path {empty!r} from inside a worktree "
+            f"without deleting it: {why!r}",
         )
     # An unreadable .git file returns None from record_of and is classified as orphan in survey.
     unreadable = tree.parent / "Repo-unreadable"
