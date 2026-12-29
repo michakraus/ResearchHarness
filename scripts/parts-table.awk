@@ -51,11 +51,19 @@ function mask(s,   i, c, incode, out) {
     return out
 }
 
+# Split a GFM table row into 1-indexed cells, with or without a trailing "|".
+function split_row(line, arr,   s) {
+    s = mask(line)
+    sub(/^[ \t]*\|/, "", s)
+    sub(/\|[ \t]*$/, "", s)
+    return split(s, arr, "|")
+}
+
 # Read a row as the header of the table that follows, and index it by name.
 function map_header(line,   n, f, i, name) {
     split("", col)
-    n = split(mask(line), f, "|")
-    for (i = 2; i < n; i++) {
+    n = split_row(line, f)
+    for (i = 1; i <= n; i++) {
         name = tolower(clean(f[i]))
         if (name != "") col[name] = i
     }
@@ -85,13 +93,13 @@ mode == "" { next }
 
 # --- table rows ---------------------------------------------------------------
 
-$0 !~ /^[ \t]*\|/                  { next }   # not a table row
-$0 ~ /^[ \t]*\|[ \t:|-]+\|[ \t]*$/ { next }   # the |:--|:--| separator
+$0 !~ /^[ \t]*\|/                        { next }   # not a table row
+$0 ~ /^[ \t]*\|[ \t:|-]*-[ \t:|-]*$/     { next }   # the |:--|:--| separator
 
-have == 0 { map_header($0); next }            # the table's header row
+have == 0 { map_header($0); next }                  # the table's header row
 
 {
-    nf = split(mask($0), fld, "|")
+    nf = split_row($0, fld)
 
     if (mode == "parts") {
         if (!("part" in col)) next

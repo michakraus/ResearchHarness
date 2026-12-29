@@ -1281,7 +1281,12 @@ def groups_cases(check: Check, tmp: pathlib.Path) -> None:
     both = groups_three + 'split = false\nonce = ["slow", "long"]\n'
     ubuntu, full = [UBUNTU_MIN, UBUNTU_1], OTHER_1 + OTHER_MIN
 
-    def want(listed: list[str], test: list[Row], other: list[Row]) -> dict[str, object]:
+    def downgrade_rows(groups: list[str], *, split: bool = True) -> list[dict[str, str]]:
+        return (
+            [{"group": g, "args": g} for g in groups] if split else [{"group": "", "args": " ".join(groups)}]
+        )
+
+    def want(listed: list[dict[str, str]], test: list[Row], other: list[Row]) -> dict[str, object]:
         return {"list": listed, "test": sorted(test, key=str), "other": sorted(other, key=str)}
 
     # the rows of a pull request, which a merge group and a push to a branch write too
@@ -1289,76 +1294,104 @@ def groups_cases(check: Check, tmp: pathlib.Path) -> None:
         (
             "with the groups core and long",
             groups_two,
-            want(two, per_group(ubuntu, two), per_group(OTHER_1, two)),
+            want(downgrade_rows(two), per_group(ubuntu, two), per_group(OTHER_1, two)),
         ),
         (
             'with once = ["long"]',
             once,
             want(
-                three,
+                downgrade_rows(three),
                 per_group([UBUNTU_MIN], ["core", "slow"]) + per_group([UBUNTU_1], three),
                 per_group(OTHER_1, ["core", "slow"]),
             ),
         ),
     )
     for label, (event, ref), text, expected in (
-        ("without a group file", pr, None, want([""], one_job(ubuntu), one_job(OTHER_1))),
+        ("without a group file", pr, None, want(downgrade_rows([""]), one_job(ubuntu), one_job(OTHER_1))),
         *((label, on, text, expected) for on in (pr, main, merge) for label, text, expected in short),
         (
             "without a group file",
             ("push", "refs/heads/master"),
             None,
-            want([""], one_job(ubuntu), one_job(OTHER_1)),
+            want(downgrade_rows([""]), one_job(ubuntu), one_job(OTHER_1)),
         ),
-        ("without a group file", tag, None, want([""], one_job(ubuntu), one_job(full))),
+        ("without a group file", tag, None, want(downgrade_rows([""]), one_job(ubuntu), one_job(full))),
         (
             "with the groups core and long",
             weekly,
             groups_two,
-            want(two, per_group(ubuntu, two), per_group(full, two)),
+            want(downgrade_rows(two), per_group(ubuntu, two), per_group(full, two)),
         ),
-        ("without a group file", hand, None, want([""], one_job(ubuntu), one_job(full))),
-        ("without a group file", merge, None, want([""], one_job(ubuntu), one_job(OTHER_1))),
-        ('with once = ["long"]', tag, once, want(three, per_group(ubuntu, three), per_group(full, three))),
-        ('with once = ["long"]', weekly, once, want(three, per_group(ubuntu, three), per_group(full, three))),
+        ("without a group file", hand, None, want(downgrade_rows([""]), one_job(ubuntu), one_job(full))),
+        ("without a group file", merge, None, want(downgrade_rows([""]), one_job(ubuntu), one_job(OTHER_1))),
+        (
+            'with once = ["long"]',
+            tag,
+            once,
+            want(downgrade_rows(three), per_group(ubuntu, three), per_group(full, three)),
+        ),
+        (
+            'with once = ["long"]',
+            weekly,
+            once,
+            want(downgrade_rows(three), per_group(ubuntu, three), per_group(full, three)),
+        ),
         (
             "with once = []",
             pr,
             groups_three + "once = []\n",
-            want(three, per_group(ubuntu, three), per_group(OTHER_1, three)),
+            want(downgrade_rows(three), per_group(ubuntu, three), per_group(OTHER_1, three)),
         ),
-        ("with split = false", pr, split, want([""], one_job(ubuntu, all3), one_job(OTHER_1, all3))),
-        ("with split = false", weekly, split, want([""], one_job(ubuntu, all3), one_job(full, all3))),
+        (
+            "with split = false",
+            pr,
+            split,
+            want(downgrade_rows(three, split=False), one_job(ubuntu, all3), one_job(OTHER_1, all3)),
+        ),
+        (
+            "with split = false",
+            weekly,
+            split,
+            want(downgrade_rows(three, split=False), one_job(ubuntu, all3), one_job(full, all3)),
+        ),
         (
             "with split = true",
             pr,
             groups_two + "split = true\n",
-            want(two, per_group(ubuntu, two), per_group(OTHER_1, two)),
+            want(downgrade_rows(two), per_group(ubuntu, two), per_group(OTHER_1, two)),
         ),
         (
             'with split = false and once = ["slow", "long"]',
             pr,
             both,
-            want([""], one_job([UBUNTU_MIN], "core") + one_job([UBUNTU_1], all3), one_job(OTHER_1, "core")),
+            want(
+                downgrade_rows(three, split=False),
+                one_job([UBUNTU_MIN], "core") + one_job([UBUNTU_1], all3),
+                one_job(OTHER_1, "core"),
+            ),
         ),
         (
             'with split = false and once = ["slow", "long"]',
             merge,
             both,
-            want([""], one_job([UBUNTU_MIN], "core") + one_job([UBUNTU_1], all3), one_job(OTHER_1, "core")),
+            want(
+                downgrade_rows(three, split=False),
+                one_job([UBUNTU_MIN], "core") + one_job([UBUNTU_1], all3),
+                one_job(OTHER_1, "core"),
+            ),
         ),
         (
             'with split = false and once = ["slow", "long"]',
             hand,
             both,
-            want([""], one_job(ubuntu, all3), one_job(full, all3)),
+            want(downgrade_rows(three, split=False), one_job(ubuntu, all3), one_job(full, all3)),
         ),
         (
             'with split = false and once = ["long"]',
             pr,
             split + 'once = ["long"]\n',
             want(
-                [""],
+                downgrade_rows(three, split=False),
                 one_job([UBUNTU_MIN], "core slow") + one_job([UBUNTU_1], all3),
                 one_job(OTHER_1, "core slow"),
             ),
@@ -1416,7 +1449,7 @@ def downgrade_cases(check: Check) -> None:
     check(
         job.get("needs") == "groups"
         and job.get("continue-on-error") is True
-        and matrix(job) == {"group": GROUPS_LIST}
+        and matrix(job) == {"include": GROUPS_LIST}
         and env
         == {
             "JULIA_NUM_THREADS": JULIA_THREADS,
@@ -1432,7 +1465,7 @@ def downgrade_cases(check: Check) -> None:
             "check_bounds": "auto",
             "allow_reresolve": False,
             "force_latest_compatible_version": False,
-            "test_args": "${{ matrix.group }}",
+            "test_args": "${{ matrix.args }}",
         },
         f"the downgrade job runs each group at the lower bounds of both projects, as information -> "
         f"{ {k: job.get(k) for k in ('needs', 'continue-on-error')} }, {matrix(job)}, {env}, {setup}, "
