@@ -595,9 +595,11 @@ def context_providers(models: profile_module.ModelTables) -> dict[str, Any]:
 # The install
 
 
-def destination():
+def destination(home: pathlib.Path | None = None) -> pathlib.Path:
     """OpenCode's configuration directory: $OPENCODE_CONFIG_DIR, else ~/.config/opencode."""
-    return pathlib.Path(os.environ.get("OPENCODE_CONFIG_DIR") or pathlib.Path.home() / ".config" / "opencode")
+    return pathlib.Path(
+        os.environ.get("OPENCODE_CONFIG_DIR") or (home or pathlib.Path.home()) / ".config" / "opencode"
+    )
 
 
 def literal_secret(path):

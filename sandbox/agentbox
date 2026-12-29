@@ -16,6 +16,8 @@
 #   claude     --settings ~/.config/research-harness/sandbox/claude-inner-off.json, which turns
 #              Claude Code's own sandbox off: a sandbox inside srt's fails
 #   opencode   --standalone, so that its server is a child inside srt, not a shared background one;
+#              when OPENCODE_CONFIG_DIR is set, it must resolve to the protected directory recorded
+#              by harness install, and OpenCode receives that absolute path;
 #              after the first argument where that argument does not start with -, since OpenCode
 #              takes the flag after a subcommand (opencode run --standalone …) and after a
 #              directory, and refuses it before a subcommand. A subcommand without the flag, such
@@ -142,9 +144,8 @@
 # variables, GLAB_CONFIG_DIR, GH_CONFIG_DIR, AGENTBOX_BROKER, AGENTBOX_BROKER_TOKEN,
 # AGENTBOX_SETTINGS, GIT_TERMINAL_PROMPT, GITLAB_HOST, GITLAB_TOKEN, GIT_CONFIG_COUNT,
 # GIT_CONFIG_KEY_<i>, GIT_CONFIG_VALUE_<i>, AGENTBOX_GITHUB_TOKENS and the variables of the key
-# list, AGENTBOX_KEY_<NAME>, so that every other variable of the caller but GITLAB_ACCESS_TOKEN
-# and OAUTH_TOKEN, which it removes, reaches the program unchanged; each value is a positional
-# parameter. It exits 2 with one line on stderr, and
+# list, AGENTBOX_KEY_<NAME>, except for the OpenCode directory check above. GITLAB_ACCESS_TOKEN
+# and OAUTH_TOKEN are removed. It exits 2 with one line on stderr, and
 # starts nothing, when no frontend or an unknown one is named, when AGENTBOX is set, when srt or a
 # settings file is missing, when the program is not on the PATH without the cmux shims, when what
 # `command -v` gives does not start with / (a function that /bin/sh imports, or, where /bin/sh is
@@ -621,6 +622,22 @@ claude)
 opencode)
     shift
     check opencode opencode "$@"
+    if [ -n "${OPENCODE_CONFIG_DIR:-}" ]; then
+        # Use the path that the installed profile protects, even when launched through an alias.
+        case $OPENCODE_CONFIG_DIR in
+        /*) config_dir=$OPENCODE_CONFIG_DIR ;;
+        *) config_dir=./$OPENCODE_CONFIG_DIR ;;
+        esac
+        config_dir=$(CDPATH='' cd -P -- "$config_dir" 2>/dev/null && pwd -P) ||
+            refuse "OPENCODE_CONFIG_DIR is not an accessible directory"
+        installed_dir=
+        dir_record=$HOME/.config/research-harness/sandbox/opencode.config-dir
+        if [ ! -f "$dir_record" ] || ! IFS= read -r installed_dir < "$dir_record" ||
+            [ "$config_dir" != "$installed_dir" ]; then
+            refuse "OPENCODE_CONFIG_DIR differs from the protected installation; run harness install --apply with this OPENCODE_CONFIG_DIR"
+        fi
+        export OPENCODE_CONFIG_DIR="$installed_dir"
+    fi
     caches
     forge
     keys opencode
