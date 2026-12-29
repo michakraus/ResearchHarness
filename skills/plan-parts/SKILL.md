@@ -224,13 +224,13 @@ stays scannable, and a done-condition that fits in a cell is usually too weak.
    with no range gives the critics a new input in every round.
 2. **Decided at the edges** — what the code does at each edge the part reaches, from the checklist
    for its kind under `~/.claude/skills/build-part/edges/` (indexed in
-   `~/.claude/skills/build-part/edges.md`): for a numerical method `NaN` and `Inf`,
-   a zero input, an empty or one-element case, a zero-width interval, both ends of the clause's
-   range, the other precision, a device array. Every part whose code takes numbers also
-   decides the first two classes of *Every part whose code takes numbers* there: non-concrete element
-   types, and non-finite inputs, empty inputs and the ends of the range. Outside the range, decide
-   only the behaviour on `NaN` and `Inf`; a zero, an empty and a one-element input stay edges to
-   decide, whatever the range. One line per edge, with the answer.
+   `~/.claude/skills/build-part/edges.md`): for a numerical method `NaN` and `Inf`, a zero input,
+   an empty or one-element case, a zero-width interval, both ends of the clause's range, the other
+   precision, a device array. Every part whose code takes numbers also decides the first two
+   classes of *Every part whose code takes numbers* in `~/.claude/skills/build-part/edges.md`:
+   non-concrete element types, and non-finite inputs, empty inputs and the ends of the range.
+   Outside the range, decide only the behaviour on `NaN` and `Inf`; a zero, an empty and a
+   one-element input stay edges to decide, whatever the range. One line per edge, with the answer.
    **An edge left open is found by a critic, one per round, as a new blocking defect**, and the
    loop does not converge until someone decides it. An edge you cannot decide makes the part
    `decision`. A part whose code predicts what another tool reads or does also takes the edges of

@@ -1389,12 +1389,15 @@ PLAN_PARTS = "skills/plan-parts/SKILL.md"
 EDGE_CATALOGUE = "skills/build-part/edges.md"
 EDGE_LIST_LIMIT = 8192
 EDGE_KINDS_HEADING = "## Kinds of part"
+EDGE_INDEX_HEADER = re.compile(r"^\|(?:\s*[^|`\s][^|`]*\|){4}$")
+EDGE_INDEX_SEPARATOR = re.compile(r"^\|(?:\s*:?-{1,}:?\s*\|){4}$")
 EDGE_INDEX_ROW = re.compile(
     r"^\|\s*[^|]+\|\s*`([A-Z]{2})`\s*\|\s*`(edges/[a-z0-9-]+\.md)`\s*\|\s*"
     r"`(edges/[a-z0-9-]+-evidence\.md)`\s*\|$"
 )
-EDGE_CHECKLIST_BULLET = re.compile(r"^- \[([A-Z]{2})-(\d{2,3})\] \S")
-EDGE_EVIDENCE_BULLET = re.compile(r"^- \*\*\[([A-Z]{2})-(\d{2,3})\]\*\* \S")
+EDGE_CHECKLIST_BULLET = re.compile(r"^- \[([A-Z]{2})-([0-9]{2,3})\] \S")
+EDGE_EVIDENCE_BULLET = re.compile(r"^- \*\*\[([A-Z]{2})-([0-9]{2,3})\]\*\* \S")
+EDGE_UNSUPPORTED_BULLET = re.compile(r"^(?:[ \t]+[-*+][ \t]|[*+][ \t]|-\t)")
 EVIDENCE_RULES = "skills/build-part/evidence.md"
 WHOLE = "the file"
 HEAD = "the head"
@@ -2077,23 +2080,59 @@ def builder_text_fixture(check: Callable[[object, str], None], tmp: pathlib.Path
     )
 
 
+def _edge_index_section(text: str) -> tuple[list[str] | None, list[str]]:
+    """Locate the `## Kinds of part` section lines, tolerating CRLF and rejecting duplicates."""
+    lines = text.splitlines()
+    heading_indices = [i for i, line in enumerate(lines) if line.rstrip() == EDGE_KINDS_HEADING]
+    if not heading_indices:
+        return None, [f"{EDGE_CATALOGUE}: missing {EDGE_KINDS_HEADING} section"]
+    problems: list[str] = []
+    if len(heading_indices) > 1:
+        problems.append(f"{EDGE_CATALOGUE}: duplicate {EDGE_KINDS_HEADING} section")
+    section_lines: list[str] = []
+    for line in lines[heading_indices[0] + 1 :]:
+        if line.startswith("## "):
+            break
+        section_lines.append(line)
+    return section_lines, problems
+
+
+def _edge_index_table_frame(table_lines: list[str]) -> list[str]:
+    """Validate the header and Markdown separator rows of the index table."""
+    if not table_lines:
+        return []
+    problems: list[str] = []
+    if (
+        EDGE_INDEX_HEADER.match(table_lines[0]) is None
+        or EDGE_INDEX_SEPARATOR.match(table_lines[0]) is not None
+    ):
+        problems.append(f"{EDGE_CATALOGUE}: malformed index table header {table_lines[0]!r}")
+    if len(table_lines) < 2 or EDGE_INDEX_SEPARATOR.match(table_lines[1]) is None:
+        sep = table_lines[1] if len(table_lines) >= 2 else "<missing>"
+        problems.append(f"{EDGE_CATALOGUE}: malformed index table separator {sep!r}")
+    return problems
+
+
 def _edge_index_rows(text: str) -> tuple[list[tuple[str, str, str]], list[str]]:
     """Parse the `## Kinds of part` table of `skills/build-part/edges.md` into
     `(prefix, checklist_rel, evidence_rel)` rows and any structural problems."""
-    section = text.partition(f"\n{EDGE_KINDS_HEADING}\n")[2].partition("\n## ")[0]
-    if not section.strip():
-        return [], [f"{EDGE_CATALOGUE}: missing {EDGE_KINDS_HEADING} section"]
+    section_lines, problems = _edge_index_section(text)
+    if section_lines is None:
+        return [], problems
     rows: list[tuple[str, str, str]] = []
-    problems: list[str] = []
     seen_prefixes: set[str] = set()
     seen_paths: set[str] = set()
-    table_lines = [line.strip() for line in section.splitlines() if line.strip().startswith("|")]
+    table_lines = [line.strip() for line in section_lines if line.strip().startswith("|")]
+    problems.extend(_edge_index_table_frame(table_lines))
     for line in table_lines[2:]:
         m = EDGE_INDEX_ROW.match(line)
         if m is None:
             problems.append(f"{EDGE_CATALOGUE}: malformed index row {line!r}")
             continue
         prefix, checklist_rel, evidence_rel = m.group(1), m.group(2), m.group(3)
+        if checklist_rel.endswith("-evidence.md"):
+            problems.append(f"{EDGE_CATALOGUE}: checklist path {checklist_rel} cannot end in -evidence.md")
+            continue
         expected_ev = f"{checklist_rel.removesuffix('.md')}-evidence.md"
         if evidence_rel != expected_ev:
             problems.append(
@@ -2112,14 +2151,16 @@ def _edge_index_rows(text: str) -> tuple[list[tuple[str, str, str]], list[str]]:
 
 
 def _edge_bullets(text: str, rel: str, prefix: str, pattern: re.Pattern[str]) -> tuple[list[str], list[str]]:
-    """Extract ordered entry IDs from top-level bullets in `text`, reporting missing IDs, wrong
-    prefixes, duplicate IDs, and empty files."""
+    """Extract ordered entry IDs from top-level bullets in `text`, reporting unsupported bullet
+    forms, missing or zero IDs, wrong prefixes, duplicate IDs, and empty files."""
     ids: list[str] = []
     seen: set[str] = set()
     problems: list[str] = []
     bullet_count = 0
     for line in text.splitlines():
         if not line.startswith("- "):
+            if EDGE_UNSUPPORTED_BULLET.match(line):
+                problems.append(f"{rel}: unsupported bullet syntax: {line[:60]!r}")
             continue
         bullet_count += 1
         m = pattern.match(line)
@@ -2130,6 +2171,9 @@ def _edge_bullets(text: str, rel: str, prefix: str, pattern: re.Pattern[str]) ->
         entry_id = f"{bullet_prefix}-{number}"
         if bullet_prefix != prefix:
             problems.append(f"{rel}: bullet ID {entry_id} has wrong prefix (expected {prefix})")
+            continue
+        if int(number) == 0:
+            problems.append(f"{rel}: bullet ID {entry_id} must start at 01")
             continue
         if entry_id in seen:
             problems.append(f"{rel}: duplicate ID {entry_id}")
@@ -2142,11 +2186,14 @@ def _edge_bullets(text: str, rel: str, prefix: str, pattern: re.Pattern[str]) ->
 
 
 def _read_edge_file(path: pathlib.Path, rel: str, *, enforce_limit: bool) -> tuple[str | None, list[str]]:
-    """Read an edge catalogue file as UTF-8 bytes, checking existence, optional byte-size cap, and
-    UTF-8 validity."""
+    """Read an edge catalogue file as UTF-8 bytes, checking existence, readability, optional
+    byte-size cap, and UTF-8 validity."""
     if not path.is_file():
         return None, [f"{rel}: missing file"]
-    raw = path.read_bytes()
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        return None, [f"{rel}: cannot read file ({exc})"]
     problems: list[str] = []
     if enforce_limit and len(raw) > EDGE_LIST_LIMIT:
         problems.append(f"{rel}: {len(raw)} bytes exceeds {EDGE_LIST_LIMIT}")
@@ -2202,7 +2249,7 @@ def edge_catalogue(root: pathlib.Path) -> list[str]:
     indexed = {rel for _, c_rel, e_rel in rows for rel in (c_rel, e_rel)}
     for entry in sorted(edges_dir.iterdir()):
         rel = f"edges/{entry.name}"
-        if not entry.is_file() or rel not in indexed:
+        if rel not in indexed:
             problems.append(f"skills/build-part/{rel}: unlisted orphan in edges/")
     for prefix, checklist_rel, evidence_rel in rows:
         problems.extend(_edge_pair_problems(base_dir, prefix, checklist_rel, evidence_rel))
@@ -2338,6 +2385,25 @@ def _edge_catalogue_structure_cases(check: Callable[[object, str], None], tmp: p
             "# S\n\n- **[SM-02]** b\n- **[SM-01]** a\n",
             "ID order differs",
         ),
+        (
+            "arabic-digits-cl",
+            "# S\n\n- [SM-\u0660\u0661] arabic\n",
+            None,
+            "lacks valid",
+        ),
+        (
+            "arabic-digits-ev",
+            "# S\n\n- [SM-01] ok\n",
+            "# S\n\n- **[SM-\u0660\u0661]** arabic\n",
+            "lacks valid",
+        ),
+        ("zero-id-2", "# S\n\n- [SM-00] zero\n", "# S\n\n- **[SM-00]** zero\n", "must start at 01"),
+        ("zero-id-3", "# S\n\n- [SM-000] zero\n", "# S\n\n- **[SM-000]** zero\n", "must start at 01"),
+        ("plus-bullet-cl", "# S\n\n- [SM-01] ok\n+ [SM-02] extra\n", None, "unsupported bullet"),
+        ("star-bullet-cl", "# S\n\n- [SM-01] ok\n* second edge\n", None, "unsupported bullet"),
+        ("star-bullet-ev", None, "# S\n\n- **[SM-01]** ok\n* **[SM-02]** second\n", "unsupported bullet"),
+        ("nested-bullet-cl", "# S\n\n- [SM-01] ok\n  - nested unid\n", None, "unsupported bullet"),
+        ("tab-bullet-cl", "# S\n\n- [SM-01] ok\n-\t[SM-02] tab\n", None, "unsupported bullet"),
     )
     for name, cl, ev, needle in defect_cases:
         case_root = tmp / name
@@ -2352,7 +2418,99 @@ def _edge_catalogue_structure_cases(check: Callable[[object, str], None], tmp: p
     probs = edge_catalogue(r_utf8)
     check(any("invalid UTF-8" in p for p in probs), f"non-UTF-8 checklist fails -> {probs}")
 
+    # Directory colliding with an indexed filename reports missing file, not orphan
+    r_dir_cl = tmp / "dir-as-cl"
+    _write_edge_fixture(r_dir_cl)
+    cl_dir = r_dir_cl / "skills" / "build-part" / "edges" / "sample.md"
+    cl_dir.unlink()
+    cl_dir.mkdir()
+    probs = edge_catalogue(r_dir_cl)
+    check(
+        any("missing file" in p for p in probs) and not any("orphan" in p for p in probs),
+        f"directory at indexed checklist path reports missing file -> {probs}",
+    )
+
+    # Unreadable checklist reports an I/O error cleanly instead of raising PermissionError
+    r_unreadable = tmp / "unreadable-cl"
+    _write_edge_fixture(r_unreadable)
+    cl_unreadable = r_unreadable / "skills" / "build-part" / "edges" / "sample.md"
+    cl_unreadable.chmod(0)
+    try:
+        if not os.access(cl_unreadable, os.R_OK):
+            probs = edge_catalogue(r_unreadable)
+            check(any("cannot read file" in p for p in probs), f"unreadable checklist fails -> {probs}")
+    finally:
+        cl_unreadable.chmod(0o644)
+
     _edge_catalogue_index_cases(check, tmp)
+
+
+def _edge_catalogue_index_edge_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """CRLF, heading-placement, and `-evidence.md` checklist-path cases for `edge_catalogue`."""
+    crlf_valid = (
+        "# The edge catalogue\r\n\r\n"
+        f"{EDGE_KINDS_HEADING}\r\n\r\n"
+        "| kind of part | prefix | checklist | evidence |\r\n"
+        "|:--|:--|:--|:--|\r\n"
+        "| Sample kind | `SM` | `edges/sample.md` | `edges/sample-evidence.md` |\r\n"
+    )
+    r_crlf = tmp / "crlf-valid"
+    _write_edge_fixture(r_crlf, index_text="")
+    (r_crlf / "skills" / "build-part" / "edges.md").write_bytes(crlf_valid.encode("utf-8"))
+    probs = edge_catalogue(r_crlf)
+    check(not probs, f"CRLF index passes -> {probs or 'holds'}")
+
+    crlf_pad = crlf_valid + ("\r\n" * 10)
+    crlf_over = _pad_to_bytes(crlf_pad, EDGE_LIST_LIMIT + 1)
+    r_crlf_over = tmp / "crlf-over"
+    _write_edge_fixture(r_crlf_over, index_text="")
+    (r_crlf_over / "skills" / "build-part" / "edges.md").write_bytes(crlf_over.encode("utf-8"))
+    probs = edge_catalogue(r_crlf_over)
+    check(
+        any(f"exceeds {EDGE_LIST_LIMIT}" in p for p in probs),
+        f"CRLF index 8193 raw bytes fails -> {probs}",
+    )
+
+    line1_idx = (
+        f"{EDGE_KINDS_HEADING}\n\n"
+        "| kind | prefix | checklist | evidence |\n"
+        "|:--|:--|:--|:--|\n"
+        "| Sample | `SM` | `edges/sample.md` | `edges/sample-evidence.md` |\n"
+    )
+    r_line1 = tmp / "kinds-line-1"
+    _write_edge_fixture(r_line1, index_text=line1_idx)
+    probs = edge_catalogue(r_line1)
+    check(not probs, f"heading on line 1 passes -> {probs or 'holds'}")
+
+    after_idx = f"{line1_idx}\n## Notes\n\n| note | value |\n|:--|:--|\n| foo | bar |\n"
+    r_after = tmp / "section-after-kinds"
+    _write_edge_fixture(r_after, index_text=after_idx)
+    probs = edge_catalogue(r_after)
+    check(not probs, f"later section table after Kinds passes -> {probs or 'holds'}")
+
+    # Checklist path ending in -evidence.md fails even when both files exist
+    r_ev_as_cl = tmp / "ev-as-cl"
+    _write_edge_fixture(
+        r_ev_as_cl,
+        index_text=(
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n"
+            "| kind | prefix | checklist | evidence |\n"
+            "|:--|:--|:--|:--|\n"
+            "| Sample | `SM` | `edges/sample-evidence.md` | `edges/sample-evidence-evidence.md` |\n"
+        ),
+    )
+    (r_ev_as_cl / "skills" / "build-part" / "edges" / "sample.md").unlink()
+    (r_ev_as_cl / "skills" / "build-part" / "edges" / "sample-evidence.md").write_text(
+        "# S\n\n- [SM-01] a\n", encoding="utf-8"
+    )
+    (r_ev_as_cl / "skills" / "build-part" / "edges" / "sample-evidence-evidence.md").write_text(
+        "# S\n\n- **[SM-01]** a\n", encoding="utf-8"
+    )
+    probs = edge_catalogue(r_ev_as_cl)
+    check(
+        any("cannot end in -evidence.md" in p for p in probs),
+        f"checklist path ending in -evidence.md fails -> {probs}",
+    )
 
 
 def _edge_catalogue_index_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
@@ -2375,12 +2533,69 @@ def _edge_catalogue_index_cases(check: Callable[[object, str], None], tmp: pathl
     probs = edge_catalogue(r_subdir)
     check(any("orphan" in p for p in probs), f"subdirectory in edges/ fails -> {probs}")
 
+    _edge_catalogue_index_edge_cases(check, tmp)
+
+    # Missing ## Kinds of part section stops before emitting "lists no kinds"
+    r_nosec = tmp / "no-kinds-sec"
+    _write_edge_fixture(r_nosec, index_text="# Cat\n\nNo section.\n")
+    probs = edge_catalogue(r_nosec)
+    check(
+        any("missing ## Kinds of part" in p for p in probs) and not any("lists no kinds" in p for p in probs),
+        f"missing Kinds section reports missing section only -> {probs}",
+    )
+
     # Index table defects
     hdr = f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n"
     idx_cases = (
-        ("no-kinds-sec", "# Cat\n\nNo section.\n", "missing ## Kinds of part"),
+        ("heading-no-tbl", f"# Cat\n\n{EDGE_KINDS_HEADING}\n\nNo table yet.\n", "lists no kinds"),
         ("empty-kinds-tbl", hdr, "lists no kinds"),
         ("malformed-row", f"{hdr}| Bad | `SM` | `edges/sample.md` |\n", "malformed index row"),
+        (
+            "bad-sep-text",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n"
+            "| kind | prefix | checklist | evidence |\n"
+            "| not a delimiter |\n"
+            "| Sample | `SM` | `edges/sample.md` | `edges/sample-evidence.md` |\n",
+            "malformed index table separator",
+        ),
+        (
+            "data-in-sep-slot",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n"
+            "| kind | prefix | checklist | evidence |\n"
+            "| Bad | `ZZ` | `edges/bad.md` | `edges/bad-evidence.md` |\n"
+            "| Sample | `SM` | `edges/sample.md` | `edges/sample-evidence.md` |\n",
+            "malformed index table separator",
+        ),
+        (
+            "bad-header-data",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n"
+            "| Bad | `ZZ` | `edges/bad.md` | `edges/bad-evidence.md` |\n"
+            "|:--|:--|:--|:--|\n"
+            "| Sample | `SM` | `edges/sample.md` | `edges/sample-evidence.md` |\n",
+            "malformed index table header",
+        ),
+        (
+            "sep-in-header-slot",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n"
+            "|:--|:--|:--|:--|\n"
+            "|:--|:--|:--|:--|\n"
+            "| Sample | `SM` | `edges/sample.md` | `edges/sample-evidence.md` |\n",
+            "malformed index table header",
+        ),
+        (
+            "header-only-tbl",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n| kind | prefix | checklist | evidence |\n",
+            "malformed index table separator",
+        ),
+        (
+            "dup-kinds-sec",
+            f"{hdr}| Sample | `SM` | `edges/sample.md` | `edges/sample-evidence.md` |\n\n"
+            f"{EDGE_KINDS_HEADING}\n\n"
+            "| kind | prefix | checklist | evidence |\n"
+            "|:--|:--|:--|:--|\n"
+            "| Stray | `ZZ` | `edges/stray.md` | `edges/stray-evidence.md` |\n",
+            "duplicate ## Kinds of part",
+        ),
         (
             "partner-mismatch",
             f"{hdr}| Sample | `SM` | `edges/sample.md` | `edges/other-evidence.md` |\n",
