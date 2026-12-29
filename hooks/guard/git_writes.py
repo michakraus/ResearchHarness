@@ -611,13 +611,9 @@ def repository_of(words: list[str], directory: str | None) -> str | None:
 
 
 def positional(arguments: list[str]) -> list[str]:
-    """The arguments of a `git push` that are neither an option nor the value of one (`valued`):
+    """The arguments of a `git push` that are neither an option nor the value of one:
     the remote and the refspecs."""
-    return [
-        argument
-        for index, argument in enumerate(arguments)
-        if not argument.startswith("-") and (index == 0 or not valued(arguments[index - 1]))
-    ]
+    return push_arguments(arguments)[1]
 
 
 def default_target(arguments: list[str], defaults: frozenset[str]) -> str | None:
@@ -743,19 +739,43 @@ def writes(
             yield "push", index, at + 1
 
 
-def valued(word: str) -> bool:
-    """True when `git push` takes the word after `word` as the value of an option: an option of
-    VALUED or a prefix of one, or a cluster of short options that ends in `-o`."""
+def push_option_width(word: str) -> int:
+    """Zero for a positional word or the `--` delimiter; otherwise the size of the option.
+
+    A required value occupies another word unless attached to the option. Optional values
+    (such as for `--force-with-lease`) must be attached.
+    """
+    if word in ("-", "--") or not word.startswith("-"):
+        return 0
     if word.startswith("--"):
-        return len(word) > len("--") and any(name.startswith(word) for name in VALUED)
-    return SHORT_VALUED.fullmatch(word) is not None
+        return 1 + any(name.startswith(word) for name in VALUED)
+    return 1 + (SHORT_VALUED.fullmatch(word) is not None)
+
+
+def push_arguments(arguments: list[str]) -> tuple[list[str], list[str]]:
+    """Separate options from the remote and refspecs, consuming each option value once."""
+    options: list[str] = []
+    named: list[str] = []
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        if word == "--":
+            named.extend(arguments[index + 1 :])
+            break
+        width = push_option_width(word)
+        if width:
+            options.append(word)
+        else:
+            named.append(word)
+        index += width or 1
+    return options, named
 
 
 def unnamed_target(arguments: list[str]) -> str | None:
     """The argument through which a lease push with `arguments` can reach a branch that it does not
     name, or None: no refspec after the remote (the text "no refspec"), as with `--all` or
     `--mirror`; or a refspec whose target is `HEAD`, `@` or empty, or that holds a glob, a brace,
-    `$` or a backtick. The value of an option, as `valued` finds it, is no refspec."""
+    `$` or a backtick. The value of an option, as `push_arguments` finds it, is no refspec."""
     named = positional(arguments)
     if len(named) < len(("remote", "refspec")):
         return "no refspec"
