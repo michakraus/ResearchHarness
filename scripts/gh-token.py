@@ -4,7 +4,7 @@
 
     gh <the arguments of gh>
 
-gh reads one token per host, from GH_TOKEN, then GITHUB_TOKEN, then its stored login. This wrapper
+For github.com, gh reads GH_TOKEN, then GITHUB_TOKEN, then its stored login. This wrapper
 finds the owner of the repository that the command acts on, in this order:
 
 1. the command's own argument. For `gh api`, the first argument that starts with `repos/`, `orgs/`
@@ -45,11 +45,11 @@ to gh, and the wrapper waits for it.
 
 A host other than github.com gets no token: in `--hostname` (any command, any argument, also after
 a `--`), in a non-empty GH_HOST, in the command's own argument, in `-R` or in GH_REPO; an `origin`
-of another host names no owner. With no token, it removes GH_TOKEN and GITHUB_TOKEN and sets
-GH_CONFIG_DIR to a new empty directory, so that gh reads no stored login either, and removes that
-directory when gh ends. With a token, the caller's GH_CONFIG_DIR stays. A host other than
-github.com in `--hostname` or GH_HOST comes first: then the wrapper reads no owner and refuses
-nothing.
+of another host names no owner. With no token, it removes GH_TOKEN, GITHUB_TOKEN,
+GH_ENTERPRISE_TOKEN and GITHUB_ENTERPRISE_TOKEN and sets GH_CONFIG_DIR to a new empty directory,
+so that gh reads no stored login either, and removes that directory when gh ends. With a token,
+the caller's GH_CONFIG_DIR stays. A host other than github.com in `--hostname` or GH_HOST comes
+first: then the wrapper reads no owner and refuses nothing.
 
 It exits 2 with one line on stderr, and runs nothing, on the refusal above, on a store file that it
 cannot read or whose line holds no password, on an item of AGENTBOX_GITHUB_TOKENS that is not
@@ -346,7 +346,8 @@ def main(args: list[str]) -> None:
     if found is not None:
         env["GH_TOKEN"] = found
         sys.exit(run(program, args, env))
-    env.pop("GH_TOKEN", None)
+    for name in ("GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
+        env.pop(name, None)
     with tempfile.TemporaryDirectory(prefix="gh-token.") as config:
         env["GH_CONFIG_DIR"] = config
         status = run(program, args, env)
