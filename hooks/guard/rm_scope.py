@@ -555,11 +555,13 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
                 continue
             local = not elsewhere and all(in_worktree(git_directory(here, directories)) for here in cwds)
             if subcommand == "rm" and (not local or git_rm_forced(arguments)):
-                return Verdict(
+                unknown = unknown or Verdict(
                     "ask", "`git rm` outside a worktree, with --force, or aimed at another repository."
                 )
             if subcommand == "merge" and not local and git_merge_asks(arguments):
-                return Verdict("ask", "`git merge` outside a worktree, or aimed at another repository.")
+                unknown = unknown or Verdict(
+                    "ask", "`git merge` outside a worktree, or aimed at another repository."
+                )
     note(reached, cwds)
     return unknown or PASS
 

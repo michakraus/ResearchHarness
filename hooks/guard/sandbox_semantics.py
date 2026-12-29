@@ -29,6 +29,7 @@ from pathlib import Path
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .paths import Place, place, work_tree
 from .shell import (
+    REDIRECTION,
     SEGMENT,
     SEPARATORS,
     Flow,
@@ -241,8 +242,8 @@ def head_word(text: str) -> Head:
     return (None, []) if found is None else part_head(found)
 
 
-def git_subcommand(arguments: list[str]) -> str | None:
-    """The subcommand of a `git` invocation, or None."""
+def git_subcommand_at(arguments: list[str]) -> tuple[str, int] | None:
+    """(subcommand, index) of a `git` invocation, or None."""
     index = 0
     while index < len(arguments):
         token = arguments[index]
@@ -252,8 +253,14 @@ def git_subcommand(arguments: list[str]) -> str | None:
         if token.startswith("-"):
             index += 1
             continue
-        return token
+        return token, index
     return None
+
+
+def git_subcommand(arguments: list[str]) -> str | None:
+    """The subcommand of a `git` invocation, or None."""
+    found = git_subcommand_at(arguments)
+    return None if found is None else found[0]
 
 
 def path_screened(heads: list[Head]) -> tuple[str, str] | None:
@@ -261,16 +268,20 @@ def path_screened(heads: list[Head]) -> tuple[str, str] | None:
     for head, arguments in heads:
         if head != "git":
             continue
-        sub = git_subcommand(arguments)
-        if sub is None:
+        found_sub = git_subcommand_at(arguments)
+        if found_sub is None:
             continue
-        rest = arguments[arguments.index(sub) + 1 :]
-        action = next((token for token in rest if not token.startswith("-")), None)
+        sub, sub_index = found_sub
+        rest = arguments[sub_index + 1 :]
+        action_at = next(
+            ((index, token) for index, token in enumerate(rest) if not token.startswith("-")), None
+        )
+        action = None if action_at is None else action_at[1]
         if (sub, None) in PATH_SCREENED:
             found = "git " + sub
-        elif (sub, action) in PATH_SCREENED and action is not None:
+        elif (sub, action) in PATH_SCREENED and action_at is not None:
             found = f"git {sub} {action}"
-            rest = rest[rest.index(action) + 1 :]
+            rest = rest[action_at[0] + 1 :]
         else:
             continue
         if "--bare" in rest or "--mirror" in rest:
@@ -353,10 +364,11 @@ def in_work_tree(
             continue
         if head != "git":
             continue
-        sub = git_subcommand(arguments)
-        if sub not in ("init", "clone"):
+        found_sub = git_subcommand_at(arguments)
+        if found_sub is None or found_sub[0] not in ("init", "clone"):
             continue
-        rest = arguments[arguments.index(sub) + 1 :]
+        sub, sub_index = found_sub
+        rest = arguments[sub_index + 1 :]
         operands = [token for token in rest if not token.startswith("-")]
         target = expanded(operands[-1]) if operands else "."
         for here in cwds:
@@ -414,15 +426,24 @@ def parts(tokens: Tokens) -> tuple[list[list[str]], bool]:
     result: list[list[str]] = []
     current: list[str] = []
     redirected = False
+    skip = False
     for index, (kind, token) in enumerate(tokens):
         if kind == "word":
-            current.append(token)
+            if skip:
+                skip = False
+            else:
+                current.append(token)
             continue
+        skip = False
         bare = token.replace("(", "").replace(")", "")
         if "<" in bare or ">" in bare:
-            target = tokens[index + 1][1] if index + 1 < len(tokens) else ""
+            target = (
+                tokens[index + 1][1] if index + 1 < len(tokens) and tokens[index + 1][0] == "word" else ""
+            )
             if not (bare in (">&", "<&") and (target.isdigit() or target == "-")):
                 redirected = True
+            if REDIRECTION.fullmatch(token) is not None:
+                skip = True
         elif bare and set(bare) <= SEPARATORS and current:
             result.append(current)
             current = []

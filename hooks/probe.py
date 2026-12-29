@@ -8822,6 +8822,536 @@ def fsmonitor_ignore_cases(report: Callable[..., None]) -> None:
     )
 
 
+def surrogate_cases(report: Callable[..., None]) -> None:
+    """Reject lone UTF-16 surrogates cleanly in Claude payloads, ANSI-C escapes and path lookups."""
+    sys.path.insert(0, HOOKS)
+    try:
+        guard_pkg: Any = importlib.import_module("guard")
+        claude: Any = importlib.import_module("guard.frontends.claude")
+        paths: Any = importlib.import_module("guard.paths")
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    raw = (
+        b'{"tool_name":"Bash","hook_event_name":"PreToolUse","cwd":"/",'
+        b'"tool_input":{"command":"echo \\ud800"}}'
+    )
+    raised = ""
+    try:
+        with mock.patch.object(claude.launcher, "outside", return_value=claude.PASS):
+            claude.decide(raw)
+    except guard_pkg.HarnessError:
+        raised = "HarnessError"
+    except UnicodeEncodeError as exc:
+        raised = type(exc).__name__
+    report(
+        ok=raised == "HarnessError",
+        line=f"exp HarnessError got {raised or 'none'}  [surrogate]  claude.decide on lone surrogate",
+    )
+    got, output = guard_run(raw)
+    report(
+        ok=got == "deny" and "UTF-8" in output,
+        line=f"exp deny got {got}  [surrogate]  guard CLI on lone surrogate: {output[:60]!r}",
+    )
+    for text, letter, dialect, expected in (
+        ("d800", "u", "bash", ("\\u", 0)),
+        ("dfff", "u", "bash", ("\\u", 0)),
+        ("0000d800", "U", "zsh", ("\\U", 0)),
+        ("d7ff", "u", "bash", ("\ud7ff", 4)),
+        ("e000", "u", "bash", ("\ue000", 4)),
+        ("110000", "U", "bash", ("\\U", 0)),
+    ):
+        found = shell.code_point(text, 0, letter, dialect)
+        report(
+            ok=found == expected,
+            line=f"exp {expected!r} got {found!r}  [surrogate]  code_point({text!r}, {letter!r})",
+        )
+    bad = "/\ud800"
+    for label, call_fn, expected in (
+        ("place", lambda: isinstance(paths.place(bad, "real"), paths.Place), True),
+        ("through", lambda: isinstance(paths.through(bad), paths.Place), True),
+        ("regular_text", lambda: paths.regular_text(bad), None),
+        ("regular_prefix", lambda: paths.regular_prefix(bad), ""),
+        ("startup_text", lambda: paths.startup_text(bad), None),
+        ("is_directory", lambda: paths.is_directory(bad), False),
+        ("names_file", lambda: paths.names_file(bad), False),
+        ("identity", lambda: paths.identity(bad), None),
+        ("modified", lambda: paths.modified(bad), None),
+        ("link_target", lambda: paths.link_target(bad), None),
+        ("typed_entries", lambda: paths.typed_entries(bad, 10), None),
+    ):
+        try:
+            value = call_fn()
+            ok = value == expected
+        except (OSError, ValueError) as exc:
+            value = type(exc).__name__
+            ok = False
+        report(ok=ok, line=f"exp {expected!r} got {value!r}  [surrogate]  paths.{label} on lone surrogate")
+    for label, call_fn in (
+        ("contents", lambda: paths.contents(bad)),
+        ("entries", lambda: paths.entries(bad)),
+        ("physical_path", lambda: paths.physical_path(bad)),
+        ("physical_path(allow_missing)", lambda: paths.physical_path(bad, allow_missing=True)),
+    ):
+        exc_name = ""
+        try:
+            call_fn()
+        except OSError:
+            exc_name = "OSError"
+        except ValueError as exc:
+            exc_name = type(exc).__name__
+        report(
+            ok=exc_name == "OSError",
+            line=f"exp OSError got {exc_name or 'none'}  [surrogate]  paths.{label} on lone surrogate",
+        )
+
+
+def segment_budget_cases(path_list: Any, report: Callable[..., None]) -> None:
+    """Verify segments() enforces SEGMENT_TEXT_LIMIT and ruled() fails closed past it."""
+    seg_limit = path_list.SEGMENT_TEXT_LIMIT
+    at_limit_text = "'" + "a" * (seg_limit - 2) + "'"
+    over_limit_text = "'" + "a" * (seg_limit - 1) + "'"
+    half_chunk = "'" + "a" * (seg_limit // 2) + "'"
+    try:
+        at_limit_ok = path_list.segments(at_limit_text) == [at_limit_text]
+    except path_list.TooLargeError:
+        at_limit_ok = False
+    report(ok=at_limit_ok, line=f"exp True got {at_limit_ok}  [path_list]  segments exact budget boundary")
+    for label, text in (
+        ("segments 4000-deep budget", "(" * 4000 + "true" + ")" * 4000),
+        ("segments over budget by 1", over_limit_text),
+        ("segments over budget across separator", f"{half_chunk};{half_chunk}"),
+    ):
+        exc_name = ""
+        try:
+            path_list.segments(text)
+        except path_list.TooLargeError:
+            exc_name = "TooLargeError"
+        report(
+            ok=exc_name == "TooLargeError",
+            line=f"exp TooLargeError got {exc_name or 'none'}  [path_list]  {label}",
+        )
+    rules_path = pathlib.Path(FIXTURE.name, "segment-budget-rules.json")
+    rules_path.write_text(
+        json.dumps({"deny": [], "edit": [], "ask": [], "bash_deny": ["rm *"], "bash_ask": []}),
+        encoding="utf-8",
+    )
+    try:
+        ruled_deep = path_list.ruled("(" * 4000 + "true" + ")" * 4000, str(rules_path)).decision
+    except path_list.TooLargeError:
+        ruled_deep = "TooLargeError"
+    report(
+        ok=ruled_deep == "deny",
+        line=f"exp deny got {ruled_deep}  [path_list]  ruled fails closed past segment budget",
+    )
+
+
+def path_list_fold_cases(path_list: Any, contract: Any, report: Callable[..., None]) -> None:
+    """Verify ASCII and Unicode bracket and literal case-folding across overlaps, steps, and matchers."""
+    for path_glob, rule_glob, free, expected in (
+        ("/[Z-f]", "/a", True, True),
+        ("/[Z-f]", "/z", True, True),
+        ("/[Z-f]", "/_", True, True),
+        ("/[Z-f]", "/f", True, True),
+        ("/[Z-f]", "/A", True, True),
+        ("/[Z-f]", "/Z", True, True),
+        ("/[Z-f]", "/g", True, False),
+        ("/[Z-f]", "/y", True, False),
+        ("/[Z-f]", "/Y", True, False),
+        ("/[Z-f]env", "/aenv", False, True),
+        ("/Dir/[Z-f]X", "/dir/ax", False, True),
+        ("/[A-Z]", "/m", True, True),
+        ("/[A-Z]", "/_", True, False),
+        ("/[z-f]", "/a", True, False),
+        ("/[!Z-f]", "/a", True, True),
+        ("/[!Z-f]", "/z", True, True),
+        ("/[!Z-f]", "/g", True, True),
+        ("/[!A-Z]", "/a", True, True),
+        ("/[0-f]", "/5", True, True),
+        ("/[\u00c0-\u00d6]", "/\u00e0", True, True),
+        ("/[\u0391-\u03a9]", "/\u03c9", True, True),
+        ("/[\u0391-\u03a9]", "/\u03b1", True, True),
+        ("/[\u0391-\u03a9]", "/\u03c2", True, True),
+        ("/[\x80-\u03a9]", "/\u03c9", True, True),
+        ("/[\x80-\u03a9]", "/\u03b1", True, True),
+        ("/[\x00-\u0391]", "/\u03b1", True, True),
+        ("/[A-\u0391]", "/\u03b1", True, True),
+        ("/[\u00c0-\u0391]", "/\u03b1", True, True),
+        ("/[A-\u0386]", "/\u03ac", True, True),
+        ("/[\u0340-\u0556]", "/\u0561", True, True),
+        ("/[\\^@-\u0400]", "/\u0400", True, True),
+        ("/[\u03b1-\u03c9]", "/\u03b1", True, True),
+        ("/[\u0391-\u0391]", "/\u03b1", True, True),
+        ("/[\u0391-\u0393]", "/\u03b4", True, False),
+        ("/[\u0386-\u038c]", "/\u03b1", True, False),
+        ("/[\u0100-\u0105]", "/\u0101", True, True),
+        ("/[\u0100-\u0105]", "/\u0103", True, True),
+        ("/[\u0100-\u0105]", "/\u0106", True, False),
+        ("/\u0130*z", "/i\u0307z", True, True),
+        ("/\u0130*z", "/iz", True, False),
+        ("/\u0130*z", "/\u0307z", True, False),
+        ("/\u0130?*", "/i\u0307x", True, True),
+        ("/\u0130?*", "/ix", True, False),
+        ("/[\u0130]*", "/i\u0307", True, True),
+        ("/[\u0130-\u0130]*", "/i\u0307", True, True),
+        ("/[A-\u0130]*", "/i\u0307", True, True),
+        ("/a\u03a3*", "/a\u03c2", True, True),
+        ("/a\u03a3*", "/a\u03c3", True, True),
+        ("/a\u03a3*", "/a\u03c2", False, True),
+        ("/[\u03a3]", "/\u03c2", True, True),
+    ):
+        got = path_list.overlaps(path_glob, rule_glob, free=free)
+        report(
+            ok=got is expected,
+            line=f"exp {expected} got {got}  [path_list]  overlaps({path_glob!r}, {rule_glob!r})",
+        )
+    steps = path_list.glob_steps("[Z-f]")
+    for sample, expected in (("a", True), ("z", True), ("_", True), ("g", False)):
+        got = path_list.stepped(steps, sample)
+        report(
+            ok=got is expected,
+            line=f"exp {expected} got {got}  [path_list]  glob_steps('[Z-f]') on {sample!r}",
+        )
+    for pattern, sample, expected in (
+        ("", "", True),
+        ("", "a", False),
+        ("\u03a3", "\u03c2", True),
+        ("\u03a3", "\u03c3", True),
+        ("\u0130", "i\u0307", True),
+        ("\u0130*", "i\u0307x", True),
+        ("\u0130", "i", False),
+        ("\u039f\u03a3", "\u03bf\u03c2", True),
+        ("\u039f\u03a3", "\u03bf\u03c3", True),
+        ("[\u0130]*", "i\u0307", True),
+        ("[\u0130-\u0130]*", "i\u0307", True),
+        ("[A-\u0130]*", "i\u0307", True),
+        ("[\u03a3]", "\u03c2", True),
+        ("[\u0391-\u03a9]", "\u03c2", True),
+        ("[!\u0130]", "i", True),
+        ("[!\u03a3]", "\u03c2", True),
+    ):
+        matcher = path_list.program_matcher(path_list.ProgramGlob(pattern, "glob", "name", (FIXTURE.name,)))
+        got = matcher(sample)
+        report(
+            ok=got is expected,
+            line=f"exp {expected} got {got}  [path_list]  program_matcher({pattern!r}) on {sample!r}",
+        )
+    for body, char, expected in (
+        ("!\u0130", "i", True),
+        ("!\u0130", "\u0307", True),
+        ("!\u03a3", "\u03c2", True),
+        ("!\u03a3", "\u03c3", True),
+        ("!A-\u0130", "i", True),
+        ("!\u0391-\u03a9", "\u03c2", True),
+        ("!\u0391-\u03a9", "\u03c3", True),
+        ("^\u0130", "i", True),
+        ("!Z-f", "a", True),
+        ("!Z-f", "g", True),
+        ("[:lower:]", "z", True),
+    ):
+        got = path_list.bracket(body).admits(char)
+        report(
+            ok=got is expected,
+            line=f"exp {expected} got {got}  [path_list]  bracket({body!r}).admits({char!r})",
+        )
+    rg_dir = pathlib.Path(FIXTURE.name, "rg-neg-bracket")
+    (rg_dir / "secret").mkdir(parents=True, exist_ok=True)
+    (rg_dir / "secret" / "z").write_text("x\n", encoding="utf-8")
+    rg_deny = (
+        ("**/secret/*", path_list.rule("**/secret/*"), path_list.literal_prefix("**/secret/*").lower()),
+    )
+    rg_refused = path_list.denied(
+        contract.Call("shell", "rg --files -g '[!Z-f]' .", (), str(rg_dir), "main"), rg_deny
+    )
+    rg_decision = "pass" if rg_refused is None else "deny"
+    report(
+        ok=rg_decision == "deny",
+        line=f"exp deny got {rg_decision}  [path_list]  rg --files -g '[!Z-f]' . on secret/z",
+    )
+
+
+def path_list_edge_cases(report: Callable[..., None]) -> None:
+    """Bound giant brace ranges, avoid recursion on deep parentheses, and fold cross-case brackets."""
+    sys.path.insert(0, HOOKS)
+    try:
+        path_list: Any = importlib.import_module("guard.path_list")
+        contract: Any = importlib.import_module("guard.contract")
+    finally:
+        sys.path.remove(HOOKS)
+    dot_star = path_list.DOT_STAR
+    deep = path_list.DEEP
+    for label, call_fn, expected in (
+        ("starred giant int", lambda: path_list.starred("{1.." + "9" * 4400 + "}"), [dot_star]),
+        ("starred long comma", lambda: path_list.starred("{" + ",".join(["a"] * 600) + "}"), [dot_star]),
+        ("starred long slash", lambda: path_list.starred("{" + "/".join(["a"] * 600) + ",b}"), [deep]),
+        (
+            "starred long letter slash",
+            lambda: path_list.starred("{...0}" + "a" * 1100),
+            [deep + "a" * 1100],
+        ),
+        (
+            "starred long letter plain",
+            lambda: path_list.starred("{a..z}" + "x" * 1100),
+            [dot_star + "x" * 1100],
+        ),
+        ("group_globs giant int", lambda: path_list.group_globs("1.." + "9" * 4400), [dot_star]),
+        ("group_globs wide int", lambda: path_list.group_globs("1.." + "9" * 300), [dot_star]),
+        ("group_globs neg zero", lambda: path_list.group_globs("-00..00"), ["[-0-9][-0-9][-0-9]"]),
+        ("group_globs neg zero short", lambda: path_list.group_globs("-0..0"), ["[-0-9]"]),
+        (
+            "group_globs neg range",
+            lambda: path_list.group_globs("-5..100"),
+            ["[-0-9]", "[-0-9][-0-9]", "[-0-9][-0-9][-0-9]"],
+        ),
+        ("group_globs many slashes", lambda: path_list.group_globs("/" * 300), [deep]),
+        (
+            "starred preserves deep on product overflow",
+            lambda: path_list.starred("{1..10000}" * 4 + "{" + "/" * 256 + ",b}"),
+            [dot_star * 4 + deep],
+        ),
+    ):
+        try:
+            got = call_fn()
+            ok = got == expected
+        except ValueError as exc:
+            got = type(exc).__name__
+            ok = False
+        report(ok=ok, line=f"exp {repr(expected)[:60]} got {repr(got)[:60]}  [path_list]  {label}")
+    for label, body in (
+        ("sequence giant int", "1.." + "9" * 4400),
+        ("sequence giant letter step", "a..z.." + "9" * 4400),
+    ):
+        seq_exc = ""
+        try:
+            path_list.sequence(body)
+        except path_list.TooLargeError:
+            seq_exc = "TooLargeError"
+        except ValueError as exc:
+            seq_exc = type(exc).__name__
+        report(
+            ok=seq_exc == "TooLargeError",
+            line=f"exp TooLargeError got {seq_exc or 'none'}  [path_list]  {label}",
+        )
+    depth = 1500
+    try:
+        deep_segs = path_list.segments("(" * depth)
+        ok_deep = len(deep_segs) == depth
+    except RecursionError as exc:
+        deep_segs = type(exc).__name__
+        ok_deep = False
+    report(
+        ok=ok_deep,
+        line=f"exp {depth} segments got {depth if ok_deep else deep_segs}  [path_list]  deep parens",
+    )
+    try:
+        nested_segs = path_list.segments("(" * depth + "git push --force" + ")" * depth)
+        ok_nested = "git push --force" in nested_segs
+    except RecursionError as exc:
+        nested_segs = type(exc).__name__
+        ok_nested = False
+    report(
+        ok=ok_nested,
+        line=f"exp inner segment got {ok_nested if ok_nested else nested_segs}  [path_list]  nested command",
+    )
+    mixed = path_list.segments('echo "a;b" && (c; d) && `e; f` && echo $(g; h)')
+    want_mixed = ['echo "a;b"', "c", "d", "(c; d)", "e", "f", "`e; f`", "g", "h", "echo $(g; h)"]
+    report(ok=mixed == want_mixed, line=f"exp {want_mixed!r} got {mixed!r}  [path_list]  iterative segments")
+    quoted_close = path_list.segments('echo (a ")" b)')
+    want_qc = ['a ")" b', 'echo (a ")" b)']
+    report(
+        ok=quoted_close == want_qc, line=f"exp {want_qc!r} got {quoted_close!r}  [path_list]  quoted close"
+    )
+    segment_budget_cases(path_list, report)
+    path_list_fold_cases(path_list, contract, report)
+
+
+def rm_sandbox_cases(report: Callable[..., None]) -> None:
+    """Verify rm_scope deny-over-ask precedence and sandbox_semantics redirection and subcommand slicing."""
+    sys.path.insert(0, HOOKS)
+    try:
+        contract: Any = importlib.import_module("guard.contract")
+        paths: Any = importlib.import_module("guard.paths")
+        rm_scope: Any = importlib.import_module("guard.rm_scope")
+        sandbox: Any = importlib.import_module("guard.sandbox_semantics")
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    base = str(pathlib.Path.home().parent / "me")
+    target = f"{base}/secret"
+    for command, expected in (
+        (f"git rm a && rm -rf {target}", "deny"),
+        (f"git merge feat && rm -rf {target}", "deny"),
+        ("git rm a && echo ok", "ask"),
+        ("git merge feat && echo ok", "ask"),
+        ('[ -n x ] && cat <<< "rm"', "pass"),
+    ):
+        got = rm_scope.check(contract.Call("shell", command, (), base, "main")).decision
+        report(ok=got == expected, line=f"exp {expected} got {got}  [rm_scope ]  {command!r}")
+    for command, expected in (
+        ("git 2>&1 push", ([["git", "push"]], False)),
+        ("git 2>&- status", ([["git", "status"]], False)),
+        ("git > out push", ([["git", "push"]], True)),
+        ("> out git push", ([["git", "push"]], True)),
+        ("git >& out push", ([["git", "push"]], True)),
+        ("git <(cat x)", ([["git", "cat", "x"]], True)),
+        ("git > && gh pr view", ([["git"], ["gh", "pr", "view"]], True)),
+    ):
+        got = sandbox.parts(shell.lex(command, "bash"))
+        report(ok=got == expected, line=f"exp {expected!r} got {got!r}  [sandbox  ]  parts({command!r})")
+    for args, expected in (
+        (["-C", "init", "-C", "/abs/path", "init", "rel"], None),
+        (["-C", "init", "init", "/abs/path"], ("git init", "/abs/path")),
+        (["init", "--bare", "/abs/path"], None),
+        (["-C", "worktree", "worktree", "add", "/abs/path"], ("git worktree add", "/abs/path")),
+    ):
+        got = sandbox.path_screened([("git", args)])
+        report(ok=got == expected, line=f"exp {expected!r} got {got!r}  [sandbox  ]  path_screened({args!r})")
+    init_parent = pathlib.Path(FIXTURE.name, "init-parent")
+    (init_parent / "init" / ".git").mkdir(parents=True, exist_ok=True)
+    cwd_place = paths.place(CWD, "real")
+    got_out = sandbox.in_work_tree([("git", ["-C", "init", "init"])], paths.place(str(init_parent), "real"))
+    report(
+        ok=got_out is None,
+        line=f"exp None got {got_out!r}  [sandbox  ]  in_work_tree slices after real init",
+    )
+    got_in = sandbox.in_work_tree([("git", ["-C", "init", "init"])], cwd_place)
+    report(
+        ok=got_in is not None and got_in[0] == "git init",
+        line=f"exp git init got {got_in!r}  [sandbox  ]  in_work_tree still denies inside worktree",
+    )
+
+
+def git_heredoc_cases(report: Callable[..., None]) -> None:
+    """Verify git_writes multi-push and --config-env parsing, and cut_heredocs here-string handling."""
+    sys.path.insert(0, HOOKS)
+    try:
+        git_writes: Any = importlib.import_module("guard.git_writes")
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    for command, want_deny in (
+        ("echo git push --force-with-lease origin feat git push --force-with-lease --all", True),
+        ("echo git push --force-with-lease --all git push --force-with-lease origin feat", True),
+        ("echo git push --force-with-lease origin feat git push --force-with-lease origin main", True),
+        ("echo git push --force-with-lease origin feat git push --force-with-lease origin other", False),
+        ("echo git status --force-with-lease --all GIT_CONFIG_COUNT=1", False),
+        ("export GIT_CONFIG_COUNT=1 && git status --force-with-lease --all", True),
+        ("git -C /work/git push --force-with-lease origin topic", False),
+        ("git -C /work/git -C /repo1 push --force-with-lease origin topic", False),
+        ("git -C /work/git push --force-with-lease origin main", True),
+        ("echo git push git push --force-with-lease --all", True),
+        ("echo git git push --force-with-lease --all", True),
+    ):
+        verdict = git_writes.push_refusal(shell.lex(command, "bash"), FIXTURE.name)
+        got_deny = verdict is not None and verdict.decision == "deny"
+        report(
+            ok=got_deny is want_deny, line=f"exp deny={want_deny} got {verdict!r}  [git_write]  {command!r}"
+        )
+
+    def repo_branch_defaults(repo: str | None) -> frozenset[str]:
+        return git_writes.DEFAULTS | (frozenset({"develop"}) if repo == "/repo1" else frozenset())
+
+    with mock.patch.object(git_writes, "defaults_of", side_effect=repo_branch_defaults):
+        for command, want_deny in (
+            (
+                "git -C /repo1 push --force-with-lease origin feat "
+                "git -C /repo2 push --force-with-lease origin develop",
+                True,
+            ),
+            (
+                "echo git -C /repo1 push --force-with-lease origin feat "
+                "git -C /repo2 push --force-with-lease origin develop",
+                True,
+            ),
+            (
+                r"find . -exec git -C /repo1 push --force-with-lease origin feat "
+                r"-- git -C /repo2 push --force-with-lease origin develop \;",
+                True,
+            ),
+            (
+                r"find . -exec git -C /repo1 push --force-with-lease origin feat "
+                r"git -C /repo2 push --force-with-lease origin develop \;",
+                True,
+            ),
+            (
+                "xargs git -C /repo1 push --force-with-lease origin feat "
+                "-- git -C /repo2 push --force-with-lease origin develop",
+                True,
+            ),
+        ):
+            verdict = git_writes.push_refusal(shell.lex(command, "bash"), "/work")
+            got_deny = verdict is not None and verdict.decision == "deny"
+            report(
+                ok=got_deny is want_deny,
+                line=f"exp deny={want_deny} got {verdict!r}  [git_write]  {command!r}",
+            )
+    many_pushes = "echo " + "git push --force-with-lease origin feat " * 1000
+    many_tokens = shell.lex(many_pushes, "bash")
+    counts = [0, 0]
+    orig_push_args = git_writes.push_arguments
+
+    def counted_defaults(_repo: str | None) -> frozenset[str]:
+        counts[0] += 1
+        return git_writes.DEFAULTS
+
+    def counted_push_args(arguments: list[str]) -> tuple[list[str], list[str]]:
+        counts[1] += len(arguments)
+        return orig_push_args(arguments)
+
+    with (
+        mock.patch.object(git_writes, "defaults_of", side_effect=counted_defaults),
+        mock.patch.object(git_writes, "push_arguments", side_effect=counted_push_args),
+    ):
+        many_verdict = git_writes.push_refusal(many_tokens, FIXTURE.name)
+    max_parsed_args = 10_000
+    report(
+        ok=many_verdict is None and counts[0] == 1 and counts[1] <= max_parsed_args,
+        line=(
+            f"exp None/1/<={max_parsed_args} got {many_verdict!r}/{counts[0]}/{counts[1]}  "
+            "[git_write]  1000 pushes cached and linear"
+        ),
+    )
+    header_words = ["git", *["-C", "/work/git"] * 4000, "push", "--force-with-lease", "origin", "topic"]
+    sub_calls = [0]
+    orig_subcommand = git_writes.subcommand
+
+    def counted_subcommand(*args: Any, **kwargs: Any) -> tuple[int, bool]:
+        sub_calls[0] += 1
+        return orig_subcommand(*args, **kwargs)
+
+    with mock.patch.object(git_writes, "subcommand", side_effect=counted_subcommand):
+        header_writes = list(git_writes.writes(header_words, FIXTURE.name))
+    report(
+        ok=len(header_writes) == 1 and sub_calls[0] == 1,
+        line=(
+            f"exp 1/1 got {len(header_writes)}/{sub_calls[0]}  "
+            "[git_write]  4000x -C /work/git skips option header"
+        ),
+    )
+    for words, expected in (
+        (["git", "--config-env", "-C", "-C", "/repo", "push"], "/repo"),
+        (["git", "--config-env=a=B", "-C", "/repo", "push"], "/repo"),
+        (["git", "--git-dir=", "push"], None),
+        (["git", "--git-dir=", "-C", "/repo", "push"], "/repo"),
+    ):
+        got = git_writes.repository_of(words, "/work")
+        report(
+            ok=got == expected, line=f"exp {expected!r} got {got!r}  [git_write]  repository_of({words!r})"
+        )
+    for command, expected in (
+        ("[ -n x ] && cat <<< hello", "[ -n x ] && cat <<< hello"),
+        ("(true) && cat <<< hello", "(true) && cat <<< hello"),
+        ("cat <<EOF\nbody\nEOF\n[ -n x ] && cat <<< hello", "cat <<EOF\n[ -n x ] && cat <<< hello"),
+        ("cat <<< hello && cat <<EOF\nbody\nEOF\ntail", "cat <<< hello && cat <<EOF\ntail"),
+        ("[ -n x ] && cat <<EOF\nbody\nEOF", None),
+        ("cat <<<<<EOF\nbody", None),
+    ):
+        got = shell.cut_heredocs(command)
+        report(
+            ok=got == expected, line=f"exp {expected!r} got {got!r}  [heredoc  ]  cut_heredocs({command!r})"
+        )
+
+
 def command_cases():
     """The guard on each record of the corpus, and on the edges that a line of it cannot hold; the
     commands of 1 MiB are the group `mib` (mib_cases)."""
@@ -8834,9 +9364,15 @@ def command_cases():
         print(f"{'ok ' if ok else 'BAD'} {line}")
 
     for stdin, expected, profile in corpus_records():
-        got, _ = guard_run(stdin.encode("utf-8"), env={**ENV, **profile})
+        got, output = guard_run(stdin.encode("utf-8"), env={**ENV, **profile})
         named = f" with {profile}" if profile else ""
-        report(ok=got == expected, line=f"exp {expected} got {got}  [guard    ]  {stdin[:200]!r}{named}")
+        report(
+            ok=got == expected,
+            line=(
+                f"exp {expected} got {got}  [guard    ]  {stdin[:200]!r}{named}"
+                + ("" if got == expected or not output else f"  out={output[:200]!r}")
+            ),
+        )
     launcher_cases(report)
     quoted_reserved_cases(report)
     eval_script_cases(report)
@@ -8847,6 +9383,10 @@ def command_cases():
     startup_source_cases(report)
     time_wrapper_cases(report)
     fsmonitor_ignore_cases(report)
+    surrogate_cases(report)
+    path_list_edge_cases(report)
+    rm_sandbox_cases(report)
+    git_heredoc_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.
