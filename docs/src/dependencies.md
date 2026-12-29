@@ -63,7 +63,7 @@ installed and meets its minimum is not installed again.
 |:--|:--|:--|
 | gh | tested with 2.102.0 | needed by every machine: protects the default branch of each repository on GitHub, in `harness ci-protection` |
 | gitleaks | ≥ 8.21, the check in `.githooks/pre-push` | needed by every machine: finds secrets in the commits of a push, in the pre-push hook and in CI; a machine that never pushes to the harness can do without it, so `harness doctor` gives a `WARN`, not a `FAIL`, without it |
-| Node.js | ≥ 22.12, the `engines.node` of srt 0.0.81; the plugins need `process.getBuiltinModule`, of 22.3 and 20.16, as the API documentation says: <https://nodejs.org/api/process.html#processgetbuiltinmoduleid> | needed by every machine: loads the guard extensions of oh-my-pi and OpenCode in the hook probe of `harness test`, and builds the documentation site with npm and VitePress |
+| Node.js | ≥ 22.12, the `engines.node` of srt 0.0.84; the plugins need `process.getBuiltinModule`, of 22.3 and 20.16, as the API documentation says: <https://nodejs.org/api/process.html#processgetbuiltinmoduleid> | needed by every machine: loads the guard extensions of oh-my-pi and OpenCode in the hook probe of `harness test`, and builds the documentation site with npm and VitePress |
 | shellcheck | tested with 0.11.0 | needed by every machine: checks the shell scripts, in the pre-push hook and in CI |
 | actionlint | ≥ 1.7.12, the CI pin in `.github/workflows/test.yml` | needed by every machine: checks the GitHub workflow files, in CI |
 | Julia | ≥ 1.13, `[compat]` in `Project.toml` | needed by the component `julia`: runs the Julia scripts: the formatter, the test runner, the mutation tests, the workflow check and the installed git hooks |
@@ -85,7 +85,7 @@ installed and meets its minimum is not installed again.
 | OpenCode | tested with 2.0.26 | needed by the frontend `opencode`: reads the configuration that `harness install` writes into `~/.config/opencode/`; without it, nothing reads that configuration |
 | oh-my-pi | tested with 18.8.6 | needed by the frontend `omp`: reads the configuration that `harness install` writes into `~/.omp/agent/`; without it, nothing reads that configuration |
 | Antigravity | no minimum; `harness setup` prints its step and installs nothing | needed by the frontend `antigravity`: reads the layer that `harness install` writes into `~/.gemini/config/`; without `~/.gemini/`, the install writes no file there |
-| srt | 0.0.81 exactly, with each dependency at the version and sha512 of `sandbox/srt/package-lock.json`; needs Node.js 22.12 or later, the `engines.node` of srt 0.0.81 | needed by each frontend, `claude`, `opencode`, `omp` and `antigravity`: the [sandbox](concepts.md#sandbox) runtime that runs a frontend and everything that it starts in one sandbox, with the settings file that `harness install` writes; the launcher `agentbox` starts a frontend under it |
+| srt | 0.0.84 exactly, with each dependency at the version and sha512 of `sandbox/srt/package-lock.json`; needs Node.js 22.12 or later, the `engines.node` of srt 0.0.84 | needed by each frontend, `claude`, `opencode`, `omp` and `antigravity`: the [sandbox](concepts.md#sandbox) runtime that runs a frontend and everything that it starts in one sandbox, with the settings file that `harness install` writes; the launcher `agentbox` starts a frontend under it |
 | RTK | tested with 0.51.0 | needed by the component `rtk`: shortens the output of shell commands in OpenCode; without it, the plugin passes each command unchanged |
 | jq | tested with 1.7.1 | needed by the component `jq`: reads the session data for the Claude Code status line; without it, the status line shows no values |
 | chezmoi | no minimum; on Ubuntu without an apt candidate, the pinned release 2.73.2 of `setup/tools.toml` | needed by the component `dotfiles`: applies the private copy of the dotfiles kit on each machine; without it, the kit cannot run |
@@ -242,7 +242,7 @@ plugins under Node.js and checks their decisions. Without `node`, a test case of
 The harness needs Node.js because these extensions are JavaScript, and their frontends run them
 in a JavaScript runtime. The plugins take the Node.js built-in modules from
 `process.getBuiltinModule`, which Node.js 22.3 and 20.16 added. The minimum is higher, 22.12,
-the `engines.node` of srt 0.0.81, which `harness setup` installs with npm ([srt](#srt)): so setup
+the `engines.node` of srt 0.0.84, which `harness setup` installs with npm ([srt](#srt)): so setup
 upgrades an older Node.js, as it upgrades every tool below its minimum, before the srt step runs.
 
 On macOS, Homebrew installs Node.js. On Ubuntu, `harness setup` installs the `nodejs` and `npm`
@@ -449,7 +449,7 @@ starts inside one sandbox. It is an npm package.
 `harness setup` installs it with any frontend chosen. It copies `sandbox/srt/package.json` and
 `sandbox/srt/package-lock.json` into a scratch directory, runs
 `npm ci --ignore-scripts --no-audit --no-fund` there, moves the directory to
-`~/.local/share/research-harness/srt/0.0.81/` and links `~/.local/bin/srt` to its
+`~/.local/share/research-harness/srt/0.0.84/` and links `~/.local/bin/srt` to its
 `node_modules/.bin/srt`. The lockfile pins srt and its four dependencies, each with its sha512,
 and `package.json` overrides node-forge to 1.4.1, the oldest release that fixes the eleven
 advisories of node-forge 1.4.0, which the range of srt allows.
