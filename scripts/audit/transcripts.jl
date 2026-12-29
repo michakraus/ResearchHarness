@@ -556,9 +556,27 @@ function parse_opencode(db, from, to)
     out
 end
 
+function parse_iso(s)
+    m = match(
+        r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:[Zz]|([+-])(\d{2})(?::?(\d{2}))?)?$",
+        s,
+    )
+    m === nothing && return DateTime(s)
+    dt = DateTime(m[1])
+    if m[2] !== nothing
+        dt += Millisecond(parse(Int, rpad(first(m[2], 3), 3, '0')))
+    end
+    if m[3] !== nothing
+        mins = m[5] === nothing ? 0 : parse(Int, m[5])
+        offset = (parse(Int, m[4]) * 60 + mins) * 60_000
+        dt += Millisecond(m[3] == "+" ? -offset : offset)
+    end
+    return dt
+end
+
 function minutes(a, b)
     (isempty(a) || isempty(b)) && return 0.0
-    (DateTime(b[1:23]) - DateTime(a[1:23])).value / 60_000
+    (parse_iso(b) - parse_iso(a)).value / 60_000
 end
 
 const RUN_COLS = [
@@ -753,4 +771,6 @@ function main(args)
     )
 end
 
-main(ARGS)
+if abspath(PROGRAM_FILE) == @__FILE__
+    main(ARGS)
+end

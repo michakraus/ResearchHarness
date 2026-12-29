@@ -848,6 +848,16 @@ function drive_worker(pkg, jobs, warm_units, dir, verdicts, spent, ended)
     remove_copy(copy)
 end
 
+"The test entries that warm mode runs for `units`, resolving a leading `full` as the full suite."
+function warm_entries(pkg, units)
+    if !isempty(units) && first(units) == "full"
+        return isempty(RunTests.refusal(pkg)) ?
+               RunTests.suite(RunTests.units(pkg); default = RunTests.default_groups(pkg)) :
+               RunTests.Entry[]
+    end
+    return RunTests.named(RunTests.units(pkg), units; groups = RunTests.group_names(pkg))
+end
+
 """
 Run the mutants of `file` in `n` warm worker processes, each on a copy of its own, and every
 survivor and a sample of the kills again cold, `n` at a time. The rules:
@@ -894,7 +904,7 @@ function run_warm(pkg, file, units; n = 1, only = nothing)
     finish(verdicts) = (status = report(list, verdicts);
         say("result: ", write_result(pkg, file, list, verdicts, trees, sort(units), tree)); status)
     test = joinpath(pkg, "test")
-    entries = RunTests.named(RunTests.units(pkg), units)
+    entries = warm_entries(pkg, units)
     quality = [relpath(e.path, test) for e in entries if startswith(relpath(e.path, test), "quality/")]
     isempty(quality) || say("The warm mode leaves out $(join(quality, ", ")): a quality check sees the methods the tests leave.")
     warm_units = [relpath(e.path, test) for e in entries if !(relpath(e.path, test) in quality)]
