@@ -1,9 +1,10 @@
 """The frontends that `harness` serves, and the loader of their adapters.
 
-Each frontend of FRONTENDS has one module, adapters/<frontend>/adapter.py, which `load` loads by
-path, as `install.drift_hook` loads hooks/install-drift.py; `bin/harness` and `sys.path` stay as
-they are. FRONTENDS is also the order in which `harness install` plans and installs the frontends
-that the profile's `[setup]` chooses (`planned`). An adapter defines:
+Each frontend of FRONTENDS has one module, adapters/<frontend>/adapter.py, which `adapter` loads
+by path (`load` loads every frontend of FRONTENDS in order), as `install.drift_hook` loads
+hooks/install-drift.py; `bin/harness` and `sys.path` stay as they are. FRONTENDS is also the order
+in which `harness install` plans and installs the frontends that the profile's `[setup]` chooses
+(`planned`). An adapter defines:
 
   NAME               the frontend, as FRONTENDS names it; the label of its cases
   TEMPLATES          its templates, relative to the repository, that `harness leaks` renders
@@ -19,9 +20,9 @@ profile; `models`, the path of the model tables; `agents`, the directory of the 
 `plans`, the Plan of each frontend planned before this one, by NAME, and the Claude Code adapter's
 `copies` in place of its plan where `claude` is not chosen.
 
-An adapter that fails to load exits 2, with its path, its line and the exception's last line,
-before any subcommand runs; so does one that lacks a member of MEMBERS, with its path. No adapter
-is skipped.
+When a command loads an adapter (through `adapter` or `load`), an adapter that fails to load exits
+2, with its path, its line and the exception's last line; so does one that lacks a member of
+MEMBERS, with its path. No loaded adapter is skipped.
 """
 
 import contextlib
@@ -236,44 +237,43 @@ def home_form(path: str | pathlib.Path) -> str:
     return "~" + text[len(home) :] if text == home or text.startswith(home + "/") else text
 
 
+def adapter(name: str) -> types.ModuleType:
+    """The adapter of the frontend `name`, loaded once by path."""
+    if name not in FRONTENDS:
+        raise ValueError(f"unknown frontend: {name!r}")
+    key = f"harness_adapter_{name}"
+    if key not in sys.modules:
+        path = REPO / "adapters" / name / "adapter.py"
+        spec = importlib.util.spec_from_file_location(key, path)
+        # A path ending in .py always gets a spec with the source file loader; without one the
+        # adapter fails to load, with its path.
+        if spec is None or spec.loader is None:
+            raise HarnessError(f"{path}: no module loader for this path")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[key] = module
+        try:
+            spec.loader.exec_module(module)
+        except (Exception, SystemExit) as e:  # any failure of an adapter's code exits 2, naming the file
+            del sys.modules[key]
+            # The line in the adapter: a syntax error's own, else the last frame in the file. A
+            # file that cannot be read has neither.
+            lines = (
+                [e.lineno]
+                if isinstance(e, SyntaxError)
+                else [f.lineno for f in traceback.extract_tb(e.__traceback__) if f.filename == str(path)]
+            )
+            where = f"{path}:{lines[-1]}" if lines else str(path)
+            raise HarnessError(f"{where}: {traceback.format_exception_only(e)[-1].strip()}") from e
+        missing = [m for m in MEMBERS if not hasattr(module, m)]
+        if missing:
+            del sys.modules[key]
+            raise HarnessError(f"{path}: defines no {', '.join(missing)}, which every adapter defines")
+    return sys.modules[key]
+
+
 def load() -> list[types.ModuleType]:
     """The adapter of each frontend of FRONTENDS, in that order; each is loaded once."""
-    adapters: list[types.ModuleType] = []
-    for name in FRONTENDS:
-        key = f"harness_adapter_{name}"
-        if key not in sys.modules:
-            path = REPO / "adapters" / name / "adapter.py"
-            spec = importlib.util.spec_from_file_location(key, path)
-            # A path ending in .py always gets a spec with the source file loader; without one the
-            # adapter fails to load, with its path.
-            if spec is None or spec.loader is None:
-                raise HarnessError(f"{path}: no module loader for this path")
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[key] = module
-            try:
-                spec.loader.exec_module(module)
-            except (Exception, SystemExit) as e:  # any failure of an adapter's code exits 2, naming the file
-                del sys.modules[key]
-                # The line in the adapter: a syntax error's own, else the last frame in the file. A
-                # file that cannot be read has neither.
-                lines = (
-                    [e.lineno]
-                    if isinstance(e, SyntaxError)
-                    else [f.lineno for f in traceback.extract_tb(e.__traceback__) if f.filename == str(path)]
-                )
-                where = f"{path}:{lines[-1]}" if lines else str(path)
-                raise HarnessError(f"{where}: {traceback.format_exception_only(e)[-1].strip()}") from e
-            missing = [m for m in MEMBERS if not hasattr(module, m)]
-            if missing:
-                del sys.modules[key]
-                raise HarnessError(f"{path}: defines no {', '.join(missing)}, which every adapter defines")
-        adapters.append(sys.modules[key])
-    return adapters
-
-
-def adapter(name: str) -> types.ModuleType:
-    """The adapter of the frontend `name`."""
-    return load()[FRONTENDS.index(name)]
+    return [adapter(name) for name in FRONTENDS]
 
 
 def planned(ctx: types.SimpleNamespace, chosen: tuple[str, ...]) -> list[types.ModuleType]:

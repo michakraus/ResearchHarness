@@ -1219,11 +1219,13 @@ contract.
 ### `cli.py`
 
 The argument parser of `harness`. For a known top-level subcommand in `SUBCOMMANDS`, `main`
-imports and registers only the owning module or adapter (`_register_one`). When no subcommand is
-clear (such as `--help`), the subcommand is not in `SUBCOMMANDS`, or `modules`/`MODULES` is
-patched, `main` loads every module and adapter through `modules()` and `frontends.py` and
-registers every subcommand (`_register_all`). When an adapter fails to load, `harness` exits with
-status 2 before any subcommand runs. `main` adds the global options `--profile F` and
+imports and registers only the owning module or adapter (`_register_one`; for an adapter
+subcommand, `frontends.adapter` loads only that frontend's adapter). When no subcommand is clear
+(such as `--help`), the subcommand is not in `SUBCOMMANDS`, or `modules`/`MODULES` is patched,
+`main` loads every module and adapter through `modules()` and `frontends.py` and registers every
+subcommand (`_register_all`). When an adapter loaded during registration (for `--help`, the
+fallback path, or an adapter subcommand) or by a subcommand such as `install` fails to load,
+`harness` exits with status 2. `main` adds the global options `--profile F` and
 `--models F`, each subcommand of the loaded modules and adapters, and `harness test` from
 `testrun.py`. On a `HarnessError` of a subcommand, `harness` prints one line,
 `harness <subcommand>: <message>`, and exits with status 2. A program that a subcommand runs and
@@ -1256,12 +1258,13 @@ the options and the slots for a user.
 ### `frontends.py`
 
 The list of the frontends, `claude`, `opencode`, `omp` and `antigravity`, and the loader of their
-adapters. `load` imports each `adapters/<frontend>/adapter.py` by its path, in that order, once.
+adapters. `adapter(name)` imports one `adapters/<frontend>/adapter.py` by its path once (raising
+`ValueError` for an unknown frontend), and `load` calls `adapter` for each frontend in that order.
 
 Each adapter must define six members: `NAME`, `TEMPLATES`, `register`, `plan`, `selftest` and
-`RESTART`. When an adapter fails to import, `harness` exits with status 2 and prints its path,
-its line and the last line of the exception. When an adapter lacks a member, `harness` exits with
-status 2 and prints its path. No adapter is skipped.
+`RESTART`. When a loaded adapter fails to import, `harness` exits with status 2 and prints its
+path, its line and the last line of the exception. When a loaded adapter lacks a member, `harness`
+exits with status 2 and prints its path. No loaded adapter is skipped.
 
 The module also defines `Plan`, the part of `harness install` that one frontend returns: the
 files to install, the warnings, the installed files with no source, the refused files with their
@@ -2081,10 +2084,12 @@ path that cannot be read, is not a regular file or holds bytes that are not UTF-
 the path. No other exception leaves them. The module imports only the standard library and
 `HarnessError`.
 
-Its cases check a value, a file and CRLF line ends, each refusal and its line, a depth of 200, 201
-and 100000, and each kind of top level under each `top`. `hooks/guard/jsonio.py` is a copy of the
-module, byte for byte, and a case of `hooks/probe.py` holds the copy; ruff bans `json.load` and
-`json.loads` outside the two copies and the tests of the dotfiles kit.
+Its cases live in `tests/harness/jsonio.py` and check a value, a file and CRLF line ends, each
+refusal and its line, a depth of 200, 201 and 100000, and each kind of top level under each `top`.
+`hooks/guard/jsonio.py` is a copy of the module, byte for byte, and cases of `hooks/probe.py` and
+`tests/guard/test_jsonio.py` hold the copy (the latter also checks the absence of `selftest`,
+standard-library-only imports, and direct runtime behaviour of `hooks/guard/jsonio.py`); ruff bans
+`json.load` and `json.loads` outside the two copies and the tests of the dotfiles kit.
 
 ### `ownedjson.py`
 

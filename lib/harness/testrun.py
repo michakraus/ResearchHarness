@@ -107,7 +107,7 @@ OWNERS = [
 def external_tests(root: pathlib.Path = REPO) -> dict[str, pathlib.Path]:
     """External test modules below `root/tests/`, mapped from part name to path:
     `tests/harness/<name>.py` -> `<name>`, `tests/adapters/<name>.py` -> `<name>`, and
-    `tests/guard/test_<name>.py` -> `guard:<name>`."""
+    `tests/guard/test_<name>.py` -> `guard:<name>`. Duplicate part names raise `HarnessError`."""
     found: dict[str, pathlib.Path] = {}
     for directory, prefix, strip in (
         ("harness", "", ""),
@@ -121,13 +121,19 @@ def external_tests(root: pathlib.Path = REPO) -> dict[str, pathlib.Path]:
             stem = path.stem
             if stem.startswith("_") or (strip and not stem.startswith(strip)):
                 continue
-            found[f"{prefix}{stem.removeprefix(strip)}"] = path
+            part = stem.removeprefix(strip)
+            if not part:
+                continue
+            key = f"{prefix}{part}"
+            if key in found:
+                raise HarnessError(f"duplicate external test part {key!r}: {found[key]} and {path}")
+            found[key] = path
     return found
 
 
 def load_external_selftest(name: str, path: pathlib.Path) -> Callable[[], tuple[int, int]]:
     """Load and return the `selftest` callable from the external test file at `path`."""
-    mod_name = f"harness_test_{name.replace(':', '_')}"
+    mod_name = f"harness_test_{path.parent.name}_{name.replace(':', '_')}"
     spec = importlib.util.spec_from_file_location(mod_name, path)
     if spec is None or spec.loader is None:
         raise HarnessError(f"{path}: gives no module spec")
@@ -168,12 +174,16 @@ def parts(modules: Sequence[object], root: pathlib.Path = REPO) -> dict[str, lis
     """Every part, sorted by name: {name: the command line of the child process that runs it}."""
     doctor_mod = importlib.import_module("harness.doctor")
     doctor_groups = cast("Sequence[str]", doctor_mod.GROUPS)
-    table = {
+    inline = {
         part_name(m): [*HARNESS, "test", "--part", part_name(m)]
         for m in modules
         if hasattr(m, "selftest") and m is not doctor_mod
     }
-    table |= {name: [*HARNESS, "test", "--part", name] for name in external_tests(root) if name != "doctor"}
+    external = {name: [*HARNESS, "test", "--part", name] for name in external_tests(root) if name != "doctor"}
+    overlap = sorted(set(inline) & set(external))
+    if overlap:
+        raise HarnessError(f"part {', '.join(overlap)} defines both inline and external selftest")
+    table = inline | external
     table |= {f"doctor:{g}": [*HARNESS, "test", "--part", f"doctor:{g}"] for g in doctor_groups}
     table |= {f"probe:{g}": [sys.executable, str(PROBE), g] for g in PROBE_GROUPS}
     table["sweep"] = [*HARNESS, "test", "--part", "sweep"]
@@ -191,10 +201,12 @@ def selftest_of(
     if name == "sweep":
         sweep_mod = importlib.import_module("harness.sweep")
         return cast("Callable[[], tuple[int, int]]", sweep_mod.selftest)
-    external = external_tests(root)
-    if name in external:
-        return load_external_selftest(name, external[name])
     inline = {part_name(m): cast("_SelftestModule", m).selftest for m in modules if hasattr(m, "selftest")}
+    external = external_tests(root)
+    if name != "doctor" and name in external:
+        if name in inline:
+            raise HarnessError(f"part {name} defines both inline and external selftest")
+        return load_external_selftest(name, external[name])
     return inline[name]
 
 
@@ -378,8 +390,23 @@ def _single_module_selftest(name: str) -> Callable[[], tuple[int, int]]:
     frontend_names = cast("Sequence[str]", frontends_mod.FRONTENDS)
     if name in frontend_names:
         adapter_fn = cast("Callable[[str], types.ModuleType]", frontends_mod.adapter)
-        return cast("Callable[[], tuple[int, int]]", adapter_fn(name).selftest)
+        fn = getattr(adapter_fn(name), "selftest", None)
+        if callable(fn):
+            return cast("Callable[[], tuple[int, int]]", fn)
+        raise HarnessError(f"no part {name} runs through --part")
     raise HarnessError(f"no part {name} runs through --part")
+
+
+def _has_inline_selftest(name: str) -> bool:
+    """Whether the single library module or adapter named `name` defines an inline `selftest`."""
+    cli_mod = importlib.import_module("harness.cli")
+    if name in cast("Sequence[str]", cli_mod.MODULE_NAMES) and name != "doctor":
+        return hasattr(importlib.import_module(f"harness.{name}"), "selftest")
+    frontends_mod = importlib.import_module("harness.frontends")
+    if name in cast("Sequence[str]", frontends_mod.FRONTENDS):
+        adapter_fn = cast("Callable[[str], types.ModuleType]", frontends_mod.adapter)
+        return hasattr(adapter_fn(name), "selftest")
+    return False
 
 
 def _part_selftest(name: str, modules: object, root: pathlib.Path = REPO) -> Callable[[], tuple[int, int]]:
@@ -398,13 +425,16 @@ def _part_selftest(name: str, modules: object, root: pathlib.Path = REPO) -> Cal
         if name.partition(":")[2] not in cast("Sequence[str]", doctor_mod.GROUPS):
             raise HarnessError(f"no part {name} runs through --part")
         return selftest_of(name, (), root)
-    external = external_tests(root)
-    if name in external and name != "doctor":
-        return load_external_selftest(name, external[name])
     cli_mod = importlib.import_module("harness.cli")
-    if modules is cli_mod.modules and tuple(cast("Sequence[object]", cli_mod.MODULES)) == cast(
+    default_modules = getattr(cli_mod, "_DEFAULT_MODULES", None)
+    if modules is default_modules and tuple(cast("Sequence[object]", cli_mod.MODULES)) == cast(
         "tuple[str, ...]", cli_mod.MODULE_NAMES
     ):
+        external = external_tests(root)
+        if name in external and name != "doctor":
+            if _has_inline_selftest(name):
+                raise HarnessError(f"part {name} defines both inline and external selftest")
+            return load_external_selftest(name, external[name])
         return _single_module_selftest(name)
     resolved = cast("Callable[[], Sequence[object]]", modules)()
     if name not in parts(resolved, root):
@@ -1162,6 +1192,163 @@ def lazy_cli_cases(check: _Case) -> None:
         ok=rc_patched == 0 and called == ["fake"],
     )
 
+    called_list: list[str] = []
+
+    def fake_list_run(_: argparse.Namespace) -> int:
+        called_list.append("list-patch")
+        return 0
+
+    def fake_list_register(sub_p: _Subparsers) -> None:
+        sub_p.add_parser("get").set_defaults(run=fake_list_run)
+
+    fake_list_mod = types.SimpleNamespace(register=fake_list_register)
+    with mock.patch.object(cli, "MODULES", [fake_list_mod]):
+        rc_list = cast("Callable[[Sequence[str]], int]", cli.main)(["get"])
+    check(
+        f"patched cli.MODULES alone intercepts known subcommand 'get': rc={rc_list}, called={called_list}",
+        ok=rc_list == 0 and called_list == ["list-patch"],
+    )
+
+    fake_part_mod = types.SimpleNamespace(__name__="harness.fake", selftest=lambda: (2, 0))
+    part_out, part_err = io.StringIO(), io.StringIO()
+    with (
+        mock.patch.object(cli, "modules", lambda: [fake_part_mod]),
+        contextlib.redirect_stdout(part_out),
+        contextlib.redirect_stderr(part_err),
+    ):
+        rc_fake_part = cast("Callable[[Sequence[str]], int]", cli.main)(["test", "--part", "fake"])
+    check(
+        f"patched cli.modules runs fixture part through cli.main(['test', '--part', 'fake']): "
+        f"rc={rc_fake_part}, out={part_out.getvalue().strip()!r}, err={part_err.getvalue().strip()!r}",
+        ok=rc_fake_part == 0 and "2 cases, 0 wrong" in part_out.getvalue(),
+    )
+    _cold_and_adapter_cases(check)
+
+
+def _cold_and_adapter_cases(check: _Case) -> None:
+    """Cold imports over `cli.MODULE_NAMES` and single-adapter lazy loading via `frontends.adapter`."""
+    cli = importlib.import_module("harness.cli")
+    # Cold-import every module in cli.MODULE_NAMES in a fresh process to catch circular imports.
+    env = dict(os.environ) | {"PYTHONPATH": str(REPO / "lib")}
+    cold_failures: list[str] = []
+    for mod_name in cast("Sequence[str]", cli.MODULE_NAMES):
+        p_cold = subprocess.run(
+            [sys.executable, "-c", f"import harness.{mod_name}"],
+            cwd=REPO,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if p_cold.returncode != 0:
+            err_last = (p_cold.stderr.strip().splitlines() or [f"exit {p_cold.returncode}"])[-1]
+            cold_failures.append(f"{mod_name}: {err_last}")
+    check(
+        f"every module in cli.MODULE_NAMES ({len(cast('Sequence[str]', cli.MODULE_NAMES))}) cold-imports: "
+        f"failures={cold_failures}",
+        ok=not cold_failures,
+    )
+
+    # Single-adapter lazy loading for adapter subcommands, `--part <adapter>`, and invalid frontend names.
+    p_perm = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import contextlib, io, sys; from harness import cli; buf = io.StringIO()\n"
+            "code = None\n"
+            "try:\n"
+            "    with contextlib.redirect_stdout(buf): cli.main(['permissions', '--help'])\n"
+            "except SystemExit as e:\n"
+            "    code = e.code\n"
+            "loaded = sorted(m for m in sys.modules if m.startswith('harness_adapter_'))\n"
+            "assert code == 0, f'exit {code}'\n"
+            "assert loaded == ['harness_adapter_opencode'], f'loaded {loaded}'\n"
+            "print(','.join(loaded))",
+        ],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    check(
+        f"cli.main(['permissions', '--help']) loads only opencode adapter: "
+        f"rc={p_perm.returncode}, out={p_perm.stdout.strip()!r}, err={p_perm.stderr.strip()!r}",
+        ok=p_perm.returncode == 0 and p_perm.stdout.strip() == "harness_adapter_opencode",
+    )
+
+    p_part_opencode = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from harness import cli, testrun\n"
+            "fn = testrun._part_selftest('opencode', cli.modules)\n"
+            "loaded = sorted(m for m in sys.modules if m.startswith('harness_adapter_'))\n"
+            "assert callable(fn)\n"
+            "assert loaded == ['harness_adapter_opencode'], f'loaded {loaded}'\n"
+            "print(','.join(loaded))",
+        ],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    check(
+        f"_part_selftest('opencode', cli.modules) loads only opencode adapter: "
+        f"rc={p_part_opencode.returncode}, out={p_part_opencode.stdout.strip()!r}, "
+        f"err={p_part_opencode.stderr.strip()!r}",
+        ok=p_part_opencode.returncode == 0 and p_part_opencode.stdout.strip() == "harness_adapter_opencode",
+    )
+
+    p_bad_frontend = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from harness import frontends\n"
+            "try:\n"
+            "    frontends.adapter('no-such-frontend')\n"
+            "except ValueError:\n"
+            "    loaded = sorted(m for m in sys.modules if m.startswith('harness_adapter_'))\n"
+            "    assert not loaded, f'loaded {loaded}'\n"
+            "    print('ValueError')\n"
+            "else:\n"
+            "    raise AssertionError('did not raise ValueError')",
+        ],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    check(
+        f"frontends.adapter('no-such-frontend') raises ValueError without loading adapters: "
+        f"rc={p_bad_frontend.returncode}, out={p_bad_frontend.stdout.strip()!r}, "
+        f"err={p_bad_frontend.stderr.strip()!r}",
+        ok=p_bad_frontend.returncode == 0 and p_bad_frontend.stdout.strip() == "ValueError",
+    )
+
+    frontends_mod = importlib.import_module("harness.frontends")
+    no_selftest_adapter = types.SimpleNamespace(__name__="harness_adapter_opencode")
+
+    def fake_adapter(_name: str) -> object:
+        return no_selftest_adapter
+
+    try:
+        with mock.patch.object(frontends_mod, "adapter", fake_adapter):
+            _single_module_selftest("opencode")
+        adapter_err = ""
+    except HarnessError as e:
+        adapter_err = str(e)
+    check(
+        f"_single_module_selftest refuses an adapter without callable selftest: {adapter_err!r}",
+        ok="no part opencode runs through --part" in adapter_err,
+    )
+
 
 def _scratch_external_cases(check: _Case) -> None:
     """External `tests/` discovery on a scratch tree: harness, adapters, guard, ignores, and errors."""
@@ -1172,21 +1359,28 @@ def _scratch_external_cases(check: _Case) -> None:
             ("tests/harness/_helper.py", "def selftest():\n    return 1, 0\n"),
             ("tests/adapters/beta.py", "def selftest():\n    return 4, 0\n"),
             ("tests/guard/test_gamma.py", "def selftest():\n    return 5, 0\n"),
+            ("tests/guard/test_.py", "def selftest():\n    return 1, 0\n"),
             ("tests/guard/helper.py", "def selftest():\n    return 1, 0\n"),
             ("tests/harness/noself.py", "X = 1\n"),
+            ("tests/harness/guard_foo.py", "def selftest():\n    return 6, 0\n"),
+            ("tests/guard/test_foo.py", "def selftest():\n    return 7, 0\n"),
+            ("tests/harness/boom.py", "raise RuntimeError('boom')\n"),
+            ("tests/harness/doctor.py", "def selftest():\n    return 8, 0\n"),
         ):
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(body, encoding="utf-8")
         found = external_tests(root)
         check(
-            f"external_tests discovers harness, adapters, guard/test_* and skips helpers: {sorted(found)}",
-            ok=set(found) == {"alpha", "beta", "guard:gamma", "noself"},
+            f"external_tests discovers harness, adapters, guard/test_* and skips helpers/test_.py: "
+            f"{sorted(found)}",
+            ok=set(found)
+            == {"alpha", "beta", "boom", "doctor", "guard:foo", "guard:gamma", "guard_foo", "noself"},
         )
         scratch_parts = parts([], root=root)
         check(
-            f"parts() includes external tests on scratch root: {sorted(found)}",
-            ok={"alpha", "beta", "guard:gamma"} <= set(scratch_parts),
+            f"parts() includes external tests and excludes doctor on scratch root: {sorted(found)}",
+            ok={"alpha", "beta", "guard:gamma"} <= set(scratch_parts) and "doctor" not in scratch_parts,
         )
         check(
             "selftest_of loads and runs external harness, adapter, and guard tests",
@@ -1203,6 +1397,106 @@ def _scratch_external_cases(check: _Case) -> None:
             f"external test without selftest raises HarnessError: {raised!r}",
             ok="defines no callable selftest" in raised,
         )
+        _scratch_external_edge_cases(check, root)
+
+
+def _scratch_external_edge_cases(check: _Case, root: pathlib.Path) -> None:
+    """Collision, cleanup, doctor exclusion, and inline/external overlap cases on a scratch tree."""
+    cli = importlib.import_module("harness.cli")
+    # No sys.modules collision between tests/harness/guard_foo.py and tests/guard/test_foo.py.
+    fn_h = selftest_of("guard_foo", [], root=root)
+    fn_g = selftest_of("guard:foo", [], root=root)
+    mod_h_file = getattr(sys.modules.get(fn_h.__module__), "__file__", "") or ""
+    mod_g_file = getattr(sys.modules.get(fn_g.__module__), "__file__", "") or ""
+    check(
+        f"guard_foo and guard:foo keep distinct sys.modules entries: "
+        f"{fn_h.__module__} ({mod_h_file}), {fn_g.__module__} ({mod_g_file})",
+        ok=fn_h() == (6, 0)
+        and fn_g() == (7, 0)
+        and fn_h.__module__ != fn_g.__module__
+        and mod_h_file.endswith("guard_foo.py")
+        and mod_g_file.endswith("test_foo.py"),
+    )
+
+    # A failing external test import cleans its module entry out of sys.modules.
+    before_boom = {k for k in sys.modules if "boom" in k}
+    try:
+        selftest_of("boom", [], root=root)
+        boom_msg = ""
+    except RuntimeError as e:
+        boom_msg = str(e)
+    after_boom = {k for k in sys.modules if "boom" in k}
+    check(
+        f"failed external test load removes module from sys.modules: "
+        f"msg={boom_msg!r}, leftover={after_boom - before_boom}",
+        ok=boom_msg == "boom" and after_boom == before_boom,
+    )
+
+    # tests/harness/doctor.py is excluded from selftest_of and _part_selftest as well as parts.
+    try:
+        selftest_of("doctor", [], root=root)
+        doc_selftest_ok = False
+    except KeyError:
+        doc_selftest_ok = True
+    try:
+        _part_selftest("doctor", cli.modules, root=root)
+        doc_part_err = ""
+    except HarnessError as e:
+        doc_part_err = str(e)
+    check(
+        f"tests/harness/doctor.py is excluded from selftest_of and _part_selftest: "
+        f"selftest_of_keyerror={doc_selftest_ok}, part_err={doc_part_err!r}",
+        ok=doc_selftest_ok and "no part doctor runs through --part" in doc_part_err,
+    )
+    _scratch_overlap_cases(check, root)
+
+
+def _scratch_overlap_cases(check: _Case, root: pathlib.Path) -> None:
+    """Inline/external overlap and duplicate external part name cases on a scratch tree."""
+    cli = importlib.import_module("harness.cli")
+    # Overlapping inline and external selftest raises HarnessError in parts, selftest_of,
+    # and _part_selftest.
+    fake_alpha = types.SimpleNamespace(__name__="harness.alpha", selftest=lambda: (1, 0))
+    overlap_errs: list[str] = []
+    for fn_call in (
+        lambda: parts([fake_alpha], root=root),
+        lambda: selftest_of("alpha", [fake_alpha], root=root),
+    ):
+        try:
+            fn_call()
+            overlap_errs.append("")
+        except HarnessError as e:
+            overlap_errs.append(str(e))
+    overlap_root = root / "overlap"
+    (overlap_root / "tests" / "harness").mkdir(parents=True)
+    (overlap_root / "tests" / "harness" / "profile.py").write_text(
+        "def selftest():\n    return 1, 0\n", encoding="utf-8"
+    )
+    try:
+        _part_selftest("profile", cli.modules, root=overlap_root)
+        overlap_errs.append("")
+    except HarnessError as e:
+        overlap_errs.append(str(e))
+    check(
+        f"inline/external overlap raises HarnessError in parts, selftest_of, _part_selftest: {overlap_errs}",
+        ok=all("both inline and external" in msg for msg in overlap_errs),
+    )
+
+    # Duplicate external part names across directories raise HarnessError.
+    dup_root = root / "dup"
+    for rel in ("tests/harness/dup.py", "tests/adapters/dup.py"):
+        p = dup_root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("def selftest():\n    return 1, 0\n", encoding="utf-8")
+    try:
+        external_tests(dup_root)
+        dup_err = ""
+    except HarnessError as e:
+        dup_err = str(e)
+    check(
+        f"duplicate external test part across directories raises HarnessError: {dup_err!r}",
+        ok="duplicate external test part" in dup_err and "dup" in dup_err,
+    )
 
 
 def external_test_cases(check: _Case, names: Sequence[str]) -> None:

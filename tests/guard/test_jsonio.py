@@ -48,7 +48,7 @@ def load_guard_jsonio() -> GuardJsonio:
 
 
 def non_stdlib_imports(path: pathlib.Path) -> list[str]:
-    """Every import in `path` outside `sys.stdlib_module_names` (other than `from . import ...`)."""
+    """Every import in `path` outside `sys.stdlib_module_names` (other than `from . import HarnessError`)."""
     tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
     found: list[str] = []
     for node in ast.walk(tree):
@@ -62,6 +62,12 @@ def non_stdlib_imports(path: pathlib.Path) -> list[str]:
             if node.level > 0:
                 if node.level != 1 or node.module is not None:
                     found.append(f"{node.lineno}: relative level={node.level} module={node.module!r}")
+                else:
+                    found += [
+                        f"{node.lineno}: relative import {alias.name}"
+                        for alias in node.names
+                        if alias.name != "HarnessError"
+                    ]
             elif node.module and node.module.partition(".")[0] not in sys.stdlib_module_names:
                 found.append(f"{node.lineno}: {node.module}")
     return found
@@ -97,6 +103,21 @@ def parity_and_hygiene_cases(case: Case, mod: GuardJsonio) -> None:
         f"hooks/guard/jsonio.py imports only the standard library: {bad_imports}",
         ok=bad_imports == [],
     )
+    with tempfile.TemporaryDirectory(prefix="guard-jsonio-imp-") as tmp:
+        probe_root = pathlib.Path(tmp)
+        for label, src, want_bad in (
+            ("from . import HarnessError", "from . import HarnessError\n", False),
+            ("from . import secret_pkg", "from . import secret_pkg\n", True),
+            ("from .other import x", "from .other import x\n", True),
+            ("import yaml", "import yaml\n", True),
+        ):
+            probe_file = probe_root / f"{abs(hash(label))}.py"
+            probe_file.write_text(src, encoding="utf-8")
+            got_bad = non_stdlib_imports(probe_file)
+            case(
+                f"non_stdlib_imports({label!r}) -> {got_bad}",
+                ok=bool(got_bad) == want_bad,
+            )
 
 
 def runtime_cases(case: Case, mod: GuardJsonio) -> None:
