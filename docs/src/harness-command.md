@@ -1261,10 +1261,12 @@ The list of the frontends, `claude`, `opencode`, `omp` and `antigravity`, and th
 adapters. `adapter(name)` imports one `adapters/<frontend>/adapter.py` by its path once (raising
 `ValueError` for an unknown frontend), and `load` calls `adapter` for each frontend in that order.
 
-Each adapter must define six members: `NAME`, `TEMPLATES`, `register`, `plan`, `selftest` and
-`RESTART`. When a loaded adapter fails to import, `harness` exits with status 2 and prints its
-path, its line and the last line of the exception. When a loaded adapter lacks a member, `harness`
-exits with status 2 and prints its path. No loaded adapter is skipped.
+Each adapter must define five members (`NAME`, `TEMPLATES`, `register`, `plan` and `RESTART`) and
+have its `selftest` either inline or externally in `tests/adapters/<frontend>.py`, never neither
+and never both. When a loaded adapter fails to import, `harness` exits with status 2 and prints its
+path, its line and the last line of the exception. When a loaded adapter lacks a required member,
+lacks both inline and external `selftest`, or defines both, `harness` exits with status 2 and
+prints its path. No loaded adapter is skipped.
 
 The module also defines `Plan`, the part of `harness install` that one frontend returns: the
 files to install, the warnings, the installed files with no source, the refused files with their

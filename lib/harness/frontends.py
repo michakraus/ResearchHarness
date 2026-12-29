@@ -10,10 +10,13 @@ in which `harness install` plans and installs the frontends that the profile's `
   TEMPLATES          its templates, relative to the repository, that `harness leaks` renders
   register(sub)      its own subcommands
   plan(ctx)          its part of `harness install`, a Plan; it reads the files and writes nothing
-  selftest()         its cases, (number of cases, number wrong), each labelled with NAME
   RESTART            the one line, naming the frontend and what to restart, that `harness install`
                      prints after the count line of an --apply in which one of its plan's `files`
                      or `after` changed something
+
+An adapter's `selftest()` — its cases, `(number of cases, number wrong)`, each labelled with NAME —
+lives either inline on `adapter.py` or externally in `tests/adapters/<frontend>.py`, and never in
+both.
 
 `ctx` holds `args`, the arguments, `--force` of `harness install` among them; `profile`, the
 profile; `models`, the path of the model tables; `agents`, the directory of the neutral agents; and
@@ -22,7 +25,8 @@ profile; `models`, the path of the model tables; `agents`, the directory of the 
 
 When a command loads an adapter (through `adapter` or `load`), an adapter that fails to load exits
 2, with its path, its line and the exception's last line; so does one that lacks a member of
-MEMBERS, with its path. No loaded adapter is skipped.
+MEMBERS, lacks both inline and external `selftest`, or defines both, with its path. No loaded
+adapter is skipped.
 """
 
 import contextlib
@@ -38,7 +42,7 @@ import types
 from . import REPO, HarnessError, jsonio, sources
 
 FRONTENDS = ("claude", "opencode", "omp", "antigravity")
-MEMBERS = ("NAME", "TEMPLATES", "register", "plan", "selftest", "RESTART")
+MEMBERS = ("NAME", "TEMPLATES", "register", "plan", "RESTART")
 
 
 def Plan(**fields: object) -> types.SimpleNamespace:  # noqa: N802 -- the adapters call it by this name, as a class
@@ -265,9 +269,17 @@ def adapter(name: str) -> types.ModuleType:
             where = f"{path}:{lines[-1]}" if lines else str(path)
             raise HarnessError(f"{where}: {traceback.format_exception_only(e)[-1].strip()}") from e
         missing = [m for m in MEMBERS if not hasattr(module, m)]
+        ext_test = REPO / "tests" / "adapters" / f"{name}.py"
+        has_inline = hasattr(module, "selftest")
+        has_external = ext_test.is_file()
+        if not has_inline and not has_external:
+            missing.append("selftest")
         if missing:
             del sys.modules[key]
             raise HarnessError(f"{path}: defines no {', '.join(missing)}, which every adapter defines")
+        if has_inline and has_external:
+            del sys.modules[key]
+            raise HarnessError(f"{path}: defines inline selftest alongside {ext_test}")
     return sys.modules[key]
 
 

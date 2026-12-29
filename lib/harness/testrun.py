@@ -180,7 +180,7 @@ def parts(modules: Sequence[object], root: pathlib.Path = REPO) -> dict[str, lis
         if hasattr(m, "selftest") and m is not doctor_mod
     }
     external = {name: [*HARNESS, "test", "--part", name] for name in external_tests(root) if name != "doctor"}
-    overlap = sorted(set(inline) & set(external))
+    overlap = sorted((set(inline) | {"sweep"}) & set(external))
     if overlap:
         raise HarnessError(f"part {', '.join(overlap)} defines both inline and external selftest")
     table = inline | external
@@ -199,6 +199,8 @@ def selftest_of(
         group = name.partition(":")[2]
         return lambda: cast("Callable[[tuple[str, ...]], tuple[int, int]]", doctor_mod.selftest)((group,))
     if name == "sweep":
+        if name in external_tests(root):
+            raise HarnessError(f"part {name} defines both inline and external selftest")
         sweep_mod = importlib.import_module("harness.sweep")
         return cast("Callable[[], tuple[int, int]]", sweep_mod.selftest)
     inline = {part_name(m): cast("_SelftestModule", m).selftest for m in modules if hasattr(m, "selftest")}
@@ -400,7 +402,7 @@ def _single_module_selftest(name: str) -> Callable[[], tuple[int, int]]:
 def _has_inline_selftest(name: str) -> bool:
     """Whether the single library module or adapter named `name` defines an inline `selftest`."""
     cli_mod = importlib.import_module("harness.cli")
-    if name in cast("Sequence[str]", cli_mod.MODULE_NAMES) and name != "doctor":
+    if name in cast("Sequence[str]", cli_mod.MODULE_NAMES):
         return hasattr(importlib.import_module(f"harness.{name}"), "selftest")
     frontends_mod = importlib.import_module("harness.frontends")
     if name in cast("Sequence[str]", frontends_mod.FRONTENDS):
@@ -1333,21 +1335,24 @@ def _cold_and_adapter_cases(check: _Case) -> None:
     )
 
     frontends_mod = importlib.import_module("harness.frontends")
-    no_selftest_adapter = types.SimpleNamespace(__name__="harness_adapter_opencode")
+    for desc, stub in (
+        ("missing selftest", types.SimpleNamespace(__name__="harness_adapter_opencode")),
+        ("non-callable selftest", types.SimpleNamespace(__name__="harness_adapter_opencode", selftest=123)),
+    ):
 
-    def fake_adapter(_name: str) -> object:
-        return no_selftest_adapter
+        def fake_adapter(_name: str, s: object = stub) -> object:
+            return s
 
-    try:
-        with mock.patch.object(frontends_mod, "adapter", fake_adapter):
-            _single_module_selftest("opencode")
-        adapter_err = ""
-    except HarnessError as e:
-        adapter_err = str(e)
-    check(
-        f"_single_module_selftest refuses an adapter without callable selftest: {adapter_err!r}",
-        ok="no part opencode runs through --part" in adapter_err,
-    )
+        try:
+            with mock.patch.object(frontends_mod, "adapter", fake_adapter):
+                _single_module_selftest("opencode")
+            adapter_err = ""
+        except HarnessError as e:
+            adapter_err = str(e)
+        check(
+            f"_single_module_selftest refuses an adapter with {desc}: {adapter_err!r}",
+            ok="no part opencode runs through --part" in adapter_err,
+        )
 
 
 def _scratch_external_cases(check: _Case) -> None:
@@ -1472,14 +1477,19 @@ def _scratch_overlap_cases(check: _Case, root: pathlib.Path) -> None:
     (overlap_root / "tests" / "harness" / "profile.py").write_text(
         "def selftest():\n    return 1, 0\n", encoding="utf-8"
     )
-    try:
-        _part_selftest("profile", cli.modules, root=overlap_root)
-        overlap_errs.append("")
-    except HarnessError as e:
-        overlap_errs.append(str(e))
+    (overlap_root / "tests" / "adapters").mkdir(parents=True)
+    (overlap_root / "tests" / "adapters" / "opencode.py").write_text(
+        "def selftest():\n    return 1, 0\n", encoding="utf-8"
+    )
+    for part in ("profile", "opencode"):
+        try:
+            _part_selftest(part, cli.modules, root=overlap_root)
+            overlap_errs.append("")
+        except HarnessError as e:
+            overlap_errs.append(str(e))
     check(
         f"inline/external overlap raises HarnessError in parts, selftest_of, _part_selftest: {overlap_errs}",
-        ok=all("both inline and external" in msg for msg in overlap_errs),
+        ok=len(overlap_errs) == 4 and all("both inline and external" in msg for msg in overlap_errs),
     )
 
     # Duplicate external part names across directories raise HarnessError.
@@ -1496,6 +1506,145 @@ def _scratch_overlap_cases(check: _Case, root: pathlib.Path) -> None:
     check(
         f"duplicate external test part across directories raises HarnessError: {dup_err!r}",
         ok="duplicate external test part" in dup_err and "dup" in dup_err,
+    )
+    _scratch_sweep_collision_cases(check, root)
+    _scratch_adapter_location_cases(check, root)
+
+
+def _scratch_sweep_collision_cases(check: _Case, root: pathlib.Path) -> None:
+    """Built-in `sweep` rejects colliding external suites in `parts`, `selftest_of`, and `_part_selftest`."""
+    cli = importlib.import_module("harness.cli")
+    sweep_root = root / "sweep-overlap"
+    (sweep_root / "tests" / "harness").mkdir(parents=True)
+    (sweep_root / "tests" / "harness" / "sweep.py").write_text(
+        "def selftest():\n    return 1, 0\n", encoding="utf-8"
+    )
+    sweep_errs: list[str] = []
+    for fn_call in (
+        lambda: parts([], root=sweep_root),
+        lambda: selftest_of("sweep", [], root=sweep_root),
+        lambda: _part_selftest("sweep", cli.modules, root=sweep_root),
+        lambda: _part_selftest("sweep", [], root=sweep_root),
+    ):
+        try:
+            fn_call()
+            sweep_errs.append("")
+        except HarnessError as e:
+            sweep_errs.append(str(e))
+    check(
+        f"external tests/harness/sweep.py rejected in parts, selftest_of, _part_selftest: {sweep_errs}",
+        ok=len(sweep_errs) == 4
+        and all("both inline and external" in msg and "sweep" in msg for msg in sweep_errs),
+    )
+
+    clean_root = root / "sweep-clean"
+    clean_root.mkdir()
+    check(
+        "built-in sweep resolves normally when no external sweep.py exists",
+        ok="sweep" in parts([], root=clean_root)
+        and callable(selftest_of("sweep", [], root=clean_root))
+        and callable(_part_selftest("sweep", cli.modules, root=clean_root)),
+    )
+
+
+def _scratch_adapter_location_cases(check: _Case, root: pathlib.Path) -> None:
+    """`frontends.adapter` permits an external adapter suite in `tests/adapters/<name>.py` and
+    enforces exactly one `selftest` location (inline or external, never neither and never both)."""
+    cli = importlib.import_module("harness.cli")
+    frontends_mod = importlib.import_module("harness.frontends")
+    opencode_src = (REPO / "adapters" / "opencode" / "adapter.py").read_text(encoding="utf-8")
+
+    # 1. External-only adapter (no inline selftest, tests/adapters/opencode.py present) loads and runs.
+    ext_repo = root / "adapter-ext-only"
+    (ext_repo / "adapters" / "opencode").mkdir(parents=True)
+    (ext_repo / "adapters" / "opencode" / "adapter.py").write_text(
+        opencode_src + "\ndel selftest\n", encoding="utf-8"
+    )
+    (ext_repo / "tests" / "adapters").mkdir(parents=True)
+    (ext_repo / "tests" / "adapters" / "opencode.py").write_text(
+        "def selftest():\n    return 13, 0\n", encoding="utf-8"
+    )
+    with mock.patch.dict(sys.modules), mock.patch.object(frontends_mod, "REPO", ext_repo):
+        sys.modules.pop("harness_adapter_opencode", None)
+        mod = cast("Callable[[str], types.ModuleType]", frontends_mod.adapter)("opencode")
+        ext_parts = parts([mod], root=ext_repo)
+        res_selftest = selftest_of("opencode", [mod], root=ext_repo)()
+        res_part = _part_selftest("opencode", cli.modules, root=ext_repo)()
+    check(
+        f"adapter with external tests/adapters/opencode.py only loads and runs: "
+        f"has_inline={hasattr(mod, 'selftest')}, res={(res_selftest, res_part)}",
+        ok=not hasattr(mod, "selftest")
+        and "opencode" in ext_parts
+        and res_selftest == (13, 0)
+        and res_part == (13, 0),
+    )
+
+    # 2. Adapter lacking both inline selftest and external file fails and does not stay in sys.modules.
+    none_repo = root / "adapter-no-selftest"
+    (none_repo / "adapters" / "opencode").mkdir(parents=True)
+    (none_repo / "adapters" / "opencode" / "adapter.py").write_text(
+        opencode_src + "\ndel selftest\n", encoding="utf-8"
+    )
+    none_results: list[tuple[str, bool]] = []
+    with mock.patch.dict(sys.modules), mock.patch.object(frontends_mod, "REPO", none_repo):
+        sys.modules.pop("harness_adapter_opencode", None)
+        for _ in range(2):
+            try:
+                cast("Callable[[str], types.ModuleType]", frontends_mod.adapter)("opencode")
+                msg = ""
+            except HarnessError as e:
+                msg = str(e)
+            none_results.append((msg, "harness_adapter_opencode" in sys.modules))
+    check(
+        f"adapter without inline or external selftest fails twice cleanly: {none_results}",
+        ok=all("defines no selftest" in msg and not held for msg, held in none_results),
+    )
+    _scratch_adapter_edge_cases(check, root, opencode_src)
+
+
+def _scratch_adapter_edge_cases(check: _Case, root: pathlib.Path, opencode_src: str) -> None:
+    """Directory-not-file and inline+external collision checks for `frontends.adapter`."""
+    frontends_mod = importlib.import_module("harness.frontends")
+    # 3. Directory named tests/adapters/opencode.py does not satisfy the external suite check.
+    dir_repo = root / "adapter-dir-ext"
+    (dir_repo / "adapters" / "opencode").mkdir(parents=True)
+    (dir_repo / "adapters" / "opencode" / "adapter.py").write_text(
+        opencode_src + "\ndel selftest\n", encoding="utf-8"
+    )
+    (dir_repo / "tests" / "adapters" / "opencode.py").mkdir(parents=True)
+    with mock.patch.dict(sys.modules), mock.patch.object(frontends_mod, "REPO", dir_repo):
+        sys.modules.pop("harness_adapter_opencode", None)
+        try:
+            cast("Callable[[str], types.ModuleType]", frontends_mod.adapter)("opencode")
+            dir_msg = ""
+        except HarnessError as e:
+            dir_msg = str(e)
+    check(
+        f"directory at tests/adapters/opencode.py does not count as external selftest: {dir_msg!r}",
+        ok="defines no selftest" in dir_msg,
+    )
+
+    # 4. Adapter with both inline selftest and tests/adapters/opencode.py fails and cleans sys.modules.
+    both_repo = root / "adapter-both"
+    (both_repo / "adapters" / "opencode").mkdir(parents=True)
+    (both_repo / "adapters" / "opencode" / "adapter.py").write_text(opencode_src, encoding="utf-8")
+    (both_repo / "tests" / "adapters").mkdir(parents=True)
+    (both_repo / "tests" / "adapters" / "opencode.py").write_text(
+        "def selftest():\n    return 1, 0\n", encoding="utf-8"
+    )
+    both_results: list[tuple[str, bool]] = []
+    with mock.patch.dict(sys.modules), mock.patch.object(frontends_mod, "REPO", both_repo):
+        sys.modules.pop("harness_adapter_opencode", None)
+        for _ in range(2):
+            try:
+                cast("Callable[[str], types.ModuleType]", frontends_mod.adapter)("opencode")
+                msg = ""
+            except HarnessError as e:
+                msg = str(e)
+            both_results.append((msg, "harness_adapter_opencode" in sys.modules))
+    check(
+        f"adapter with both inline and external selftest fails twice cleanly: {both_results}",
+        ok=all("inline selftest alongside" in msg and not held for msg, held in both_results),
     )
 
 
