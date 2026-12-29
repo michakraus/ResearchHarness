@@ -97,8 +97,9 @@ agent with no tool gets `tools: []`.
 The Claude Code layer copies an agent or a skill with these two values rewritten in place and
 every other byte as it is. When a table of `models.toml` names a tier by its old name, `opus`,
 `sonnet` or `haiku`, the install exits with status 2 and names the rename. It does the same when
-`models.toml` has no `[claude]` table, and when a `[claude]` model holds a control character or
-YAML reads it as a boolean or null. A model name that does not start with a letter, or that holds
+`[setup]` chooses `claude` and `models.toml` has no `[claude]` table, and when a `[claude]` model
+holds a control character or YAML reads it as a boolean or null. A model name that does not start
+with a letter, or that holds
 a character other than letters, digits and `. _ - [ ]`, such as a Bedrock or a Vertex model ID,
 is written into `model:` double-quoted, as JSON writes a string.
 

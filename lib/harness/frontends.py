@@ -285,7 +285,7 @@ def planned(ctx: types.SimpleNamespace, chosen: tuple[str, ...]) -> list[types.M
     chosen_adapters = [a for a in load() if a.NAME in chosen]
     if "claude" not in chosen and chosen_adapters:
         with contextlib.redirect_stdout(io.StringIO()):
-            ctx.plans["claude"] = adapter("claude").copies(ctx)
+            ctx.plans["claude"] = adapter("claude").copies(ctx, require_models=False)
     for a in chosen_adapters:
         ctx.plans[a.NAME] = a.plan(ctx)
     return chosen_adapters

@@ -980,6 +980,8 @@ def remove(payload: dict[str, JsonValue], profile: Path | None = None) -> None:
     where = payload.get("worktree_path", "")
     if not isinstance(where, str):
         raise Refusal(f"the hook input's worktree_path {where!r} is not a string")
+    if not where.strip():
+        raise Refusal("the hook input's worktree_path is empty")
     if "\0" in where:
         raise Refusal(f"{where!r} holds a NUL byte, which no path holds")
     with contextlib.ExitStack() as handles:
@@ -1083,11 +1085,16 @@ def record_of(tree: Path) -> Path | None:
     """The record `<repository>/.git/worktrees/<name>` that the `.git` file of `tree` names, where
     that file holds one `gitdir:` line and the record is a directory; else None."""
     dot = tree / ".git"
-    if dot.is_symlink() or not dot.is_file():
-        return None
-    line = dot.read_text(encoding="utf-8", errors="replace").strip()
-    record = Path(line.removeprefix("gitdir: "))
-    if not line.startswith("gitdir: ") or "\n" in line or not record.is_absolute() or not record.is_dir():
+    try:
+        if dot.is_symlink() or not dot.is_file():
+            return None
+        line = dot.read_text(encoding="utf-8", errors="replace").strip()
+        if not line.startswith("gitdir: ") or "\n" in line or "\0" in line:
+            return None
+        record = Path(line.removeprefix("gitdir: "))
+        if not record.is_absolute() or not record.is_dir():
+            return None
+    except OSError:
         return None
     return record
 

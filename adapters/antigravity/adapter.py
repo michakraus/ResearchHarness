@@ -486,19 +486,25 @@ def command_rule(body, allow=False):
     )
 
 
-def worktree_rule(home: str) -> str:
+def worktree_rule(home: str, python: str | None = None) -> str:
     """The `allow` rule of the worktree hook line for the home directory `home`: exactly the line
     `/usr/bin/env -i [-C <directory>] HOME=<home> PATH=<WORKTREE_PATH> <python> -E -s <hook>
-    add|remove <word>` that the guard lifts out of the sandbox, with `<python>` the interpreter of
-    the harness's Python environment and `<hook>` the installed worktree hook. Without it, the app
-    asks the user for each worktree that an agent makes or removes."""
+    add|remove <word>` that the guard lifts out of the sandbox, with `<python>` the explicit
+    `python` argument, else `install.python_interpreter()` when `RESEARCH_HARNESS_PYTHON` is set,
+    else `{home}/.local/share/research-harness/python/bin/python`, and `<hook>` the installed
+    worktree hook. Without it, the app asks the user for each worktree that an agent makes or
+    removes."""
 
     def literal(text: str) -> str:
         """`text` as a regex that matches it alone, escaped as command_rule escapes: the app's RE2
         refuses Python's escape of a space."""
         return REGEX_SPECIAL.sub(lambda c: "\\" + c.group(0), text)
 
-    python = f"{home}/.local/share/research-harness/python/bin/python"
+    if python is None:
+        if os.environ.get("RESEARCH_HARNESS_PYTHON"):
+            python = install.python_interpreter()
+        else:
+            python = f"{home}/.local/share/research-harness/python/bin/python"
     hook = f"{home}/.claude/hooks/worktree.py"
     return (
         f"command(regex:^/usr/bin/env -i (?:-C /{WORKTREE_WORD} )?"
@@ -1440,7 +1446,7 @@ def layer_cases(scratch):
     rendered = json_value(profile_module.render_file(SETTINGS, profile), str(SETTINGS))
     excluded = rendered["sandbox"]["excludedCommands"]
     unsandboxed = [f"command({w})" for w in dict.fromkeys(e.split()[0] for e in excluded)]
-    worktree = worktree_rule(h)
+    worktree = worktree_rule(h, python=str(base / "python" / "bin" / "python"))
 
     def before_unsandboxed(key):
         """The list `key` of the CLI's permissions up to the rules of excludedCommands and the
@@ -2038,9 +2044,22 @@ def rule_cases(case):
         f"template's excludedCommands that the list does not hold, and last the worktree hook rule: {wrong[:5]}",
     )
     python = f"{h}/.local/share/research-harness/python/bin/python"
+    saved_env_python = os.environ.pop("RESEARCH_HARNESS_PYTHON", None)
+    try:
+        default_worktree = worktree_rule(h)
+        os.environ["RESEARCH_HARNESS_PYTHON"] = "/opt/custom-py"
+        custom_worktree = worktree_rule("/Users/me")
+        os.environ["RESEARCH_HARNESS_PYTHON"] = "/opt/py+1.0"
+        special_worktree = worktree_rule("/Users/me")
+    finally:
+        if saved_env_python is not None:
+            os.environ["RESEARCH_HARNESS_PYTHON"] = saved_env_python
+        else:
+            os.environ.pop("RESEARCH_HARNESS_PYTHON", None)
+    explicit_worktree = worktree_rule("/Users/me", python="/opt/alt/bin/python")
     line = f"HOME={h} PATH={WORKTREE_PATH} {python} -E -s {h}/.claude/hooks/worktree.py"
     matched = [
-        rule_matches(worktree, command)
+        rule_matches(default_worktree, command)
         for command in (
             f"/usr/bin/env -i {line} add topic/part-a",
             f"/usr/bin/env -i -C {h}/Research/Packages/Repo {line} add topic",
@@ -2060,15 +2079,24 @@ def rule_cases(case):
     ]
     # Go's RE2, which the app runs, refuses an escaped letter, digit or space: each backslash of the
     # rule escapes a character of REGEX_SPECIAL.
-    escapes = re.findall(r"\\(.)", worktree)
+    escapes = re.findall(r"\\(.)", default_worktree)
     case(
         lambda: (
             matched == [True, True, True, *[False] * 11]
-            and worktree.startswith("command(regex:^/usr/bin/env -i ")
+            and default_worktree.startswith("command(regex:^/usr/bin/env -i ")
             and all(REGEX_SPECIAL.fullmatch(c) for c in escapes)
         ),
         f"the worktree hook rule matches the three lines that the guard lifts and none of eleven near "
         f"misses, and escapes only regex characters: {matched}, {sorted(set(escapes))}",
+    )
+    case(
+        lambda: (
+            "/opt/custom-py/bin/python" in custom_worktree
+            and r"/opt/py\+1\.0/bin/python" in special_worktree
+            and "/opt/alt/bin/python" in explicit_worktree
+        ),
+        "worktree_rule embeds install.python_interpreter() when RESEARCH_HARNESS_PYTHON is set, "
+        "escapes regex characters in it, and honours an explicit python argument",
     )
     case(
         lambda: (
@@ -3142,6 +3170,24 @@ def model_cases(scratch):
         f"the OpenCode and oh-my-pi layers of a models file with [antigravity] are those of the same file without "
         f"it: {[c for c, _ in installed]}, {[{k: len(v) for k, v in t.items()} for _, t in installed]}",
     )
+    # Non-Claude setup profiles succeed without a [claude] table in models.toml.
+    no_claude_text = re.sub(
+        r"(?ms)^\[claude\]\n.*?(?=^\[|\Z)", "", (REPO / "examples" / "models.toml").read_text()
+    )
+    no_claude_models = cast("pathlib.Path", written("no-claude", no_claude_text))
+    for only in ("antigravity", "opencode"):
+        base_dir = cast("pathlib.Path", cast("Any", scratch).fresh()[0])
+        (base_dir / "home" / ".gemini").mkdir()
+        profile_path = base_dir / "profile.toml"
+        text = profile_path.read_text()
+        head = text[: text.index("\n[setup]\n")] + "\n"
+        profile_path.write_text(head + f'[setup]\nfrontends = ["{only}"]\ncomponents = []\n')
+        status, output = cast("tuple[int | None, str]", run(base_dir, "--apply", models=no_claude_models))
+        case(
+            lambda status=status: status == 0,
+            f"a non-Claude [setup] choosing {only} installs without a [claude] table in models.toml: "
+            f"{status}, {tail(output)!r}",
+        )
 
 
 # The names that Antigravity accepts in a subagent's `tools:`, both families, written out here so

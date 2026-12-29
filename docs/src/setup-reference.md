@@ -815,11 +815,11 @@ bwrap --ro-bind / / --dev /dev --unshare-user --unshare-pid true && echo BWRAP-O
 
 ## The sandbox runtime srt
 
-**What `harness setup` does.** With any frontend chosen, it installs srt 0.0.81 from
+**What `harness setup` does.** With any frontend chosen, it installs srt 0.0.84 from
 `sandbox/srt/package.json` and `sandbox/srt/package-lock.json` of the clone: it copies both into
 a scratch directory below `~/.local/share/research-harness/`, runs
 `npm ci --ignore-scripts --no-audit --no-fund` there, moves the directory to
-`~/.local/share/research-harness/srt/0.0.81/`, and links `~/.local/bin/srt` to its
+`~/.local/share/research-harness/srt/0.0.84/`, and links `~/.local/bin/srt` to its
 `node_modules/.bin/srt`. It needs `npm` on the `PATH` and a `node` of 22.12 or later, and it skips
 the step when that tree of the same lockfile is linked already.
 *The pinned srt* of [The srt settings](components/sandbox.md) says what the step does in each
@@ -839,8 +839,8 @@ mkdir -p "$d" ~/.local/bin
 t=$(mktemp -d "$d/../.srt-install-XXXXXX")
 cp ~/Research/Harness/sandbox/srt/package.json ~/Research/Harness/sandbox/srt/package-lock.json "$t"
 (cd "$t" && npm ci --ignore-scripts --no-audit --no-fund) \
-  && rm -rf "$d/0.0.81" && mv "$t" "$d/0.0.81" \
-  && ln -sfn "$d/0.0.81/node_modules/.bin/srt" ~/.local/bin/srt
+  && rm -rf "$d/0.0.84" && mv "$t" "$d/0.0.84" \
+  && ln -sfn "$d/0.0.84/node_modules/.bin/srt" ~/.local/bin/srt
 rm -rf "$t"
 ```
 

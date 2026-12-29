@@ -90,10 +90,11 @@ WEBFETCH = "WebFetch(domain:"
 MULTI_LABEL_SUFFIXES = ("ac.uk", "co.uk", "org.uk", "gov.uk")
 
 
-def registrable(host):
+def registrable(host: str) -> str:
     """The registrable domain of a host — nature.com for www.nature.com, core.ac.uk for itself."""
+    lower = host.lower()
     labels = host.split(".")
-    n = 3 if host.endswith(MULTI_LABEL_SUFFIXES) else 2
+    n = 3 if any(lower == s or lower.endswith("." + s) for s in MULTI_LABEL_SUFFIXES) else 2
     return ".".join(labels[-n:]) if len(labels) >= n else host
 
 
@@ -111,7 +112,7 @@ def check_entry(path, key, entry):
     host, colon, port = split_port(entry)
     if colon and key != "deny":
         raise HarnessError(f"{path}: {key} entry {entry!r} has a port; only a deny entry takes one")
-    if colon and not (port.isdigit() and 0 < int(port) < 65536):
+    if colon and not (port.isascii() and port.isdigit() and 0 < int(port) < 65536):
         raise HarnessError(f"{path}: {key} entry {entry!r} has no port number after its colon")
     if host == "*":
         if key != "deny":
@@ -119,6 +120,10 @@ def check_entry(path, key, entry):
         return
     if not HOST.fullmatch(host):
         raise HarnessError(f"{path}: {key} entry {entry!r} is not a host name")
+    if key in ("allow", "fetch", "infrastructure") and "." not in host:
+        raise HarnessError(
+            f"{path}: {key} entry {entry!r} has no dot; write a host name of two or more labels"
+        )
     if key in ("allow", "fetch") and host.startswith("*."):
         mirror = ", and the install adds the `*.` form to the sandbox list" if key == "allow" else ""
         raise HarnessError(
@@ -607,12 +612,35 @@ def selftest():
             "and archive.org has neither",
         )
 
+        case(
+            lambda: (
+                registrable("sub.mac.uk") == "mac.uk"
+                and registrable("core.ac.uk") == "core.ac.uk"
+                and registrable("www.core.ac.uk") == "core.ac.uk"
+                and registrable("ac.uk") == "ac.uk"
+                and registrable("mac.uk") == "mac.uk"
+            ),
+            "registrable matches multi-label suffixes only at a label boundary: sub.mac.uk -> mac.uk, "
+            "core.ac.uk -> core.ac.uk",
+        )
         # Each exit 2 names the file and the key.
         for label, text, words in [
             ("an unknown key", 'ask = ["x.org"]\n', ["no key ask"]),
             ("an array that is a string", 'allow = "x.org"\n', ["allow is not an array"]),
             ("a non-string entry", "allow = [1]\n", ["allow holds 1"]),
             ("a URL with a scheme", 'allow = ["https://x.org"]\n', ["allow entry", "is a URL"]),
+            ("a single-label allow host", 'allow = ["com"]\n', ["allow entry", "has no dot"]),
+            ("a single-label fetch host", 'fetch = ["com"]\n', ["fetch entry", "has no dot"]),
+            (
+                "a single-label infrastructure host",
+                'infrastructure = ["com"]\n',
+                ["infrastructure entry", "has no dot"],
+            ),
+            (
+                "a port with non-ASCII digits",
+                'deny = ["x.org:\u0664\u0664\u0663"]\n',
+                ["deny entry", "no port number"],
+            ),
             ("a host with a path", 'infrastructure = ["x.org/a"]\n', ["infrastructure entry", "is a URL"]),
             ("a host with a query", 'deny = ["x.org?q=1"]\n', ["deny entry", "is a URL"]),
             ("a port in allow", 'allow = ["x.org:443"]\n', ["allow entry", "has a port"]),
