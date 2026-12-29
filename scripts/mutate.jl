@@ -894,7 +894,7 @@ function run_warm(pkg, file, units; n = 1, only = nothing)
     finish(verdicts) = (status = report(list, verdicts);
         say("result: ", write_result(pkg, file, list, verdicts, trees, sort(units), tree)); status)
     test = joinpath(pkg, "test")
-    entries = RunTests.named(RunTests.units(pkg), units)
+    entries = RunTests.named(RunTests.units(pkg), units; groups = RunTests.group_names(pkg))
     quality = [relpath(e.path, test) for e in entries if startswith(relpath(e.path, test), "quality/")]
     isempty(quality) || say("The warm mode leaves out $(join(quality, ", ")): a quality check sees the methods the tests leave.")
     warm_units = [relpath(e.path, test) for e in entries if !(relpath(e.path, test) in quality)]

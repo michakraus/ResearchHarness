@@ -263,6 +263,7 @@ function runs_tsv(data, from, to)
     out = Pair{String,Vector{Pair{Symbol,String}}}[]
     for r in rows[2:end]
         v = split(r, '\t')
+        inwindow(v[t0], from, to) || continue
         seen = Pair{Symbol,String}[:source => v[s], :agent => v[at]]
         append!(seen, (:skill => String(x) for x in split(v[sk], ';') if !isempty(x)))
         append!(seen, (:nested => String(x) for x in split(v[ld], ';') if !isempty(x)))
@@ -394,4 +395,6 @@ tokens(f) = round(Int, length(read(f.path, String)) / 3.5)
 classes(f) = join(("$k $n" for (k, n) in sort(collect(f.classes); by = x -> (-x[2], x[1]))), "; ")
 tryfirst(v) = isempty(v) ? nothing : v[1]
 
-main(ARGS)
+if abspath(PROGRAM_FILE) == @__FILE__
+    main(ARGS)
+end

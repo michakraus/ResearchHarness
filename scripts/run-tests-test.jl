@@ -1,7 +1,7 @@
 #!/usr/bin/env julia
 #
-# Checks for run-tests.jl, mutate.jl and test-census.jl. Companion to them; run after any change
-# to one of them.
+# Checks for run-tests.jl, mutate.jl, test-census.jl and the audit scripts. Companion to them; run
+# after any change to one of them.
 #
 #   julia --startup-file=no run-tests-test.jl
 #
@@ -1558,4 +1558,103 @@ end
     @test (row.safe, row.testset, row.bare) == (0, 0, 0)
     @test row.reached == pairs
     @test C.census(DIR).parallel == 0
+end
+
+@testset "changed preserves non-ASCII filenames verbatim" begin
+    repo = mktempdir()
+    cp(DIR, repo; force = true)
+    env = Dict("GIT_CONFIG_GLOBAL" => "/dev/null", "GIT_CONFIG_NOSYSTEM" => "1",
+        "GIT_AUTHOR_NAME" => "T", "GIT_AUTHOR_EMAIL" => "t@t.invalid",
+        "GIT_COMMITTER_NAME" => "T", "GIT_COMMITTER_EMAIL" => "t@t.invalid",
+        "PATH" => ENV["PATH"])
+    g(args...) = run(pipeline(setenv(`git -C $repo $args`, env); stdout = devnull, stderr = devnull))
+    g("init", "-q", "-b", "main")
+    g("add", ".")
+    g("commit", "-q", "-m", "base")
+    g("update-ref", "refs/remotes/origin/main", "HEAD")
+    # Committed non-ASCII path (git diff --name-only) and untracked non-ASCII path (git status --porcelain)
+    write(joinpath(repo, "src", "base", "Größe.jl"), "sz() = 1\n")
+    g("add", "src/base/Größe.jl")
+    g("commit", "-q", "-m", "add non-ascii")
+    write(joinpath(repo, "src", "solvers", "Wärme.jl"), "heat() = 2\n")
+    paths = R.changed(repo, "origin/main")
+    @test "src/base/Größe.jl" in paths
+    @test "src/solvers/Wärme.jl" in paths
+    sel = sort([relpath(e.path, joinpath(repo, "test"))
+                for e in first(R.affected(repo, R.units(repo), paths))])
+    @test sel == ["base/common.jl", "base/options.jl", "integration/solve.jl",
+        "quality/aqua.jl", "solvers/newton.jl"]
+end
+
+@testset "state_code handles experiment Project.toml without uuid or name" begin
+    for toml in (nothing, "[deps]\n", "name = \"Experiment\"\n",
+        "uuid = \"01234567-89ab-cdef-0123-456789abcdef\"\n")
+        dir = mktempdir()
+        toml === nothing || write(joinpath(dir, "Project.toml"), toml)
+        state = joinpath(dir, "run.state")
+        code = R.state_code(dir, state)
+        @test occursin("\"began\"", code)
+        @test !occursin("Base.PkgId", code)
+        @test !occursin("package_callbacks", code)
+        Core.eval(Module(), Meta.parseall(code))
+        @test read(state, String) == "began"
+        # Existing state (such as "unloaded") is preserved.
+        write(state, "unloaded")
+        Core.eval(Module(), Meta.parseall(code))
+        @test read(state, String) == "unloaded"
+    end
+    # A package Project.toml with both name and uuid still emits the package-load callback.
+    pkg_code = R.state_code(DIR, joinpath(mktempdir(), "pkg.state"))
+    @test occursin("\"began\"", pkg_code)
+    @test occursin("Base.PkgId", pkg_code)
+    @test occursin("package_callbacks", pkg_code)
+    @test occursin("\"unloaded\"", pkg_code)
+end
+
+@testset "mutate.jl --warm resolves custom groups from test/ci-groups.toml" begin
+    pkg = fixture(Dict{String, Union{String, Nothing}}(
+        "test/runtests.jl" => replace(FIXTURE_RUNTESTS,
+            "[\"core\", \"slow\", \"metal\"] : [\"core\", \"slow\"]" =>
+                "[\"core\", \"slow\", \"long\", \"metal\"] : [\"core\", \"slow\", \"long\"]",
+            "if \"metal\" in GROUPS" =>
+                "if \"long\" in GROUPS\n    @safetestset \"Extra\" include(\"integration/extra.jl\")\nend\nif \"metal\" in GROUPS"),
+        "test/integration/extra.jl" => "using Test, Fixture\n@test Fixture.g() == 2\n",
+        "test/ci-groups.toml" => "groups = [\"core\", \"slow\", \"long\"]\n"))
+    dir = mktempdir(mkpath(expanduser("~/Research/.scratch/run-tests-test")))
+    list = joinpath(dir, "mutants.toml")
+    write(list, "[[mutant]]\nname = \"g is wrong\"\nfile = \"src/base/options.jl\"\nfrom = \"g() = 2\"\nto = \"g() = 3\"\n")
+    code, out = script(MUTATE, pkg, "--warm", list, "long")
+    @test code == 0
+    @test occursin(r"CAUGHT: g is wrong — [^\n]*warm, ", out)
+    @test !occursin("no unit runs warm", out)
+end
+
+@testset "audit scripts handle whole-second timestamps and window bounds" begin
+    tr = Module(:AuditTranscripts)
+    Base.include(tr, joinpath(SCRIPTS, "audit", "transcripts.jl"))
+    mins(a, b) = Base.invokelatest(tr.minutes, a, b)
+    @test mins("", "2026-01-01T00:01:00Z") == 0.0
+    @test mins("2026-01-01T00:00:00Z", "") == 0.0
+    @test mins("2026-01-01T00:00:00Z", "2026-01-01T00:01:30Z") == 1.5
+    @test mins("2026-01-01T00:00:00.250Z", "2026-01-01T00:01:00.750Z") ≈ 1.0 + 0.5 / 60
+    @test mins("2026-01-01T00:00:00Z", "2026-01-01T00:00:30.5Z") ≈ 30.5 / 60
+    @test mins("2026-01-01T00:00:00Z", "2026-01-01T00:00:00.123456Z") ≈ 0.123 / 60
+    @test mins("2026-01-01T00:00:00Z", "2026-01-01T00:01:00.500Z") ≈ 1.0 + 0.5 / 60
+    @test mins("2026-01-01T00:00:00Z", "2026-01-01T02:01:00+02:00") == 1.0
+    @test mins("2026-01-01T00:00:00Z", "2025-12-31T19:01:00-05:00") == 1.0
+
+    ins = Module(:AuditInstructions)
+    Base.include(ins, joinpath(SCRIPTS, "audit", "instructions.jl"))
+    dir = mktempdir()
+    write(joinpath(dir, "runs.tsv"), join([
+        "source\trun_id\tagent_type\tskills\tloaded\tt_start",
+        "claude\tbefore\tmain\t\t\t2026-01-01T23:59:59Z",
+        "claude\tat_from\tmain\t\t\t2026-01-02T00:00:00Z",
+        "claude\tinside\tmain\t\t\t2026-01-02T12:00:00Z",
+        "claude\tat_to\tmain\t\t\t2026-01-03T00:00:00Z",
+        "claude\tafter\tmain\t\t\t2026-01-04T00:00:00Z",
+        "claude\tempty\tmain\t\t\t",
+    ], "\n") * "\n")
+    rows = Base.invokelatest(ins.runs_tsv, dir, "2026-01-02T00:00:00Z", "2026-01-03T00:00:00Z")
+    @test first.(rows) == ["claude:at_from", "claude:inside"]
 end

@@ -381,27 +381,47 @@ thus no added line.
 
 Rename detection pairs two paths only when both are in the pathspec, so `old` goes in beside
 `file`, and a pure rename adds no line. `-M` asks for the detection whatever `diff.renames`
-says. The other options keep the repository's configuration from changing the hunks: an
-external diff program, a textconv driver, a `-diff` attribute and `diff.interHunkContext`. The
-paths are literal, so a name such as `a[b].jl` matches no other file. The diff runs without
-`GIT_DIFF_OPTS`, which sets the context of each hunk, and without `GIT_ICASE_PATHSPECS` and
-`GIT_GLOB_PATHSPECS`, with which git refuses literal paths; every other variable, such as
-`GIT_DIR` and `GIT_INDEX_FILE`, stays.
+says. The diff pins `core.quotePath=false`, `diff.noprefix=false` and `diff.mnemonicPrefix=false`
+so `+++ b/<path>` headers carry unescaped paths with a fixed `b/` prefix, and collects `@@` hunks
+only for `file`, ignoring `+++ b/` lines inside hunk bodies. The other options keep the
+repository's configuration from changing the hunks: an external diff program, a textconv driver,
+a `-diff` attribute and `diff.interHunkContext`. The paths are literal, so a name such as
+`a[b].jl` matches no other file. The diff runs without `GIT_DIFF_OPTS`, which sets the context of
+each hunk, and without `GIT_ICASE_PATHSPECS` and `GIT_GLOB_PATHSPECS`, with which git refuses
+literal paths; every other variable, such as `GIT_DIR` and `GIT_INDEX_FILE`, stays.
 """
 function added_lines(file, old)
     paths = old === nothing ? [file] : [file, old]
     options = `--no-color --no-ext-diff --no-textconv --text --inter-hunk-context=0 -M`
     # No commit diffs against HEAD, and against the empty tree before the first commit.
     function against(commit...)
-        cmd = `git --literal-pathspecs diff --cached $commit -U0 $options -- $paths`
+        cmd = `git -c core.quotePath=false -c diff.noprefix=false -c diff.mnemonicPrefix=false --literal-pathspecs diff --cached $commit -U0 $options -- $paths`
         diff = read(
             addenv(cmd, "GIT_DIFF_OPTS" => nothing, "GIT_ICASE_PATHSPECS" => nothing,
                 "GIT_GLOB_PATHSPECS" => nothing),
             String)
-        return map(eachmatch(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@"m, diff)) do m
-            c = parse(Int, m[1])
-            return c:(c + (m[2] === nothing ? 1 : parse(Int, m[2])) - 1)
+        out = UnitRange{Int}[]
+        in_header = false
+        match_file = false
+        for line in eachline(IOBuffer(diff))
+            if startswith(line, "diff --git ")
+                in_header = true
+                match_file = false
+            elseif in_header && startswith(line, "+++ b/")
+                target = line[7:end]
+                # git appends a trailing tab to `+++ b/<path>` when `<path>` contains a space.
+                match_file = target == file ||
+                             (occursin(' ', file) && target == file * "\t")
+            elseif startswith(line, "@@ ")
+                in_header = false
+                match_file || continue
+                m = match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+                m === nothing && continue
+                c = parse(Int, m[1])
+                push!(out, c:(c + (m[2] === nothing ? 1 : parse(Int, m[2])) - 1))
+            end
         end
+        return out
     end
     ranges = against()
     for commit in merge_heads()

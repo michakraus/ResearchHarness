@@ -44,7 +44,7 @@ function main(m::Module)
         try
             f()
         catch e
-            println("ERROR: ", sprint(showerror, e)[1:min(end, 300)])
+            println("ERROR: ", first(sprint(showerror, e), 300))
         end
     end
 
@@ -61,7 +61,7 @@ function main(m::Module)
         catch e
             msg = sprint(showerror, e)
             println("  FAIL    $name")
-            println("          ", replace(strip(msg), '\n' => "\n          ")[1:min(end, 1200)])
+            println("          ", first(replace(strip(msg), '\n' => "\n          "), 1200))
         end
     end
 end

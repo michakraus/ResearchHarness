@@ -92,7 +92,7 @@ const EXCLUDED_DIRS = ("prototyping", "legacy", "obsolete")
 excluded(path) = any(d -> d in split(path, '/'), EXCLUDED_DIRS)
 
 tracked(repo) = filter(f -> !isempty(f) && !excluded(f),
-    split(read(`git -C $repo ls-files "*.jl"`, String), '\n'))
+    split(read(`git -C $repo -c core.quotePath=false ls-files "*.jl"`, String), '\n'))
 
 function main()
     APPLY || println("REPORT ONLY -- no file will be written. Pass --apply to format.\n")
@@ -123,15 +123,16 @@ function main()
                 mark(key)                      # so the wrapper knows what died
                 print("   $f "); flush(stdout)
                 before = read(f, String)
+                ok = true
                 t = @elapsed try
-                    format(f; overwrite = APPLY)
+                    ok = format(f; overwrite = APPLY)
                 catch e
-                    println("ERROR ", sprint(showerror, e)[1:min(end, 120)]); flush(stdout)
+                    println("ERROR ", first(sprint(showerror, e), 120)); flush(stdout)
                     skipped_files += 1
                     continue
                 end
-                after = read(f, String)
                 if APPLY
+                    after = read(f, String)
                     if after != before
                         changed += 1; push!(changed_files, "$name/$f")
                         println("CHANGED  ", round(t; digits = 1), "s")
@@ -140,7 +141,6 @@ function main()
                     end
                 else
                     # overwrite=false: `format` returns true when already formatted
-                    ok = format(f; overwrite = false)
                     ok || (changed += 1; push!(changed_files, "$name/$f"))
                     println(ok ? "ok" : "would change", "  ", round(t; digits = 1), "s")
                 end
