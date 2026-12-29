@@ -7421,6 +7421,8 @@ def git_write_repositories(git: str, git_env: dict[str, str]) -> None:
         run(worktrees[name], "commit", "-q", "--allow-empty", "-m", name)
     run(worktrees["pushed"], "update-ref", "refs/remotes/origin/pushed", "HEAD")
     pathlib.Path(worktrees["pushed"], "scratch.txt").write_text("untracked\n", encoding="utf-8")
+    pathlib.Path(worktrees["pushed"], "subdir").mkdir()
+    pathlib.Path(R, ".worktrees", "Own-alias").symlink_to(worktrees["pushed"], target_is_directory=True)
     pathlib.Path(worktrees["modified"], "README.md").write_text("b\n", encoding="utf-8")
     pathlib.Path(worktrees["staged"], "new.md").write_text("new\n", encoding="utf-8")
     run(worktrees["staged"], "add", "--", "new.md")
