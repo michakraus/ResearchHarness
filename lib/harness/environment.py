@@ -220,15 +220,21 @@ esac
     path.chmod(0o755)
 
 
-def make_env(directory: pathlib.Path, log: pathlib.Path | None = None) -> pathlib.Path:
-    """A Python environment at `directory`, made with `python -m venv`; with `log`, a .pth file in
-    it appends `sys.orig_argv` of each interpreter that starts there to `log`."""
+def make_env(
+    directory: pathlib.Path, log: pathlib.Path | None = None, *, dev: bool | None = False
+) -> pathlib.Path:
+    """A Python environment at `directory`, made with `python -m venv`, with a current stamp unless
+    `dev` is None; with `log`, a .pth file in it appends `sys.orig_argv` of each interpreter that
+    starts there to `log`."""
     subprocess.run(
         [sys.executable, "-m", "venv", "--without-pip", str(directory)],
         check=True,
         capture_output=True,
         timeout=60,
     )
+    if dev is not None:
+        boot = install.boot()
+        (directory / boot.STAMP).write_text(boot.stamp_text(dev))
     if log is not None:
         purelib = subprocess.run(
             [
@@ -540,7 +546,7 @@ def start_cases(case, tmp):
             and len(lines) == 1
             and lines[0] == f"sync --locked --project {REPO} --no-dev | {b.env_dir} | 3.14"
             and (b.env_dir / "bin" / "python").is_file()
-            and stamp.read_text() == install.boot().stamp_text(False)
+            and stamp.read_text() == install.boot().stamp_text(dev=False)
         ),
         f"no environment: one uv sync --locked --no-dev into {b.env_dir} on Python 3.14, the stamp without the dev "
         f"group, then the command: {code}, uv {lines}, {err}",
@@ -588,6 +594,131 @@ def start_cases(case, tmp):
             f"a working environment{', in a session' if extra else ''}: the command restarts on its interpreter "
             f"with the same arguments, and no uv runs: {code}, ran {runs}, {err}",
         )
+
+    # A current `dev` stamp is accepted without re-syncing or downgrading to `--no-dev`.
+    b = box()
+    seen = b.root / "seen.log"
+    make_env(b.env_dir, seen, dev=True)
+    code, out, err, _ = b.run(GET)
+    stamp = b.env_dir / install.boot().STAMP
+    case(
+        lambda: (
+            code == 0
+            and out.strip() == str(b.home / "Research" / "Harness")
+            and not b.uv_lines()
+            and stamp.read_text() == install.boot().stamp_text(dev=True)
+            and err == []
+        ),
+        f"a working environment with a current dev stamp keeps it without syncing: "
+        f"{code}, uv {b.uv_lines()}, {err}",
+    )
+
+    # A stale uv.lock stamp outside a session triggers uv sync (preserving dev/no-dev); in a
+    # session it restarts onto the existing environment without running uv.
+    for stale_dev, flag in ((False, " --no-dev"), (True, "")):
+        b = box()
+        make_env(b.env_dir)
+        stamp = b.env_dir / install.boot().STAMP
+        stamp.write_text(f"{'0' * 64} {'dev' if stale_dev else 'no-dev'}\n")
+        code, out, err, _ = b.run(GET)
+        case(
+            lambda: (
+                code == 0
+                and out.strip() == str(b.home / "Research" / "Harness")
+                and b.uv_lines() == [f"sync --locked --project {REPO}{flag} | {b.env_dir} | 3.14"]
+                and stamp.read_text() == install.boot().stamp_text(stale_dev)
+                and err == [f"harness: updated the Python environment at {b.env_dir}"]
+            ),
+            f"a stale {'dev' if stale_dev else 'no-dev'} stamp outside a session re-syncs and updates the "
+            f"stamp: {code}, uv {b.uv_lines()}, {err}",
+        )
+
+    # An unstamped environment that already holds dev tools (`basedpyright` or `ruff` in bin/)
+    # re-syncs with dev preserved and writes a `dev` stamp; one without them re-syncs `--no-dev`.
+    for tool in ("basedpyright", "ruff"):
+        b = box()
+        make_env(b.env_dir, dev=None)
+        (b.env_dir / "bin" / tool).write_text("#!/bin/sh\n", encoding="utf-8")
+        stamp = b.env_dir / install.boot().STAMP
+        code, out, err, _ = b.run(GET)
+        case(
+            lambda: (
+                code == 0
+                and out.strip() == str(b.home / "Research" / "Harness")
+                and b.uv_lines() == [f"sync --locked --project {REPO} | {b.env_dir} | 3.14"]
+                and stamp.read_text() == install.boot().stamp_text(dev=True)
+                and err == [f"harness: updated the Python environment at {b.env_dir}"]
+            ),
+            f"an unstamped dev environment with {tool} preserves dev on re-sync: "
+            f"{code}, uv {b.uv_lines()}, {err}",
+        )
+
+    b = box()
+    make_env(b.env_dir, dev=None)
+    stamp = b.env_dir / install.boot().STAMP
+    code, out, err, _ = b.run(GET)
+    case(
+        lambda: (
+            code == 0
+            and out.strip() == str(b.home / "Research" / "Harness")
+            and b.uv_lines() == [f"sync --locked --project {REPO} --no-dev | {b.env_dir} | 3.14"]
+            and stamp.read_text() == install.boot().stamp_text(dev=False)
+            and err == [f"harness: updated the Python environment at {b.env_dir}"]
+        ),
+        f"an unstamped environment without dev tools re-syncs --no-dev: {code}, uv {b.uv_lines()}, {err}",
+    )
+
+    # A malformed stamp ending in ` dev\n` is not treated as a dev stamp.
+    for bad_stamp in ("bad dev\n", f"{'0' * 65} dev\n", f"{'G' * 64} dev\n"):
+        b = box()
+        make_env(b.env_dir)
+        stamp = b.env_dir / install.boot().STAMP
+        stamp.write_text(bad_stamp)
+        code, out, err, _ = b.run(GET)
+        case(
+            lambda: (
+                code == 0
+                and b.uv_lines() == [f"sync --locked --project {REPO} --no-dev | {b.env_dir} | 3.14"]
+                and stamp.read_text() == install.boot().stamp_text(dev=False)
+            ),
+            f"a malformed stamp {bad_stamp!r} re-syncs --no-dev: {code}, uv {b.uv_lines()}, {err}",
+        )
+
+    # Already running on the environment's interpreter with a stale stamp outside a session
+    # (as after `harness update --apply` clears RESEARCH_HARNESS_INTERPRETER): re-syncs and restarts.
+    b = box()
+    make_env(b.env_dir)
+    stamp = b.env_dir / install.boot().STAMP
+    stamp.write_text(f"{'0' * 64} no-dev\n")
+    code, out, err, _ = b.run(GET, python=str(b.env_dir / "bin" / "python"))
+    case(
+        lambda: (
+            code == 0
+            and out.strip() == str(b.home / "Research" / "Harness")
+            and len(b.uv_lines()) == 1
+            and stamp.read_text() == install.boot().stamp_text(dev=False)
+        ),
+        f"started on the environment's interpreter with a stale stamp: re-syncs and updates the stamp: "
+        f"{code}, uv {b.uv_lines()}, {err}",
+    )
+
+    # A stale stamp inside a session does not start uv; it restarts onto the existing interpreter.
+    b = box()
+    seen = b.root / "seen.log"
+    make_env(b.env_dir, seen)
+    (b.env_dir / install.boot().STAMP).write_text(f"{'0' * 64} no-dev\n")
+    code, out, err, _ = b.run(GET, SANDBOX_RUNTIME="1")
+    case(
+        lambda: (
+            code == 0
+            and out.strip() == str(b.home / "Research" / "Harness")
+            and not b.uv_lines()
+            and started(seen) == [repr([str(HARNESS.resolve()), *GET])]
+            and err == []
+        ),
+        f"a stale stamp inside a session runs no uv and uses the existing environment: {code}, "
+        f"uv {b.uv_lines()}, {err}",
+    )
 
     # Started on the environment's interpreter: the command runs at once, with no start check of
     # the interpreter and no restart.
@@ -730,8 +861,11 @@ def start_cases(case, tmp):
     # runs there, and the current interpreter in the session fallback, after one line.
     boot = install.boot()
     clean = {k: v for k, v in os.environ.items() if k not in UNSET}
+    synced_dir = pathlib.Path(cast("pathlib.Path", tmp), "marker-synced")
+    synced_dir.mkdir()
+    (synced_dir / boot.STAMP).write_text(boot.stamp_text(dev=False))
     with (
-        mock.patch.dict(os.environ, clean, clear=True),
+        mock.patch.dict(os.environ, {**clean, "RESEARCH_HARNESS_PYTHON": str(synced_dir)}, clear=True),
         mock.patch.object(boot, "interpreter", lambda environment: sys.executable),
         mock.patch.object(boot, "run", lambda: os.environ.get(boot.MARKER)),
     ):
@@ -761,6 +895,7 @@ def start_cases(case, tmp):
     # the restarted process exits 2 instead of restarting again.
     b = box()
     (b.env_dir / "bin").mkdir(parents=True)
+    (b.env_dir / install.boot().STAMP).write_text(install.boot().stamp_text(dev=False))
     wrapper = b.env_dir / "bin" / "python"
     wrapper.write_text(f"#!/bin/sh\nexec '{sys.executable}' \"$@\"\n")
     wrapper.chmod(0o755)

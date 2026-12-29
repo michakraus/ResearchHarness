@@ -258,7 +258,8 @@ and the frontend's fetch tool runs inside srt.
 These cases stop the subcommand with exit status 2:
 
 - an entry that is a URL;
-- an entry with a port outside `deny`;
+- a single-label host (no dot) in `allow`, `fetch` or `infrastructure`;
+- an entry with a port outside `deny`, or a `deny` port with non-ASCII digits;
 - an entry `*.X` in `allow` or `fetch`;
 - a host in both `allow` and `deny` of one file;
 - a host in both `fetch` and `deny` of one file;

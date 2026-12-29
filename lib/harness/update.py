@@ -17,6 +17,7 @@ question, and it stops when a tracked file has changes or the branch has commits
 import argparse
 import contextlib
 import io
+import os
 import pathlib
 import shutil
 import subprocess
@@ -92,16 +93,20 @@ def show_diff(repo: pathlib.Path, target: str) -> None:
     )
 
 
-def install(args: argparse.Namespace) -> int:
-    """`harness install --apply` from the merged checkout, in a process of its own."""
+def install(args: argparse.Namespace, repo: pathlib.Path = REPO) -> int:
+    """`harness install --apply` from the merged checkout `repo`, in a process of its own, with
+    `RESEARCH_HARNESS_INTERPRETER` cleared so `bin/harness` re-checks `uv.lock`."""
     options = [
         o
         for flag, value in (("--profile", args.profile), ("--models", args.models))
         if value
         for o in (flag, value)
     ]
+    env = {k: v for k, v in os.environ.items() if k != "RESEARCH_HARNESS_INTERPRETER"}
     return subprocess.run(  # no timeout: the install instantiates the Julia environment, a long run
-        [sys.executable, str(REPO / "bin" / "harness"), *options, "install", "--apply"], check=False
+        [sys.executable, str(repo / "bin" / "harness"), *options, "install", "--apply"],
+        env=env,
+        check=False,
     ).returncode
 
 
@@ -131,7 +136,7 @@ def update(args: argparse.Namespace, repo: pathlib.Path) -> int:
     p = git(repo, "merge", "--ff-only", "--quiet", target)
     if p.returncode:
         raise HarnessError(f"git merge --ff-only failed: {(p.stderr.strip().splitlines() or [''])[-1]}")
-    if install(args):
+    if install(args, repo):
         raise HarnessError("harness install --apply failed; main is merged")
     return 0
 
@@ -173,8 +178,8 @@ def selftest():
         answer: str = "n",
         tty: bool = True,
         before_answer: Callable[[], None] | None = None,
-    ) -> tuple[int | str, bool]:
-        """(exit status or the error text, whether install ran)."""
+    ) -> tuple[int | str, tuple[object, ...] | None]:
+        """(exit status or the error text, install call args or None)."""
 
         def ask(_question: str) -> str:
             if before_answer is not None:
@@ -193,7 +198,7 @@ def selftest():
                 code = update(argparse.Namespace(apply=apply, profile=None, models=None), repo)
             except HarnessError as e:
                 code = str(e)
-        return code, install_stub.called
+        return code, install_stub.call_args.args if install_stub.called else None
 
     with tempfile.TemporaryDirectory() as name, mock.patch.dict("os.environ", GIT):
         tmp = pathlib.Path(name)
@@ -228,14 +233,54 @@ def selftest():
         code, installed = attempt(local, apply=True, answer="y", before_answer=advance_upstream)
         check(
             code == 0
-            and installed
+            and installed is not None
+            and len(installed) == 2
+            and installed[1] == local
             and git(local, "rev-parse", "HEAD").stdout == reviewed
             and git(local, "rev-parse", UPDATE_REF).stdout != reviewed,
-            "the answer y merges and installs the reviewed commit even if origin/main advances",
+            "the answer y merges and installs the reviewed commit from repo even if origin/main advances",
         )
         run("git", "checkout", "-q", "--detach", "HEAD", cwd=local)
         check("pinned" in str(attempt(local)[0]), "a pinned checkout stops")
         run("git", "switch", "-q", "main", cwd=local)
         run("git", "commit", "-q", "--allow-empty", "-m", "local", cwd=local)
         check("lacks" in str(attempt(local)[0]), "a checkout ahead of origin/main stops")
+        install_repo_cases(check, tmp)
     return len(results), results.count(False)
+
+
+def install_repo_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """`install(args, repo)` invokes `repo/bin/harness` with `RESEARCH_HARNESS_INTERPRETER` cleared."""
+    alt = tmp / "alt-harness"
+    profile_path = str(tmp / "p.toml")
+    recorded: list[tuple[list[str], dict[str, str] | None]] = []
+
+    def fake_run(
+        cmd: list[str], *, env: dict[str, str] | None = None, **_kw: object
+    ) -> subprocess.CompletedProcess[str]:
+        recorded.append((cmd, env))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    with (
+        mock.patch.dict("os.environ", {"RESEARCH_HARNESS_INTERPRETER": "/opt/old-py", "KEEP_ME": "1"}),
+        mock.patch.object(subprocess, "run", side_effect=fake_run),
+    ):
+        rc = install(argparse.Namespace(profile=profile_path, models=None), alt)
+    check(
+        rc == 0
+        and len(recorded) == 1
+        and recorded[0][0]
+        == [
+            sys.executable,
+            str(alt / "bin" / "harness"),
+            "--profile",
+            profile_path,
+            "install",
+            "--apply",
+        ]
+        and recorded[0][1] is not None
+        and "RESEARCH_HARNESS_INTERPRETER" not in recorded[0][1]
+        and recorded[0][1].get("KEEP_ME") == "1",
+        f"install(args, repo) invokes repo/bin/harness with RESEARCH_HARNESS_INTERPRETER cleared: "
+        f"{recorded[0][0] if recorded else []}",
+    )
