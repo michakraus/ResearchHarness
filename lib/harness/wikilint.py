@@ -40,8 +40,9 @@ a `.lint-records` file are records, which the checks of paths, line citations an
 skip. ERROR is a claim that is certainly false with an unambiguous fix; WARN needs a person.
 
 A frontmatter is YAML, read by PyYAML through `FrontmatterLoader`, a `SafeLoader` that keeps a
-date as its text, reads a float of YAML 1.2 such as `1e3` as a float, refuses a duplicate key (an
-ERROR on the line of the second key; the page keeps the last value for its `aliases`), and records
+date as its text, reads a float of YAML 1.2 such as `1e3` as a float, refuses cycles and bounds
+expanded YAML size and depth. It refuses a duplicate key (an ERROR on the line of the second key;
+the page keeps the last value for its `aliases`), and records
 each plain key, mapping value and item of a list in a mapping value that YAML 1.1 converts where
 YAML 1.2 keeps the text or reads another value, such as `no`, `on`, `0755` or `1:30` (a WARN that
 names the key and the converted value). Both findings belong to the checks of the vaults'
@@ -143,6 +144,10 @@ TASK_NOT_TASKS = ("README.md", "CLAUDE.md")
 
 # The `stop` of a frontmatter that opens and never closes, and of one that PyYAML refuses.
 UNCLOSED, REFUSED = -1, -2
+# Charge each expanded node for traversal and each scalar character for downstream rendering.
+YAML_WORK_LIMIT = 1_000_000
+YAML_NODE_COST = 100
+YAML_DEPTH_LIMIT = 32
 
 TIMESTAMP_TAG, NULL_TAG = "tag:yaml.org,2002:timestamp", "tag:yaml.org,2002:null"
 BOOL_TAG, INT_TAG, FLOAT_TAG = "tag:yaml.org,2002:bool", "tag:yaml.org,2002:int", "tag:yaml.org,2002:float"
@@ -484,6 +489,42 @@ def yaml_reader() -> Callable[[str], YamlRead]:
                 FLOAT_TAG: self.construct_yaml_float,
             }
 
+        @override
+        def get_single_node(self) -> yaml.Node | None:
+            node = super().get_single_node()
+            if node is None:
+                return None
+            # The composer shares nodes for aliases. Count each occurrence, since conversion
+            # warnings and value rendering still visit each occurrence after this check.
+            remaining = YAML_WORK_LIMIT
+            active: set[yaml.Node] = set()
+
+            def visit(current: yaml.Node, depth: int) -> None:
+                nonlocal remaining
+                if current in active:
+                    raise yaml.constructor.ConstructorError(
+                        None, None, "recursive YAML alias", current.start_mark
+                    )
+                remaining -= YAML_NODE_COST
+                if isinstance(current, yaml.ScalarNode):
+                    remaining -= len(cast("str", current.value))
+                if remaining < 0 or depth > YAML_DEPTH_LIMIT:
+                    raise yaml.constructor.ConstructorError(
+                        None, None, "YAML expansion limit exceeded", current.start_mark
+                    )
+                active.add(current)
+                if isinstance(current, yaml.SequenceNode):
+                    for child in cast("list[yaml.Node]", current.value):
+                        visit(child, depth + 1)
+                elif isinstance(current, yaml.MappingNode):
+                    for key, value in cast("list[tuple[yaml.Node, yaml.Node]]", current.value):
+                        visit(key, depth + 1)
+                        visit(value, depth + 1)
+                active.remove(current)
+
+            visit(node, 1)
+            return node
+
         def record(self, key: str, node: yaml.Node, *, of_key: bool = False) -> None:
             """Record `node` when it is a plain scalar that the resolver of YAML 1.1 makes a bool,
             an int or a float with another value than YAML 1.2's, and each item of a list. A
@@ -538,7 +579,8 @@ def yaml_reader() -> Callable[[str], YamlRead]:
             except yaml.YAMLError:
                 data = None
             return YamlRead(data, refused=True, line=line, duplicate=loader.duplicate)
-        except yaml.YAMLError:
+        except yaml.YAMLError, RecursionError:
+            # The composer can hit Python's recursion limit before the graph is available.
             return YamlRead(None, refused=True)
         return YamlRead(data, conversions=tuple(loader.conversions))
 
@@ -1752,6 +1794,25 @@ def yaml_cases(check: Callable[[bool, str], None]) -> None:
     check(
         not got.refused and got.data == {"a": {"p": 1}, "b": {"p": 1, "q": 2}},
         f"a merge key is no key of its own -> {got}",
+    )
+    body = "first: &choices [no]\nsecond: *choices\n"
+    got = read(body)
+    check(
+        got.data == {"first": [False], "second": [False]}
+        and got.conversions
+        == (
+            Conversion("first", "no", value=False, line=0, of_key=False),
+            Conversion("second", "no", value=False, line=0, of_key=False),
+        ),
+        f"a shared list keeps each key's conversion -> {got}",
+    )
+    # The limit admits the anchor definition by itself, but must also charge its use.
+    with mock.patch(f"{__name__}.YAML_WORK_LIMIT", 650):
+        original = read("first: &choices [no]\n")
+        front = frontmatter(f"---\n{body}---\n")
+    check(
+        not original.refused and (front.stop, front.data, front.duplicate) == (REFUSED, {}, None),
+        f"an alias over the document's budget is refused before its data is exposed -> {front}",
     )
     front = frontmatter("---\naliases: [x]\naliases: [y]\n---\n")
     check(
