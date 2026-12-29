@@ -8750,6 +8750,7 @@ def segment_budget_cases(path_list: Any, report: Callable[..., None]) -> None:
     seg_limit = path_list.SEGMENT_TEXT_LIMIT
     at_limit_text = "'" + "a" * (seg_limit - 2) + "'"
     over_limit_text = "'" + "a" * (seg_limit - 1) + "'"
+    half_chunk = "'" + "a" * (seg_limit // 2) + "'"
     try:
         at_limit_ok = path_list.segments(at_limit_text) == [at_limit_text]
     except path_list.TooLargeError:
@@ -8758,6 +8759,7 @@ def segment_budget_cases(path_list: Any, report: Callable[..., None]) -> None:
     for label, text in (
         ("segments 4000-deep budget", "(" * 4000 + "true" + ")" * 4000),
         ("segments over budget by 1", over_limit_text),
+        ("segments over budget across separator", f"{half_chunk};{half_chunk}"),
     ):
         exc_name = ""
         try:
@@ -8781,6 +8783,108 @@ def segment_budget_cases(path_list: Any, report: Callable[..., None]) -> None:
         ok=ruled_deep == "deny",
         line=f"exp deny got {ruled_deep}  [path_list]  ruled fails closed past segment budget",
     )
+
+
+def path_list_fold_cases(path_list: Any, report: Callable[..., None]) -> None:
+    """Verify ASCII and Unicode bracket and literal case-folding across overlaps, steps, and matchers."""
+    for path_glob, rule_glob, free, expected in (
+        ("/[Z-f]", "/a", True, True),
+        ("/[Z-f]", "/z", True, True),
+        ("/[Z-f]", "/_", True, True),
+        ("/[Z-f]", "/f", True, True),
+        ("/[Z-f]", "/A", True, True),
+        ("/[Z-f]", "/Z", True, True),
+        ("/[Z-f]", "/g", True, False),
+        ("/[Z-f]", "/y", True, False),
+        ("/[Z-f]", "/Y", True, False),
+        ("/[Z-f]env", "/aenv", False, True),
+        ("/Dir/[Z-f]X", "/dir/ax", False, True),
+        ("/[A-Z]", "/m", True, True),
+        ("/[A-Z]", "/_", True, False),
+        ("/[z-f]", "/a", True, False),
+        ("/[!Z-f]", "/a", True, False),
+        ("/[!Z-f]", "/g", True, True),
+        ("/[0-f]", "/5", True, True),
+        ("/[\u00c0-\u00d6]", "/\u00e0", True, True),
+        ("/[\u0391-\u03a9]", "/\u03c9", True, True),
+        ("/[\u0391-\u03a9]", "/\u03b1", True, True),
+        ("/[\u0391-\u03a9]", "/\u03c2", True, True),
+        ("/[\x80-\u03a9]", "/\u03c9", True, True),
+        ("/[\x80-\u03a9]", "/\u03b1", True, True),
+        ("/[\x00-\u0391]", "/\u03b1", True, True),
+        ("/[A-\u0391]", "/\u03b1", True, True),
+        ("/[\u00c0-\u0391]", "/\u03b1", True, True),
+        ("/[A-\u0386]", "/\u03ac", True, True),
+        ("/[\u0340-\u0556]", "/\u0561", True, True),
+        ("/[\\^@-\u0400]", "/\u0400", True, True),
+        ("/[\u03b1-\u03c9]", "/\u03b1", True, True),
+        ("/[\u0391-\u0391]", "/\u03b1", True, True),
+        ("/[\u0391-\u0393]", "/\u03b4", True, False),
+        ("/[\u0386-\u038c]", "/\u03b1", True, False),
+        ("/[\u0100-\u0105]", "/\u0101", True, True),
+        ("/[\u0100-\u0105]", "/\u0103", True, True),
+        ("/[\u0100-\u0105]", "/\u0106", True, False),
+        ("/[\u0130]*", "/i\u0307", True, True),
+        ("/[\u0130-\u0130]*", "/i\u0307", True, True),
+        ("/[A-\u0130]*", "/i\u0307", True, True),
+        ("/a\u03a3*", "/a\u03c2", True, True),
+        ("/a\u03a3*", "/a\u03c3", True, True),
+        ("/a\u03a3*", "/a\u03c2", False, True),
+        ("/[\u03a3]", "/\u03c2", True, True),
+    ):
+        got = path_list.overlaps(path_glob, rule_glob, free=free)
+        report(
+            ok=got is expected,
+            line=f"exp {expected} got {got}  [path_list]  overlaps({path_glob!r}, {rule_glob!r})",
+        )
+    steps = path_list.glob_steps("[Z-f]")
+    for sample, expected in (("a", True), ("z", True), ("_", True), ("g", False)):
+        got = path_list.stepped(steps, sample)
+        report(
+            ok=got is expected,
+            line=f"exp {expected} got {got}  [path_list]  glob_steps('[Z-f]') on {sample!r}",
+        )
+    for pattern, sample, expected in (
+        ("", "", True),
+        ("", "a", False),
+        ("\u03a3", "\u03c2", True),
+        ("\u03a3", "\u03c3", True),
+        ("\u0130", "i\u0307", True),
+        ("\u0130*", "i\u0307x", True),
+        ("\u0130", "i", False),
+        ("\u039f\u03a3", "\u03bf\u03c2", True),
+        ("\u039f\u03a3", "\u03bf\u03c3", True),
+        ("[\u0130]*", "i\u0307", True),
+        ("[\u0130-\u0130]*", "i\u0307", True),
+        ("[A-\u0130]*", "i\u0307", True),
+        ("[\u03a3]", "\u03c2", True),
+        ("[\u0391-\u03a9]", "\u03c2", True),
+        ("[!\u0130]", "i", True),
+        ("[!\u03a3]", "\u03c2", True),
+    ):
+        matcher = path_list.program_matcher(path_list.ProgramGlob(pattern, "glob", "name", (FIXTURE.name,)))
+        got = matcher(sample)
+        report(
+            ok=got is expected,
+            line=f"exp {expected} got {got}  [path_list]  program_matcher({pattern!r}) on {sample!r}",
+        )
+    for body, char, expected in (
+        ("!\u0130", "i", True),
+        ("!\u0130", "\u0307", True),
+        ("!\u03a3", "\u03c2", True),
+        ("!\u03a3", "\u03c3", True),
+        ("!A-\u0130", "i", True),
+        ("!\u0391-\u03a9", "\u03c2", True),
+        ("!\u0391-\u03a9", "\u03c3", True),
+        ("^\u0130", "i", True),
+        ("!Z-f", "a", False),
+        ("!Z-f", "g", True),
+    ):
+        got = path_list.bracket(body).admits(char)
+        report(
+            ok=got is expected,
+            line=f"exp {expected} got {got}  [path_list]  bracket({body!r}).admits({char!r})",
+        )
 
 
 def path_list_edge_cases(report: Callable[..., None]) -> None:
@@ -8873,65 +8977,7 @@ def path_list_edge_cases(report: Callable[..., None]) -> None:
         ok=quoted_close == want_qc, line=f"exp {want_qc!r} got {quoted_close!r}  [path_list]  quoted close"
     )
     segment_budget_cases(path_list, report)
-    for path_glob, rule_glob, free, expected in (
-        ("/[Z-f]", "/a", True, True),
-        ("/[Z-f]", "/z", True, True),
-        ("/[Z-f]", "/_", True, True),
-        ("/[Z-f]", "/f", True, True),
-        ("/[Z-f]", "/A", True, True),
-        ("/[Z-f]", "/Z", True, True),
-        ("/[Z-f]", "/g", True, False),
-        ("/[Z-f]", "/y", True, False),
-        ("/[Z-f]", "/Y", True, False),
-        ("/[Z-f]env", "/aenv", False, True),
-        ("/Dir/[Z-f]X", "/dir/ax", False, True),
-        ("/[A-Z]", "/m", True, True),
-        ("/[A-Z]", "/_", True, False),
-        ("/[z-f]", "/a", True, False),
-        ("/[!Z-f]", "/a", True, False),
-        ("/[!Z-f]", "/g", True, True),
-        ("/[0-f]", "/5", True, True),
-        ("/[\u00c0-\u00d6]", "/\u00e0", True, True),
-        ("/[\u0391-\u03a9]", "/\u03c9", True, True),
-        ("/[\u0391-\u03a9]", "/\u03b1", True, True),
-        ("/[\x80-\u03a9]", "/\u03c9", True, True),
-        ("/[\x80-\u03a9]", "/\u03b1", True, True),
-        ("/[\x00-\u0391]", "/\u03b1", True, True),
-        ("/[A-\u0391]", "/\u03b1", True, True),
-        ("/[\u00c0-\u0391]", "/\u03b1", True, True),
-        ("/[A-\u0386]", "/\u03ac", True, True),
-        ("/[\u0340-\u0556]", "/\u0561", True, True),
-        ("/[\\^@-\u0400]", "/\u0400", True, True),
-        ("/[\u03b1-\u03c9]", "/\u03b1", True, True),
-        ("/[\u0391-\u0391]", "/\u03b1", True, True),
-        ("/[\u0391-\u0393]", "/\u03b4", True, False),
-        ("/[\u0386-\u038c]", "/\u03b1", True, False),
-        ("/[\u0100-\u0105]", "/\u0101", True, True),
-        ("/[\u0100-\u0105]", "/\u0103", True, True),
-        ("/[\u0100-\u0105]", "/\u0106", True, False),
-    ):
-        got = path_list.overlaps(path_glob, rule_glob, free=free)
-        report(
-            ok=got is expected,
-            line=f"exp {expected} got {got}  [path_list]  overlaps({path_glob!r}, {rule_glob!r})",
-        )
-    steps = path_list.glob_steps("[Z-f]")
-    for sample, expected in (("a", True), ("z", True), ("_", True), ("g", False)):
-        got = path_list.stepped(steps, sample)
-        report(
-            ok=got is expected,
-            line=f"exp {expected} got {got}  [path_list]  glob_steps('[Z-f]') on {sample!r}",
-        )
-    for pattern, sample, expected in (
-        ("\u0130", "i\u0307", True),
-        ("\u0130*", "i\u0307x", True),
-        ("\u0130", "i", False),
-    ):
-        got = path_list.stepped(path_list.glob_steps(pattern), sample)
-        report(
-            ok=got is expected,
-            line=f"exp {expected} got {got}  [path_list]  glob_steps({pattern!r}) on {sample!r}",
-        )
+    path_list_fold_cases(path_list, report)
 
 
 def rm_sandbox_cases(report: Callable[..., None]) -> None:
@@ -9005,6 +9051,10 @@ def git_heredoc_cases(report: Callable[..., None]) -> None:
         ("echo git push --force-with-lease origin feat git push --force-with-lease origin other", False),
         ("echo git status --force-with-lease --all GIT_CONFIG_COUNT=1", False),
         ("export GIT_CONFIG_COUNT=1 && git status --force-with-lease --all", True),
+        ("git -C /work/git push --force-with-lease origin topic", False),
+        ("git -C /work/git -C /repo1 push --force-with-lease origin topic", False),
+        ("git -C /work/git push --force-with-lease origin main", True),
+        ("echo git push git push --force-with-lease --all", True),
     ):
         verdict = git_writes.push_refusal(shell.lex(command, "bash"), FIXTURE.name)
         got_deny = verdict is not None and verdict.decision == "deny"
@@ -9025,7 +9075,22 @@ def git_heredoc_cases(report: Callable[..., None]) -> None:
             (
                 "echo git -C /repo1 push --force-with-lease origin feat "
                 "git -C /repo2 push --force-with-lease origin develop",
-                False,
+                True,
+            ),
+            (
+                r"find . -exec git -C /repo1 push --force-with-lease origin feat "
+                r"-- git -C /repo2 push --force-with-lease origin develop \;",
+                True,
+            ),
+            (
+                r"find . -exec git -C /repo1 push --force-with-lease origin feat "
+                r"git -C /repo2 push --force-with-lease origin develop \;",
+                True,
+            ),
+            (
+                "xargs git -C /repo1 push --force-with-lease origin feat "
+                "-- git -C /repo2 push --force-with-lease origin develop",
+                True,
             ),
         ):
             verdict = git_writes.push_refusal(shell.lex(command, "bash"), "/work")

@@ -616,11 +616,9 @@ def positional(arguments: list[str]) -> list[str]:
     return push_arguments(arguments)[1]
 
 
-def default_target(arguments: list[str], defaults: frozenset[str]) -> str | None:
-    """The first argument after a lease push's `push`, an option's value aside (`positional`),
-    that names a branch of `defaults` as its target, `<branch>`, `+<branch>` or `<src>:<branch>`,
-    each also with `refs/heads/` or with `heads/`, which `git` reads as `refs/heads/`; or None."""
-    for argument in positional(arguments):
+def default_named(named: list[str], defaults: frozenset[str]) -> str | None:
+    """The first positional argument in `named` that targets a branch in `defaults`, or None."""
+    for argument in named:
         target = argument.lstrip("+").rsplit(":", 1)[-1]
         target = (
             target.removeprefix("refs/heads/")
@@ -630,6 +628,13 @@ def default_target(arguments: list[str], defaults: frozenset[str]) -> str | None
         if target in defaults:
             return argument
     return None
+
+
+def default_target(arguments: list[str], defaults: frozenset[str]) -> str | None:
+    """The first argument after a lease push's `push`, an option's value aside (`positional`),
+    that names a branch of `defaults` as its target, `<branch>`, `+<branch>` or `<src>:<branch>`,
+    each also with `refs/heads/` or with `heads/`, which `git` reads as `refs/heads/`; or None."""
+    return default_named(positional(arguments), defaults)
 
 
 def lease_option(argument: str) -> bool:
@@ -771,12 +776,8 @@ def push_arguments(arguments: list[str]) -> tuple[list[str], list[str]]:
     return options, named
 
 
-def unnamed_target(arguments: list[str]) -> str | None:
-    """The argument through which a lease push with `arguments` can reach a branch that it does not
-    name, or None: no refspec after the remote (the text "no refspec"), as with `--all` or
-    `--mirror`; or a refspec whose target is `HEAD`, `@` or empty, or that holds a glob, a brace,
-    `$` or a backtick. The value of an option, as `push_arguments` finds it, is no refspec."""
-    named = positional(arguments)
+def unnamed_named(named: list[str]) -> str | None:
+    """The positional argument in `named` that can reach an unnamed branch, or None."""
     if len(named) < len(("remote", "refspec")):
         return "no refspec"
     for refspec in named[1:]:
@@ -784,6 +785,14 @@ def unnamed_target(arguments: list[str]) -> str | None:
         if target in ("HEAD", "@", "") or set(refspec) & set("*?[{$`"):
             return refspec
     return None
+
+
+def unnamed_target(arguments: list[str]) -> str | None:
+    """The argument through which a lease push with `arguments` can reach a branch that it does not
+    name, or None: no refspec after the remote (the text "no refspec"), as with `--all` or
+    `--mirror`; or a refspec whose target is `HEAD`, `@` or empty, or that holds a glob, a brace,
+    `$` or a backtick. The value of an option, as `push_arguments` finds it, is no refspec."""
+    return unnamed_named(positional(arguments))
 
 
 def located(tokens: Tokens, cwd: str | None) -> Iterator[tuple[list[str], str | None]]:
@@ -824,10 +833,11 @@ def push_refusal(tokens: Tokens, cwd: str | None) -> Verdict | None:
         return cached[repo]
 
     def refusal(arguments: list[str], defaults: frozenset[str]) -> Verdict | None:
-        target = default_target(arguments, defaults)
+        named = positional(arguments)
+        target = default_named(named, defaults)
         if target is not None:
             return Verdict("deny", DENY_DEFAULT.format(command=command, target=target))
-        unnamed = unnamed_target(arguments)
+        unnamed = unnamed_named(named)
         if unnamed is not None:
             return Verdict("deny", DENY_UNNAMED.format(command=command, unnamed=unnamed))
         return None
@@ -838,14 +848,10 @@ def push_refusal(tokens: Tokens, cwd: str | None) -> Verdict | None:
         # does, makes each later subcommand unknown.
         prior = configured_before
         configured_before = configured_before or configuring(words) < len(words)
-        pushes = [
-            (git_at, first_arg)
-            for kind, git_at, first_arg in writes(words, directory, configured_before=prior)
-            if kind == "push"
-        ]
-        if not pushes:
-            continue
-        head = command_index(words) if len(pushes) > 1 else -1
+        pushes: list[tuple[int, int]] = []
+        for kind, git_at, first_arg in writes(words, directory, configured_before=prior):
+            if kind == "push" and (not pushes or git_at >= pushes[-1][1]):
+                pushes.append((git_at, first_arg))
         for index, (git_at, first_arg) in enumerate(pushes):
             end = pushes[index + 1][0] if index + 1 < len(pushes) else len(words)
             repository = repository_of(words[git_at:first_arg], directory)
@@ -853,7 +859,7 @@ def push_refusal(tokens: Tokens, cwd: str | None) -> Verdict | None:
             found = refusal(words[first_arg:end], defaults)
             if found is not None:
                 return found
-            if index == 0 and end < len(words) and git_at == head:
+            if index == 0 and end < len(words):
                 found = refusal(words[first_arg:], defaults)
                 if found is not None:
                     return found

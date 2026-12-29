@@ -249,6 +249,16 @@ LITERAL, WILD, SLASH, DOTTED = 0, 1, 2, 3
 OUTSIDE = chr(0xE000)
 # Upper bound of ASCII code points; bracket ranges reaching above this query `non_ascii_folds()`.
 ASCII_MAX = 0x7F
+# The only two Unicode code points whose `str.lower()` is not a fixed single character:
+# U+0130 (Latin capital I with dot above -> i + U+0307) and U+03A3 (Greek capital sigma ->
+# U+03C3 or final U+03C2).
+TURKISH_I = "\u0130"
+GREEK_SIGMA = "\u03a3"
+SIGMA_LOWER = frozenset({"\u03c3", "\u03c2"})
+SPECIAL_FOLDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (TURKISH_I, ("i", "\u0307")),
+    (GREEK_SIGMA, ("\u03c2", "\u03c3")),
+)
 # Maximum aggregate characters retained across all segments of one `segments()` call; past this
 # `segments()` raises `TooLargeError` and `ruled()` fails closed.
 SEGMENT_TEXT_LIMIT = 4 * 1024 * 1024
@@ -927,6 +937,13 @@ def literal(char: str) -> Move:
     return Test(frozenset({char}), slash=char == "/"), 0, SLASH if char == "/" else LITERAL
 
 
+def literal_moves(char: str) -> tuple[Move, ...]:
+    """The folded literal move(s) for one glob character."""
+    if char == GREEK_SIGMA:
+        return ((Test(SIGMA_LOWER), 0, LITERAL),)
+    return tuple(literal(piece) for piece in char.lower())
+
+
 @functools.cache
 def non_ascii_folds() -> tuple[tuple[int, ...], tuple[int, ...]]:
     """Sorted non-ASCII code points whose lower-case form is a different single character,
@@ -944,7 +961,8 @@ def non_ascii_folds() -> tuple[tuple[int, ...], tuple[int, ...]]:
 
 def folded_range(low: str, high: str) -> list[tuple[str, str]]:
     """The inclusive character range `[low, high]`, expanded in original code-point order and
-    folded to lower case."""
+    folded to lower case for fixed single-character folds; non-1-to-1 folds (`U+0130`, `U+03A3`)
+    are added by `bracket()` via `SPECIAL_FOLDS`."""
     if low > high:
         return []
     lo, hi = ord(low), ord(high)
@@ -977,7 +995,8 @@ def folded_range(low: str, high: str) -> list[tuple[str, str]]:
 def bracket(body: str) -> Test:
     """The test of the bracket expression `[body]` of a shell glob: a leading `!` or `^` negates
     it, `a-z` is a range expanded in original code-point order before case-folding; one that holds
-    a `[`, as `[[:lower:]]`, reads any character of a name."""
+    a `[`, as `[[:lower:]]`, or a negated bracket covering a non-1-to-1 Unicode fold (`U+0130` or
+    `U+03A3`), reads any character of a name."""
     negated = body[:1] in ("!", "^")
     body = body[1:] if negated else body
     if "[" in body:
@@ -987,12 +1006,20 @@ def bracket(body: str) -> Test:
     index = 0
     while index < len(body):
         if index + 2 < len(body) and body[index + 1] == "-":
-            ranges.extend(folded_range(body[index], body[index + 2]))
+            low, high = body[index], body[index + 2]
+            ranges.extend(folded_range(low, high))
             index += 3
         else:
-            folded = body[index].lower()
-            chars.add(folded if len(folded) == 1 else body[index])
+            low = high = body[index]
+            folded = low.lower()
+            if len(folded) == 1:
+                chars.add(folded)
             index += 1
+        for special, folded_chars in SPECIAL_FOLDS:
+            if low <= special <= high:
+                if negated:
+                    return NAME
+                chars.update(folded_chars)
     return Test(frozenset(chars), tuple(ranges), negated)
 
 
@@ -1058,10 +1085,9 @@ def glob_automaton(glob: str) -> Automaton:
             if char == "\\" and index + 1 < len(glob):
                 index += 1
                 char = glob[index]
-            folded = char.lower()
-            for offset, piece in enumerate(folded):
+            for offset, found in enumerate(literal_moves(char)):
                 cur = state if offset == 0 else build.state()
-                build.move(cur, literal(piece), cur + 1)
+                build.move(cur, found, cur + 1)
             if char == "/":
                 heads.add(state + 1)
         index += 1
@@ -1575,6 +1601,8 @@ def glob_steps(pattern: str) -> tuple[Test | None, ...]:
             steps.append(ANY)
         elif piece[0] == "[" and piece[-1] == "]":
             steps.append(replace(bracket(piece[1:-1]), slash=True))
+        elif piece[-1] == GREEK_SIGMA:
+            steps.append(Test(SIGMA_LOWER, slash=True))
         else:
             steps.extend(Test(frozenset({char}), slash=True) for char in piece[-1].lower())
     return tuple(steps)
