@@ -4788,6 +4788,11 @@ LINK = R + "/probe-link-out"
 # until `--record` grants it to the session; a main checkout always asks.
 WT2 = R + "/.worktrees/Foo-other"
 EDITSCOPE = HOOKS + "edit-scope.py"
+EDITSCOPE_LINKS = {
+    WT + "/.githooks/linked": WT + "/src",
+    WT + "/hook-alias": WT + "/.githooks",
+    WT + "/.githooks/shared": WT2 + "/.githooks",
+}
 EDITSCOPE_CASES: list[tuple[bool, str, str | None, dict[str, str], str]] = [
     (False, "a", WT + "/.githooks/pre-commit", {}, "ask"),
     (False, "a", WT + "/.github/workflows/CI.yml", {}, "ask"),
@@ -4808,6 +4813,14 @@ EDITSCOPE_CASES: list[tuple[bool, str, str | None, dict[str, str], str]] = [
     (False, "", WT + "/.githooks/pre-commit", {}, "ask"),
     (False, "a", PKG + "/.githooks/pre-commit", {}, "ask"),
     (False, "a", None, {"notebook_path": WT2 + "/.github/workflows/n.ipynb"}, "ask"),
+    # A symlinked directory must preserve protection on either side and respect grant scope.
+    (False, "link", "../.githooks/linked/Foo.jl", {"cwd": WT + "/src"}, "ask"),
+    (False, "link", WT + "/hook-alias/pre-commit", {}, "ask"),
+    (True, "link", WT + "/.githooks/linked/Foo.jl", {}, "pass"),
+    (False, "link", WT + "/hook-alias/pre-commit", {}, "pass"),
+    (False, "link", WT + "/.githooks/shared/pre-commit", {}, "ask"),
+    (True, "link", WT + "/.githooks/shared/pre-commit", {}, "pass"),
+    (False, "link", WT2 + "/.githooks/pre-commit", {}, "ask"),
     # Fail closed before the edit; never block after it.
     (False, "a", ".githooks/pre-push", {}, "ask"),
     (True, "a", ".githooks/pre-push", {}, "pass"),
@@ -7359,13 +7372,17 @@ def git_write_repositories(git: str, git_env: dict[str, str]) -> None:
     (`-p p`).
     Its worktrees below `.worktrees/`: `Own-pushed`, whose HEAD commit `origin/pushed` holds, with
     an untracked file; `Own-unpushed`, with a commit on no remote ref; `Own-modified`, with a
-    modified tracked file; and `Own-staged`, with a staged new file. `Packages/Foreign` has
+    modified tracked file; `Own-staged`, with a staged new file; and two with index flags that can
+    hide changes. `Packages/Foreign` has
     `origin` in another organisation and a local branch `feature`. `Packages/Mapped` has `origin` in
     the own organisation, a local branch `feature`, and a `remote.origin.push` refspec that maps
     `feature` onto `main`. No remote is ever reached: the remote refs are written with `update-ref`.
     """
     own, foreign, mapped = R + "/Packages/Own", R + "/Packages/Foreign", R + "/Packages/Mapped"
-    worktrees = {name: R + "/.worktrees/Own-" + name for name in ("pushed", "unpushed", "modified", "staged")}
+    worktrees = {
+        name: R + "/.worktrees/Own-" + name
+        for name in ("pushed", "unpushed", "modified", "staged", "assume-unchanged", "skip-worktree")
+    }
 
     def run(directory: str, *arguments: str) -> None:
         subprocess.run(
@@ -7404,9 +7421,13 @@ def git_write_repositories(git: str, git_env: dict[str, str]) -> None:
         run(worktrees[name], "commit", "-q", "--allow-empty", "-m", name)
     run(worktrees["pushed"], "update-ref", "refs/remotes/origin/pushed", "HEAD")
     pathlib.Path(worktrees["pushed"], "scratch.txt").write_text("untracked\n", encoding="utf-8")
+    pathlib.Path(worktrees["pushed"], "subdir").mkdir()
+    pathlib.Path(R, ".worktrees", "Own-alias").symlink_to(worktrees["pushed"], target_is_directory=True)
     pathlib.Path(worktrees["modified"], "README.md").write_text("b\n", encoding="utf-8")
     pathlib.Path(worktrees["staged"], "new.md").write_text("new\n", encoding="utf-8")
     run(worktrees["staged"], "add", "--", "new.md")
+    for flag in ("assume-unchanged", "skip-worktree"):
+        run(worktrees[flag], "update-index", "--" + flag, "--", "README.md")
 
 
 def drift(env, payload="{}"):
@@ -8056,6 +8077,36 @@ def eval_script_cases(report: Callable[..., None]) -> None:
         report(ok=got == expected, line=f"exp {expected} got {got}  [eval     ]  {command!r}")
 
 
+def directory_builtin_cases(report: Callable[..., None]) -> None:
+    """Check directory guarantees without running any of the shell commands."""
+    sys.path.insert(0, HOOKS)
+    try:
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    for command, expected in (
+        ("cd . && pwd", True),
+        ("helper() ( : ); cd . && pwd", True),
+        ("cd() ( : ); cd . && pwd", False),
+        ("cd ( ) ( : ); cd . && pwd", False),
+        ("function cd { :; }; cd . && pwd", False),
+        ("if true; then function cd { :; }; fi; cd . && pwd", False),
+        ("function cd { :; }; builtin cd . && pwd", True),
+        ("function builtin { :; }; builtin cd . && pwd", False),
+        ("function exit { :; }; cd . || exit; pwd", False),
+        ("function pushd { :; }; pushd . && pwd", False),
+        ("function popd { :; }; popd && pwd", False),
+    ):
+        simples = shell.builtin_commands(shell.lex(command))
+        moves = shell.flow(simples, track_popd=True).sure
+        got = next(
+            sure
+            for simple, sure in reversed(list(zip(simples, moves, strict=True)))
+            if simple.words[0] in {"cd", "pushd", "popd"}
+        )
+        report(ok=got == expected, line=f"exp {expected} got {got}  [dir flow ]  {command!r}")
+
+
 def env_split_cases(report: Callable[..., None]) -> None:
     """The nested command reader sees the split string after GNU env short option clusters."""
     sys.path.insert(0, HOOKS)
@@ -8628,6 +8679,7 @@ def command_cases():
     launcher_cases(report)
     quoted_reserved_cases(report)
     eval_script_cases(report)
+    directory_builtin_cases(report)
     env_split_cases(report)
     heredoc_boundary_cases(report)
     redirected_script_cases(report)
@@ -8670,20 +8722,32 @@ def command_cases():
     report(
         ok=got == "deny" and "UTF-8" in output, line=f"exp deny got {got}  [guard    ]  a payload byte 0xFF"
     )
-    # Check the GraphQL comment boundary with a read-only document.
+    # Exercise GraphQL string and comment boundaries through the approval decision.
     sys.path.insert(0, HOOKS)
     try:
         gh_api_writes: Any = importlib.import_module("guard.gh_api_writes")
     finally:
         sys.path.remove(HOOKS)
     comment = '# a " in a comment'
-    query = 'query { search(query: "# in a string", type: ISSUE) { issueCount } }'
+    query = r'query { search(query: "# \"mutation\"", type: ISSUE) { issueCount } }'
     for ending in ("\r", "\n", "\r\n"):
-        got_lexemes = gh_api_writes.LEXEME.findall(comment + ending + query)
+        got_fields = gh_api_writes.mutation_fields(comment + ending + "mutation { closeIssue { issue } }")
         report(
-            ok=got_lexemes == [comment, '"# in a string"'],
-            line=f"GraphQL comment ending at {ending!r} preserves query text: {got_lexemes!r}",
+            ok=got_fields == {"closeIssue"},
+            line=f"GraphQL comment ending at {ending!r} leaves the mutation visible: {got_fields!r}",
         )
+    block = r'"""escaped delimiter: \""" # mutation { ignored }"""'
+    for document, expected in (
+        (f"query {{ search(query: {block}) {{ issueCount }} }}", None),
+        (f"mutation {{ addComment(input: {{body: {block}}}) {{ clientMutationId }} }}", None),
+        (f"mutation {{ addComment(input: {{body: {block}}}) {{ clientMutationId }} closeIssue }}", "ask"),
+        (query + ' # EOF comment with """ and mutation', None),
+        ('query { search(query: "unfinished', "ask"),
+        ('query { search(query: """unfinished', "ask"),
+    ):
+        call = gh_api_writes.request(["graphql", "-f", f"query={document}"])
+        got = gh_api_writes.graphql(call, None, ())
+        report(ok=got == expected, line=f"GraphQL expected {expected!r}, got {got!r}: {document!r}")
     # The `gh api` check asks, and a check before it (staging) or after it (archive) refuses: the
     # answer is the refusal, with the reason of the check that refused. The first case shows that the
     # `gh api` part alone gives the phrase whose absence the others test.
@@ -8937,6 +9001,16 @@ def token_cases(report: Callable[..., None]) -> None:
         )
 
 
+def edit_scope_links() -> None:
+    """Create directory symlinks for the edit approval cases."""
+    for link, destination in EDITSCOPE_LINKS.items():
+        dest = pathlib.Path(destination)
+        dest.mkdir(parents=True, exist_ok=True)
+        alias = pathlib.Path(link)
+        alias.parent.mkdir(parents=True, exist_ok=True)
+        alias.symlink_to(dest, target_is_directory=True)
+
+
 def payload_cases():
     """The other hooks on their payloads."""
     wrong = 0
@@ -8945,6 +9019,7 @@ def payload_cases():
     grants = pathlib.Path(HOME, ".claude", "logs", "edit-scope.jsonl")
     grants.parent.mkdir(parents=True, exist_ok=True)
     grants.write_text("not json\n", encoding="utf-8")
+    edit_scope_links()
     for record, session, path, fields, expected in EDITSCOPE_CASES:
         tool_input = {"file_path": path} if path is not None else {}
         tool_input.update({k: v for k, v in fields.items() if k != "cwd"})

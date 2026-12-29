@@ -1,0 +1,1 @@
+- **Pin writable ancestors of protected paths in Linux `sandbox/jobbox`.** Bind writable parent directories of static write denies and discovered Git paths onto themselves so a confined job cannot relocate protected paths by renaming an ancestor.

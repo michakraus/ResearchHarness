@@ -48,10 +48,15 @@ a `--`), in a non-empty GH_HOST, in the command's own argument, in `-R` or in GH
 of another host names no owner. With no token, it removes GH_TOKEN, GITHUB_TOKEN,
 GH_ENTERPRISE_TOKEN and GITHUB_ENTERPRISE_TOKEN and sets GH_CONFIG_DIR to a new empty directory,
 so that gh reads no stored login either, and removes that directory when gh ends. With a token,
-the caller's GH_CONFIG_DIR stays. A host other than github.com in `--hostname` or GH_HOST comes
-first: then the wrapper reads no owner and refuses nothing.
+the caller's GH_CONFIG_DIR stays. A host other than github.com in `--hostname` or GH_HOST skips
+owner selection and its repository ambiguity check.
 
-It exits 2 with one line on stderr, and runs nothing, on the refusal above, on a store file that it
+An absolute `gh api` endpoint must use HTTPS on github.com, api.github.com or uploads.github.com,
+with no URL credentials and only the default port or port 443. An unapproved endpoint is refused
+before reading tokens or running gh,
+which could otherwise obtain a token from its keyring even with an empty config directory.
+
+It exits 2 with one line on stderr, and runs nothing, on either refusal above, on a store file that it
 cannot read or whose line holds no password, on an item of AGENTBOX_GITHUB_TOKENS that is not
 `<owner>=<token>`, both not empty, with a line that names the variable and no value, and when the
 PATH holds no gh but this script. The standard library only, and Python 3.9 or later, the python3
@@ -73,6 +78,21 @@ from dataclasses import dataclass
 
 STORE = pathlib.Path(".config", "research-harness", "forge", "github.com")
 GITHUB = "github.com"
+API_AUTHORITY = re.compile(r"(?:github\.com|api\.github\.com|uploads\.github\.com)(?::443)?", re.I | re.ASCII)
+# gh api flags that consume a separate value unless the value is attached.
+API_VALUE_FLAGS = {
+    "--cache",
+    "--field",
+    "--header",
+    "--hostname",
+    "--input",
+    "--jq",
+    "--method",
+    "--preview",
+    "--raw-field",
+    "--template",
+}
+API_SHORT_VALUE_FLAG = re.compile(r"-i*[FHXfpqt]")
 DEFAULT = "default"
 SUFFIX = ".store"
 # The variable of the tokens that sandbox/agentbox exports, read in place of the store.
@@ -243,6 +263,28 @@ def owner(args: list[str], env: dict[str, str]) -> tuple[str, str] | None:
     return found
 
 
+def check_api_destination(args: list[str]) -> None:
+    """Refuse unapproved absolute API endpoints, including after the option terminator."""
+    remaining = iter(args)
+    # Root flags can precede the command. gh's inherited --help flag takes no separate value.
+    if next((arg for arg in remaining if not arg.startswith("-")), None) != "api":
+        return
+    options = True
+    for arg in remaining:
+        if options and arg == "--":
+            options = False
+        elif options and arg.startswith("-"):
+            if arg in API_VALUE_FLAGS or API_SHORT_VALUE_FLAG.fullmatch(arg):
+                next(remaining, None)
+        elif "://" in arg:  # Native gh uses endpoints containing :// as supplied.
+            try:
+                url = urllib.parse.urlsplit(arg)
+            except ValueError:
+                url = None
+            if url is None or url.scheme != "https" or not API_AUTHORITY.fullmatch(url.netloc):
+                raise RefusedError("absolute gh api endpoints require HTTPS on a GitHub host at port 443")
+
+
 def other_host(args: list[str], env: dict[str, str]) -> bool:
     """Whether `--hostname V` or `--hostname=V` in any argument, `--` included, or a non-empty
     GH_HOST names a host other than github.com."""
@@ -336,6 +378,7 @@ def main(args: list[str]) -> None:
     """Run the real gh with `args` and the token of the owner, and exit with its status."""
     env = dict(os.environ)
     try:
+        check_api_destination(args)
         tokens = given(env)
         found = None if other_host(args, env) else token(pathlib.Path.home(), owner(args, env), tokens)
         program = real_gh(env.get("PATH", ""))

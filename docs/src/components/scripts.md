@@ -922,9 +922,14 @@ a `--`, in a non-empty `GH_HOST`, in the command's own argument, in `-R` or in `
 `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` and sets `GH_CONFIG_DIR` to a new empty
 directory, so gh reads no stored login either, and removes the directory when gh ends. With a
 token, the caller's `GH_CONFIG_DIR` stays. A host other than `github.com` in `--hostname` or
-`GH_HOST` comes first: the wrapper then reads no owner and refuses nothing.
+`GH_HOST` skips owner selection and its repository ambiguity check.
 
-It exits with status 2 and one line on stderr, and runs nothing, on the refusal above, on a store
+Absolute `gh api` endpoints must use HTTPS on `github.com`, `api.github.com`, or
+`uploads.github.com`, with the default port or explicit port 443 and no credentials in the
+URL authority. The wrapper refuses other absolute endpoints before looking up a token or
+starting gh. Relative endpoints continue to use the normal token selection.
+
+It exits with status 2 and one line on stderr, and runs nothing, on either refusal above, on a store
 file that it cannot read or whose line holds no password, on an item of `AGENTBOX_GITHUB_TOKENS`
 that is not `<owner>=<token>` with both not empty, with a line that names the variable and no
 value, and when the `PATH` holds no gh but the wrapper. It uses the standard library only, and

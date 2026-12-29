@@ -176,7 +176,7 @@ def install_file(apply, data, dst, label, backup=False, mode=None):
     return 1
 
 
-def hidden(name):
+def hidden(name: str) -> bool:
     """A name that is neither a source nor reported as EXTRA."""
     return name.startswith(".") or name == "__pycache__"
 

@@ -160,6 +160,8 @@ SEALED_PATHS = tuple(
 # srt's, so it is off.
 INNER_OFF_NAME = "claude-inner-off.json"
 INNER_OFF = b'{"sandbox": {"enabled": false}}\n'
+# The canonical custom configuration directory that agentbox can use with the installed policy.
+OPENCODE_DIR_NAME = "opencode.config-dir"
 # The directory of the worktree broker's files, relative to the home directory: sandbox/agentbox
 # starts the broker outside srt with its address file and settings file there, and no frontend's
 # file lets the box write there.
@@ -339,6 +341,7 @@ class Machine:
     platform: str
     forge_hosts: tuple[str, ...]
     provider_key_paths: tuple[str, ...] = ()
+    opencode_dir: pathlib.Path | None = None
 
 
 def srt_settings(
@@ -553,12 +556,16 @@ def installed_settings(
     machine: Machine,
     keys: Sequence[providers.Key],
 ) -> dict[str, object]:
-    """Render srt's policy with literal write denials for the installed oh-my-pi guard."""
+    """Render srt's policy with literal write denials for the installed frontend guards."""
     settings = srt_settings(name, sandbox, policy, machine, keys)
+    fs = cast("dict[str, list[object]]", settings["filesystem"])
+    if machine.opencode_dir is not None:
+        # Guard code, plugins and their policy share this directory. Deny writes to the directory
+        # itself so new configuration files and plugins cannot be added either.
+        fs["denyWrite"].append({"path": str(machine.opencode_dir), "literal": True})
     if name == "omp":
         omp = frontends.adapter("omp")
         agent = cast(pathlib.Path, omp.agent_dir(machine.home)).absolute()
-        fs = cast("dict[str, list[object]]", settings["filesystem"])
         # Keep the installed spelling, so srt also protects symlinks along the route to the
         # canonical target. Mark these as literal even when the directory name contains glob characters.
         fs["denyWrite"].extend(
@@ -566,6 +573,14 @@ def installed_settings(
             for entry in ("hooks", "extensions", "config.yml", omp.OVERLAY, ".env", "guard-paths.json")
         )
     return settings
+
+
+def opencode_install_dir(home: pathlib.Path) -> pathlib.Path:
+    opencode = frontends.adapter("opencode")
+    dest = cast(pathlib.Path, opencode.destination(home)).resolve()
+    if "\n" in str(dest):
+        raise HarnessError("the OpenCode configuration directory must not contain a newline")
+    return dest
 
 
 def plan_files(
@@ -623,7 +638,8 @@ def plan_files(
                     f"frontend.{name}.network entry {entry!r} reaches the fetch host {reached[0]!r}, which "
                     f"no sandboxed command may reach; remove one of them"
                 )
-    machine = Machine(home, tmpdir, sys.platform, store_hosts(home))
+    opencode_dir = opencode_install_dir(home) if "opencode" in names else None
+    machine = Machine(home, tmpdir, sys.platform, store_hosts(home), opencode_dir=opencode_dir)
     # providers.toml lies beside the overlay, in the profile's directory, as the adapters read it.
     found = providers.load(overlay.parent / "providers.toml")
     keys = {name: providers.frontend_keys(found, name, FORGE_VARIABLES) for name in names}
@@ -664,6 +680,15 @@ def plan_files(
         )
     if "claude" in names:
         files.append((home / DIRECTORY / INNER_OFF_NAME, INNER_OFF, None, f"~/{DIRECTORY}/{INNER_OFF_NAME}"))
+    if opencode_dir is not None:
+        files.append(
+            (
+                home / DIRECTORY / OPENCODE_DIR_NAME,
+                f"{opencode_dir}\n".encode(),
+                None,
+                f"~/{DIRECTORY}/{OPENCODE_DIR_NAME}",
+            )
+        )
     files.append((home / LAUNCHER_PATH, LAUNCHER.read_bytes(), LAUNCHER_MODE, f"~/{LAUNCHER_PATH}"))
     if "claude" in names:
         files.append((home / CLAUDEX_PATH, CLAUDEX.read_bytes(), LAUNCHER_MODE, f"~/{CLAUDEX_PATH}"))
@@ -1647,7 +1672,7 @@ def plan_network_cases(check: Check, root: pathlib.Path) -> None:
         return {
             dest.name.removesuffix(".json"): cast("dict[str, Any]", jsonio.loads(data.decode(), where=label))
             for dest, data, _, label in planned
-            if dest.parent.name == DIRECTORY.name and dest.name != INNER_OFF_NAME
+            if dest.parent.name == DIRECTORY.name and dest.suffix == ".json" and dest.name != INNER_OFF_NAME
         }
 
     def domains(text: str | None) -> dict[str, list[str]]:
@@ -3160,6 +3185,33 @@ def standalone_cases(check: Check, root: pathlib.Path) -> None:
             f"{p.returncode}, {got[3:]}, {p.stderr.strip()!r}",
         )
 
+    box = Box.fresh(root, "custom")
+    config_dir = box.home / "Research" / "config [custom]"
+    config_dir.mkdir(parents=True)
+    alias = box.home / "alias"
+    alias.symlink_to(config_dir, target_is_directory=True)
+    p = box.run("opencode", cwd=box.home, OPENCODE_CONFIG_DIR="alias")
+    check(
+        p.returncode == REFUSED and "protected installation" in p.stderr and box.argv() is None,
+        "agentbox refuses a custom OpenCode directory with no installed path record",
+    )
+    record = box.home / DIRECTORY / OPENCODE_DIR_NAME
+    record.write_text(f"{box.home.resolve()}\n")
+    p = box.run("opencode", cwd=box.home, OPENCODE_CONFIG_DIR="alias")
+    check(
+        p.returncode == REFUSED and "protected installation" in p.stderr and box.argv() is None,
+        "agentbox refuses a custom OpenCode directory different from the installed path",
+    )
+    record.write_text(f"{config_dir.resolve()}\n")
+    p = box.run("opencode", cwd=box.home, OPENCODE_CONFIG_DIR="alias")
+    env = box.home / "srt-env"
+    check(
+        p.returncode == 0
+        and env.is_file()
+        and f"OPENCODE_CONFIG_DIR={config_dir.resolve()}" in env.read_text().splitlines(),
+        "agentbox passes the protected absolute OpenCode directory when launched through a relative alias",
+    )
+
 
 def relay_cases(check: Check, root: pathlib.Path) -> None:
     """sandbox/agentbox where `uname -s` gives Linux: srt gets the settings file of the session,
@@ -3864,7 +3916,7 @@ def layer_names(root: pathlib.Path) -> set[str]:
     tree = root / "tree"
     tree.mkdir(parents=True)
     claude: Any = frontends.adapter("claude")
-    profile = replace(profile_module.load(profile_module.DUMMY), tree_agents=str(tree))
+    profile = replace(profile_module.load(profile_module.DUMMY), tree_agents=str(tree.resolve()))
     planned = cast("list[tuple[str, bytes, int]]", claude.claude_plan(profile))
     return {dst.split("/")[0] for dst, _, _ in planned}
 
@@ -5111,6 +5163,8 @@ class Installs:
             Machine(home, tmpdir, sys.platform, store_hosts(home)),
             providers.frontend_keys(providers.load(base / "providers.toml"), name, FORGE_VARIABLES),
         )
+        fs = cast("dict[str, list[object]]", obj["filesystem"])
+        fs["denyWrite"].append({"path": str((base / "opencode").resolve()), "literal": True})
         return (json.dumps(obj, indent=2) + "\n").encode()
 
 
@@ -5147,14 +5201,17 @@ def install_file_cases(check: Check, root: pathlib.Path) -> None:
     labels = [
         *(f"~/{DIRECTORY}/{name}.json" for name in ("claude", "opencode", "claude-inner-off")),
         *(f"~/{DIRECTORY}/{name}" for name in lists),
+        f"~/{DIRECTORY}/{OPENCODE_DIR_NAME}",
         "~/.local/bin/agentbox",
         "~/.local/bin/claudex",
         "~/.local/bin/gh",
     ]
     check(
         codes[:2] == [1, 0]
-        and names == sorted(["claude-inner-off.json", "claude.json", "opencode.json", *lists])
-        and all((directory / name).read_bytes() == b"" for name in lists),
+        and names
+        == sorted(["claude-inner-off.json", "claude.json", "opencode.json", OPENCODE_DIR_NAME, *lists])
+        and all((directory / name).read_bytes() == b"" for name in lists)
+        and (directory / OPENCODE_DIR_NAME).read_text() == f"{(base / 'opencode').resolve()}\n",
         f"two chosen frontends with claude get two files and Claude Code's override, and on Linux an empty "
         f"key list each: {codes}, {names}, {last_line(outs[1])!r}",
     )

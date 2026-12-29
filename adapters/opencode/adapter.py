@@ -298,6 +298,14 @@ def preamble(name: str, meta: dict[str, Any], body: str, models: profile_module.
     return frontends.under("OpenCode", UNDER, used, skills, seats=seats)
 
 
+def yaml_string(value: str) -> str:
+    # Defer PyYAML so bootstrap commands that load adapters run before the environment has site-packages.
+    import yaml
+
+    # Keep model table data on one physical line so it cannot change the frontmatter structure.
+    return yaml.safe_dump(value, default_style='"', width=float("inf")).rstrip("\n")
+
+
 def port(
     path: str | pathlib.Path,
     models: profile_module.ModelTables,
@@ -324,7 +332,7 @@ def port(
         if hidden:
             head.append("hidden: true")
         if model is not None:
-            head.append(f"model: {model}")
+            head.append(f"model: {yaml_string(model)}")
         # One effort, in oh-my-pi's order (profile.agent_effort). A `reasoning_effort` entry serves a
         # model that has no variant for its level: it is written as reasoningEffort, any other as variant.
         effort = profile_module.agent_effort(name, model, models)
@@ -334,7 +342,7 @@ def port(
                 if name in models.reasoning_effort and name not in models.variants
                 else "variant"
             )
-            head.append(f"{key}: {effort}")
+            head.append(f"{key}: {yaml_string(effort)}")
         head += [permission_block(source, meta), "---"]
         return "\n".join(head) + "\n\n" + generated_comment(source) + "\n\n" + rest
 
@@ -595,9 +603,11 @@ def context_providers(models: profile_module.ModelTables) -> dict[str, Any]:
 # The install
 
 
-def destination():
+def destination(home: pathlib.Path | None = None) -> pathlib.Path:
     """OpenCode's configuration directory: $OPENCODE_CONFIG_DIR, else ~/.config/opencode."""
-    return pathlib.Path(os.environ.get("OPENCODE_CONFIG_DIR") or pathlib.Path.home() / ".config" / "opencode")
+    return pathlib.Path(
+        os.environ.get("OPENCODE_CONFIG_DIR") or (home or pathlib.Path.home()) / ".config" / "opencode"
+    )
 
 
 def literal_secret(path):
@@ -867,7 +877,7 @@ def selftest():
         },
     )
     # The expected files are the base Julia generator's on the dummy tables, with its
-    # generated-by line replaced by generated_comment(): the one allowed difference.
+    # generated-by line replaced by generated_comment() and model and effort strings quoted.
     try:
         rendered = dict(render_agents(FIXTURES / "agents", models))
     except HarnessError as e:
@@ -887,9 +897,9 @@ def selftest():
     # One effort per agent, in oh-my-pi's order: a `variants` entry over a `reasoning_effort` entry
     # over the model's `model_variants` entry; a `reasoning_effort` level is reasoningEffort alone.
     for variants, reasoning, want in [
-        ({}, {"judge": "max"}, ["reasoningEffort: max"]),
-        ({"judge": "low"}, {"judge": "max"}, ["variant: low"]),
-        ({}, {}, ["variant: medium"]),
+        ({}, {"judge": "max"}, ['reasoningEffort: "max"']),
+        ({"judge": "low"}, {"judge": "max"}, ['variant: "low"']),
+        ({}, {}, ['variant: "medium"']),
     ]:
         tables = dataclasses.replace(models, variants=variants, reasoning_effort=reasoning)
         try:
@@ -902,6 +912,35 @@ def selftest():
             if line.startswith(("variant:", "reasoningEffort:"))
         ]
         check(got == want, f"one effort on the model with variant medium, {variants} {reasoning}: {got}")
+
+    # Multiline and YAML-looking values must round trip as strings in the original header.
+    import yaml
+
+    path = FIXTURES / "agents" / "judge.md"
+    model = 'provider/model:1 # label\nsecond "line" \U0001f9ea'
+    for key, effort in (
+        ("variant", "yes"),
+        ("reasoningEffort", "high\r\nnext\u2028line"),
+    ):
+        custom = dataclasses.replace(
+            models,
+            model_overrides={"judge": model},
+            variants={"judge": effort} if key == "variant" else {},
+            reasoning_effort={"judge": effort} if key == "reasoningEffort" else {},
+        )
+        ((_, agent),) = port(path, custom)
+        header, separator, prompt = agent.removeprefix("---\n").partition("\n---\n")
+        baseline = expected["judge"].removeprefix("---\n").partition("\n---\n")[0]
+        expected_header: dict[str, object] = yaml.safe_load(baseline)
+        del expected_header["variant"]
+        expected_header["model"] = model
+        expected_header[key] = effort
+        check(
+            bool(separator)
+            and generated_comment("judge") in prompt
+            and yaml.safe_load(header) == expected_header,
+            f"model and {key} are single YAML strings and preserve the rest of the header",
+        )
 
     # The council preamble counts its seats; each expected line is written by hand.
     for seats, line in [

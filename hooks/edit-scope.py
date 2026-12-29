@@ -28,6 +28,7 @@ Test it without installing, with a file of `$HOME/Research/Harness/.githooks/` a
 
 import datetime
 import json
+import os
 import pathlib
 import sys
 
@@ -47,8 +48,8 @@ REASON = (
 ONCE = " Approve it once, and this session's later edits of these files in {worktree} do not ask."
 
 
-def target(payload: dict[str, object]) -> pathlib.Path | None:
-    """The absolute path that the tool call edits, or None."""
+def targets(payload: dict[str, object]) -> tuple[pathlib.Path, pathlib.Path] | None:
+    """The normalized requested path and its resolved destination, or None."""
     tool_input = payload["tool_input"]
     if not isinstance(tool_input, dict):
         raise TypeError("tool_input is no object")
@@ -62,7 +63,10 @@ def target(payload: dict[str, object]) -> pathlib.Path | None:
         if not isinstance(cwd, str) or not pathlib.Path(cwd).is_absolute():
             raise ValueError("a relative path with no working directory")
         edited = pathlib.Path(cwd) / edited
-    return edited.resolve()
+    # Normalize the POSIX root spelling as well as dot segments for the requested path.
+    requested = pathlib.Path(os.path.normpath("/" + edited.as_posix().lstrip("/")))
+    # Resolve the original path: a symlink followed by '..' can change the destination.
+    return requested, edited.resolve()
 
 
 def gated(path: pathlib.Path) -> bool:
@@ -124,12 +128,16 @@ def main(argv: list[str]) -> int:
     try:
         # A payload that is empty, not JSON or no JSON object raises HarnessError, which asks below.
         call: dict[str, object] = dict(loads(sys.stdin.read(), where="the payload"))
-        path = target(call)
-        if path is None or not gated(path):
+        paths = targets(call)
+        if paths is None:
+            return 0
+        scopes = {worktree(path) for path in paths if gated(path)}
+        if not scopes:
             return 0
         session = call.get("session_id")
         session = session if isinstance(session, str) and session else None
-        tree = worktree(path)
+        # Reuse or record a grant only when all gated paths belong to one worktree.
+        tree = scopes.pop() if len(scopes) == 1 else None
         if record:
             if tree is not None and session is not None:
                 grant(session, tree)

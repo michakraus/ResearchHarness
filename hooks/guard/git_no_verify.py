@@ -63,9 +63,9 @@ from .git_writes import (
     git,
     is_git,
     located,
+    push_arguments,
     repository_of,
     subcommand,
-    valued,
 )
 from .shell import Tokens, joined, readings
 
@@ -196,28 +196,6 @@ def commit_flag(arguments: list[str]) -> str | None:
             if letter in COMMIT_SHORT_ATTACHED:
                 break
     return None
-
-
-def push_arguments(arguments: list[str]) -> tuple[list[str], list[str]]:
-    """Separate option tokens from the remote and refspecs, skipping option values."""
-    options: list[str] = []
-    named: list[str] = []
-    index = 0
-    while index < len(arguments):
-        argument = arguments[index]
-        index += 1
-        if argument == "--":
-            named.extend(arguments[index:])
-            break
-        if not argument.startswith("-") or argument == "-":
-            named.append(argument)
-            continue
-        options.append(argument)
-        if argument.startswith("--"):
-            index += int(valued(argument))
-        elif argument.find("o") == len(argument) - 1:
-            index += 1
-    return options, named
 
 
 def push_flag(arguments: list[str]) -> str | None:
