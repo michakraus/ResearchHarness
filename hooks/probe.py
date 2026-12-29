@@ -8086,6 +8086,24 @@ def directory_builtin_cases(report: Callable[..., None]) -> None:
         report(ok=got == expected, line=f"exp {expected} got {got}  [dir flow ]  {command!r}")
 
 
+def heredoc_boundary_cases(report: Callable[..., None]) -> None:
+    """Check which shell text is kept without executing any of the commands."""
+    sys.path.insert(0, HOOKS)
+    try:
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    tail = "\nprintf '%s\\n' retained"
+    for header in ('echo "<<END"', "# <<END", "echo 'first\n<<END'", r"echo \<<END", "cat <<<END"):
+        source = header + tail
+        report(ok=shell.cut_heredocs(source) == source, line=f"[heredoc ] keep text after {header!r}")
+    header = "cat <<'ONE' <<-TWO # <<THREE"
+    source = header + "\nIt's data\nONE\n\tmore data\n\tTWO" + tail
+    report(ok=shell.cut_heredocs(source) == header + tail, line="[heredoc ] remove two confirmed bodies")
+    source = "cat <<END\nE\\\nND" + tail
+    report(ok=shell.cut_heredocs(source) is None, line="[heredoc ] uncertain expanded delimiter")
+
+
 def redirected_script_cases(report: Callable[..., None]) -> None:
     """Nested script readings keep the builtin's arguments, redirections and command boundary."""
     shell: Any = importlib.import_module("guard.shell")
@@ -8615,6 +8633,7 @@ def command_cases():
     quoted_reserved_cases(report)
     eval_script_cases(report)
     directory_builtin_cases(report)
+    heredoc_boundary_cases(report)
     redirected_script_cases(report)
     startup_source_cases(report)
     time_wrapper_cases(report)
