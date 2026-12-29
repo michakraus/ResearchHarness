@@ -454,8 +454,8 @@ def verdict(segment, allow, ask, deny, excluded):
 def survey(rules, cmds):
     """Return (counter by leading word, counter of prompting segment shapes)."""
     allow, ask, deny, excluded = rules
-    by_head = collections.Counter()
-    shapes = collections.Counter()
+    by_head: collections.Counter[str] = collections.Counter()
+    shapes: collections.Counter[str] = collections.Counter()
     for cmd in cmds:
         for seg in segments(cmd):
             if verdict(seg, allow, ask, deny, excluded) != "ask":
@@ -472,6 +472,13 @@ def twin(pattern):
     return "git -C * " + m.group(1) + m.group(2) if m else None
 
 
+def terminal_text(text: str) -> str:
+    """Show nonprintable characters as escapes and distinguish literal backslashes."""
+    return "".join(
+        c if c.isprintable() and c != "\\" else c.encode("unicode_escape").decode("ascii") for c in text
+    )
+
+
 def cmd_surface(args):
     rules = load_rules(args.settings)
     cmds = list(commands(args.days))
@@ -479,11 +486,11 @@ def cmd_surface(args):
     print(f"{len(cmds)} Bash calls in the last {args.days} days, {args.settings}")
     print(f"segments reaching a prompt: {sum(by_head.values())}\n")
     for head, n in by_head.most_common():
-        print(f"  {n:6d}  {head}")
+        print(f"  {n:6d}  {terminal_text(head)}")
     if args.head:
         print("\nmost frequent prompting shapes:")
         for shape, n in shapes.most_common(args.head):
-            print(f"  {n:6d}  {shape}")
+            print(f"  {n:6d}  {terminal_text(shape)}")
 
 
 def cmd_compare(args):
@@ -494,7 +501,9 @@ def cmd_compare(args):
     print(f"{len(cmds)} Bash calls in the last {args.days} days\n")
     print(f"  {'':10s} {'before':>8s} {'after':>8s}  {'delta':>8s}")
     for head in heads:
-        print(f"  {head:10s} {before[head]:8d} {after[head]:8d}  {after[head] - before[head]:+8d}")
+        print(
+            f"  {terminal_text(head):10s} {before[head]:8d} {after[head]:8d}  {after[head] - before[head]:+8d}"
+        )
     b, a = sum(before.values()), sum(after.values())
     print(f"  {'TOTAL':10s} {b:8d} {a:8d}  {a - b:+8d}")
 
@@ -1400,7 +1409,61 @@ def selftest():
         layer_cases(check, pathlib.Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         trust_cases(check, pathlib.Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        settings_report_cases(check, pathlib.Path(tmp))
     return total, wrong
+
+
+def settings_report_cases(check: Callable[[object, str], object], tmp: pathlib.Path) -> None:
+    """Read a scratch JSONL transcript through both settings reports."""
+    projects = tmp / "projects"
+    projects.mkdir()
+    record = {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "message": {
+            "content": [
+                {"type": "tool_use", "name": "Bash", "input": {"command": command}}
+                for command in ("hé\x1b arg\x9b", r"hé\x1b clean", "git status")
+            ]
+        },
+    }
+    (projects / "session.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+    old, new = tmp / "old.json", tmp / "new.json"
+    old.write_text('{"permissions": {"ask": ["Bash(*)"]}}', encoding="utf-8")
+    new.write_text(json.dumps({"permissions": {"ask": ["Bash(hé\x1b *)"]}}), encoding="utf-8")
+    surface, compare = io.StringIO(), io.StringIO()
+    with mock.patch.object(sys.modules[__name__], "PROJECTS", projects):
+        with contextlib.redirect_stdout(surface):
+            cmd_surface(argparse.Namespace(days=1, settings=old, head=3))
+        with contextlib.redirect_stdout(compare):
+            cmd_compare(argparse.Namespace(days=1, old=old, new=new))
+    rows = [line.split() for line in compare.getvalue().splitlines()]
+    check(
+        surface.getvalue().splitlines()[1:]
+        == [
+            "segments reaching a prompt: 3",
+            "",
+            r"       1  hé\x1b",
+            r"       1  hé\\x1b",
+            "       1  git",
+            "",
+            "most frequent prompting shapes:",
+            r"       1  hé\x1b arg\x9b",
+            r"       1  hé\\x1b clean",
+            "       1  git status",
+        ],
+        "settings surface escapes transcript labels and shapes",
+    )
+    check(
+        set(map(tuple, rows[3:]))
+        == {
+            (r"hé\x1b", "1", "1", "+0"),
+            (r"hé\\x1b", "1", "0", "-1"),
+            ("git", "1", "0", "-1"),
+            ("TOTAL", "3", "1", "-2"),
+        },
+        "settings compare escapes labels and keeps counts for the original commands",
+    )
 
 
 def trust_cases(check: Callable[[object, str], object], home: pathlib.Path) -> None:
