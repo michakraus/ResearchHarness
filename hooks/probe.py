@@ -513,7 +513,8 @@ def manifest_cases():
     ok = non_str_mismatch is not None and "UUID" in non_str_mismatch
     total, wrong = total + 1, wrong + (not ok)
     print(
-        f"{'ok ' if ok else 'BAD'} [worktree ] non-string manifest UUID does not coerce to match: {non_str_mismatch!r}"
+        f"{'ok ' if ok else 'BAD'} [worktree ] non-string manifest UUID "
+        f"does not coerce to match: {non_str_mismatch!r}"
     )
     non_str_skip = seed.manifest_fits(
         {"deps": {"Foo": "1111"}, "compat": {"Foo": "1"}},
@@ -525,7 +526,8 @@ def manifest_cases():
     ok = non_str_skip is None
     total, wrong = total + 1, wrong + (not ok)
     print(
-        f"{'ok ' if ok else 'BAD'} [worktree ] non-string manifest UUID skipped in favor of string UUID: {non_str_skip!r}"
+        f"{'ok ' if ok else 'BAD'} [worktree ] non-string manifest UUID "
+        f"skipped in favor of string UUID: {non_str_skip!r}"
     )
     multi_ok = seed.manifest_fits(
         {"deps": {"Foo": "1111"}, "compat": {"Foo": "1"}},

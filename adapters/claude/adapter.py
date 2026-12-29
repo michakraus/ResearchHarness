@@ -1507,8 +1507,6 @@ def selftest():
 def copies_validation_cases(check: Callable[[object, str], object], tmp: pathlib.Path) -> None:
     """`copies(ctx, require_models=False)` without `[claude]` validates neutral sources and keeps
     valid neutral sources unrendered."""
-    from harness import sources as neutral
-
     this = sys.modules[__name__]
     agents_dir = tmp / "agents"
     skills_dir = tmp / "skills"
@@ -1561,7 +1559,8 @@ def copies_validation_cases(check: Callable[[object, str], object], tmp: pathlib
         made = copies(ctx, require_models=False)
     check(
         made.shared == [("skills/good/SKILL.md", good_bytes, 0o644)],
-        f"copies(require_models=False) without [claude] keeps valid neutral skill unrendered: {made.shared!r}",
+        "copies(require_models=False) without [claude] keeps valid neutral skill unrendered: "
+        f"{made.shared!r}",
     )
 
 

@@ -460,7 +460,7 @@ def _porcelain_pushed_refs(stdout: str, branch: str) -> list[str]:
     """
     sources = (f"refs/heads/{branch}", "HEAD")
     refs: list[str] = []
-    for line in stdout.splitlines():
+    for line in stdout.split("\n"):
         parts = line.split("\t", PORCELAIN_FIELDS - 1)
         if len(parts) != PORCELAIN_FIELDS:
             continue
@@ -479,7 +479,7 @@ def _remote_sha(repo_path: pathlib.Path, remote_name: str, remote_ref: str) -> s
     ls = git(repo_path, "ls-remote", remote_name, remote_ref)
     if ls.returncode != 0:
         return ""
-    for line in ls.stdout.splitlines():
+    for line in ls.stdout.split("\n"):
         sha, sep, ref = line.partition("\t")
         if sep and ref == remote_ref:
             return sha.strip()
@@ -1071,7 +1071,8 @@ def selftest():
         )
         check(
             code == 0 and cur_local == cur_remote and bool(cur_local) and cur_main != cur_local,
-            "push --apply verifies refs/heads/<branch> when topic tracks origin/main under push.default=current",
+            "push --apply verifies refs/heads/<branch> when topic tracks origin/main "
+            "under push.default=current",
         )
         # Topic branch tracking upstream/alt with push.default=upstream pushes to upstream refs/heads/alt.
         run("git", "fetch", "-q", "upstream", cwd=root / "Knowledge")
@@ -1195,6 +1196,31 @@ def selftest():
                 _remote_sha(root / "Knowledge", "origin", "refs/heads/main") == "",
                 "_remote_sha returns empty string on non-zero ls-remote exit",
             )
+        u2028_branch = "feat\u2028x"
+        u2028_ref = f"refs/heads/{u2028_branch}"
+        with mock.patch.object(
+            sys.modules[__name__],
+            "git",
+            return_value=subprocess.CompletedProcess(
+                ["git", "ls-remote"],
+                0,
+                f"cccc\t{u2028_ref}\n",
+                "",
+            ),
+        ):
+            check(
+                _remote_sha(root / "Knowledge", "origin", u2028_ref) == "cccc",
+                "_remote_sha preserves U+2028 in ref names when splitting lines",
+            )
+        with mock.patch.object(
+            sys.modules[__name__],
+            "git",
+            return_value=subprocess.CompletedProcess(["git", "ls-remote"], 0, "", ""),
+        ):
+            check(
+                _remote_sha(root / "Knowledge", "origin", "refs/heads/main") == "",
+                "_remote_sha returns empty string on empty ls-remote stdout",
+            )
 
         # Porcelain parser unit checks across accepted flags, rejected/deleted flags, and multi-destination.
         for flag in (" ", "+", "*", "="):
@@ -1209,28 +1235,43 @@ def selftest():
             check(got == [], f"porcelain rejects flag {flag!r}: {got}")
         check(
             _porcelain_pushed_refs(
-                "To origin\n \trefs/heads/main:refs/heads/a\ta..b\n!\trefs/heads/main:refs/heads/b\t[rejected]\nDone\n",
+                "To origin\n"
+                " \trefs/heads/main:refs/heads/a\ta..b\n"
+                "!\trefs/heads/main:refs/heads/b\t[rejected]\n"
+                "Done\n",
                 "main",
             )
             == [],
             "porcelain rejects mixed accepted and rejected lines for the same branch",
         )
         check(
-            _porcelain_pushed_refs("To origin\nDone\n", "main") == []
+            _porcelain_pushed_refs("", "main") == []
+            and _porcelain_pushed_refs("To origin\nDone\n", "main") == []
             and _porcelain_pushed_refs(
                 "To origin\n \trefs/heads/other:refs/heads/other\ta..b\nDone\n", "main"
             )
             == []
             and _porcelain_pushed_refs("To origin\n \trefs/heads/main:\ta..b\nDone\n", "main") == [],
-            "porcelain returns empty on missing match or empty destination",
+            "porcelain returns empty on empty stdout, missing match, or empty destination",
         )
         check(
             _porcelain_pushed_refs(
-                "To origin\n \tHEAD:refs/heads/custom\ta..b\n \trefs/heads/main:refs/heads/main\ta..b\nDone\n",
+                "To origin\n"
+                " \tHEAD:refs/heads/custom\ta..b\n"
+                " \trefs/heads/main:refs/heads/main\ta..b\n"
+                "Done\n",
                 "main",
             )
             == ["refs/heads/custom", "refs/heads/main"],
             "porcelain collects HEAD and branch multi-destination refs",
+        )
+        check(
+            _porcelain_pushed_refs(
+                f"To origin\n \t{u2028_ref}:{u2028_ref}\ta..b\nDone\n",
+                u2028_branch,
+            )
+            == [u2028_ref],
+            "porcelain preserves U+2028 in branch and ref names when splitting lines",
         )
         alpha = root / "Packages" / "Alpha"
         run("git", "merge", "-q", "--ff-only", "@{u}", cwd=alpha)
