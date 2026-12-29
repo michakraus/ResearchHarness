@@ -100,6 +100,9 @@ check of `harness doctor`, install JOBBOX and UPDATE_SERVER into ~/.local/bin, w
 of `linux_dirs` and the files of `linux_files` before they render the units, which start each
 job's program through `jobbox`, and julia-update's unit runs UPDATE_SERVER after it.
 
+On Linux, `jobbox` also pins writable ancestors of static write denies and of Git paths found
+at startup, before applying their read-only binds.
+
 The cases on Linux's side check `load` of the Linux keys and its refusals, the order and the edges
 of `bwrap_args` and its pins, `linux_root` on a scratch root, the render of `sandbox/<job>.bwrap`
 through bin/harness with no `getconf` on the PATH, JOBBOX with a stub `bwrap` that writes its
@@ -1762,12 +1765,21 @@ def linux_root_cases(case: Case, root: pathlib.Path, policy: DaemonPolicy) -> No
 
 def jobbox_cases(case: Case, root: pathlib.Path) -> None:
     """`sandbox/jobbox` with a stub `bwrap` on the PATH that writes its arguments, one per line,
-    into a file: the arguments of the job's file, `--chdir` and the working directory, the three
-    binds of each repository at most four levels below ~/Research, `--`, then the program and its
-    arguments; and each refusal exits 2 with one line on stderr and never starts the stub."""
+    into a file: pins precede the static write denies and dynamic repository parts, and
+    `--chdir` and the working directory precede the repository parts. Each refusal exits 2
+    with one line on stderr and never starts the stub."""
     home = root / "home"
     research = home / "Research"
-    for d in ("A/.git/hooks", "B/C/.git", "D/E/F/G/.git/hooks", "H/I/J/K/L/.git/hooks", "M/.git/x/.git"):
+    for d in (
+        ".git/hooks",
+        "A/.git/hooks",
+        "B/C/.git",
+        "B/S/.git",
+        "D/E/F/G/.git/hooks",
+        "H/I/J/K/L/.git/hooks",
+        "M/.git/x/.git",
+        "group/Harness/githooks",
+    ):
         (research / d).mkdir(parents=True)
     (research / "B" / "C" / ".git" / "config").write_text("", encoding="utf-8")
     # A worktree's .git is a file, which the search does not take.
@@ -1786,7 +1798,10 @@ def jobbox_cases(case: Case, root: pathlib.Path) -> None:
         str(research),
         str(research),
     ]
-    (sandbox / "kaimon.bwrap").write_text("".join(x + "\n" for x in lines), encoding="utf-8")
+    nested = str(research / "B" / "C")
+    deny = str(research / "group" / "Harness" / "githooks")
+    static = ["--bind-try", nested, nested, "--ro-bind", deny, deny]
+    (sandbox / "kaimon.bwrap").write_text("".join(x + "\n" for x in lines + static), encoding="utf-8")
     # A file for a job that is not one of JOBS, so that the job's name alone refuses it.
     (sandbox / "claude-autocommit.bwrap").write_text("--unshare-all\n", encoding="utf-8")
     stubs = root / "stubs"
@@ -1811,27 +1826,55 @@ def jobbox_cases(case: Case, root: pathlib.Path) -> None:
 
     p = jobbox("kaimon", "/bin/true", "x")
     got = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
-    repos = [research / r for r in ("A", "B/C", "D/E/F/G", "M")]
+    repos = [research / r for r in (".", "A", "B/C", "B/S", "D/E/F/G", "M")]
     want_binds = {
         (flag, f"{r}/{part}", f"{r}/{part}")
         for r in repos
         for part in REPOSITORY_PARTS
         for flag in ("--ro-bind-try",)
     }
-    n = len(lines)
+    expected = [
+        ".git",
+        "A",
+        "A/.git",
+        "B",
+        "B/C",
+        "B/C/.git",
+        "B/S",
+        "B/S/.git",
+        "D",
+        "D/E",
+        "D/E/F",
+        "D/E/F/G",
+        "D/E/F/G/.git",
+        "M",
+        "M/.git",
+        "group",
+        "group/Harness",
+    ]
+    n = len(lines) + 3 * (len(expected) + 1) + len(static)
+    case(
+        "pins cover every writable parent, with shared parents bound once per covering write",
+        ok=binds(tuple(got), "--bind") == [str(research / r) for r in expected] + [f"{nested}/.git"]
+        and got[len(lines) : n]
+        == [x for r in expected for x in ("--bind", str(research / r), str(research / r))]
+        + static[:3]
+        + ["--bind", f"{nested}/.git", f"{nested}/.git"]
+        + static[3:],
+    )
     middle = got[n + 2 : -3] if len(got) >= n + 5 else []
     found = {tuple(middle[i : i + 3]) for i in range(0, len(middle), 3)}
     case(
         f"jobbox runs bwrap with the file's lines, --chdir {research}, the binds, -- and the program: "
         f"exit {p.returncode} {p.stderr.strip()!r} {got}",
         ok=p.returncode == 0
-        and got[:n] == lines
+        and got[: len(lines)] == lines
         and got[n : n + 2] == ["--chdir", str(research)]
         and got[-3:] == ["--", "/bin/true", "x"]
         and len(middle) == 3 * len(found),
     )
     case(
-        f"the binds are the three repository parts of A, B/C, D/E/F/G and M, each once: {sorted(found)}",
+        f"the read-only binds are the three parts of each discovered repository, once: {sorted(found)}",
         ok=found == want_binds,
     )
     case(
@@ -1861,6 +1904,7 @@ def jobbox_cases(case: Case, root: pathlib.Path) -> None:
         )
     shutil.rmtree(research)
     research.mkdir()
+    (sandbox / "kaimon.bwrap").write_text("".join(x + "\n" for x in lines), encoding="utf-8")
     p = jobbox("kaimon", "/bin/true")
     got = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
     case(
@@ -2095,6 +2139,15 @@ def jobbox_home_cases(case: Case, box: JobboxRoot) -> None:
     case(
         f"a job that binds no ~/Research gets no bind of a repository part: exit {p.returncode} {got}",
         ok=p.returncode == 0 and got != [] and not any("/Research" in x for x in got),
+    )
+    research = root / "readonly-research" / "Research"
+    readonly = ["--ro-bind-try", str(research), str(research)]
+    home = box.home_of("readonly-research", readonly)
+    (research / "A" / ".git" / "hooks").mkdir(parents=True)
+    p, got = jobbox(home)
+    case(
+        "a read-only ~/Research mount gets no writable pins",
+        ok=p.returncode == 0 and got[: len(readonly)] == readonly and not binds(tuple(got), "--bind"),
     )
 
 
