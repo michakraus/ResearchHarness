@@ -1218,22 +1218,30 @@ contract.
 
 ### `cli.py`
 
-The argument parser of `harness`. `main` loads the adapters through `frontends.py` first.
-When an adapter fails to load, `harness` exits with status 2 before any subcommand runs. Then
-`main` adds the global options `--profile F` and `--models F`, each subcommand of the modules and
-the adapters, and `harness test` from `testrun.py`. On a `HarnessError` of a subcommand,
-`harness` prints one line, `harness <subcommand>: <message>`, and exits with status 2. A program
-that a subcommand runs and that runs longer than its timeout is such an error, and the line names
-the program's command and the timeout (`dispatch`).
+The argument parser of `harness`. For a known top-level subcommand in `SUBCOMMANDS`, `main`
+imports and registers only the owning module or adapter (`_register_one`; for an adapter
+subcommand, `frontends.adapter` loads only that frontend's adapter). When no subcommand is clear
+(such as `--help`), the subcommand is not in `SUBCOMMANDS`, or `modules`/`MODULES` is patched,
+`main` loads every module and adapter through `modules()` and `frontends.py` and registers every
+subcommand (`_register_all`). When an adapter loaded during registration (for `--help`, the
+fallback path, or an adapter subcommand) or by a subcommand such as `install` fails to load,
+`harness` exits with status 2. `main` adds the global options `--profile F` and
+`--models F`, each subcommand of the loaded modules and adapters, and `harness test` from
+`testrun.py`. On a `HarnessError` of a subcommand, `harness` prints one line,
+`harness <subcommand>: <message>`, and exits with status 2. A program that a subcommand runs and
+that runs longer than its timeout is such an error, and the line names the program's command and
+the timeout (`dispatch`).
 
 ### `testrun.py`
 
 The subcommand `harness test`. `parts` gives the table of the parts, by name: each module and
-adapter with a `selftest`, the groups of `doctor.py` (its `GROUPS`) and of `hooks/probe.py`
-(`PROBE_GROUPS`, which a case checks against the probe's `GROUPS`), and the sweep. A part runs in
-a child process: a probe group as `hooks/probe.py <group>`, every other part as
-`harness test --part <name>`, an option that `--help` does not show. The child prints one line
-per case and, last, `<n> cases, <w> wrong`.
+adapter with a `selftest` (inline or in `tests/harness/<name>.py` and
+`tests/adapters/<name>.py`), each guard test module in `tests/guard/test_<name>.py` as
+`guard:<name>`, the groups of `doctor.py` (its `GROUPS`) and of `hooks/probe.py` (`PROBE_GROUPS`,
+which a case checks against the probe's `GROUPS`), and the sweep. A part runs in a child process:
+a probe group as `hooks/probe.py <group>`, every other part as `harness test --part <name>`, an
+option that `--help` does not show and that resolves a single part without importing unrelated
+modules. The child prints one line per case and, last, `<n> cases, <w> wrong`.
 
 `run_parts` runs the parts in a pool of `--jobs` threads, each of which waits on one child, and
 `report` prints each part's output whole, in the order of the part names. A child that prints no
@@ -1250,12 +1258,15 @@ the options and the slots for a user.
 ### `frontends.py`
 
 The list of the frontends, `claude`, `opencode`, `omp` and `antigravity`, and the loader of their
-adapters. `load` imports each `adapters/<frontend>/adapter.py` by its path, in that order, once.
+adapters. `adapter(name)` imports one `adapters/<frontend>/adapter.py` by its path once (raising
+`ValueError` for an unknown frontend), and `load` calls `adapter` for each frontend in that order.
 
-Each adapter must define six members: `NAME`, `TEMPLATES`, `register`, `plan`, `selftest` and
-`RESTART`. When an adapter fails to import, `harness` exits with status 2 and prints its path,
-its line and the last line of the exception. When an adapter lacks a member, `harness` exits with
-status 2 and prints its path. No adapter is skipped.
+Each adapter must define five members (`NAME`, `TEMPLATES`, `register`, `plan` and `RESTART`) and
+have its `selftest` either inline or externally in `tests/adapters/<frontend>.py`, never neither
+and never both. When a loaded adapter fails to import, `harness` exits with status 2 and prints its
+path, its line and the last line of the exception. When a loaded adapter lacks a required member,
+lacks both inline and external `selftest`, or defines both, `harness` exits with status 2 and
+prints its path. No loaded adapter is skipped.
 
 The module also defines `Plan`, the part of `harness install` that one frontend returns: the
 files to install, the warnings, the installed files with no source, the refused files with their
@@ -2075,10 +2086,12 @@ path that cannot be read, is not a regular file or holds bytes that are not UTF-
 the path. No other exception leaves them. The module imports only the standard library and
 `HarnessError`.
 
-Its cases check a value, a file and CRLF line ends, each refusal and its line, a depth of 200, 201
-and 100000, and each kind of top level under each `top`. `hooks/guard/jsonio.py` is a copy of the
-module, byte for byte, and a case of `hooks/probe.py` holds the copy; ruff bans `json.load` and
-`json.loads` outside the two copies and the tests of the dotfiles kit.
+Its cases live in `tests/harness/jsonio.py` and check a value, a file and CRLF line ends, each
+refusal and its line, a depth of 200, 201 and 100000, and each kind of top level under each `top`.
+`hooks/guard/jsonio.py` is a copy of the module, byte for byte, and cases of `hooks/probe.py` and
+`tests/guard/test_jsonio.py` hold the copy (the latter also checks the absence of `selftest`,
+standard-library-only imports, and direct runtime behaviour of `hooks/guard/jsonio.py`); ruff bans
+`json.load` and `json.loads` outside the two copies and the tests of the dotfiles kit.
 
 ### `ownedjson.py`
 

@@ -45,7 +45,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable
 
-from . import HarnessError, fsutil, install_cases
+from . import HarnessError, fsutil
 
 # The token store and the rendered file, relative to the home directory.
 STORE = pathlib.PurePosixPath(".config", "research-harness", "forge")
@@ -322,6 +322,10 @@ class Install:
     """`harness install --apply` on scratch HOMEs below `root` whose profile chooses claude."""
 
     def __init__(self, check: Check, root: pathlib.Path):
+        from . import (  # noqa: PLC0415 -- breaks the import cycle with install_cases -> install -> sandbox -> forge
+            install_cases,
+        )
+
         self.scratch = install_cases.Scratch(check, root)
         self.scratch.tmp.mkdir(parents=True)
 
@@ -337,6 +341,10 @@ class Install:
     @staticmethod
     def apply(base: pathlib.Path) -> tuple[int | None, str]:
         """`harness install --apply` on `base`."""
+        from . import (  # noqa: PLC0415 -- breaks the import cycle with install_cases -> install -> sandbox -> forge
+            install_cases,
+        )
+
         return install_cases.Scratch.run(base, "--apply")
 
 

@@ -63,6 +63,7 @@ ignore = ["S603", "TRY003"]
 ]
 "adapters/*/adapter.py" = ["B023", "PLR2004"]
 "hooks/probe.py" = ["B023", "PLR2004"]
+"tests/**/*.py" = ["B023", "PLR2004"]
 # The kit's tests are copied into a user's own chezmoi source, with no harness beside them, and run
 # on the runner's own python3, so they read JSON with `json` (TID251). The two copies of jsonio are
 # the reader itself.
@@ -82,7 +83,6 @@ ignore = ["S603", "TRY003"]
 "hooks/probe.py" = ["E501", "E741", "N818", "PLC0415", "PLR0913", "PLR0915", "PLR0917", "PLW0108", "PTH100", "PTH101", "PTH103", "PTH104", "PTH107", "PTH110", "PTH116", "PTH118", "PTH120", "PTH123", "PTH211", "S103"]
 "hooks/worktree.py" = ["N818", "PLC0415", "PLR2004", "PLW2901", "PTH123", "TRY301"]
 "lib/harness/changelog.py" = ["E501", "PLR0915"]
-"lib/harness/cli.py" = ["N812"]
 "lib/harness/docs.py" = ["ARG005", "E501", "E731", "FBT003", "PERF401", "PLR0912", "PLR0915"]
 "lib/harness/doctor.py" = ["ARG005", "E501", "E731", "F841", "FBT003", "PLC0415", "PLR0911", "PLR0912", "PLR0915", "PTH112", "PTH113", "PTH116", "RUF005", "S607", "UP031"]
 "lib/harness/dotfiles_kit.py" = ["E501", "FBT002", "PLC0415", "PLR0912", "PLR0915", "PLW2901"]
@@ -99,7 +99,7 @@ ignore = ["S603", "TRY003"]
 "lib/harness/skill_triggers.py" = ["B905", "DTZ011", "E501", "E741", "FBT003", "PLC0415", "PLR0912", "PLR0913", "PLR0915", "PLR0917", "PLW2901", "RUF005", "RUF007"]
 "lib/harness/sources.py" = ["PTH208"]
 "lib/harness/sweep.py" = ["E501", "FBT003", "PLR0912", "PLR0915", "PTH113", "PTH114", "PTH115", "PTH118", "PTH123"]
-"lib/harness/testrun.py" = ["E501", "PLC0415", "PLR0912", "PLR0915", "PTH123", "S108", "S607", "SIM115"]
+"lib/harness/testrun.py" = ["E501", "PLR0912", "PLR0915", "PTH123", "S108", "S607", "SIM115"]
 "lib/harness/units.py" = ["FBT003", "PLR0912", "PLR0915", "PLW2901"]
 "scripts/known-issues-similar.py" = ["B007", "B905", "E741", "FBT002", "PERF401", "PLR0913", "PLR0917", "PLR2004", "PTH111", "PTH112", "PTH113", "PTH118", "PTH123", "PTH208", "RUF005", "S310"]
 "scripts/session-tokens.py" = ["PLR2004", "PTH111", "PTH119", "PTH123", "PTH207", "S324"]
@@ -114,7 +114,7 @@ ignore = ["S603", "TRY003"]
 # adds or changes meet strict mode without the baseline; a new module is not in it, and a module
 # leaves it when its last error goes.
 [tool.basedpyright]
-include = ["lib", "hooks", "adapters", "scripts", "bin"]
+include = ["lib", "hooks", "adapters", "scripts", "bin", "tests"]
 extraPaths = ["lib"]
 typeCheckingMode = "strict"
 pythonVersion = "3.14"
