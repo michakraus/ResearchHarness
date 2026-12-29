@@ -484,8 +484,9 @@ directory: the working directory, moved by each `-C <dir>` as a `cd` moves it, s
 `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`. In a directory other than
 the call's, Antigravity lifts git out of its sandbox only in the `-C` form. A `-C` whose directory the check cannot know, such as one with
 a variable or a glob, is outside every worktree. A `git rm` gets an `ask` decision outside a
-worktree, with `-f` or `--force`, or with `--git-dir` or `--work-tree`. A `git merge` in a worktree or on a non-default branch of an own-organisation checkout
-passes: the merge is local, and `git reset --hard ORIG_HEAD` undoes it. Elsewhere, or
+worktree, with `-f` or `--force`, or with `--git-dir` or `--work-tree`. A `git merge` in a
+worktree or on a non-default branch of an own-organisation checkout passes: the merge is local,
+and `git reset --hard ORIG_HEAD` undoes it. Elsewhere, or
 with `--git-dir` or `--work-tree`, it gets `ask`, except a `--ff-only`, `--no-edit` or `--abort`
 merge with none of `--no-ff`, `--squash`, `--no-commit` and `-m`. The git write check then
 decides whether the repository lies in a worktree or an own organisation. A command that holds
@@ -532,10 +533,10 @@ rules for these forms, and the check answers both ways.
   `-m` or `--message`. Otherwise ask.
 - `git [-C <dir>] apply` and `git [-C <dir>] am`: allow when the target repository lies in a
   worktree or has an own-organisation `origin`, and no dangerous option is passed (`--unsafe-paths`
-  or any `--unsafe*` prefix, `--build-fake-ancestor*`, `--exec*`, or `--directory` pointing outside
-  the repository). Otherwise ask. Antigravity's lift check (`sandbox_lift.py`) lifts safe
-  `git [-C <dir>] apply` and `git [-C <dir>] am` calls out of the sandbox while keeping those
-  unsafe options and out-of-tree `--directory` values inside.
+  or any `--unsafe*` prefix, `--build-fake-ancestor*`, `--exec*`, `--directory` pointing outside
+  the repository, or `--no-verify` / `-n` on `am`). Otherwise ask. Antigravity's lift check
+  (`sandbox_lift.py`) lifts safe `git [-C <dir>] apply` and `git [-C <dir>] am` calls out of the
+  sandbox while keeping those unsafe options and out-of-tree `--directory` values inside.
 - `git push --force-with-lease origin <branch>`, or with `HEAD:refs/heads/<branch>`: allow when
   `origin` is in an own organisation and the lease names no ref or the pushed branch. Otherwise
   ask. In the `<branch>` form, the branch must be a local branch, and `origin` must have no

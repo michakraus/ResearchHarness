@@ -23,8 +23,8 @@ reads the state of the repository with `git` in the resolved target directory.
     merge with none of `--no-ff`, `--squash`, `--no-commit`, `-m` or `--message`. Otherwise ask.
   * **`git [-C <dir>] apply` and `git [-C <dir>] am`**: allow when the target repository lies in a
     worktree or has an own-organisation `origin`, and no dangerous flag is passed (`--unsafe-paths`
-    or any `--unsafe*` prefix, `--build-fake-ancestor*`, `--exec*`, or `--directory` pointing
-    outside the repository). Otherwise ask.
+    or any `--unsafe*` prefix, `--build-fake-ancestor*`, `--exec*`, `--directory` pointing outside
+    the repository, or `--no-verify` / `-n` on `am`). Otherwise ask.
   * **`git push --force-with-lease[=<ref>[:<expect>]] origin <branch>`**, or with the refspec
     `HEAD:refs/heads/<branch>`: allow when every push URL of `origin` is a GitHub repository
     of an own organisation and the lease names no ref, or names `<branch>` (`<branch>` or
@@ -110,7 +110,7 @@ from .rm_scope import (
     options as rm_options,
 )
 from .sandbox_lift import PLAIN
-from .shell import Tokens, command_word, joined, parts, program, readings, unredirected
+from .shell import Quoted, Tokens, command_word, joined, parts, program, readings, unredirected
 
 # Seconds for each `git` the check runs.
 TIMEOUT = 5
@@ -615,7 +615,15 @@ def safe_apply_directory(value: str) -> bool:
     return ".." not in PurePosixPath(value).parts
 
 
-def unsafe_patch_option(arguments: list[str]) -> str | None:
+def unsafe_am_no_verify(word: str) -> bool:
+    """True when `word` skips hooks on `git am` (`-n` or a `--no-verify` abbreviation)."""
+    if word.startswith("--"):
+        option = word.split("=", 1)[0]
+        return option.startswith("--no-v") and "--no-verify".startswith(option)
+    return word.startswith("-") and "n" in word
+
+
+def unsafe_patch_option(sub: str, arguments: list[str]) -> str | None:
     """The first dangerous option of `git apply` or `git am` before `--`, or None."""
     index = 0
     while index < len(arguments):
@@ -623,6 +631,8 @@ def unsafe_patch_option(arguments: list[str]) -> str | None:
         index += 1
         if word == "--":
             break
+        if sub == "am" and unsafe_am_no_verify(word):
+            return word
         if not word.startswith("--"):
             continue
         option, equals, attached = word.partition("=")
@@ -647,7 +657,7 @@ def unsafe_patch_option(arguments: list[str]) -> str | None:
 
 def apply_patch(sub: str, arguments: list[str], target: Place) -> Verdict:
     """The verdict on `git apply` or `git am` in the repository `target`."""
-    unsafe = unsafe_patch_option(arguments)
+    unsafe = unsafe_patch_option(sub, arguments)
     if unsafe is not None:
         return Verdict("ask", f"`git {sub}` uses the unsafe option `{unsafe}`.")
     if in_worktree(target) or own_origin(target.text()):
@@ -655,15 +665,24 @@ def apply_patch(sub: str, arguments: list[str], target: Place) -> Verdict:
     return Verdict("ask", f"`git {sub}` outside a worktree and outside a checkout of an own organisation.")
 
 
+def quoted_tilde(value: str) -> bool:
+    """True when a leading `~` or its `/` is quoted, so the shell passes a literal `~`."""
+    if not value.startswith("~") or not isinstance(value, Quoted):
+        return False
+    slash = value.find("/")
+    return value.quote_at <= (len(value) if slash < 0 else slash)
+
+
 def leading_c_target(words: list[str], sub_index: int, cwd: str | None) -> Place | None:
     """Resolve zero or more leading `-C <dir>` options before `sub_index`, or None when any other
-    global option appears, any directory holds a glob or expansion, or the target needs `cwd`."""
+    global option appears, any directory holds a glob, expansion or quoted tilde, or the target
+    needs `cwd`."""
     if (sub_index - 1) % 2 != 0:
         return None
     directories: list[str] = []
     for pos in range(1, sub_index, 2):
         flag, value = words[pos], words[pos + 1]
-        if flag != "-C" or not value or not (GLOB | EXPANSIONS).isdisjoint(value):
+        if flag != "-C" or not value or quoted_tilde(value) or not (GLOB | EXPANSIONS).isdisjoint(value):
             return None
         directories.append(value)
     start: Cwd = MISSING if cwd is None else place(cwd, "real")

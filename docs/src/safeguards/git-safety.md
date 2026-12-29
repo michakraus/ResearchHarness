@@ -68,14 +68,17 @@ state and wrong in another:
 | command | the check |
 |:--|:--|
 | `git worktree remove --force` | passes when the worktree is below `~/Research/.worktrees/`, a remote-tracking branch contains its `HEAD`, and no tracked file is changed; asks otherwise |
-| `git cherry-pick` | asks outside a worktree or a checkout of your own organisations |
+| `git [-C <dir>] cherry-pick` | asks outside a worktree or a checkout of your own organisations |
+| `git [-C <dir>] merge` | passes in a worktree, on a non-default branch of an own-organisation checkout, or for a plain `--ff-only`, `--no-edit` or `--abort` merge in an own-organisation checkout; asks otherwise |
+| `git [-C <dir>] apply`, `git [-C <dir>] am` | passes in a worktree or an own-organisation checkout when no unsafe option (`--unsafe*`, `--build-fake-ancestor*`, `--exec*`, out-of-tree `--directory`, or `--no-verify` / `-n` on `am`) is passed; asks otherwise |
 | `git push --force-with-lease` | refuses a lease push to the default branch, or one that names no branch; asks for a push to another organisation; passes a lease push of a topic branch of your own organisation |
 
 Other guards of git and `gh`:
 
 - [The rm check](guard-hooks.md#the-rm-check) asks for a `git rm` outside a worktree, and for a
-  `git rm -f` inside one too; it asks for a `git merge` outside a worktree, except a plain
-  fast-forward or `--no-edit` merge. A `git -C <worktree>` is in the worktree.
+  `git rm -f` inside one too; it passes a `git merge` in a worktree or on a non-default branch of
+  an own-organisation checkout, and otherwise asks except for a plain `--ff-only`, `--no-edit` or
+  `--abort` merge. A `git -C <dir>` resolves against `<dir>`.
 - [The `gh pr create` check](guard-hooks.md#the-gh-pr-create-check) refuses a pull request that
   names no repository with `-R`, and asks for one outside your own organisations.
 - [The `gh api` check](guard-hooks.md#the-gh-api-check) refuses a DELETE, passes a review, a

@@ -8,5 +8,5 @@
   non-default branches (or plain `--ff-only`, `--no-edit`, or `--abort`) of own-organisation
   checkouts, while keeping `ask` on foreign repositories, default-branch non-fast-forward merges
   outside worktrees, and unsafe patch options (`--unsafe-paths`, `--build-fake-ancestor`, `--exec`,
-  and out-of-tree `--directory`). Safe `git apply` and `git am` options are lifted out of
-  Antigravity's sandbox; standalone `patch` remains unallowed.
+  out-of-tree `--directory`, and `--no-verify` / `-n` on `am`). Safe `git apply` and `git am`
+  options are lifted out of Antigravity's sandbox; standalone `patch` remains unallowed.
