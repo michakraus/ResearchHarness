@@ -1,4 +1,5 @@
-"""Refuse a recursive `rm` outside the scratch zones; ask for a `git rm` or `git merge` outside a worktree.
+"""Refuse a recursive `rm` outside the scratch zones; ask for a `git rm` outside a worktree or a
+`git merge` outside a worktree and off a non-default own-organisation branch.
 
 The check follows the working directory through each `cd` of the command and resolves every
 operand. A `cd` that can fail, and one that one shell runs as its own and another in a child,
@@ -24,9 +25,10 @@ asks (TOO_MANY_BODIES).
     Globs whose destinations cannot be established ask.
   * **`git rm`**: pass when git's directory lies in a worktree and no `-f`/`--force` is given;
     otherwise ask.
-  * **`git merge`**: pass when git's directory lies in a worktree. Elsewhere, or aimed at another
-    repository by `--git-dir` or `--work-tree`, ask, except for a `--ff-only` or `--no-edit` merge
-    with none of `--no-ff`, `--squash`, `--no-commit` and `-m`. `--abort` is left to its `ask` rule.
+  * **`git merge`**: pass when git's directory lies in a worktree or on a non-default branch of an
+    own-organisation checkout. Elsewhere, or aimed at another repository by `--git-dir` or
+    `--work-tree`, ask, except for a plain `--ff-only`, `--no-edit` or `--abort` merge with none of
+    `--no-ff`, `--squash`, `--no-commit` and `-m`.
 
 Git's directory is the working directory, moved by each `-C <dir>` of the command as a `cd` moves
 it (`git_directory`), so `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`.
@@ -41,9 +43,13 @@ unread at the script depth limit. An operand or a `git rm` or
 
 import functools
 import re
+import shutil
+import subprocess
+from os import fsdecode
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
+from .gh_api_writes import own_organisations
 from .paths import Place, place
 from .path_list import READ_ONLY, SUBSTITUTION, inner_texts, substitution_bodies
 from .shell import (
@@ -88,6 +94,13 @@ BODY_COST = 256
 TAKES_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"})
 # Global options that point `git` at another repository than that of git's directory.
 ELSEWHERE = frozenset({"--git-dir", "--work-tree"})
+GIT_TIMEOUT = 5
+GITHUB_ORIGIN = re.compile(
+    r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
+    r"([A-Za-z0-9-]+)/[A-Za-z0-9._-]+?(?:\.git)?/?$"
+)
+DEFAULT_BRANCHES = frozenset({"main", "master"})
+NON_FF_OPTIONS = ("--no-ff", "--squash", "--no-commit", "--message")
 
 MESSAGE = """Refused: {segment}
 
@@ -282,18 +295,71 @@ def git_rm_forced(arguments: list[str]) -> bool:
 
 
 def git_merge_asks(arguments: list[str]) -> bool:
-    """True when a `git merge` outside a worktree asks: anything but a plain `--ff-only` or
-    `--no-edit` merge."""
+    """True when a `git merge` outside a worktree and off a non-default own branch asks: anything
+    but a plain `--ff-only`, `--no-edit` or `--abort` merge."""
     words = options(arguments)
-    if "--abort" in words:
-        return False
     named = any(
-        word in ("--no-ff", "--squash", "--no-commit")
-        or word.startswith("--message")
-        or (word.startswith("-m") and not word.startswith("--"))
+        (len(word) > len("--") and any(option.startswith(word.split("=", 1)[0]) for option in NON_FF_OPTIONS))
+        or (word.startswith("-") and not word.startswith("--") and "m" in word)
         for word in words
     )
-    return named or not any(word in ("--ff-only", "--no-edit") for word in words)
+    return named or not any(word in ("--ff-only", "--no-edit", "--abort") for word in words)
+
+
+def git_read(directory: str, *arguments: str) -> str | None:
+    """The stdout of `git -C <directory> <arguments>`, or None when git fails or times out."""
+    executable = shutil.which("git")
+    if executable is None:
+        return None
+    try:
+        result = subprocess.run(
+            [executable, "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", directory, *arguments],
+            capture_output=True,
+            timeout=GIT_TIMEOUT,
+            check=False,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return None
+    return fsdecode(result.stdout) if result.returncode == 0 else None
+
+
+def own_non_default_branch(directory: str) -> bool:
+    """True when `directory` has an own-organisation GitHub `origin` and a known current branch
+    outside `main`, `master`, and `origin/HEAD`."""
+    urls = git_read(directory, "remote", "get-url", "--push", "--all", "origin")
+    if not urls or not urls.split():
+        return False
+    owners = [GITHUB_ORIGIN.match(url) for url in urls.split()]
+    if not all(found is not None and found.group(1).lower() in own_organisations() for found in owners):
+        return False
+    head = git_read(directory, "symbolic-ref", "--quiet", "--short", "HEAD")
+    branch = head.strip() if head is not None else ""
+    if not branch:
+        return False
+    origin_head = git_read(directory, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+    defaults = DEFAULT_BRANCHES | (
+        {origin_head.strip().removeprefix("origin/")} if origin_head else frozenset[str]()
+    )
+    return branch not in defaults
+
+
+def git_verdict(words: list[str], cwds: list[Cwd]) -> Verdict | None:
+    """The `ask` verdict for `git rm` or `git merge`, or None when permitted."""
+    subcommand, arguments, elsewhere, directories = git_subcommand(words)
+    if subcommand not in ("rm", "merge"):
+        return None
+    targets = [git_directory(here, directories) for here in cwds]
+    local = not elsewhere and all(in_worktree(target) for target in targets)
+    if subcommand == "rm" and (not local or git_rm_forced(arguments)):
+        return Verdict("ask", "`git rm` outside a worktree, with --force, or aimed at another repository.")
+    if subcommand == "merge" and not local and git_merge_asks(arguments):
+        permitted = not elsewhere and all(
+            isinstance(target, Place) and (in_worktree(target) or own_non_default_branch(target.text()))
+            for target in targets
+        )
+        if not permitted:
+            return Verdict("ask", "`git merge` outside a worktree, or aimed at another repository.")
+    return None
 
 
 def in_worktree(cwd: Cwd) -> bool:
@@ -550,18 +616,7 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
             found = Verdict("ask", TOO_MANY.format(segment=" ".join(words))) if extra > EXTRA else found
             unknown = unknown or found
         elif head == "git":
-            subcommand, arguments, elsewhere, directories = git_subcommand(words)
-            if subcommand not in ("rm", "merge"):
-                continue
-            local = not elsewhere and all(in_worktree(git_directory(here, directories)) for here in cwds)
-            if subcommand == "rm" and (not local or git_rm_forced(arguments)):
-                unknown = unknown or Verdict(
-                    "ask", "`git rm` outside a worktree, with --force, or aimed at another repository."
-                )
-            if subcommand == "merge" and not local and git_merge_asks(arguments):
-                unknown = unknown or Verdict(
-                    "ask", "`git merge` outside a worktree, or aimed at another repository."
-                )
+            unknown = unknown or git_verdict(words, cwds)
     note(reached, cwds)
     return unknown or PASS
 
@@ -631,7 +686,8 @@ def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verd
 
 
 def check(call: Call) -> Verdict:
-    """Deny a recursive `rm` outside the zones; ask for a `git rm` or `git merge` outside a worktree."""
+    """Deny a recursive `rm` outside the zones; ask for a `git rm` outside a worktree or a
+    `git merge` outside a worktree and off a non-default own-organisation branch."""
     cwd: Cwd = MISSING if call.cwd is None else place(call.cwd, "real")
     try:
         return judged(call.command, [cwd], DEPTH, [BODY_BYTES])

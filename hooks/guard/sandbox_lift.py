@@ -46,7 +46,7 @@ define such a function, and the lift must not apply.
 
 import re
 from collections.abc import Iterator
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict
 from .paths import Place, place
@@ -67,8 +67,10 @@ GIT_GLOBAL = frozenset({"-P", "--no-pager", "--no-optional-locks", "--no-replace
 GIT_TRANSPORT = frozenset({"archive", "fetch", "ls-remote", "pull", "push"})
 GIT_COUNT_SHORT = frozenset({"log", "rev-list"})
 GIT_CONTEXT_SHORT = frozenset({"diff", "log", "show"})
+GIT_STRIP_SHORT = frozenset({"am", "apply"})
 COUNT_FLAG = re.compile(r"-[0-9]+")
 CONTEXT_FLAG = re.compile(r"-U[0-9]+")
+STRIP_FLAG = re.compile(r"-p[0-9]+")
 GIT_CONFIG_FLAGS = frozenset(
     {
         "--get",
@@ -89,6 +91,19 @@ GIT_CONFIG_VALUE = frozenset({"--type", "--default"})
 GIT_STASH_LIST_FLAGS = frozenset({"--oneline", "--stat", "--name-only", "--name-status"})
 GIT_FLAGS = {
     "add": "-n --dry-run -u --update -v --verbose -f --force -N --intent-to-add --renormalize",
+    "am": (
+        "-3 --3way --no-3way -s --signoff --no-signoff -k --keep --keep-non-patch "
+        "--keep-cr --no-keep-cr -c --scissors --no-scissors -m --message-id --no-message-id "
+        "-q --quiet --utf8 --no-utf8 --rerere-autoupdate --no-rerere-autoupdate "
+        "--ignore-space-change --ignore-whitespace --committer-date-is-author-date --ignore-date "
+        "--skip --continue -r --resolved --abort --quit --show-current-patch --allow-empty --reject"
+    ),
+    "apply": (
+        "--stat --numstat --summary --check --index --intent-to-add -3 --3way --no-3way "
+        "-R --reverse --allow-empty --reject -z --cached --ignore-space-change --ignore-whitespace "
+        "--inaccurate-eof -v --verbose -q --quiet --recount --unidiff-zero --no-add "
+        "--allow-binary-replacement --binary"
+    ),
     "archive": "-l --list -v --verbose",
     "branch": (
         "-a --all -r --remotes -v -vv --verbose --list --show-current "
@@ -206,6 +221,8 @@ GIT_FLAGS = {
 }
 # Options that take a separate value, and options that accept a value via '='.
 GIT_VALUE = {
+    "am": "-p -C --whitespace --directory --include --exclude --patch-format --empty --quoted-cr",
+    "apply": "-p -C --whitespace --directory --include --exclude",
     "archive": "--format --prefix",
     "branch": "--points-at --sort --format -u --set-upstream-to",
     "checkout": "-b -B",
@@ -242,6 +259,10 @@ GIT_VALUE = {
     "worktree": "-b -B --reason --expire",
 }
 GIT_ATTACHED = {
+    "am": (
+        "--whitespace --directory --include --exclude --patch-format --empty --quoted-cr --show-current-patch"
+    ),
+    "apply": "--whitespace --directory --include --exclude",
     "archive": "--format --prefix",
     "branch": "--points-at --sort --format --set-upstream-to",
     "cat-file": "--batch --batch-check",
@@ -356,6 +377,13 @@ def git_stash_allowed(words: Iterator[str]) -> bool:
     return True
 
 
+def safe_directory(value: str) -> bool:
+    """Whether a `--directory` option value stays inside the repository."""
+    if not value or value.startswith(("/", "~", "-")):
+        return False
+    return ".." not in PurePosixPath(value).parts and "\\" not in value
+
+
 def git_options_allowed(subcommand: str, words: Iterator[str]) -> bool:
     """Check every option before the end-of-options marker."""
     if subcommand == "config":
@@ -375,11 +403,18 @@ def git_options_allowed(subcommand: str, words: Iterator[str]) -> bool:
             continue
         if subcommand in GIT_CONTEXT_SHORT and CONTEXT_FLAG.fullmatch(argument) is not None:
             continue
-        option, equals, _ = argument.partition("=")
-        if equals and option in attached:
+        if subcommand in GIT_STRIP_SHORT and STRIP_FLAG.fullmatch(argument) is not None:
+            continue
+        option, equals, attached_value = argument.partition("=")
+        if equals and option in attached and (option != "--directory" or safe_directory(attached_value)):
             continue
         # Never skip another option or the end-of-options marker as a value.
-        if argument in valued and (value := next(words, "")) and not value.startswith("-"):
+        if (
+            argument in valued
+            and (value := next(words, ""))
+            and not value.startswith("-")
+            and (argument != "--directory" or safe_directory(value))
+        ):
             continue
         return False
     return True

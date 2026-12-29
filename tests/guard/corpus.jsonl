@@ -795,10 +795,10 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PKG@@ rm src/old.jl"}, "cwd": "@@WT@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git --git-dir=@@PKG@@/.git rm x"}, "cwd": "@@WT@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cd @@WT@@ && git rm src/old.jl"}, "cwd": "@@PKG@@"}, "decision": "deny"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff --no-commit origin/main"}, "cwd": "@@WT@@"}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff origin/main -m 'Merge main'"}, "cwd": "@@WT@@"}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --squash topic"}, "cwd": "@@WT@@"}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge origin/main"}, "cwd": "@@WT@@/src"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff --no-commit origin/main"}, "cwd": "@@WT@@"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff origin/main -m 'Merge main'"}, "cwd": "@@WT@@"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --squash topic"}, "cwd": "@@WT@@"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge origin/main"}, "cwd": "@@WT@@/src"}, "decision": "allow"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PKG@@ merge --no-ff topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff topic"}, "cwd": "@@PKG@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge topic --no-commit"}, "cwd": "@@PKG@@"}, "decision": "ask"}
@@ -807,21 +807,21 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --squash topic"}, "cwd": "@@PKG@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge topic"}, "cwd": "@@PKG@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-edit --no-ff topic"}, "cwd": "@@PKG@@"}, "decision": "ask"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --ff-only origin/main"}, "cwd": "@@PKG@@"}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-edit topic"}, "cwd": "@@PKG@@"}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --abort"}, "cwd": "@@PKG@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --ff-only origin/main"}, "cwd": "@@PKG@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-edit topic"}, "cwd": "@@PKG@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --abort"}, "cwd": "@@PKG@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge-base HEAD origin/main"}, "cwd": "@@PKG@@"}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --ff-only -- --no-ff"}, "cwd": "@@PKG@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --ff-only -- --no-ff"}, "cwd": "@@PKG@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cd @@WT@@ && git merge --no-ff origin/main"}, "cwd": "@@PKG@@"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff topic"}, "cwd": "@@R@@/.worktrees"}, "decision": "ask"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge origin/main"}, "cwd": "@@WT@@"}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge origin/main"}}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge --no-ff origin/main -m 'Merge main'"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge origin/main"}, "cwd": "@@WT@@"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge origin/main"}}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge --no-ff origin/main -m 'Merge main'"}}, "decision": "allow"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ rm src/old.jl"}}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C src merge topic"}, "cwd": "@@WT@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C src merge topic"}, "cwd": "@@WT@@"}, "decision": "allow"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C src merge topic"}}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ -C @@PKG@@ merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PKG@@ -C ../../.worktrees/x merge topic"}, "cwd": "@@WT@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@PKG@@ -C ../../.worktrees/x merge topic"}, "cwd": "@@WT@@"}, "decision": "allow"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C .. merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C $X merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C '' merge topic"}, "cwd": "@@WT@@"}, "decision": "ask"}
@@ -1011,7 +1011,7 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "rm -rf ~/Research/.scratch/pr3"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cd sub && git status"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cd @@WT@@ && git log"}}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge --ff-only x"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@WT@@ merge --ff-only x"}}, "decision": "allow"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cd sub && git commit -m x"}}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "rm -rf a/b/c/../../.."}, "cwd": "@@SCRATCH@@/p"}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "cd sub && rm -rf build"}}, "decision": "deny", "differs": "The rm check denies a recursive `rm` of a relative path after a relative `cd` when the payload names no working directory; rm-scope.py let it through."}
@@ -2036,7 +2036,7 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "@@AGYHOME@@/.local/share/research-harness/python/bin/python  @@AGYHOME@@/.claude/hooks/worktree.py add topic"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "@@AGYHOME@@/.local/share/research-harness/python/bin/python @@AGYHOME@@/.claude/hooks/worktree.py add topic; true"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic merge origin/main"}, "decision": "ask", "bypass": true}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic merge --no-ff origin/main"}, "decision": "force_ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic merge --no-ff origin/main"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/Packages/Repo merge origin/main"}, "decision": "force_ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "mkdir -p out && rsync -a --inplace --exclude=.git --exclude=.githooks --exclude=.claude --exclude=.env --exclude='.env.*' src/ out/"}, "decision": "ask", "bypass": false}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "rsync -a '--exclude=.env.*' --exclude-dir=.env src/ out/"}, "decision": "ask", "bypass": false}
@@ -2804,3 +2804,51 @@
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git rm a && rm -rf @@AGYHOME@@/secret"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git merge feat && rm -rf @@AGYHOME@@/secret"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@FIXTURE@@/missing/.[Z-f]nv"}, "decision": "deny", "bypass": null}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff origin/main"}, "cwd": "@@R@@/Packages/OwnFeature"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/Packages/OwnFeature merge --no-ff origin/main"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff topic"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff topic"}, "cwd": "@@R@@/Packages/OwnTrunk"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff topic"}, "cwd": "@@R@@/Packages/OwnDetached"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --ff-only origin/main"}, "cwd": "@@R@@/Packages/Own"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-edit topic"}, "cwd": "@@R@@/Packages/Own"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --abort"}, "cwd": "@@R@@/Packages/Own"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --ff-only -- --no-ff"}, "cwd": "@@R@@/Packages/Own"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff topic"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-ff topic"}, "cwd": "@@R@@/Packages/ForeignFeature"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --ff-only origin/main"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/.worktrees/Own-pushed cherry-pick abc123"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/Packages/Own cherry-pick abc123"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/.worktrees/Own-pushed apply patch.diff"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/Packages/Own apply --3way patch.diff"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/.worktrees/Own-pushed am 0001.patch"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/Packages/Own am --3way 0001.patch"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply patch.diff"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git am 0001.patch"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply --unsafe-paths patch.diff"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply --directory=../outside patch.diff"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply --directory=/tmp patch.diff"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply --build-fake-ancestor=x patch.diff"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git am --unsafe-paths 0001.patch"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/OwnFeature merge --no-ff origin/main"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/Own merge --no-ff topic"}, "decision": "force_ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/Own merge --ff-only origin/main"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/Foreign merge --no-ff topic"}, "decision": "force_ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic cherry-pick abc123"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/Foreign cherry-pick abc123"}, "decision": "force_ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic apply --3way patch.diff"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic am --3way 0001.patch"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/Foreign apply patch.diff"}, "decision": "force_ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic apply --unsafe-paths patch.diff"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic apply --directory=../out patch.diff"}, "decision": "deny", "bypass": null}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "git -C @@R@@/Packages/OwnFeature merge --no-ff origin/main"}, "directory": "@@R@@/Packages/OwnFeature", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "git merge --no-ff topic"}, "directory": "@@R@@/Packages/Own", "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "git merge --no-ff topic"}, "directory": "@@R@@/Packages/Foreign", "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "git -C @@R@@/Packages/Own apply patch.diff"}, "directory": "@@R@@/Packages/Own", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "git apply --unsafe-paths patch.diff"}, "directory": "@@R@@/Packages/Own", "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "git -C @@R@@/Packages/Foreign am 0001.patch"}, "directory": "@@R@@/Packages/Own", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git -C @@R@@/Packages/OwnFeature merge --no-ff origin/main"}, "cwd": "@@R@@/Packages/OwnFeature", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git merge --no-ff topic"}, "cwd": "@@R@@/Packages/Own", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git merge --no-ff topic"}, "cwd": "@@R@@/Packages/Foreign", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git -C @@R@@/Packages/Own apply patch.diff"}, "cwd": "@@R@@/Packages/Own", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git apply --unsafe-paths patch.diff"}, "cwd": "@@R@@/Packages/Own", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git -C @@R@@/Packages/Foreign am 0001.patch"}, "cwd": "@@R@@/Packages/Own", "decision": "ask"}

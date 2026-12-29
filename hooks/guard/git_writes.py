@@ -1,11 +1,11 @@
-"""Allow three `git` writes when the repository shows that nothing is lost; ask otherwise.
+"""Allow safe `git` writes when the repository shows that nothing is lost; ask otherwise.
 
 The check allows only a command that is one `git` call and nothing else: no operator, no
-redirection, no second part, no global option before the subcommand. Its text must also be plain
+redirection, no second part, and no global option before the subcommand except plain `-C <dir>`
+options on `cherry-pick`, `merge`, `apply` and `am`. Its text must also be plain
 (`sandbox_lift.PLAIN`): no `$`, backslash, backtick, `#` or `!` outside a single quote, so that
 bash and zsh run the words that the check read; any other text that it would allow asks. It
-reads the state of the repository with `git` in the call's working directory, the payload's
-`cwd`.
+reads the state of the repository with `git` in the resolved target directory.
 
   * **`git worktree remove --force <path>`**, or `-f`, given once: allow when the path identifies
     a registered linked worktree below `~/Research/.worktrees/`, a remote-tracking ref
@@ -14,9 +14,17 @@ reads the state of the repository with `git` in the call's working directory, th
     can hide tracked changes require approval. Untracked and ignored files may go. A ref that
     contains HEAD holds every commit of HEAD; `origin/main` is one, so a HEAD that `origin/main`
     contains needs no test of its own.
-  * **`git cherry-pick`**, with any arguments: allow when the working directory lies below
-    `~/Research/.worktrees/<name>/`, or in a checkout whose `origin` is a GitHub repository of an
-    own organisation. Otherwise ask.
+  * **`git [-C <dir>] cherry-pick`**, with any arguments: allow when the target repository lies
+    below `~/Research/.worktrees/<name>/`, or in a checkout whose `origin` is a GitHub repository
+    of an own organisation. Otherwise ask.
+  * **`git [-C <dir>] merge`**: allow when the target repository lies in a worktree, or when its
+    `origin` is a GitHub repository of an own organisation and either its current branch is known
+    and not in `defaults_of(repo)`, or the merge is a plain `--ff-only`, `--no-edit` or `--abort`
+    merge with none of `--no-ff`, `--squash`, `--no-commit`, `-m` or `--message`. Otherwise ask.
+  * **`git [-C <dir>] apply` and `git [-C <dir>] am`**: allow when the target repository lies in a
+    worktree or has an own-organisation `origin`, and no dangerous flag is passed (`--unsafe-paths`
+    or any `--unsafe*` prefix, `--build-fake-ancestor*`, `--exec*`, or `--directory` pointing
+    outside the repository). Otherwise ask.
   * **`git push --force-with-lease[=<ref>[:<expect>]] origin <branch>`**, or with the refspec
     `HEAD:refs/heads/<branch>`: allow when every push URL of `origin` is a GitHub repository
     of an own organisation and the lease names no ref, or names `<branch>` (`<branch>` or
@@ -56,16 +64,17 @@ It reads the command as `shell.readings` does with `nested`, so a write in the s
 `sh -c`, `bash -c` or `eval` is read as well; such a write is never alone. In the `<branch>` form the
 branch must be a local one, and `origin` must have no `remote.origin.push` refspec, which can map
 the branch onto another remote branch. Any other command that holds one of these writes asks:
-`-C`, a `cd` before it, a pipeline, `-f` twice, a lease after the remote, a second refspec. A
+`-C` on `push` or `worktree remove`, `--git-dir`, a `cd` before it, a pipeline, `-f` twice, a lease
+after the remote, a second refspec. A
 `deny` rule of the settings template still refuses those it names, such as a plain `--force`.
 `git` that cannot be run, or that fails, asks. A command that `shell.readings` cannot read, such as
 one with an open quote in a heredoc body, asks when it holds a word that ends in `git`, in any
-case, and after it `push`, `worktree` or `cherry-pick` as a word of its own, an alias option or a
-lease option; when the subcommand of such a `git`, after its global options and redirections,
-holds `$`, a backtick or a brace; or when it holds a `$` before a quote or a backslash, which can
-open an ANSI-C quote that decodes into either (`unread_write`); or when it can run an alias that
-writes (`unread_alias`). Without them it passes, as Julia's `push!`, `git -C $dir log` or a path
-below `.worktrees/` do.
+case, and after it `push`, `worktree`, `cherry-pick`, `merge`, `apply` or `am` as a word of its
+own, an alias option or a lease option; when the subcommand of such a `git`, after its global
+options and redirections, holds `$`, a backtick or a brace; or when it holds a `$` before a quote
+or a backslash, which can open an ANSI-C quote that decodes into either (`unread_write`); or when
+it can run an alias that writes (`unread_alias`). Without them it passes, as Julia's `push!`,
+`git -C $dir log` or a path below `.worktrees/` do.
 
 The own organisations are the `org` list of the profile, as `gh_api_writes.own_organisations` reads
 it. Each `git` runs with `core.fsmonitor` off, so that `git status` starts no monitor program that
@@ -88,7 +97,18 @@ from pathlib import Path, PurePosixPath
 from .contract import PASS, Call, Verdict, strongest
 from .gh_api_writes import own_organisations
 from .paths import Place, is_directory, physical_path, place
-from .rm_scope import GLOB, TAKES_VALUE, WORKTREES, below, expand
+from .rm_scope import (
+    GLOB,
+    MISSING,
+    NON_FF_OPTIONS,
+    TAKES_VALUE,
+    WORKTREES,
+    Cwd,
+    below,
+    expand,
+    git_directory,
+    options as rm_options,
+)
 from .sandbox_lift import PLAIN
 from .shell import Tokens, command_word, joined, parts, program, readings, unredirected
 
@@ -123,7 +143,9 @@ NAMED = 5
 GIT_WORD = re.compile(r"git(?![\w.-])", re.IGNORECASE)
 # A keyword of the check as a word of its own: one inside a longer word, such as Julia's `push!`
 # or the path `.worktrees/`, is none (`unread_write`).
-KEYWORD_WORD = re.compile(r"(?<![\w./-])(?:push|worktree|cherry-pick)(?![\w./!-])")
+KEYWORD_WORD = re.compile(r"(?<![\w./-])(?:push|worktree|cherry-pick|merge|apply|am)(?![\w./!-])")
+LEADING_C_WRITES = frozenset({"cherry-pick", "merge", "apply", "am"})
+UNSAFE_PATCH_OPTIONS = ("--unsafe-paths", "--build-fake-ancestor", "--exec")
 # A `$` before a quote or a backslash, which opens an ANSI-C quote, also one that the script of
 # `eval` or `sh -c` forms, as `\$\'` does (`unread_write`).
 ANSI_C_OPENER = re.compile(r"\$[\\'\"]")
@@ -325,7 +347,8 @@ ALIAS_LOOKUPS = 16
 UNKNOWN = (
     "The check cannot tell the subcommand of this `git` call: the shell expands it, inline git "
     "configuration or a `GIT_CONFIG_*` variable can define an alias, or the git configuration makes it "
-    "an alias that can run a write. It can be a `push`, a `worktree` or a `cherry-pick`."
+    "an alias that can run a write. It can be a `push`, `worktree`, `cherry-pick`, `merge`, `apply` "
+    "or `am`."
 )
 
 DENY_DEFAULT = """Refused: {command}
@@ -349,6 +372,11 @@ UNPLAIN = (
 ALONE = (
     "The guard allows `git {write}` only as a `git` command of its own, with no option before the "
     "subcommand and no operator: run it as a Bash call of its own, from the repository."
+)
+
+ALONE_C = (
+    "The guard allows `git {write}` only as a `git` command of its own, with at most plain `-C <dir>` "
+    "options before the subcommand and no operator: run it as a Bash call of its own."
 )
 
 
@@ -376,7 +404,8 @@ ALIASES: dict[tuple[str, str], bool] = {}
 def alias_writes(directory: str, name: str) -> bool:
     """True when the subcommand `name`, in the repository of `directory`, is a git alias that can
     run a write of the check: one whose value, followed through at most ALIAS_DEPTH aliases, runs a
-    shell (`!…`), holds `push`, `worktree` or `cherry-pick` as a word, holds `$`, a backtick or a
+    shell (`!…`), holds `push`, `worktree`, `cherry-pick`, `merge`, `apply` or `am` as a word,
+    holds `$`, a backtick or a
     brace, or defines an alias with `-c alias.*`; each value's next name follows its global
     options, as in `-p p`; also when the lookups of this process passed ALIAS_LOOKUPS. A builtin
     name is no alias, since git ignores an alias of it, and neither is a name for which git reports
@@ -534,13 +563,112 @@ def worktree_remove(arguments: list[str], cwd: str) -> Verdict:
     return Verdict("allow", "The worktree's HEAD is on a remote ref, and no tracked file is changed.")
 
 
-def cherry_pick(cwd: str) -> Verdict:
-    """The verdict on `git cherry-pick` in the working directory `cwd`."""
-    if in_worktree(place(cwd, "real")) or own_origin(cwd):
+def cherry_pick(target: Place) -> Verdict:
+    """The verdict on `git cherry-pick` in the repository `target`."""
+    if in_worktree(target) or own_origin(target.text()):
         return Verdict("allow", "A cherry-pick in a worktree or in a checkout of an own organisation.")
     return Verdict(
         "ask", "`git cherry-pick` outside a worktree and outside a checkout of an own organisation."
     )
+
+
+def current_branch(directory: str) -> str | None:
+    """The current branch name of `directory`, or None on detached HEAD or git failure."""
+    found = git(directory, "symbolic-ref", "--quiet", "--short", "HEAD")
+    branch = found.strip() if found is not None else ""
+    return branch or None
+
+
+def plain_merge(arguments: list[str]) -> bool:
+    """True when `arguments` is a plain `--ff-only`, `--no-edit` or `--abort` merge with none of
+    `--no-ff`, `--squash`, `--no-commit`, `-m` or `--message`."""
+    words = rm_options(arguments)
+    non_ff = any(
+        (len(word) > len("--") and any(option.startswith(word.split("=", 1)[0]) for option in NON_FF_OPTIONS))
+        or (word.startswith("-") and not word.startswith("--") and "m" in word)
+        for word in words
+    )
+    return not non_ff and any(word in ("--ff-only", "--no-edit", "--abort") for word in words)
+
+
+def merge(arguments: list[str], target: Place) -> Verdict:
+    """The verdict on `git merge <arguments>` in the repository `target`."""
+    if in_worktree(target):
+        return Verdict("allow", "A merge in a worktree.")
+    directory = target.text()
+    if not own_origin(directory):
+        return Verdict("ask", "`git merge` outside a worktree and outside a checkout of an own organisation.")
+    if plain_merge(arguments):
+        return Verdict("allow", "A plain fast-forward, no-edit or abort merge in an own organisation.")
+    branch = current_branch(directory)
+    if branch is not None and branch not in defaults_of(directory):
+        return Verdict("allow", f"A merge on the non-default branch `{branch}` of an own organisation.")
+    return Verdict("ask", "`git merge` on a default branch or detached HEAD outside a worktree.")
+
+
+def safe_apply_directory(value: str) -> bool:
+    """True when a `--directory` value for `git apply`/`am` stays inside the repository."""
+    if not value or value.startswith(("/", "~", "-")):
+        return False
+    if not (GLOB | EXPANSIONS).isdisjoint(value) or "\\" in value:
+        return False
+    return ".." not in PurePosixPath(value).parts
+
+
+def unsafe_patch_option(arguments: list[str]) -> str | None:
+    """The first dangerous option of `git apply` or `git am` before `--`, or None."""
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        index += 1
+        if word == "--":
+            break
+        if not word.startswith("--"):
+            continue
+        option, equals, attached = word.partition("=")
+        if len(option) <= len("--"):
+            continue
+        if option.startswith("--unsafe") or any(
+            option.startswith(bad) or bad.startswith(option) for bad in UNSAFE_PATCH_OPTIONS
+        ):
+            return word
+        if "--directory".startswith(option):
+            if equals:
+                value = attached
+            elif index < len(arguments):
+                value = arguments[index]
+                index += 1
+            else:
+                return word
+            if not safe_apply_directory(value):
+                return word if equals else f"{word} {value}"
+    return None
+
+
+def apply_patch(sub: str, arguments: list[str], target: Place) -> Verdict:
+    """The verdict on `git apply` or `git am` in the repository `target`."""
+    unsafe = unsafe_patch_option(arguments)
+    if unsafe is not None:
+        return Verdict("ask", f"`git {sub}` uses the unsafe option `{unsafe}`.")
+    if in_worktree(target) or own_origin(target.text()):
+        return Verdict("allow", f"`git {sub}` in a worktree or in a checkout of an own organisation.")
+    return Verdict("ask", f"`git {sub}` outside a worktree and outside a checkout of an own organisation.")
+
+
+def leading_c_target(words: list[str], sub_index: int, cwd: str | None) -> Place | None:
+    """Resolve zero or more leading `-C <dir>` options before `sub_index`, or None when any other
+    global option appears, any directory holds a glob or expansion, or the target needs `cwd`."""
+    if (sub_index - 1) % 2 != 0:
+        return None
+    directories: list[str] = []
+    for pos in range(1, sub_index, 2):
+        flag, value = words[pos], words[pos + 1]
+        if flag != "-C" or not value or not (GLOB | EXPANSIONS).isdisjoint(value):
+            return None
+        directories.append(value)
+    start: Cwd = MISSING if cwd is None else place(cwd, "real")
+    target = git_directory(start, directories)
+    return target if isinstance(target, Place) else None
 
 
 def pushed_branch(arguments: list[str], cwd: str) -> tuple[str, str, str] | str:
@@ -715,7 +843,8 @@ def writes(
     words: list[str], directory: str | None = None, *, configured_before: bool = False
 ) -> Iterator[tuple[str, int, int]]:
     """(the write, the index of its `git`, the index of its first argument) for each `git` call of
-    `words` that holds a write of the check, in order: `cherry-pick`; `worktree remove` with any
+    `words` that holds a write of the check, in order: `cherry-pick`, `merge`, `apply` or `am`;
+    `worktree remove` with any
     option after it, since `git` reads `-ff` and a prefix of `--force` as a force flag; or `push`
     with an option after it that begins as a lease does, or that can expand into one
     (`lease_option`). A call whose subcommand the check cannot know (`subcommand`) is a `push`
@@ -740,8 +869,8 @@ def writes(
         name = words[at] if at < len(words) else None
         if unknown:
             yield ("push" if last_lease > at else "cherry-pick"), index, at + 1
-        elif name == "cherry-pick":
-            yield "cherry-pick", index, at + 1
+        elif name in LEADING_C_WRITES:
+            yield name, index, at + 1
         elif name == "worktree" and words[at + 1 : at + 2] == ["remove"] and last_option > at + 1:
             yield "worktree remove", index, at + 2
         elif name == "push" and last_lease > at:
@@ -884,6 +1013,31 @@ def moved_write(tokens: Tokens, cwd: str | None) -> Verdict:
     return push_refusal(tokens, cwd) or Verdict("ask", UNKNOWN)
 
 
+def decide_leading_c(
+    write: str,
+    words: list[str],
+    sub_at: int,
+    cwd: str | None,
+    *,
+    single: bool,
+) -> Verdict:
+    """The verdict for a write that admits leading `-C <dir>` options (`LEADING_C_WRITES`)."""
+    if not single or sub_at >= len(words) or words[sub_at] != write:
+        return Verdict("ask", ALONE_C.format(write=write))
+    target = leading_c_target(words, sub_at, cwd)
+    if target is None:
+        return Verdict(
+            "ask",
+            f"The check allows `git {write}` only with plain `-C <dir>` options and a known directory.",
+        )
+    arguments = words[sub_at + 1 :]
+    if write == "cherry-pick":
+        return cherry_pick(target)
+    if write == "merge":
+        return merge(arguments, target)
+    return apply_patch(write, arguments, target)
+
+
 def decide(tokens: Tokens, cwd: str | None) -> Verdict:
     """The verdict on one reading of the command. A redirection's target is no word of a call
     (`unredirected`), but a redirection keeps the call from being alone. A write that only an alias
@@ -897,22 +1051,21 @@ def decide(tokens: Tokens, cwd: str | None) -> Verdict:
     refusal = push_refusal(tokens, cwd)
     if refusal is not None:
         return refusal
-    unknown = subcommand(words, index, cwd, head=command_index(words))[1]
-    alone = len(words) == len(tokens) and index == 0 and words[0] == "git" and words[1] == write.split()[0]
-    if unknown or not alone or cwd is None:
+    sub_at, unknown = subcommand(words, index, cwd, head=command_index(words))
+    if unknown:
+        return Verdict("ask", UNKNOWN)
+    single = len(words) == len(tokens) and index == 0 and words[0] == "git"
+    if write in LEADING_C_WRITES:
+        return decide_leading_c(write, words, sub_at, cwd, single=single)
+    alone = single and words[1] == write.split()[0]
+    if not alone or cwd is None:
         return Verdict(
             "ask",
-            UNKNOWN
-            if unknown
-            else ALONE.format(write=write)
+            ALONE.format(write=write)
             if not alone
             else f"The check reads `git {write}` against the working directory, and the call names none.",
         )
-    if write == "cherry-pick":
-        return cherry_pick(cwd)
-    if write == "worktree remove":
-        return worktree_remove(arguments, cwd)
-    return lease_push(arguments, cwd)
+    return worktree_remove(arguments, cwd) if write == "worktree remove" else lease_push(arguments, cwd)
 
 
 def may_be_unknown(keywords: str) -> bool:
@@ -978,12 +1131,14 @@ def unread_alias(keywords: str, cwd: str | None) -> bool:
 
 
 def check(call: Call) -> Verdict:
-    """Allow a forced worktree removal, a cherry-pick and a lease push where nothing is lost; ask
-    otherwise."""
+    """Allow safe forced worktree removals, cherry-picks, merges, patch applies and lease pushes;
+    ask otherwise."""
     command = call.command
     keywords = joined(command)
     if call.action != "shell" or not (
-        any(key in keywords for key in ("cherry-pick", "worktree", "push")) or may_be_unknown(keywords)
+        any(key in keywords for key in ("cherry-pick", "worktree", "push", "merge", "apply"))
+        or KEYWORD_WORD.search(keywords) is not None
+        or may_be_unknown(keywords)
     ):
         return PASS
     found = readings(command, nested=True)

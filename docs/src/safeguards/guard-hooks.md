@@ -385,8 +385,9 @@ work to the route that works.
 
 ### The rm check
 
-`rm_scope.py` refuses a recursive `rm` outside the scratch zones, and asks before a `git rm` or a
-`git merge` outside a worktree, on each shell call of every frontend.
+`rm_scope.py` refuses a recursive `rm` outside the scratch zones, and asks before a `git rm`
+outside a worktree or a `git merge` outside a worktree and off a non-default branch of an
+own-organisation checkout, on each shell call of every frontend.
 
 It follows the working directory through each `cd` and `pushd` and resolves each operand. Only
 the shell's own `cd` moves it: `cd`, also after `builtin` and after zsh's `noglob`, `nocorrect`
@@ -483,12 +484,12 @@ directory: the working directory, moved by each `-C <dir>` as a `cd` moves it, s
 `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`. In a directory other than
 the call's, Antigravity lifts git out of its sandbox only in the `-C` form. A `-C` whose directory the check cannot know, such as one with
 a variable or a glob, is outside every worktree. A `git rm` gets an `ask` decision outside a
-worktree, with `-f` or `--force`, or with `--git-dir` or `--work-tree`. A `git merge` in a worktree
-passes: the merge is local, and `git reset --hard ORIG_HEAD` undoes it. Outside a worktree, or
-with `--git-dir` or `--work-tree`, it gets `ask`, except a `--ff-only` or `--no-edit` merge with
-none of `--no-ff`, `--squash`, `--no-commit` and `-m`. So the settings allow `git merge *`, and
-keep an `ask` only for `--abort`. A command that holds `rm` or `merge` and that it cannot read gets
-`ask`.
+worktree, with `-f` or `--force`, or with `--git-dir` or `--work-tree`. A `git merge` in a worktree or on a non-default branch of an own-organisation checkout
+passes: the merge is local, and `git reset --hard ORIG_HEAD` undoes it. Elsewhere, or
+with `--git-dir` or `--work-tree`, it gets `ask`, except a `--ff-only`, `--no-edit` or `--abort`
+merge with none of `--no-ff`, `--squash`, `--no-commit` and `-m`. The git write check then
+decides whether the repository lies in a worktree or an own organisation. A command that holds
+`rm` or `merge` and that it cannot read gets `ask`.
 
 ### The archive check
 
@@ -511,18 +512,30 @@ is a path. A `git archive` to stdout passes.
 
 ### The git write check
 
-`git_writes.py` allows three `git` writes when the repository shows that nothing is lost, and asks
+`git_writes.py` allows safe `git` writes when the repository shows that nothing is lost, and asks
 otherwise, on each shell call of every frontend. A permission rule cannot make this decision: it
-does not see the working directory or the state of a worktree. A hook's `allow` does not lift a
-matching `ask` or `deny` rule in Claude Code, so the settings have no rule for these forms, and the
-check answers both ways.
+does not see the working directory, the branch or the state of a worktree. A hook's `allow` does
+not lift a matching `ask` or `deny` rule in Claude Code, so the settings carry no static `ask`
+rules for these forms, and the check answers both ways.
 
 - `git worktree remove --force <path>`, or `-f` once: allow when the path is below
   `~/Research/.worktrees/`, a remote-tracking ref contains the worktree's HEAD, and no tracked file
   is modified or staged. Untracked and ignored files can go. Otherwise ask, with a reason that
   names the commit or the files that the removal loses.
-- `git cherry-pick`: allow in a worktree below `~/Research/.worktrees/`, or in a checkout whose
-  `origin` is a GitHub repository of an own organisation. Otherwise ask.
+- `git [-C <dir>] cherry-pick`: allow when the target repository lies in a worktree below
+  `~/Research/.worktrees/`, or in a checkout whose `origin` is a GitHub repository of an own
+  organisation. Otherwise ask.
+- `git [-C <dir>] merge`: allow when the target repository lies in a worktree, or when its `origin`
+  is a GitHub repository of an own organisation and either its current branch is known and not a
+  default branch (`main`, `master` or the target of `origin/HEAD`), or the merge is a plain
+  `--ff-only`, `--no-edit` or `--abort` merge with none of `--no-ff`, `--squash`, `--no-commit`,
+  `-m` or `--message`. Otherwise ask.
+- `git [-C <dir>] apply` and `git [-C <dir>] am`: allow when the target repository lies in a
+  worktree or has an own-organisation `origin`, and no dangerous option is passed (`--unsafe-paths`
+  or any `--unsafe*` prefix, `--build-fake-ancestor*`, `--exec*`, or `--directory` pointing outside
+  the repository). Otherwise ask. Antigravity's lift check (`sandbox_lift.py`) lifts safe
+  `git [-C <dir>] apply` and `git [-C <dir>] am` calls out of the sandbox while keeping those
+  unsafe options and out-of-tree `--directory` values inside.
 - `git push --force-with-lease origin <branch>`, or with `HEAD:refs/heads/<branch>`: allow when
   `origin` is in an own organisation and the lease names no ref or the pushed branch. Otherwise
   ask. In the `<branch>` form, the branch must be a local branch, and `origin` must have no
@@ -542,7 +555,8 @@ check answers both ways.
   `-o`, `-vo` or `--recurse-submodules` is no refspec.
 
 The check allows only a command that is one `git` call, with no operator, no `cd` and no option
-before the subcommand. It finds the subcommand after the global options of `git`. It reads a
+before the subcommand except plain `-C <dir>` options on `cherry-pick`, `merge`, `apply` and `am`.
+It finds the subcommand after the global options of `git`. It reads a
 program whose last name is `git` in any case as `git`, since macOS runs git for `GIT`. The target
 of a redirection is no word of the call, so `git 2>&1 push` is a push. When the shell expands the
 subcommand, as in `git pus{h,}` or `git ${x}push`, or when a `-c alias.*` or
@@ -550,17 +564,19 @@ subcommand, as in `git pus{h,}` or `git ${x}push`, or when a `-c alias.*` or
 asks, and a lease push to a default branch is still refused. The same holds after an assignment
 of a `GIT_CONFIG_*` variable, also with `export`, and for a subcommand that is no builtin of
 `git` and that the git configuration of the repository makes an alias that can run a write: one
-that runs a shell (`!…`), or whose value holds `push`, `worktree` or `cherry-pick`, or an
+that runs a shell (`!…`), or whose value holds `push`, `worktree`, `cherry-pick`, `merge`, `apply`
+or `am`, or an
 expansion, followed through at most four aliases. The check looks the alias up with `git config`
 in the repository of the call's part, after each `cd` and `-C`. An alias such as `lg = log
 --oneline`, and a name that is no alias, pass. After a `cd` to a directory that the check cannot
 know, such as `cd $X`, any such name of a `git` that leads its part is unknown, so `cd $X && git
 lg` asks; a `git` among the arguments of another command, as in `grep -r git src`, is not read
 there (K204). Any other form
-of these writes asks, for example `-C`, `-f` twice or a lease after the remote. A `worktree remove`
+of these writes asks, for example `-C` on `push` or `worktree remove`, `--git-dir`, `-f` twice or
+a lease after the remote. A `worktree remove`
 with any option counts as forced, because `git` reads `-ff` and a prefix of `--force` as force. A
 plain `--force` push gets no decision from the check; the `deny` rules of the settings refuse it.
-The check reads the state with `git` in the working directory of the call, with `core.fsmonitor`
+The check reads the state with `git` in the resolved repository directory, with `core.fsmonitor`
 off. When `git` fails or cannot run, the call asks. The own organisations are the `org` list of the
 profile, as the `gh api` check reads it.
 
@@ -568,8 +584,9 @@ A quote in a heredoc body can hide the lines after the heredoc from the shell's 
 command, as the `'` of `it's` hides the push in `cat <<EOF`, a body `it's`, `EOF`, a push line
 and a line `echo '`. The check also reads the command without its heredoc bodies, so it reads that
 push. A command that the check cannot read, such as one with an open quote in a heredoc body,
-asks when it holds a word that ends in `git`, in any case, and after it a word `push`, `worktree`
-or `cherry-pick`, an alias option or a lease option; when the subcommand of such a `git`, after
+asks when it holds a word that ends in `git`, in any case, and after it a word `push`, `worktree`,
+`cherry-pick`, `merge`, `apply` or `am`, an alias option or a lease option; when the subcommand of
+such a `git`, after
 its global options and redirections, holds `$`, a backtick or a brace; or when it holds a `$`
 before a quote or a backslash, which can open an ANSI-C quote. Otherwise it passes, as a Julia
 heredoc with `push!`, with `git -C $dir log` or with a path below `.worktrees/` does. It also
