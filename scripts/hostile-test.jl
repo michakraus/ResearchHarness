@@ -1142,15 +1142,13 @@ end
             @test length(child_pids) >= 2
             ccall(:kill, Cint, (Cint, Cint), Cint(parent_pid), Cint(sig))
             wait(proc_sig)
-            if sig == Base.SIGHUP
-                @test proc_sig.exitcode == 128 + Base.SIGHUP
-                @test proc_sig.termsignal == 0
-            else
-                @test proc_sig.termsignal == Base.SIGTERM
-                @test proc_sig.exitcode == 0
-            end
             close(out_io)
             o_sig = read(out_path, String)
+            if proc_sig.exitcode != 128 + sig || proc_sig.termsignal != 0
+                println(stderr, "hostile-test ($sig_name) output:\n", o_sig)
+            end
+            @test proc_sig.exitcode == 128 + sig
+            @test proc_sig.termsignal == 0
             sig_rundir = extract_rundir(o_sig)
             is_run_subdir(sig_rundir) && push!(MADE, sig_rundir)
             @test timedwait(() -> !any(pid_alive, child_pids), 5.0) === :ok
@@ -1451,6 +1449,56 @@ end
     rt_test_man = Hostile.TOML.parsefile(joinpath(rt_copy, "test", "Manifest.toml"))["deps"]
     @test rt_test_man["Ext"][1]["path"] == normpath(abspath(joinpath(rt_pkg, "../Sib")))
     @test rt_test_man["Self"][1]["path"] == ".."
+
+    # relocate_tree_paths ignores TOML.ParserError but propagates SystemError and Base.IOError
+    for (fname, ext_toml) in (
+        (
+            "Project.toml",
+            """
+            name = "Pkg"
+
+            [sources]
+            Ext = { path = "../Sib" }
+            """,
+        ),
+        (
+            "Manifest.toml",
+            """
+            julia_version = "$VERSION"
+            manifest_format = "2.0"
+
+            [[deps.Ext]]
+            path = "../Sib"
+            uuid = "11111111-1111-1111-1111-111111111111"
+            """,
+        ),
+    )
+        stem = replace(fname, '.' => '_')
+        bad_dir = mkpath(joinpath(rt_root, "bad_$stem"))
+        write(joinpath(bad_dir, fname), "broken = [unterminated\n")
+        @test Hostile.relocate_tree_paths(bad_dir, rt_pkg) === nothing
+
+        if Sys.isunix() && ccall(:geteuid, Cuint, ()) != 0
+            unrd_dir = mkpath(joinpath(rt_root, "unrd_$stem"))
+            unrd_file = joinpath(unrd_dir, fname)
+            write(unrd_file, ext_toml)
+            chmod(unrd_file, 0o000)
+            try
+                @test_throws SystemError Hostile.relocate_tree_paths(unrd_dir, rt_pkg)
+            finally
+                chmod(unrd_file, 0o644)
+            end
+
+            ro_dir = mkpath(joinpath(rt_root, "ro_$stem"))
+            write(joinpath(ro_dir, fname), ext_toml)
+            chmod(ro_dir, 0o555)
+            try
+                @test_throws Base.IOError Hostile.relocate_tree_paths(ro_dir, rt_pkg)
+            finally
+                chmod(ro_dir, 0o755)
+            end
+        end
+    end
 
     # analyse preserves completed JSON results when a side subsequently receives a signal
     sig_json_dir = mkpath(joinpath(ROOT, "analyse_sig_json"))

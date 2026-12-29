@@ -25,7 +25,8 @@
 # with --project=<tree>, the harness Julia environment appended to LOAD_PATH, and TestEnv.activate().
 # --timeout defaults to 600 s.
 # SIGINT, SIGTERM, and SIGHUP forward termination to active child process groups and remove scratch
-# copies; SIGKILL cannot be caught and can leave child groups or scratch copies behind.
+# copies (SIGTERM and SIGHUP exit 128 + sig); SIGKILL cannot be caught and can leave child groups
+# or scratch copies behind.
 #
 # Output lines:
 #   FAIL: non-finite result: <case> [T=<tag>, scale=<s>]
@@ -769,7 +770,7 @@ end
 "Send SIGTERM to process group `group`, wait up to `grace` seconds, then send SIGKILL if still alive."
 terminate_group(group::Integer; grace::Real = 2.0) = terminate_groups!((group,); grace)
 
-"Stop every active child process group and remove registered scratch copies (invoked on `atexit` / `SIGTERM`)."
+"Stop active child process groups and remove scratch copies (invoked from `atexit`, including on `SIGTERM`)."
 function cleanup_active!()
     CLEANUP_RUNNING[] && return nothing
     CLEANUP_RUNNING[] = true
@@ -1253,7 +1254,7 @@ function relocate_tree_paths(tree::AbstractString, pkg::AbstractString)
         try
             relocate_project_sources(p, p, pkg; src_dir = dirname(joinpath(pkg, rel)))
         catch e
-            unwrap_exception(e) isa InterruptException && rethrow()
+            e isa TOML.ParserError || rethrow()
         end
     end
     for rel in ("Manifest.toml", joinpath("test", "Manifest.toml"))
@@ -1262,7 +1263,7 @@ function relocate_tree_paths(tree::AbstractString, pkg::AbstractString)
         try
             relocate_manifest(p, p, pkg; src_dir = dirname(joinpath(pkg, rel)))
         catch e
-            unwrap_exception(e) isa InterruptException && rethrow()
+            e isa TOML.ParserError || rethrow()
         end
     end
     return nothing
@@ -1340,9 +1341,17 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     # An interrupt throws, so that the sides' process groups are killed on the way out;
-    # SIGTERM runs `atexit(cleanup_active!)`, and SIGHUP sets `STOP_SIGNAL`.
+    # SIGTERM enters `atexit` with code 128 (cleans up, flushes, and exits `128 + SIGTERM` via
+    # `_exit`), and SIGHUP sets `STOP_SIGNAL` (returning `128 + SIGHUP`).
     Base.exit_on_sigint(false)
-    atexit(cleanup_active!)
+    atexit() do code
+        cleanup_active!()
+        flush(stdout)
+        flush(stderr)
+        if code == 128
+            ccall(:_exit, Union{}, (Cint,), Cint(128 + Base.SIGTERM))
+        end
+    end
     h_sighup = start_sighup_handler()
     code = try
         main(ARGS)
