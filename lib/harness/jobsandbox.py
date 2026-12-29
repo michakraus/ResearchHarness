@@ -39,8 +39,9 @@ the path.
 with `pty = true` `(allow pseudo-tty)` and one `(allow file-read* file-write* file-ioctl …)` with
 the `literal` PTY_MASTER and the `regex` PTY_SLAVES, both fixed in this module, one
 `(deny file-write* …)` with a `subpath` per write deny and a `regex` per repository part of
-REPOSITORY_PARTS at any depth below ~/Research, one `(allow file-write* …)` with a `literal` per
-file written back, one `(deny <operation>)` per denied operation, and one `(deny mach-lookup …)`
+REPOSITORY_PARTS at any depth below ~/Research and one exact-path regex for the .git entry,
+one `(allow file-write* …)` with a `literal` per file written back, a deny of directory unlink
+at and below ~/Research, one `(deny <operation>)` per denied operation, and one `(deny mach-lookup …)`
 with a `global-name` per denied service; and last, for a job with `network = "loopback"`, the
 three rules of `network_rules`: `(deny network-outbound)`,
 `(allow network-outbound (remote ip "localhost:*"))`, which allows a connect to 127.0.0.1 and
@@ -448,11 +449,10 @@ def regex_of(text: str) -> str:
     return REGEX_META.sub(r"\\\1", text)
 
 
-def part_regex(research: pathlib.Path, part: str) -> str:
-    """The filter that matches the repository part `part` at any depth below `research`, and
-    everything below it: the regex in an ordinary SBPL string, because a regex literal `#"…"` takes
-    no escape and so cannot hold a `"`."""
-    pattern = f"^{regex_of(str(research) + '/')}(.+/)?{regex_of(part)}(/|$)"
+def part_regex(research: pathlib.Path, part: str, *, descendants: bool = True) -> str:
+    """Match `part` at any depth below `research`, optionally including its descendants."""
+    tail = "(/|$)" if descendants else "$"
+    pattern = f"^{regex_of(str(research) + '/')}(.+/)?{regex_of(part)}{tail}"
     return f"(regex {quoted(pattern)})"
 
 
@@ -507,6 +507,7 @@ def profile(
             f"(literal {quoted(real(p))})" for p in files
         ]
 
+    research = home / "Research"
     lines = [
         f"; The Seatbelt profile of the job {job}, from sandbox/daemon.toml.",
         "(version 1)",
@@ -518,9 +519,15 @@ def profile(
         *(pty_rules() if rules.pty else []),
         *block(
             "deny file-write*",
-            filters(rules.deny_write, ()) + [part_regex(home / "Research", p) for p in REPOSITORY_PARTS],
+            filters(rules.deny_write, ())
+            + [part_regex(research, p) for p in REPOSITORY_PARTS]
+            + [part_regex(research, ".git", descendants=False)],
         ),
         *block("allow file-write*", filters((), rules.allow_write_files)),
+        # A path deny does not follow a relocated ancestor. Protect directories even for repositories
+        # that appear after rendering; writable regular files can still be replaced atomically.
+        "(deny file-write-unlink",
+        f"    (require-all (subpath {quoted(str(research))}) (vnode-type DIRECTORY)))",
         *(f"(deny {operation})" for operation in policy.deny_operations),
         *block("deny mach-lookup", [f"(global-name {quoted(s)})" for s in policy.deny_services]),
         *(
@@ -2161,6 +2168,7 @@ def profile_cases(case: Case, policy: DaemonPolicy) -> None:
         PTY_ALLOW,
         "(deny file-write*\n",
         LOCK_ALLOW,
+        '(deny file-write-unlink\n    (require-all (subpath "/h/a.b/Research") (vnode-type DIRECTORY)))',
         "(deny lsopen)",
         "(deny appleevent-send)",
         "(deny file-mount)",
@@ -2225,7 +2233,10 @@ def profile_cases(case: Case, policy: DaemonPolicy) -> None:
         )
     case("/dev/null is a literal of the write block", ok='(literal "/dev/null")' in writes)
     filters = REGEX_FILTER.findall(denies)
-    want = [rf"^/h/a\.b/Research/(.+/)?{p}(/|$)" for p in (r"\.git/hooks", r"\.git/config", r"\.githooks")]
+    want = [
+        *(rf"^/h/a\.b/Research/(.+/)?{p}(/|$)" for p in (r"\.git/hooks", r"\.git/config", r"\.githooks")),
+        r"^/h/a\.b/Research/(.+/)?\.git$",
+    ]
     regexes = [SBPL_ESCAPE.sub(r"\1", f) for f in filters]
     case(
         f"the write denies hold one escaped regex per repository part, as an SBPL string: {filters}",
@@ -2236,6 +2247,7 @@ def profile_cases(case: Case, policy: DaemonPolicy) -> None:
         ("/h/a.b/Research/Packages/X/.git/hooks", True),
         ("/h/a.b/Research/Packages/X/.git/config", True),
         ("/h/a.b/Research/Harness/.githooks/pre-push", True),
+        ("/h/a.b/Research/Packages/X/.git", True),
         ("/h/a.b/Research/Packages/X/.git/objects/ab", False),
         ("/h/a.b/Research/Packages/X/.githooks-notes", False),
         ("/h/aXb/Research/X/.git/hooks", False),
@@ -2639,6 +2651,7 @@ def start_cases(case: Case, root: pathlib.Path, policy: DaemonPolicy) -> None:
             ok=p.returncode == 0,
         )
     pty_cases(case, root / "kaimon.sb")
+    repository_directory_cases(case, root, policy, dirs)
     shim_start_cases(case, root / "kaimon.sb", home, dirs)
     connect_cases(case, root, policy, home, dirs)
     launcher = home / ".juliaup" / "bin" / "julia"
@@ -2660,6 +2673,35 @@ def start_cases(case: Case, root: pathlib.Path, policy: DaemonPolicy) -> None:
         f"the juliaup launcher starts Julia and exits 0 under kaimon's profile: exit {p.returncode} "
         f"{p.stderr.strip()[-300:]!r}",
         ok=p.returncode == 0,
+    )
+
+
+def repository_directory_cases(case: Case, root: pathlib.Path, policy: DaemonPolicy, dirs: UserDirs) -> None:
+    """Check directory protection and normal file edits under the rendered Seatbelt profile."""
+    tree = root / "Research"
+    project = tree / "group" / "project"
+    project.mkdir(parents=True)
+    source = project / "notes"
+    source.touch()
+    sb = root / "research.sb"
+    sb.write_text(profile(policy, "kaimon", root, dirs), encoding="utf-8")
+    for directory in (project, project.parent, tree):
+        dest = directory.with_name(directory.name + "-renamed")
+        p = sandboxed(sb, ["/bin/mv", str(directory), str(dest)])
+        case(
+            f"Seatbelt keeps {directory.name} in place: {p.stderr.strip()!r}",
+            ok=p.returncode != 0 and directory.is_dir() and not dest.exists(),
+        )
+        if not directory.is_dir():
+            return
+    p = sandboxed(sb, ["/bin/mv", str(source), str(source.with_suffix(".txt"))])
+    case(f"Seatbelt allows renaming a regular file: {p.stderr.strip()!r}", ok=p.returncode == 0)
+    empty = project / "empty"
+    p = sandboxed(sb, ["/bin/mkdir", str(empty)])
+    case(f"Seatbelt allows making a directory: {p.stderr.strip()!r}", ok=p.returncode == 0)
+    p = sandboxed(sb, ["/bin/rmdir", str(empty)])
+    case(
+        f"Seatbelt denies removing a directory: {p.stderr.strip()!r}", ok=p.returncode != 0 and empty.is_dir()
     )
 
 

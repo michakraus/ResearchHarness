@@ -358,11 +358,21 @@ writes the depot whose packages `julia-update`'s `Pkg.update()` precompiles and 
 network open, so the two jobs are one trust domain: code that a session plants in the depot
 through Kaimon's `ex` reaches the network at the next update.
 
-The profile leaves open the other Mach services, which Metal needs, every write inside
-`~/Research` outside the denied repository parts, and the rename of a directory above a denied
-part, which moves the part out of the denied path. The writes inside `~/Research` include
-`~/Research/.claude/hooks`, `skills` and `settings.json`, which the session sandbox denies: through
-Kaimon's `ex`, code can write a hook that a later session runs outside every sandbox.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:95ec2ae9ee747f98178357d78a0c498055baf662bb68112fde5d6dd5d12e6b83 -->
+
+The profile leaves open the other Mach services, which Metal needs. It denies changes to the
+`.git` entry itself without denying ordinary writes such as changes to the index. Seatbelt denies
+renaming or removing directories at and below `~/Research`, since any of them can contain protected
+Git metadata. A confined job can still create directories and rename ordinary files. Use an
+unconfined process for directory moves and removals under `~/Research`.
+
+The remaining writes inside `~/Research` include `~/Research/.claude/hooks`, `skills` and
+`settings.json`, which the session sandbox denies: through Kaimon's `ex`, code can write a hook
+that a later session runs outside every sandbox.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 The exec of the setuid `/bin/ps` fails under the profile, and Kaimon reads a failed
 `ps -o state= -p PID` as a dead session, so the shims directory holds a `ps` of the harness that
