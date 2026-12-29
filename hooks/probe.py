@@ -506,6 +506,8 @@ def manifest_cases():
     # Malformed TOML field types return a reason from manifest_fits and warn cleanly without
     # raising out of copy_manifest.
     for m_obj, p_obj, label in (
+        ("not-a-dict", {}, "manifest is not a dict"),
+        ({"manifest_format": "2.0"}, "not-a-dict", "project is not a dict"),
         ({"manifest_format": "2.0", "deps": {"A": 123}}, {"deps": {"A": "1111"}}, "deps entry is int"),
         (
             {"manifest_format": "2.0", "deps": {"A": [{"uuid": "1111", "version": 123}]}},
@@ -6681,10 +6683,12 @@ def agy_worktree_grant_cases(report: AgyReport, fixture: AgyFixture, home: str) 
     """The worktree hook rule of the allow rules rendered for the home `home` matches each worktree
     hook line of the corpus exactly when its record says that the guard lifts it: a lifted line
     runs with no prompt, and the rule grants no other line that names the hook."""
-    rules = fixture.adapter.render_permissions(
-        fixture.settings, replace(fixture.dummy, home=home), pathlib.Path(home) / ".gemini"
-    )[0]
-    rule = fixture.adapter.worktree_rule(home)
+    with mock.patch.dict(os.environ):
+        os.environ.pop("RESEARCH_HARNESS_PYTHON", None)
+        rules = fixture.adapter.render_permissions(
+            fixture.settings, replace(fixture.dummy, home=home), pathlib.Path(home) / ".gemini"
+        )[0]
+        rule = fixture.adapter.worktree_rule(home)
     report(ok=rule in rules["allow"], line=f"exp True got {rule in rules['allow']}  [agy-grant]  {rule}")
     for record in agy_records(home):
         command = cast("dict[str, Any]", record["args"]).get("CommandLine")

@@ -627,9 +627,61 @@ def start_cases(case, tmp):
                 and out.strip() == str(b.home / "Research" / "Harness")
                 and b.uv_lines() == [f"sync --locked --project {REPO}{flag} | {b.env_dir} | 3.14"]
                 and stamp.read_text() == install.boot().stamp_text(stale_dev)
+                and err == [f"harness: updated the Python environment at {b.env_dir}"]
             ),
             f"a stale {'dev' if stale_dev else 'no-dev'} stamp outside a session re-syncs and updates the "
             f"stamp: {code}, uv {b.uv_lines()}, {err}",
+        )
+
+    # An unstamped environment that already holds dev tools (`basedpyright` or `ruff` in bin/)
+    # re-syncs with dev preserved and writes a `dev` stamp; one without them re-syncs `--no-dev`.
+    for tool in ("basedpyright", "ruff"):
+        b = box()
+        make_env(b.env_dir, dev=None)
+        (b.env_dir / "bin" / tool).write_text("#!/bin/sh\n", encoding="utf-8")
+        stamp = b.env_dir / install.boot().STAMP
+        code, out, err, _ = b.run(GET)
+        case(
+            lambda: (
+                code == 0
+                and out.strip() == str(b.home / "Research" / "Harness")
+                and b.uv_lines() == [f"sync --locked --project {REPO} | {b.env_dir} | 3.14"]
+                and stamp.read_text() == install.boot().stamp_text(dev=True)
+                and err == [f"harness: updated the Python environment at {b.env_dir}"]
+            ),
+            f"an unstamped dev environment with {tool} preserves dev on re-sync: "
+            f"{code}, uv {b.uv_lines()}, {err}",
+        )
+
+    b = box()
+    make_env(b.env_dir, dev=None)
+    stamp = b.env_dir / install.boot().STAMP
+    code, out, err, _ = b.run(GET)
+    case(
+        lambda: (
+            code == 0
+            and out.strip() == str(b.home / "Research" / "Harness")
+            and b.uv_lines() == [f"sync --locked --project {REPO} --no-dev | {b.env_dir} | 3.14"]
+            and stamp.read_text() == install.boot().stamp_text(dev=False)
+            and err == [f"harness: updated the Python environment at {b.env_dir}"]
+        ),
+        f"an unstamped environment without dev tools re-syncs --no-dev: {code}, uv {b.uv_lines()}, {err}",
+    )
+
+    # A malformed stamp ending in ` dev\n` is not treated as a dev stamp.
+    for bad_stamp in ("bad dev\n", f"{'0' * 65} dev\n", f"{'G' * 64} dev\n"):
+        b = box()
+        make_env(b.env_dir)
+        stamp = b.env_dir / install.boot().STAMP
+        stamp.write_text(bad_stamp)
+        code, out, err, _ = b.run(GET)
+        case(
+            lambda: (
+                code == 0
+                and b.uv_lines() == [f"sync --locked --project {REPO} --no-dev | {b.env_dir} | 3.14"]
+                and stamp.read_text() == install.boot().stamp_text(dev=False)
+            ),
+            f"a malformed stamp {bad_stamp!r} re-syncs --no-dev: {code}, uv {b.uv_lines()}, {err}",
         )
 
     # Already running on the environment's interpreter with a stale stamp outside a session

@@ -432,6 +432,31 @@ def pull(args, found: list[Entry]):
     return planned, failed
 
 
+def _git_config(repo_path: pathlib.Path, key: str) -> str:
+    """Return the trimmed Git config value for `key`, or an empty string if unset."""
+    res = git(repo_path, "config", "--get", key)
+    return res.stdout.strip() if res.returncode == 0 else ""
+
+
+def _push_target(repo_path: pathlib.Path, branch: str, upstream: str) -> tuple[str, str]:
+    """Return `(remote, ref)` that `git push` updates for `branch`, from Git's push config."""
+    fetch_remote = _git_config(repo_path, f"branch.{branch}.remote") or upstream.partition("/")[0]
+    remote_name = (
+        _git_config(repo_path, f"branch.{branch}.pushRemote")
+        or _git_config(repo_path, "remote.pushDefault")
+        or fetch_remote
+    )
+    push_default = _git_config(repo_path, "push.default") or "simple"
+    merge_ref = _git_config(repo_path, f"branch.{branch}.merge")
+    if merge_ref and not merge_ref.startswith("refs/"):
+        merge_ref = f"refs/heads/{merge_ref}"
+    if push_default in ("upstream", "tracking") or (push_default == "simple" and remote_name == fetch_remote):
+        remote_ref = merge_ref or f"refs/heads/{branch}"
+    else:
+        remote_ref = f"refs/heads/{branch}"
+    return remote_name, remote_ref
+
+
 def push(args, found):
     """Push each repository ahead of its upstream, one at a time: (planned, failed)."""
     w = width(found)
@@ -486,14 +511,7 @@ def push(args, found):
             text=True,
             check=False,
         )
-        remote_name = (
-            git(repo_path, "config", "--get", f"branch.{branch}.remote").stdout.strip()
-            or upstream.partition("/")[0]
-        )
-        remote_ref = (
-            git(repo_path, "config", "--get", f"branch.{branch}.merge").stdout.strip()
-            or f"refs/heads/{branch}"
-        )
+        remote_name, remote_ref = _push_target(repo_path, cast("str", branch), upstream)
         head = git(repo_path, "rev-parse", "HEAD")
         local = head.stdout.strip() if head.returncode == 0 else ""
         ls = git(repo_path, "ls-remote", remote_name, remote_ref)
@@ -895,8 +913,74 @@ def selftest():
             code == 0 and alt_local == alt_remote and bool(alt_local),
             "push --apply lands on a non-origin upstream remote",
         )
+        # Triangular pushRemote + push.default=current: verifies the push remote, not the fetch upstream.
+        fork_url = remote("fork")
+        run("git", "remote", "add", "fork", fork_url, cwd=root / "Knowledge")
+        run("git", "checkout", "-q", "-B", "tri", "upstream/main", cwd=root / "Knowledge")
+        run("git", "config", "branch.tri.pushRemote", "fork", cwd=root / "Knowledge")
+        run("git", "config", "push.default", "current", cwd=root / "Knowledge")
+        commit(root / "Knowledge", "tri-commit")
+        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True, include_topic_branches=True))
+        tri_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
+        tri_fork = (
+            git(root / "Knowledge", "ls-remote", "fork", "refs/heads/tri").stdout.split("\t")[0].strip()
+        )
+        tri_upstream = (
+            git(root / "Knowledge", "ls-remote", "upstream", "refs/heads/main").stdout.split("\t")[0].strip()
+        )
+        check(
+            code == 0 and tri_local == tri_fork and bool(tri_local) and tri_upstream != tri_local,
+            "push --apply verifies branch.<name>.pushRemote with push.default=current",
+        )
+        # Triangular remote.pushDefault with push.default=simple pushes to remote.pushDefault.
+        run("git", "config", "--unset", "branch.tri.pushRemote", cwd=root / "Knowledge")
+        run("git", "config", "remote.pushDefault", "fork", cwd=root / "Knowledge")
+        run("git", "config", "push.default", "simple", cwd=root / "Knowledge")
+        commit(root / "Knowledge", "tri-default-commit")
+        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True, include_topic_branches=True))
+        tri2_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
+        tri2_fork = (
+            git(root / "Knowledge", "ls-remote", "fork", "refs/heads/tri").stdout.split("\t")[0].strip()
+        )
+        check(
+            code == 0 and tri2_local == tri2_fork and bool(tri2_local),
+            "push --apply verifies remote.pushDefault in a triangular simple workflow",
+        )
+        run("git", "config", "--unset", "remote.pushDefault", cwd=root / "Knowledge")
+        # Topic branch tracking origin/main with push.default=current pushes to origin/cur, not origin/main.
+        run("git", "checkout", "-q", "-B", "cur", "--track", "origin/main", cwd=root / "Knowledge")
+        run("git", "config", "push.default", "current", cwd=root / "Knowledge")
+        commit(root / "Knowledge", "cur-commit")
+        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True, include_topic_branches=True))
+        cur_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
+        cur_remote = (
+            git(root / "Knowledge", "ls-remote", "origin", "refs/heads/cur").stdout.split("\t")[0].strip()
+        )
+        cur_main = (
+            git(root / "Knowledge", "ls-remote", "origin", "refs/heads/main").stdout.split("\t")[0].strip()
+        )
+        check(
+            code == 0 and cur_local == cur_remote and bool(cur_local) and cur_main != cur_local,
+            "push --apply verifies refs/heads/<branch> when topic tracks origin/main under push.default=current",
+        )
+        # Topic branch tracking upstream/alt with push.default=upstream pushes to upstream refs/heads/alt.
+        run("git", "fetch", "-q", "upstream", cwd=root / "Knowledge")
+        run("git", "checkout", "-q", "-B", "upbranch", "--track", "upstream/alt", cwd=root / "Knowledge")
+        run("git", "config", "push.default", "upstream", cwd=root / "Knowledge")
+        commit(root / "Knowledge", "upbranch-commit")
+        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True, include_topic_branches=True))
+        up_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
+        up_remote = (
+            git(root / "Knowledge", "ls-remote", "upstream", "refs/heads/alt").stdout.split("\t")[0].strip()
+        )
+        check(
+            code == 0 and up_local == up_remote and bool(up_local),
+            "push --apply verifies branch.<name>.merge under push.default=upstream",
+        )
+        run("git", "config", "--unset", "push.default", cwd=root / "Knowledge")
         run("git", "checkout", "-q", "main", cwd=root / "Knowledge")
-        run("git", "branch", "-q", "-D", "alt", cwd=root / "Knowledge")
+        run("git", "branch", "-q", "-D", "alt", "tri", "cur", "upbranch", cwd=root / "Knowledge")
+        run("git", "remote", "remove", "fork", cwd=root / "Knowledge")
         run("git", "remote", "remove", "upstream", cwd=root / "Knowledge")
         alpha = root / "Packages" / "Alpha"
         run("git", "merge", "-q", "--ff-only", "@{u}", cwd=alpha)

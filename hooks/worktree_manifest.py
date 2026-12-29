@@ -119,7 +119,7 @@ def _check_dep(entry: dict[object, object], name: str, compat: dict[object, obje
     return None
 
 
-def manifest_fits(project: Project, manifest: Manifest) -> str | None:
+def manifest_fits(project: object, manifest: object) -> str | None:
     """None when `manifest` fits `project`, else the reason it does not.
 
     It fits when it is of format 2, holds every package of the project's `[deps]` with a matching
@@ -129,13 +129,15 @@ def manifest_fits(project: Project, manifest: Manifest) -> str | None:
     Pkg computes that hash with an internal function whose input changes between Pkg versions, so a
     hash computed here would disagree with a manifest that fits.
     """
-    if not isinstance(project, dict) or not isinstance(manifest, dict):  # pyright: ignore[reportUnnecessaryIsInstance]
+    if not isinstance(project, dict) or not isinstance(manifest, dict):
         return "the project or manifest is not a TOML table"
-    if not str(manifest.get("manifest_format", "")).startswith("2."):
+    project_table = cast("dict[object, object]", project)
+    manifest_table = cast("dict[object, object]", manifest)
+    if not str(manifest_table.get("manifest_format", "")).startswith("2."):
         return "the manifest is not of format 2"
-    raw_entries: object = manifest.get("deps", {})
-    raw_deps: object = project.get("deps", {})
-    raw_compat: object = project.get("compat", {})
+    raw_entries = manifest_table.get("deps", {})
+    raw_deps = project_table.get("deps", {})
+    raw_compat = project_table.get("compat", {})
     if (
         not isinstance(raw_entries, dict)
         or not isinstance(raw_deps, dict)

@@ -17,8 +17,8 @@
 # - With a working environment whose stamp matches uv.lock (either dev or no-dev), the command
 #   runs on its bin/python, and the script starts itself there with the same arguments when it
 #   runs on another interpreter. Outside a session, a missing or stale stamp re-syncs through uv
-#   before starting the command (preserving a dev stamp). Inside a session, an existing working
-#   environment is used as-is without starting uv.
+#   before starting the command (preserving a dev stamp or an unstamped environment that holds dev
+#   tools). Inside a session, an existing working environment is used as-is without starting uv.
 # - In a session (SANDBOX_RUNTIME or CLAUDECODE set) with no working environment, the command runs
 #   on the current interpreter after one line on stderr; below NEED it exits 2 instead. A session
 #   never starts uv and never fetches: its sandbox cannot write the environment.
@@ -62,6 +62,8 @@ MARKER = "RESEARCH_HARNESS_INTERPRETER"
 RESTARTED = "RESEARCH_HARNESS_RESTARTED"
 # A file in the environment: the sha256 of the uv.lock that the last sync installed, and its group.
 STAMP = ".harness-sync"
+DIGEST_LEN = 64
+DEV_SUFFIX = " dev\n"
 # The pinned uv release that the bootstrap fetches on Linux: {platform.machine(): sha256 of its
 # archive}. The release URL answers with one redirect to REDIRECT, over https.
 UV_VERSION = "0.13.5"
@@ -154,12 +156,23 @@ def synced(environment, dev):
 
 
 def stamp_dev(environment):
-    """Whether the existing stamp of `environment` names the `dev` group."""
+    """Whether `environment` holds a `dev` stamp (`<64-hex> dev\\n`), or has no stamp yet and
+    already holds dev tools (`basedpyright` or `ruff`) in its `bin/` directory."""
     try:
         with open(os.path.join(environment, STAMP)) as f:
-            return f.read().endswith(" dev\n")
+            text = f.read()
+    except FileNotFoundError:
+        bin_dir = os.path.join(environment, "bin")
+        return os.path.isfile(os.path.join(bin_dir, "basedpyright")) or os.path.isfile(
+            os.path.join(bin_dir, "ruff")
+        )
     except (OSError, UnicodeDecodeError):
         return False
+    return (
+        len(text) == DIGEST_LEN + len(DEV_SUFFIX)
+        and text.endswith(DEV_SUFFIX)
+        and not text[:DIGEST_LEN].strip("0123456789abcdef")
+    )
 
 
 def synced_any(environment):
@@ -372,8 +385,11 @@ def start(argv):
         if system != "Linux":
             raise Refusal("no uv on the PATH: install uv %s or later" % UV_VERSION)
         uv = fetch_uv()
+    existed = os.path.lexists(environment)
     sync(uv, environment, stamp_dev(environment))
-    sys.stderr.write("harness: made the Python environment at %s\n" % environment)
+    sys.stderr.write(
+        "harness: %s the Python environment at %s\n" % ("updated" if existed else "made", environment)
+    )
     restart(python, argv)
 
 

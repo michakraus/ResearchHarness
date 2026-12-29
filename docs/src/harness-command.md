@@ -1160,8 +1160,9 @@ at `$RESEARCH_HARNESS_PYTHON`, an absolute path, or else at
 - With a working environment whose `.harness-sync` stamp matches `uv.lock` (either `dev` or
   `no-dev`), the command runs on its `bin/python`, or starts itself there with the same arguments,
   in the same process. Outside a session, a missing or stale stamp re-syncs through `uv` before
-  starting the command, preserving a `dev` stamp. Inside a session, an existing working
-  environment is used as-is without starting `uv`.
+  starting the command, preserving a `dev` stamp or an unstamped environment with `dev` tools
+  (`basedpyright` or `ruff`). Inside a session, an existing working environment is used as-is
+  without starting `uv`.
 - In a session, where `SANDBOX_RUNTIME` or `CLAUDECODE` is set, with no working environment, the
   command runs on the interpreter that started it, after one line on stderr that names the
   environment and `harness install --apply`; on an interpreter older than 3.14 the script exits

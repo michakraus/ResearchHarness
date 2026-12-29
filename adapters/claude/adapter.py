@@ -1211,13 +1211,16 @@ def neutral_source(src):
     return src.parent == neutral.AGENTS or (src.name == "SKILL.md" and src.parent.parent == neutral.SKILLS)
 
 
-def render_source(src: pathlib.Path, data: bytes, tiers: dict[str, str]) -> bytes:
+def render_source(src: pathlib.Path, data: bytes, tiers: dict[str, str] | None) -> bytes:
     """`data`, the bytes of the agent or skill at `src`, with the value of `model:` replaced by its
     model in `tiers`, load_models' table, each `tools:` item by its name in TOOLS, and the
     `cacheTtl:` line indented below a new `experimental:` line; every other byte as it is. A model
     is written bare where MODEL matches it and the source's value is not quoted, else as JSON
-    writes it. A value outside the neutral vocabulary exits 2 (frontmatter.parse_file)."""
+    writes it. When `tiers` is None, frontmatter is still validated and `data` is returned
+    unrewritten. A value outside the neutral vocabulary exits 2 (frontmatter.parse_file)."""
     fm = frontmatter.parse_file(src, data)
+    if tiers is None:
+        return data
     lines = data.decode("utf-8").split("\n")
     key = None
     for i in range(1, lines.index("---", 1)):
@@ -1376,8 +1379,9 @@ def copies(ctx: types.SimpleNamespace, *, require_models: bool = True) -> types.
     [(destination, rendered bytes, mode, label)], and `rules` and `shared` are those of `plan`, which
     OpenCode, oh-my-pi and Antigravity copy; `sources` and `layer` are `claude_sources` and
     `claude_plan`, for the stamp and the extras of `plan`. When `require_models` is false and
-    `models.toml` has no `[claude]` table, `[claude]` models are not loaded and neutral sources are
-    kept unrendered. It exits 2 where `claude_plan` or the model tables (`load_models`) refuse."""
+    `models.toml` has no `[claude]` table, `[claude]` models are not loaded, neutral sources are
+    still validated with `frontmatter.parse_file`, and their bytes are kept unrendered. It exits 2
+    where `claude_plan`, `frontmatter.parse_file`, or the model tables (`load_models`) refuse."""
     root = pathlib.Path.home() / ".claude"
     models = (
         load_models(ctx.models) if require_models or render_profile.read_models(ctx.models).claude else None
@@ -1390,7 +1394,7 @@ def copies(ctx: types.SimpleNamespace, *, require_models: bool = True) -> types.
         files.append(
             (
                 root / dst,
-                render_source(src, data, models) if models is not None and neutral_source(src) else data,
+                render_source(src, data, models) if neutral_source(src) else data,
                 mode,
                 f"~/.claude/{dst}",
             )
@@ -1490,12 +1494,75 @@ def selftest():
         print(f"{'ok ' if ok else 'BAD'}  claude: {label}")
 
     with tempfile.TemporaryDirectory() as tmp:
+        copies_validation_cases(check, pathlib.Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
         layer_cases(check, pathlib.Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         trust_cases(check, pathlib.Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         settings_report_cases(check, pathlib.Path(tmp))
     return total, wrong
+
+
+def copies_validation_cases(check: Callable[[object, str], object], tmp: pathlib.Path) -> None:
+    """`copies(ctx, require_models=False)` without `[claude]` validates neutral sources and keeps
+    valid neutral sources unrendered."""
+    from harness import sources as neutral
+
+    this = sys.modules[__name__]
+    agents_dir = tmp / "agents"
+    skills_dir = tmp / "skills"
+    (skills_dir / "bad").mkdir(parents=True)
+    (skills_dir / "good").mkdir(parents=True)
+    agents_dir.mkdir()
+    bad_skill = skills_dir / "bad" / "SKILL.md"
+    bad_skill.write_text('---\nname: x\ndescription: "d"\nmodel: huge\n---\nbody\n', encoding="utf-8")
+    good_skill = skills_dir / "good" / "SKILL.md"
+    good_bytes = b'---\nname: ok\ndescription: "d"\nmodel: small\n---\nbody\n'
+    good_skill.write_bytes(good_bytes)
+    models = tmp / "models-no-claude.toml"
+    models.write_text(
+        re.sub(r"(?ms)^\[claude\]\n.*?(?=^\[|\Z)", "", (REPO / "examples" / "models.toml").read_text()),
+        encoding="utf-8",
+    )
+    prof = render_profile.load(REPO / "examples" / "profile.toml")
+    ctx = types.SimpleNamespace(profile=prof, models=models)
+
+    def fake_sources(_profile: object) -> list[tuple[pathlib.Path, str]]:
+        return [(tmp, "")]
+
+    def bad_planned(_profile: object, _sources: object) -> list[tuple[str, bytes, int, pathlib.Path]]:
+        return [("skills/bad/SKILL.md", bad_skill.read_bytes(), 0o644, bad_skill)]
+
+    def good_planned(_profile: object, _sources: object) -> list[tuple[str, bytes, int, pathlib.Path]]:
+        return [("skills/good/SKILL.md", good_bytes, 0o644, good_skill)]
+
+    with (
+        mock.patch.object(this, "claude_sources", fake_sources),
+        mock.patch.object(this, "planned_sources", bad_planned),
+        mock.patch.object(neutral, "AGENTS", agents_dir),
+        mock.patch.object(neutral, "SKILLS", skills_dir),
+    ):
+        err: str | None = None
+        try:
+            copies(ctx, require_models=False)
+        except HarnessError as e:
+            err = str(e)
+    check(
+        err is not None and str(bad_skill) in err and "huge" in err,
+        f"copies(require_models=False) without [claude] refuses skill with model: huge: {err!r}",
+    )
+    with (
+        mock.patch.object(this, "claude_sources", fake_sources),
+        mock.patch.object(this, "planned_sources", good_planned),
+        mock.patch.object(neutral, "AGENTS", agents_dir),
+        mock.patch.object(neutral, "SKILLS", skills_dir),
+    ):
+        made = copies(ctx, require_models=False)
+    check(
+        made.shared == [("skills/good/SKILL.md", good_bytes, 0o644)],
+        f"copies(require_models=False) without [claude] keeps valid neutral skill unrendered: {made.shared!r}",
+    )
 
 
 def settings_report_cases(check: Callable[[object, str], object], tmp: pathlib.Path) -> None:
@@ -1623,14 +1690,22 @@ def layer_cases(check, tmp):
         )
     )
 
-    def inproc(base, source, apply=False, templates=None):
+    def inproc(
+        base: pathlib.Path,
+        source: pathlib.Path | None,
+        *,
+        apply: bool = False,
+        templates: Collection[str] | None = None,
+        models: pathlib.Path | None = None,
+    ) -> tuple[int, str]:
         """`harness install` in this process, as `run` does, with `source`, when given, as the one
         source in this repository, which mirrors ~/.claude/, and its `skill-sections/` as the skill
-        sections of OpenCode and oh-my-pi, the example model tables with no
-        council, and `templates`, when given, as CLAUDE_TEMPLATES; (exit status, output)."""
+        sections of OpenCode and oh-my-pi, `models` (or the example model tables with no
+        council), and `templates`, when given, as CLAUDE_TEMPLATES; (exit status, output)."""
         out = io.StringIO()
+        models_arg = str(models) if models is not None else str(cast("pathlib.Path", no_council))
         args = argparse.Namespace(
-            profile=str(base / "profile.toml"), models=str(no_council), apply=apply, force=False
+            profile=str(base / "profile.toml"), models=models_arg, apply=apply, force=False
         )
         with contextlib.ExitStack() as stack:
             stack.enter_context(
@@ -1654,7 +1729,7 @@ def layer_cases(check, tmp):
                         mock.patch.object(
                             frontends.adapter(frontend),
                             "SKILL_SECTIONS",
-                            cast("pathlib.Path", source) / "skill-sections",
+                            source / "skill-sections",
                         )
                     )
             if templates is not None:
@@ -1934,6 +2009,40 @@ def layer_cases(check, tmp):
             ),
             f"{rel} with {lines!r} exits 2, names the file and writes nothing: {code}, {tail(text)}",
         )
+
+    # A non-Claude setup omitting [claude] in models.toml still validates neutral skill frontmatter.
+    base, claude, tree = fresh(["rules/x.md"])
+    profile_path = base / "profile.toml"
+    ptext = profile_path.read_text()
+    head = ptext[: ptext.index("\n[setup]\n")] + "\n"
+    profile_path.write_text(head + '[setup]\nfrontends = ["opencode"]\ncomponents = []\n')
+    no_claude_models = base / "models-no-claude.toml"
+    no_claude_models.write_text(
+        re.sub(
+            r"(?ms)^\[claude\]\n.*?(?=^\[|\Z)",
+            "",
+            re.sub(
+                r"(?ms)^(?:julia|python)-critic = \[$.*?^\]\n",
+                "",
+                (REPO / "examples" / "models.toml").read_text(),
+            ),
+        )
+    )
+    source = base / "claude"
+    bad_skill = source / "skills" / "x" / "SKILL.md"
+    bad_skill.parent.mkdir(parents=True)
+    bad_skill.write_text('---\nname: x\ndescription: "d"\nmodel: huge\n---\nbody\n')
+    code, text = inproc(base, source, apply=True, models=no_claude_models)
+    case(
+        lambda: (
+            refused(code, text)
+            and str(bad_skill) in text
+            and "huge" in text
+            and not (base / "opencode" / "opencode.jsonc").exists()
+        ),
+        f"a non-Claude setup without [claude] still refuses skills/x/SKILL.md with model: huge: "
+        f"{code}, {tail(text)}",
+    )
 
     # A file with no source, in a directory the install writes, is EXTRA; nothing else is.
     base, claude, tree = fresh(["skills/mine/SKILL.md"])

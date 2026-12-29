@@ -73,7 +73,6 @@ def installed_non_claude(home: pathlib.Path) -> bool:
         opencode / "hooks" / "guard",
         omp / "hooks" / "guard",
         home / ".gemini" / "config" / "hooks" / "guard",
-        home / ".config" / "research-harness" / "sandbox",
     )
     return any(path.is_dir() for path in candidates)
 
@@ -480,12 +479,39 @@ def command_cases(check: Callable[[object, str], None], f: Fixture) -> None:
         and f.logged() is None,
         f"a missing hook exits 2 and names `harness install --apply`: {p.stderr!r}",
     )
-    # Non-Claude install without ~/.claude/hooks/worktree.py falls back to this checkout's hook.
+
+
+def fallback_cases(check: Callable[[object, str], None], f: Fixture) -> None:
+    """When `~/.claude/hooks/worktree.py` is absent, a Claude-only install (even with
+    `sandbox/claude.json`) still reports the missing hook, while a non-Claude frontend install
+    falls back to this checkout's `hooks/worktree.py`."""
+    work = str(f.work)
+    claude_sandbox = f.home / ".config" / "research-harness" / "sandbox"
+    claude_sandbox.mkdir(parents=True)
+    (claude_sandbox / "claude.json").write_text("{}\n", encoding="utf-8")
+    try:
+        p = f.run("add", "x", "--apply")
+        check(
+            p.returncode == FAILED
+            and p.stderr.startswith("harness worktree: ")
+            and "harness install --apply" in p.stderr
+            and f.logged() is None,
+            f"a Claude-only install with sandbox/claude.json still reports missing hook: {p.stderr!r}",
+        )
+        p = f.run("add", "x")
+        check(
+            p.returncode == DRY
+            and p.stdout == f"would ask {f.stub} to make the worktree x of the repository at {work}\n",
+            f"a Claude-only install dry run still names ~/.claude/hooks/worktree.py: {p.stdout!r}",
+        )
+    finally:
+        shutil.rmtree(f.home / ".config")
     want_add = (
         f"would ask {REPO / 'hooks' / 'worktree.py'} to make the worktree x of the repository at {work}\n"
     )
     for parts, frontend in (
         ((".config", "opencode", "hooks", "guard"), "opencode"),
+        ((".omp", "agent", "hooks", "guard"), "omp"),
         ((".gemini", "config", "hooks", "guard"), "antigravity"),
     ):
         guard_dir = f.home.joinpath(*parts)
@@ -959,6 +985,7 @@ def selftest() -> tuple[int, int]:
     with tempfile.TemporaryDirectory() as name:
         tmp = pathlib.Path(name).resolve()
         command_cases(check, Fixture(tmp / "command"))
+        fallback_cases(check, Fixture(tmp / "fallback"))
         argument_cases(check, Fixture(tmp / "argument"))
         signal_cases(check, Fixture(tmp / "signal"))
         timeout_cases(check, Fixture(tmp / "timeout"))
