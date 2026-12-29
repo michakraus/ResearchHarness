@@ -11,9 +11,9 @@
 #              every other hit is information; without a verdict of ast-grep, no verdict
 #   format     JuliaFormatter, with the package's .JuliaFormatter.toml, on the same .jl files; a file
 #              that does not parse fails
-#   dispatch   dispatch-delta.jl <package> <base>: a new ambiguity, piracy, abstract field or stale
-#              explicit import fails;
-#              added methods, new JET reports and dependency drift are information
+#   dispatch   dispatch-delta.jl <package> <base>: a new ambiguity, piracy, abstract field, stale
+#              explicit import or undocumented public name fails; added methods, new JET reports,
+#              uses of removed names and dependency drift are information
 #   doctests   run-tests.jl <package> doctests, where the range changes a file under src/, ext/ or
 #              docs/, or README.md, and test/quality/doctests.jl exists; else information
 #   tests      run-tests.jl <package> affected: the test files the diff reaches, and test/quality/

@@ -117,7 +117,8 @@ its report to `gate.md`. The cheap steps come first, and `--quick` runs only the
 2. **`format`**: JuliaFormatter on the `.jl` files that the range adds or changes. A file that does
    not parse fails.
 3. **`dispatch`**: `dispatch-delta.jl` against the base: new ambiguities, piracies, abstract
-   fields and stale explicit imports fail.
+   fields, stale explicit imports and undocumented public names fail; uses of removed names are
+   information.
 4. **`doctests`**: the test group `doctests`, where the range changes a file under `src/`, `ext/`
    or `docs/`, or `README.md`, and the package has `test/quality/doctests.jl`.
 5. **`tests`**: the test files that the diff reaches, with `run-tests.jl affected`, and the quality
