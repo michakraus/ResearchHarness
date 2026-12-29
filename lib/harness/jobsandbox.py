@@ -2911,7 +2911,7 @@ def shim_start_cases(case: Case, sb: pathlib.Path, home: pathlib.Path, dirs: Use
 def shim_cases(case: Case) -> None:
     """The `ps` shim, run as a program: `-o state= -p N` prints `S` and exits 0 for a live process,
     and exits 1 silently for one that is gone; `-o rss=,%cpu= -p N` exits 1 silently; each other
-    form of the arguments, and an N that is not digits, exits 2 with one line on stderr."""
+    form of the arguments, and an N that is not positive digits, exits 2 with one line on stderr."""
 
     def shim(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -2969,12 +2969,16 @@ def shim_cases(case: Case) -> None:
         ("-p", me, "-p", me),
         ("-ax", "-o", "state=", me),
         ("-o", "state=", "-p", ""),
+        ("-o", "state=", "-p", "0"),
+        ("-o", "state=", "-p", "000"),
+        ("-p", "0", "-o", "state="),
         ("-o", "state=", "-p", "12a"),
         ("-o", "state=", "-p", "-1"),
         ("-o", "state=", "-p", "+5"),
         ("-o", "state=", "-p", " 5"),
         ("-o", "state=", "-p", "1 2"),
         ("-o", "state=", "-p", "1,2"),
+        ("-o", "rss=,%cpu=", "-p", "0"),
         ("-o", "rss=,%cpu=", "-p", "x"),
     ):
         p = shim(*args)

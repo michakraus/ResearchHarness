@@ -48,8 +48,9 @@ args = parser.parse_args()
 
 root = os.path.expanduser("~/.claude/projects")
 paths = glob.glob(f"{root}/**/*.jsonl", recursive=True)
-newest = max(os.path.getmtime(p) for p in paths)
-paths = [p for p in paths if os.path.getmtime(p) >= newest - args.days * 86400]
+if paths:
+    newest = max(pathlib.Path(p).stat().st_mtime for p in paths)
+    paths = [p for p in paths if pathlib.Path(p).stat().st_mtime >= newest - args.days * 86400]
 
 BANDS = [(0, 50_000), (50_000, 100_000), (100_000, 200_000), (200_000, 400_000), (400_000, 10**9)]
 band_calls = defaultdict(int)
@@ -88,7 +89,7 @@ def program(command):
 
 
 for path in paths:
-    subagent = "subagents" in path
+    subagent = "subagents" in pathlib.Path(path).relative_to(root).parts
     write_price = 1.25 if subagent else 2.0
     calls = []  # usage per API call, in order
     results = []  # (call index at the time, tool group, chars)
@@ -191,13 +192,15 @@ print(f"{transcripts} transcripts over the last {args.days:g} days, {compactions
 
 total_calls = sum(band_calls.values())
 total_cost = sum(band_cost.values())
+calls_denom = total_calls or 1
+cost_denom = total_cost or 1.0
 print(f"{'context per call':<20}{'calls':>8}{'share':>8}{'input cost':>14}{'share':>8}")
 for band in BANDS:
     low, high = band
     label = f"{low // 1000}k-{high // 1000}k" if high < 10**9 else f"{low // 1000}k+"
     n, cost = band_calls[band], band_cost[band]
-    print(f"{label:<20}{n:>8}{n / total_calls:>8.1%}{cost / 1e6:>12.1f}M{cost / total_cost:>8.1%}")
-print(", ".join(f"{kind} {cost / total_cost:.1%}" for kind, cost in sorted(kind_cost.items())))
+    print(f"{label:<20}{n:>8}{n / calls_denom:>8.1%}{cost / 1e6:>12.1f}M{cost / cost_denom:>8.1%}")
+print(", ".join(f"{kind} {cost / cost_denom:.1%}" for kind, cost in sorted(kind_cost.items())))
 
 total_carried = sum(v for g, v in tool_carried.items() if not g.startswith("Bash: "))
 
@@ -205,9 +208,10 @@ total_carried = sum(v for g, v in tool_carried.items() if not g.startswith("Bash
 def table(title, groups):
     print(f"\n{title:<28}{'results':>8}{'Mchars':>9}{'max kchars':>12}{'carried':>10}{'share':>8}")
     for group in sorted(groups, key=lambda g: -tool_carried[g])[:12]:
+        share = tool_carried[group] / total_carried if total_carried else 0.0
         print(
             f"{group:<28}{tool_n[group]:>8}{tool_chars[group] / 1e6:>9.2f}{tool_max[group] / 1e3:>12.1f}"
-            f"{tool_carried[group] / 1e6:>9.1f}M{tool_carried[group] / total_carried:>8.1%}"
+            f"{tool_carried[group] / 1e6:>9.1f}M{share:>8.1%}"
         )
 
 
