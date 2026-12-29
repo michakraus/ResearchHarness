@@ -549,9 +549,10 @@ repository's owner, reads the owner's store file, else `default.store`, and runs
 `GH_TOKEN` set and `GITHUB_TOKEN` removed. Where `AGENTBOX_GITHUB_TOKENS` is set, as `agentbox`
 sets it, the wrapper reads no store file: it takes the token of the owner's item there, the owner
 compared without case, else that of the item `default`, else none. With no token, or for a host
-other than `github.com`, it removes both and sets `GH_CONFIG_DIR` to an empty directory, so gh
-reads no stored login. It refuses a command, and runs nothing, where an argument that gh may read
-as `-R`, but that the wrapper cannot read as `-R` with certainty, names another owner or host.
+other than `github.com`, it removes both variables as well as `GH_ENTERPRISE_TOKEN` and
+`GITHUB_ENTERPRISE_TOKEN`, and sets `GH_CONFIG_DIR` to an empty directory so gh reads no stored
+login. It refuses a command, and runs nothing, where an argument that gh may read as `-R`, but
+that the wrapper cannot read as `-R` with certainty, names another owner or host.
 
 **glab and gh under `agentbox`.** The launcher exports `GIT_TERMINAL_PROMPT=0`, and
 `GLAB_CONFIG_DIR` and `GH_CONFIG_DIR`, the empty directories `glab` and `gh` of the run directory,
