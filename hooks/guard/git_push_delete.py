@@ -25,9 +25,9 @@ from .git_writes import (
     is_git,
     located,
     may_be_unknown,
+    push_option_width,
     subcommand,
     unread_write,
-    valued,
 )
 from .shell import Tokens, joined, readings
 
@@ -64,27 +64,31 @@ def pushed(words: list[str], directory: str | None = None, *, configured_before:
 
 
 def deletions(words: list[str]) -> list[str | None]:
-    """For each index `start` of the part `words`, and for its end, the first refspec after the
-    remote of `git push <words[start:]>` whose source is empty, or None. A word is the remote or a
-    refspec when it is no option and, unless it starts the arguments, the word before it takes no
-    value (`git_writes.positional`), so one pass from the end finds them for every start, in a time
-    linear in the part, however many `git` calls share its end."""
+    """For each possible argument start, find the first empty-source refspec after the remote.
+
+    Compute each suffix once, using the same option widths as `git_writes.push_arguments`.
+    A value is skipped with its option, so it cannot change how the next word is parsed.
+    """
     size = len(words)
-    inner = [
-        index > 0 and not word.startswith("-") and not valued(words[index - 1])
-        for index, word in enumerate(words)
-    ]
-    following: list[int | None] = [None] * (size + 2)
-    refspecs: list[str | None] = [None] * (size + 2)
+    # The first candidate in each suffix, with and without a remote already consumed.
+    with_remote: list[str | None] = [None] * (size + 2)
+    needs_remote: list[str | None] = [None] * (size + 2)
+    literal = after_literal = None
     for index in range(size - 1, -1, -1):
-        following[index] = index if inner[index] else following[index + 1]
-        deletes = inner[index] and words[index].lstrip("+").startswith(":")
-        refspecs[index] = words[index] if deletes else refspecs[index + 1]
-    found: list[str | None] = []
-    for start in range(size + 1):
-        remote = start if start < size and not words[start].startswith("-") else following[start + 1]
-        found.append(None if remote is None else refspecs[remote + 1])
-    return found
+        word = words[index]
+        width = push_option_width(word)
+        candidate = word if word.lstrip("+").startswith(":") else None
+        if word == "--":
+            with_remote[index], needs_remote[index] = literal, after_literal
+        elif width:
+            with_remote[index] = with_remote[index + width]
+            needs_remote[index] = needs_remote[index + width]
+        else:
+            with_remote[index] = candidate or with_remote[index + 1]
+            needs_remote[index] = with_remote[index + 1]
+        # In the suffix after `--`, every word is positional.
+        literal, after_literal = candidate or literal, literal
+    return needs_remote[: size + 1]
 
 
 def verdict_of(tokens: Tokens, cwd: str | None = None) -> Verdict:

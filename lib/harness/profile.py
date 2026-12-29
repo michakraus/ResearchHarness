@@ -739,8 +739,8 @@ def tables(path: pathlib.Path, prefix: str, data: Mapping[str, object]) -> Model
 
 def council(path: pathlib.Path, where: str, seats: object) -> tuple[Seat, ...]:
     """The seats of the council `where`, `seats`, of the model tables at `path`: a list of one to
-    eight tables {name, model}, each a string that is not blank, at most one of them with
-    `verify = true`; any other value exits 2."""
+    eight tables {name, model}, each a string that is not blank. A name is one filename component,
+    and at most one seat has `verify = true`; any other value exits 2."""
     if not (
         isinstance(seats, list)
         and all(
@@ -761,9 +761,14 @@ def council(path: pathlib.Path, where: str, seats: object) -> tuple[Seat, ...]:
         for key, v in (("name", name), ("model", model)):
             if not isinstance(v, str) or not v.strip():
                 raise HarnessError(f"{path}: the seat {key} {v!r} of {where} is not a string")
+        name = cast("str", name)
+        if name in {".", ".."} or any(c in name for c in "/\\\0"):
+            raise HarnessError(
+                f"{path}: the seat name {name!r} of {where} must be a single filename component"
+            )
         if not isinstance(verify, bool):
             raise HarnessError(f"{path}: `verify` of the seat {name!r} of {where} is not true or false")
-        out.append(Seat(cast("str", name), cast("str", model), verify))
+        out.append(Seat(name, cast("str", model), verify))
     if sum(s.verify for s in out) > 1:
         raise HarnessError(f"{path}: more than one seat of {where} has `verify = true`")
     return tuple(out)
@@ -961,8 +966,12 @@ def render_data(obj: Any, profile: Profile | Context) -> Any:
 def render_file(path: str | os.PathLike[str], profile: Profile | Context) -> str:
     """A template rendered as text, so its bytes stay; parsed and re-serialised only for a
     `.json` that holds a list placeholder, which needs the structure."""
+    return render_template(path, pathlib.Path(path).read_text(), profile)
+
+
+def render_template(path: str | os.PathLike[str], text: str, profile: Profile | Context) -> str:
+    """Render already-read template text, using its path for the format and diagnostics."""
     given = rendering(profile)
-    text = pathlib.Path(path).read_text()
     lists = [n for n in PLACEHOLDER.findall(text) if isinstance(given.get(n), list)]
     try:
         if lists and pathlib.Path(path).suffix == ".json":
@@ -2685,6 +2694,23 @@ def models_schema_cases() -> tuple[int, int]:
                 refused(got, "models.toml", key, kind)
                 and (kind is not None or re.search(r"\bno (table|sub-table|tier)\b", str(got)) is not None),
                 f"{label} is refused, naming the file and {key} -> {got}",
+            )
+        for table, name in (
+            ("councils", "../seat"),
+            ("opencode.councils", "/seat"),
+            ("omp.councils", "nested/seat"),
+            ("councils", r"nested\seat"),
+            ("councils", "."),
+            ("councils", ".."),
+            ("councils", "seat\0"),
+        ):
+            key = f"{table}.judge"
+            got = models_loaded(
+                claude + f'[{table}]\njudge = [{{ name = {json.dumps(name)}, model = "m" }}]\n'
+            )
+            check(
+                refused(got, "models.toml", key, "single filename component") and repr(name) in str(got),
+                f"{key} rejects seat name {name!r}, naming the file, council and invalid name -> {got}",
             )
         got = models_loaded(claude.replace("small", "haiku") + 'huge = "x"\n')
         check(

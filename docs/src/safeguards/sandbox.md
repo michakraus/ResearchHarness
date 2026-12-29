@@ -358,11 +358,21 @@ writes the depot whose packages `julia-update`'s `Pkg.update()` precompiles and 
 network open, so the two jobs are one trust domain: code that a session plants in the depot
 through Kaimon's `ex` reaches the network at the next update.
 
-The profile leaves open the other Mach services, which Metal needs, every write inside
-`~/Research` outside the denied repository parts, and the rename of a directory above a denied
-part, which moves the part out of the denied path. The writes inside `~/Research` include
-`~/Research/.claude/hooks`, `skills` and `settings.json`, which the session sandbox denies: through
-Kaimon's `ex`, code can write a hook that a later session runs outside every sandbox.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:95ec2ae9ee747f98178357d78a0c498055baf662bb68112fde5d6dd5d12e6b83 -->
+
+The profile leaves open the other Mach services, which Metal needs. It denies changes to the
+`.git` entry itself without denying ordinary writes such as changes to the index. Seatbelt denies
+renaming or removing directories at and below `~/Research`, since any of them can contain protected
+Git metadata. A confined job can still create directories and rename ordinary files. Use an
+unconfined process for directory moves and removals under `~/Research`.
+
+The remaining writes inside `~/Research` include `~/Research/.claude/hooks`, `skills` and
+`settings.json`, which the session sandbox denies: through Kaimon's `ex`, code can write a hook
+that a later session runs outside every sandbox.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 The exec of the setuid `/bin/ps` fails under the profile, and Kaimon reads a failed
 `ps -o state= -p PID` as a dead session, so the shims directory holds a `ps` of the harness that
@@ -375,8 +385,11 @@ under its own profile from the same file. For every other MCP server, no profile
 `~/.local/bin/jobbox <job>`, which runs `bwrap` with the arguments that `harness setup` renders
 from the same `sandbox/daemon.toml` into `~/.config/research-harness/sandbox/<job>.bwrap`. The
 job gets new namespaces of every kind but the network (`--unshare-all --share-net`), ends with
-the unit (`--die-with-parent`), and sees a new `/proc`, a new empty `/tmp`, the host's `/dev`,
-`/sys` read-only, the system paths of `linux_read` read-only, and an empty home. In that home only
+the unit (`--die-with-parent`), and sees a new `/proc`, a new empty `/tmp`, a private `/dev` with
+its own pseudo-terminals (`--dev /dev`), `/sys` read-only, the system paths of `linux_read`
+read-only, and an empty home. Kaimon gets individual CUDA and ROCm compute device nodes that
+exist when its arguments are rendered. Rerender the argument files and restart the running jobs
+to apply device mount changes. In that home only
 the job's `~/` paths are bound: Kaimon reads and writes `~/Research`, the depot and its own
 directories, as on macOS, and the same write denies are bound read-only. `jobbox` also binds
 `.git/hooks`, `.git/config` and `.githooks` read-only in each repository that it finds at most
@@ -408,8 +421,7 @@ included.
 AppArmor setting `kernel.apparmor_restrict_unprivileged_userns`; no job then starts unconfined.
 The arguments leave open the network, every abstract Unix socket of the host's network
 namespace, such as an X server's `@/tmp/.X11-unix/X0`, through which a client can type into any
-window of the user, the host's terminals in `/dev/pts`, which `--dev-bind /dev /dev` shows the
-job (not measured on Linux), every write inside `~/Research` outside the bound repository parts,
+window of the user, every write inside `~/Research` outside the bound repository parts,
 the parts of a repository cloned after the job's start, a `.githooks` that did not exist at the
 start, the `.git` file of a worktree, which the job can point at a git directory with hooks of
 its own, and the hooks and the configuration of a submodule in `.git/modules/<name>`, which get

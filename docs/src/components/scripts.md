@@ -246,11 +246,13 @@ under `<out-dir>`. `--quick` runs the first four only, the title of the report s
    a limit of 60 s, on the `.jl` files that this range adds or changes. The step fails when a stage
    fails or a hit of severity `error` holds a line that the range adds. A hit of severity `error`
    on other lines, and one of severity `warning` or `hint`, is information in the detail. The step
-   gives no verdict, unless a stage fails, where `ast-grep` is not on the `PATH`, cannot start,
-   finds no `sgconfig.yml`, applies no rule, fails or runs out of time, where its output is not one
-   JSON object per line, and where a `.jl` file of the range has an uncommitted change, because
+   gives no verdict, unless a stage fails, where `ast-grep` has no
+   [trusted configuration](githooks.md#pre-commit-pre-commit-jl-and-pre-commit-test-jl), is not on
+   the `PATH`, cannot start, applies no rule, fails, runs out of time, or gives output that is not
+   one JSON object per line. It also gives no verdict if a `.jl` file of the range has an uncommitted change, because
    ast-grep reads the file on disk and the verdict is on `HEAD`. A range with no `.jl` file runs no
    ast-grep, and the two stages decide.
+
 2. `format`: JuliaFormatter on the same `.jl` files. A renamed file is in the list under its new
    path, as in the `static` job of CI. A file that JuliaFormatter would change, that it cannot
    parse, or that is not on disk fails the step, and the detail names it.
@@ -938,13 +940,18 @@ runs the first `gh` on the `PATH` that is an executable file, whose resolved fil
 wrapper, and whose bytes are not the wrapper's, with the same arguments, and exits with its
 status. A host other than `github.com` gets no token: in `--hostname` in any argument, also after
 a `--`, in a non-empty `GH_HOST`, in the command's own argument, in `-R` or in `GH_REPO`; an
-`origin` of another host names no owner. With no token it removes `GH_TOKEN` and `GITHUB_TOKEN`
-and sets `GH_CONFIG_DIR` to a new empty directory, so gh reads no stored login either, and removes
-the directory when gh ends. With a token, the caller's `GH_CONFIG_DIR` stays. A host other than
-`github.com` in `--hostname` or `GH_HOST` comes first: the wrapper then reads no owner and refuses
-nothing.
+`origin` of another host names no owner. With no token it removes `GH_TOKEN`, `GITHUB_TOKEN`,
+`GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` and sets `GH_CONFIG_DIR` to a new empty
+directory, so gh reads no stored login either, and removes the directory when gh ends. With a
+token, the caller's `GH_CONFIG_DIR` stays. A host other than `github.com` in `--hostname` or
+`GH_HOST` skips owner selection and its repository ambiguity check.
 
-It exits with status 2 and one line on stderr, and runs nothing, on the refusal above, on a store
+Absolute `gh api` endpoints must use HTTPS on `github.com`, `api.github.com`, or
+`uploads.github.com`, with the default port or explicit port 443 and no credentials in the
+URL authority. The wrapper refuses other absolute endpoints before looking up a token or
+starting gh. Relative endpoints continue to use the normal token selection.
+
+It exits with status 2 and one line on stderr, and runs nothing, on either refusal above, on a store
 file that it cannot read or whose line holds no password, on an item of `AGENTBOX_GITHUB_TOKENS`
 that is not `<owner>=<token>` with both not empty, with a line that names the variable and no
 value, and when the `PATH` holds no gh but the wrapper. It uses the standard library only, and

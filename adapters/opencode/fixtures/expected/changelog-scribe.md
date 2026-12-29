@@ -1,7 +1,7 @@
 ---
 description: "Draft the CHANGELOG.md entry for a change."
 mode: subagent
-model: provider-b/small-model
+model: "provider-b/small-model"
 permission:
   edit:
     "*": deny

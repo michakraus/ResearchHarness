@@ -310,6 +310,12 @@ def entries(path: str) -> tuple[str, ...]:
 
 
 @functools.cache
+def physical_path(path: str, *, allow_missing: bool = False) -> str:
+    """Resolve all symlinks in order, raising on errors except missing names when allowed."""
+    return os.path.realpath(path, strict=os.path.ALLOW_MISSING if allow_missing else True)
+
+
+@functools.cache
 def is_directory(path: str) -> bool:
     """Whether `path` names a directory, a symbolic link followed, asked once per process."""
     return Path(path).is_dir()

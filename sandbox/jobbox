@@ -15,6 +15,8 @@
 # the other starts, could swap a part for a link after jobbox checks it.
 # A repository cloned after the start, a .githooks made after it, a worktree, whose .git is a
 # file, and a submodule's git directory, R/.git/modules/<name>, get no bind.
+# Writable ancestors of these parts and of the static write denies are bound onto themselves,
+# so the job cannot move a protected path by renaming a directory above its read-only bind.
 #
 # bwrap follows a symbolic link in the source of a bind and in its destination, and each job
 # writes directories below the home that hold the sources of the other job's binds. jobbox
@@ -23,7 +25,9 @@
 # dangling one too, or whose physical path is not the physical path of its anchor and the same
 # rest. The anchor of a source is the entry of the home that it lies below, such as ~/.julia or
 # ~/Research; it may be a link, which is resolved once, and the binds keep the paths below the
-# home. A check before the mount does not hold against a job that runs: the arguments of each job
+# home. Overlapping sources with different mappings into the sandbox are refused if either
+# bind is writable: a read-only bind or a pin cannot protect files through a separate alias.
+# A check before the mount does not hold against a job that runs: the arguments of each job
 # bind onto itself each path that it writes on the way to a source of the other job's binds (the
 # pins of jobsandbox.py), so that it cannot rename or remove that path while it runs.
 #
@@ -76,23 +80,77 @@ checked() {
         fail "the bind source $1 has the physical path '$real', not the one below $anchor"
 }
 
-# The program and its arguments are "$@"; each new argument goes after them, and the loop at the
-# end moves them behind `--`.
-count=$#
-source=no
+# Collect parent directories below the home. The home itself is the job's tmpfs.
+parents() {
+    parent=${1%/*}
+    while [ "$parent" != "${parent#"$home"/}" ]; do
+        pins="$pins
+$parent"
+        parent=${parent%/*}
+    done
+}
+
+# aligned <logical path> <physical path> <other logical path> <other physical path>:
+# When the first source is at or below the other one, the logical paths must have the same
+# relation, including the suffix. This permits overlays and pins on the same sandbox path.
+aligned() {
+    case "$2" in
+        "$4") [ "$1" = "$3" ] ;;
+        "${4%/}"/*) [ "$1" = "${3%/}/${2#"${4%/}"/}" ] ;;
+        *) return 0 ;;
+    esac
+}
+
+# Store existing sources as pairs of lines so spaces and shell pattern characters are literal.
+nl='
+'
+reads=
+writes=
+check_alias() {
+    [ -e "$2" ] || return 0
+    # Preserve trailing newlines long enough to reject paths that cannot fit in the list.
+    physical=$(realpath -e -- "$2" 2>/dev/null && printf .) ||
+        fail "cannot resolve the bind source $2"
+    physical=${physical%"$nl."}
+    case "$physical" in
+        *"$nl"*) fail "the physical path of bind source $2 contains a newline" ;;
+    esac
+    candidates=$writes
+    case "$1" in
+        --bind | --bind-try) candidates=$candidates${reads:+${candidates:+"$nl"}$reads} ;;
+    esac
+    while IFS= read -r other && IFS= read -r other_physical; do
+        if ! aligned "$2" "$physical" "$other" "$other_physical" ||
+           ! aligned "$other" "$other_physical" "$2" "$physical"; then
+            fail "bind sources $2 and $other overlap through a writable alias"
+        fi
+    done <<EOF
+$candidates
+EOF
+    case "$1" in
+        --bind | --bind-try) writes=${writes:+$writes"$nl"}$2$nl$physical ;;
+        *) reads=${reads:+$reads"$nl"}$2$nl$physical ;;
+    esac
+}
+
+pins=
+source=
 sees=no
 while IFS= read -r line || [ -n "$line" ]; do
-    if [ "$source" = yes ]; then
+    if [ -n "$source" ]; then
         checked "$line"
+        check_alias "$source" "$line"
         [ "$line" != "$research" ] || sees=yes
+        case "$source:$line" in
+            --ro-bind:"$home"/*) parents "$line" ;;
+        esac
+        source=
+    else
+        case "$line" in
+            --bind | --bind-try | --ro-bind | --ro-bind-try) source=$line ;;
+        esac
     fi
-    case "$line" in
-        --bind | --bind-try | --ro-bind | --ro-bind-try) source=yes ;;
-        *) source=no ;;
-    esac
-    set -- "$@" "$line"
 done <"$file"
-set -- "$@" --chdir "$PWD"
 
 # A .git directory at most five levels below ~/Research is a repository at most four levels below
 # it. find follows ~/Research itself when it is a link (-H), and no link below it; it does not
@@ -103,12 +161,52 @@ if [ "$sees" = yes ]; then
 fi
 while IFS= read -r git; do
     case "$git" in
+        "$research"/.git | "$research"/*/.git) parents "$git/config" ;;
+    esac
+done <<EOF
+$repositories
+EOF
+pins=$(LC_ALL=C sort -u <<EOF
+$pins
+EOF
+)
+
+# The program and its arguments are "$@"; each new argument goes after them, and the loop at the
+# end moves them behind `--`. Insert pins immediately after each covering write bind, parents
+# first. A later write bind reestablishes pins it covers; later read-only mounts and files
+# written back still take precedence.
+count=$#
+while IFS= read -r line || [ -n "$line" ]; do
+    set -- "$@" "$line"
+    case "$line" in
+        --bind | --bind-try)
+            IFS= read -r src || fail "incomplete bind in $file"
+            IFS= read -r dest || [ -n "$dest" ] || fail "incomplete bind in $file"
+            set -- "$@" "$src" "$dest"
+            while IFS= read -r pin; do
+                case "$pin" in
+                    "$dest"/*)
+                        checked "$pin"
+                        set -- "$@" --bind "$pin" "$pin"
+                        ;;
+                esac
+            done <<EOF
+$pins
+EOF
+            ;;
+    esac
+done <"$file"
+set -- "$@" --chdir "$PWD"
+
+while IFS= read -r git; do
+    case "$git" in
         "$research"/.git | "$research"/*/.git) ;;
         *) continue ;;
     esac
     repository=${git%/.git}
     for part in .git/hooks .git/config .githooks; do
         checked "$repository/$part"
+        check_alias --ro-bind-try "$repository/$part"
         set -- "$@" --ro-bind-try "$repository/$part" "$repository/$part"
     done
 done <<EOF

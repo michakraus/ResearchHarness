@@ -7,11 +7,11 @@ bash and zsh run the words that the check read; any other text that it would all
 reads the state of the repository with `git` in the call's working directory, the payload's
 `cwd`.
 
-  * **`git worktree remove --force <path>`**, or `-f`, given once: allow when the path, resolved
-    without following its last name, lies below `~/Research/.worktrees/`, a remote-tracking ref
+  * **`git worktree remove --force <path>`**, or `-f`, given once: allow when the path identifies
+    a registered linked worktree below `~/Research/.worktrees/`, a remote-tracking ref
     contains the worktree's HEAD (`git for-each-ref --contains HEAD refs/remotes`), and no tracked
-    file is modified or staged (`git status --porcelain --untracked-files=no`). Untracked and
-    ignored files may go. Otherwise ask, with a reason that names what would be lost. A ref that
+    file is modified or staged (`git status --porcelain --untracked-files=no`). Index flags that
+    can hide tracked changes require approval. Untracked and ignored files may go. A ref that
     contains HEAD holds every commit of HEAD; `origin/main` is one, so a HEAD that `origin/main`
     contains needs no test of its own.
   * **`git cherry-pick`**, with any arguments: allow when the working directory lies below
@@ -80,13 +80,15 @@ rule for these forms and the check answers both ways.
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Iterator
-from pathlib import PurePosixPath
+from os import fsdecode
+from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, strongest
 from .gh_api_writes import own_organisations
-from .paths import Place, place
-from .rm_scope import TAKES_VALUE, WORKTREES, below, expand, resolve
+from .paths import Place, is_directory, physical_path, place
+from .rm_scope import GLOB, TAKES_VALUE, WORKTREES, below, expand
 from .sandbox_lift import PLAIN
 from .shell import Tokens, command_word, joined, parts, program, readings, unredirected
 
@@ -360,13 +362,12 @@ def git(directory: str, *arguments: str) -> str | None:
         result = subprocess.run(
             [executable, "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", directory, *arguments],
             capture_output=True,
-            text=True,
             timeout=TIMEOUT,
             check=False,
         )
     except OSError, subprocess.TimeoutExpired:
         return None
-    return result.stdout if result.returncode == 0 else None
+    return fsdecode(result.stdout) if result.returncode == 0 else None
 
 
 ALIASES: dict[tuple[str, str], bool] = {}
@@ -424,21 +425,69 @@ def own_origin(directory: str) -> bool:
     return all(found is not None and found.group(1).lower() in own_organisations() for found in owners)
 
 
+def registered_removal(cwd: str, operand: str, path: str) -> bool:
+    """Check that both of Git's lookup modes can select only the directory we inspected."""
+    listing = git(cwd, "worktree", "list", "--porcelain", "-z")
+    if not listing or not listing.endswith("\0\0"):
+        return False
+    paths = [
+        field.removeprefix("worktree ") for field in listing.split("\0") if field.startswith("worktree ")
+    ]
+    # The first entry is the main worktree. Require a single registration with a canonical path.
+    if path not in paths[1:] or paths.count(path) != 1:
+        return False
+    # Git tries a suffix of the registered path before resolving the operand. Account for
+    # case-insensitive matching and reject alternative registrations for the same physical path.
+    folded_operand = operand.casefold()
+    folded_path = path.casefold()
+    for other in paths:
+        if other == path:
+            continue
+        name = other.casefold()
+        if not Path(other).is_absolute() or name == folded_operand or name.endswith("/" + folded_operand):
+            return False
+        physical = physical_path(other, allow_missing=True)
+        if physical.casefold() == folded_path:
+            return False
+    return True
+
+
 def worktree_path(arguments: list[str], cwd: str) -> str | None:
-    """The path text of the worktree of `git worktree remove <arguments>`, or None: anything but one
-    force flag and one path below `~/Research/.worktrees/`. The path is resolved against `cwd`
-    without following its last name, as `rm_scope.resolve` does."""
+    """The physical path selected by a single force flag and literal worktree operand, or None."""
     forces = [word for word in arguments if word in ("--force", "-f")]
     operands = [word for word in arguments if not word.startswith("-")]
     if len(forces) != 1 or len(operands) != 1 or len(forces) + len(operands) != len(arguments):
         return None
-    found = resolve(operands[0], place(cwd, "real"))
-    return found.text() if found is not None and in_worktree(found) else None
+    operand = operands[0]
+    # The shell readings do not preserve whether a tilde or glob was quoted.
+    if (
+        not (cwd.startswith("/") and operand)
+        or operand.startswith("~")
+        or not (GLOB | EXPANSIONS).isdisjoint(operand)
+    ):
+        return None
+    try:
+        # Git on macOS can precompose non-ASCII operands and repository-relative prefixes.
+        if sys.platform == "darwin" and (
+            not operand.isascii() or (not operand.startswith("/") and not physical_path(cwd).isascii())
+        ):
+            return None
+        # Keep the original components until resolution, including any symlink before a "..".
+        absolute = operand if operand.startswith("/") else f"{cwd}/{operand}"
+        path = physical_path(absolute)
+        root = Path(*WORKTREES)
+        found = Path(path)
+        if found == root or not found.is_relative_to(root) or not is_directory(path):
+            return None
+        return path if registered_removal(cwd, operand, path) else None
+    except OSError, ValueError:
+        return None
 
 
 def loss(path: str) -> str | None:
     """What a forced removal of the worktree `path` loses, as the reason to ask, or None: commits of
-    HEAD on no remote-tracking ref, and tracked files that are modified or staged."""
+    HEAD on no remote-tracking ref, tracked files that are modified or staged, or index flags
+    that can hide tracked changes."""
     head = git(path, "rev-parse", "--verify", "HEAD")
     containing = git(path, "for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/remotes")
     status = git(path, "status", "--porcelain", "--untracked-files=no")
@@ -457,6 +506,16 @@ def loss(path: str) -> str | None:
             f"The forced removal would lose changes to tracked files of `{path}`: {named}. Commit or "
             "discard them first."
         )
+    # -v lowercases assume-unchanged tags; S marks skip-worktree. Disable sparse checkout for
+    # this read so Git reports the stored flags, and quote paths to keep one entry per line.
+    entries = git(path, "-c", "core.sparseCheckout=false", "-c", "core.quotePath=true", "ls-files", "-v")
+    if entries is None:
+        return f"The check cannot read the index flags of the worktree `{path}`."
+    if any(line[:1].islower() or line.startswith("S ") for line in entries.splitlines()):
+        return (
+            f"The index of `{path}` has assume-unchanged or skip-worktree entries, so the check "
+            "cannot rule out changes to tracked files."
+        )
     return None
 
 
@@ -467,7 +526,7 @@ def worktree_remove(arguments: list[str], cwd: str) -> Verdict:
         return Verdict(
             "ask",
             "The check allows `git worktree remove` only with one `--force` or `-f` and one path "
-            "below `~/Research/.worktrees/`.",
+            "that identifies a registered linked worktree below `~/Research/.worktrees/`.",
         )
     reason = loss(path)
     if reason is not None:
@@ -552,13 +611,9 @@ def repository_of(words: list[str], directory: str | None) -> str | None:
 
 
 def positional(arguments: list[str]) -> list[str]:
-    """The arguments of a `git push` that are neither an option nor the value of one (`valued`):
+    """The arguments of a `git push` that are neither an option nor the value of one:
     the remote and the refspecs."""
-    return [
-        argument
-        for index, argument in enumerate(arguments)
-        if not argument.startswith("-") and (index == 0 or not valued(arguments[index - 1]))
-    ]
+    return push_arguments(arguments)[1]
 
 
 def default_target(arguments: list[str], defaults: frozenset[str]) -> str | None:
@@ -684,19 +739,43 @@ def writes(
             yield "push", index, at + 1
 
 
-def valued(word: str) -> bool:
-    """True when `git push` takes the word after `word` as the value of an option: an option of
-    VALUED or a prefix of one, or a cluster of short options that ends in `-o`."""
+def push_option_width(word: str) -> int:
+    """Zero for a positional word or the `--` delimiter; otherwise the size of the option.
+
+    A required value occupies another word unless attached to the option. Optional values
+    (such as for `--force-with-lease`) must be attached.
+    """
+    if word in ("-", "--") or not word.startswith("-"):
+        return 0
     if word.startswith("--"):
-        return len(word) > len("--") and any(name.startswith(word) for name in VALUED)
-    return SHORT_VALUED.fullmatch(word) is not None
+        return 1 + any(name.startswith(word) for name in VALUED)
+    return 1 + (SHORT_VALUED.fullmatch(word) is not None)
+
+
+def push_arguments(arguments: list[str]) -> tuple[list[str], list[str]]:
+    """Separate options from the remote and refspecs, consuming each option value once."""
+    options: list[str] = []
+    named: list[str] = []
+    index = 0
+    while index < len(arguments):
+        word = arguments[index]
+        if word == "--":
+            named.extend(arguments[index + 1 :])
+            break
+        width = push_option_width(word)
+        if width:
+            options.append(word)
+        else:
+            named.append(word)
+        index += width or 1
+    return options, named
 
 
 def unnamed_target(arguments: list[str]) -> str | None:
     """The argument through which a lease push with `arguments` can reach a branch that it does not
     name, or None: no refspec after the remote (the text "no refspec"), as with `--all` or
     `--mirror`; or a refspec whose target is `HEAD`, `@` or empty, or that holds a glob, a brace,
-    `$` or a backtick. The value of an option, as `valued` finds it, is no refspec."""
+    `$` or a backtick. The value of an option, as `push_arguments` finds it, is no refspec."""
     named = positional(arguments)
     if len(named) < len(("remote", "refspec")):
         return "no refspec"

@@ -798,6 +798,13 @@ def sweep_fixture(f: Fixture) -> dict[str, pathlib.Path]:
     (root / ".claude").mkdir()
     for name in ("old", "dirty", "ahead"):
         aged(repo, trees[name])
+    srt = f.home / ".local" / "bin" / "srt"
+    srt.parent.mkdir(parents=True, exist_ok=True)
+    srt.write_text(
+        '#!/bin/sh\ntest "$1" = --settings && test -f "$2" && test "$3" = -- || exit 2\nshift 3\nexec "$@"\n',
+        encoding="utf-8",
+    )
+    srt.chmod(0o755)
     return trees
 
 

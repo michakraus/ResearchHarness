@@ -105,10 +105,11 @@ and never inside an `until` loop.** **Never background a bare `sleep`**: it buys
 it does not hold the turn either. Do the work that does not depend on the answer, end the turn, and
 name what is still pending. **Never start two waiters for one thing.**
 
-**A wait costs what the waiting context costs.** A sub-agent's prompt cache lives 5 minutes; its
-first call after a longer pause writes the whole context again, $2.5–3.5 at 500–700 k tokens. Keep a wait of more than 5 minutes — a full suite, a docs build, a CI run — in a
-small context, such as a `julia-test-runner` or the dispatcher, and never make a large context wait
-on it.
+**A wait costs what the waiting context costs.** A sub-agent's prompt cache lives 5 minutes, or an
+hour where the agent's definition sets `cacheTtl: 1h`; its first call after the cache expires
+writes the whole context again, $2.5–3.5 at 500–700 k tokens. Keep a wait past the cache lifetime
+— a full suite, a docs build, a CI run — in a small context, such as a `julia-test-runner` or the
+dispatcher, and never make a large context wait on it.
 
 ## `git` and `gh` are the whole command
 

@@ -20,9 +20,12 @@ supplies the discipline that keeps a fix from becoming a second change.
 
 ## Scope — the rule that decides every edit
 
-> **Every edit you make lands inside a hunk the change already touched, or in a line the
-> change itself made wrong. If you are opening a file the diff does not touch, you have stopped
-> fixing this change and started a new one.**
+> **For the fix of a finding, every edit you make lands inside a hunk the change already touched,
+> or in a line the change itself made wrong. If you are opening a file the diff does not touch,
+> you have stopped fixing this change and started a new one.**
+
+An agent whose own definition gives it a part or a branch to build follows that definition for the
+files it may change and for `git switch`. The limits of this skill hold for the fix of a finding.
 
 - Do not improve adjacent code, comments or formatting. Do not refactor what is not broken. Match
   the surrounding style. Every changed line traces to a finding you listed.
@@ -62,7 +65,8 @@ Stop, all of these hard:
 
 - **Two passes maximum.** If a fix produces a new finding and the second pass does not clear it,
   stop and report both states.
-- At the first fix that would require touching a file outside the diff.
+- At the first fix of a finding that would require touching a file outside the diff, unless the
+  agent's own definition gives it a part or a branch to build.
 - When a fix needs a design decision — an API change, a new type parameter, a tolerance. Not yours.
 - If the load test or the named testset goes green→red and an immediate revert does not restore
   it. Report the revert.
@@ -96,14 +100,15 @@ depend on it.
 
 ## Universal prohibitions
 
-Whatever your caller permits you to do with git, these hold:
+For the fix of a finding, whatever your caller permits you to do with git, these hold:
 
-`git stash` · `git checkout` / `switch` / `restore` · `Pkg.test()` · reformat any file you did not
+`git stash` · `git checkout` / `switch` / `restore` (except `git switch` where the agent's own
+definition gives it a part or a branch to build) · `Pkg.test()` · reformat any file you did not
 write · edit a git hook or a workflow (canonical copies are in `Harness/githooks/`) · grant
 yourself an exemption for an unresolved finding.
 
-Your caller's own file states what it may do with `git add`, `git commit`, `git push` and `gh`.
-That list is narrower than this one, never wider.
+Your caller's own file states what it may do with `git add`, `git commit`, `git push`, `git switch`
+and `gh`, and which files a part or a branch may change.
 
 ## Evidence
 

@@ -123,9 +123,8 @@ const PARSER = let built = joinpath(dirname(@__DIR__), "ast-grep", "julia.dylib"
              "julia.dylib")
 end
 
-# A fixture lies under mktempdir(), where no sgconfig.yml of the research tree is above it, so a
-# fixture that the ast-grep stage checks holds this one at its root, with absolute paths.
-const SGCONFIG = "sgconfig.yml" => """
+# The test opts into a config in the fixture home, outside the scanned checkout.
+const SGCONFIG = """
     ruleDirs: [$(repr(RULES))]
     customLanguages:
       julia:
@@ -155,13 +154,18 @@ A fixture package repository with `src/Fixture.jl` holding `source`, `Project.to
 `project` unless that is `nothing`, and the files of `extra` (path => text). With `stage`, each
 file is staged. Returns the repository and its environment.
 """
-function fixture(source; extra = Pair{String,String}[], project = PROJECT, stage = true)
+function fixture(source; extra = Pair{String,String}[], project = PROJECT, stage = true, sgconfig = nothing)
     root = realpath(mktempdir())
     home = joinpath(root, "home")
     repo = joinpath(root, "Fixture")
     mkpath(home)
     mkpath(joinpath(repo, "src"))
     env = environment(home)
+    if sgconfig !== nothing
+        config = joinpath(home, "sgconfig.yml")
+        write(config, sgconfig)
+        env["RESEARCH_HARNESS_AST_GREP_CONFIG"] = config
+    end
     run(setenv(`git init -q -b main $repo`, env))
     write(joinpath(repo, ".JuliaFormatter.toml"), "style = \"sciml\"\n")
     files = [".JuliaFormatter.toml"]
@@ -191,13 +195,13 @@ function capture(cmd, repo, env; input = "")
 end
 
 """
-Run the pre-commit hook on a fixture made by `fixture(source; extra, project)`, with `path` as its
-`PATH` where one is given, and the variables of `vars` set. Returns the hook's exit code and its
-stdout and stderr in one string.
+Run the pre-commit hook on a fixture made by `fixture(source; extra, project, sgconfig)`. Use
+`path` as its `PATH` when given, and set the variables of `vars`. Return the hook's exit code
+and its stdout and stderr in one string.
 """
 function run_hook(source; extra = Pair{String,String}[], path = nothing, project = PROJECT,
-                  vars = Dict{String,String}())
-    repo, env = fixture(source; extra, project)
+                  vars = Dict{String,String}(), sgconfig = nothing)
+    repo, env = fixture(source; extra, project, sgconfig)
     path === nothing || (env["PATH"] = path)
     merge!(env, vars)
     code, out, err = capture(`bash $HOOK`, repo, env)
@@ -209,8 +213,8 @@ Run the pre-commit hook on the second commit of a fixture: the first commit hold
 `src/Fixture.jl` with `before` and the files of `extra`, and the second stages `src/Fixture.jl`
 with `after`. Returns the hook's exit code and its stdout and stderr in one string.
 """
-function second_commit(before, after; extra = [SGCONFIG])
-    repo, env = fixture(before; extra)
+function second_commit(before, after; extra = Pair{String,String}[], sgconfig = SGCONFIG)
+    repo, env = fixture(before; extra, sgconfig)
     run(setenv(`git -C $repo commit -q -m base`, env))
     write(joinpath(repo, "src", "Fixture.jl"), after)
     run(setenv(`git -C $repo add src/Fixture.jl`, env))
@@ -226,7 +230,7 @@ function two_hunks()
     before = replace(CLEAN, "    return" => "    a = 1\n    @show x\n    b = 2\n    return")
     after = replace(before, "    a = 1\n" => "    c = 3\n    a = 1\n",
                     "    b = 2\n" => "    b = 2\n    d = 4\n")
-    repo, env = fixture(before; extra = [SGCONFIG])
+    repo, env = fixture(before; sgconfig = SGCONFIG)
     run(setenv(`git -C $repo commit -q -m base`, env))
     write(joinpath(repo, "src", "Fixture.jl"), after)
     run(setenv(`git -C $repo add src/Fixture.jl`, env))
@@ -240,7 +244,7 @@ start from `CLEAN`, `main` adds `triple` at the end of `src/Fixture.jl`, and `to
 and its environment.
 """
 function merging()
-    repo, env = fixture(CLEAN; extra = [SGCONFIG])
+    repo, env = fixture(CLEAN; sgconfig = SGCONFIG)
     git(args) = run(setenv(`git -C $repo $args`, env))
     git(`commit -q -m base`)
     git(`switch -q -c topic`)
@@ -621,7 +625,7 @@ end
     end
 
     @testset "a new file with an ast-grep hit is refused" begin
-        code, out = run_hook(PROBE; extra = [SGCONFIG])
+        code, out = run_hook(PROBE; sgconfig = SGCONFIG)
         @test code == 1
         @test occursin("ast-grep: FAILED", out)
         @test occursin("    src/Fixture.jl:4: debug-probe: a debug probe", out)
@@ -700,8 +704,8 @@ end
         for (config, attributes) in ((["diff.external", joinpath(external, "external")], nothing),
                                      (["diff.jl.textconv", joinpath(conv, "conv")], "*.jl diff=jl\n"),
                                      (nothing, "*.jl -diff\n"))
-            extra = attributes === nothing ? [SGCONFIG] : [SGCONFIG, ".gitattributes" => attributes]
-            repo, env = fixture(PROBE; extra)
+            extra = attributes === nothing ? Pair{String,String}[] : [".gitattributes" => attributes]
+            repo, env = fixture(PROBE; extra, sgconfig = SGCONFIG)
             config === nothing || run(setenv(`git -C $repo config $config`, env))
             code, out, err = capture(`bash $HOOK`, repo, env)
             @test code == 1
@@ -715,7 +719,7 @@ end
         before = replace(CLEAN, "    return" => "    a = 1\n    @show x\n    b = 2\n    return")
         after = replace(before, "    a = 1\n" => "    c = 3\n    a = 1\n",
                         "    b = 2\n" => "    b = 2\n    d = 4\n")
-        repo, env = fixture(before; extra = [SGCONFIG])
+        repo, env = fixture(before; sgconfig = SGCONFIG)
         run(setenv(`git -C $repo config diff.interHunkContext 5`, env))
         run(setenv(`git -C $repo commit -q -m base`, env))
         write(joinpath(repo, "src", "Fixture.jl"), after)
@@ -751,7 +755,7 @@ end
     # As a glob, the path src/a[b].jl also matches src/ab.jl, whose second line the commit adds.
     @testset "the added lines of a path with glob characters are its own" begin
         old = "function f(x)\n    @show x\n    return x\nend\n"
-        repo, env = fixture(CLEAN; extra = [SGCONFIG, "src/a[b].jl" => old, "src/ab.jl" => "g(x) = x\n"])
+        repo, env = fixture(CLEAN; sgconfig = SGCONFIG, extra = ["src/a[b].jl" => old, "src/ab.jl" => "g(x) = x\n"])
         run(setenv(`git -C $repo commit -q -m base`, env))
         write(joinpath(repo, "src", "a[b].jl"), old * "\nh(x) = x\n")
         write(joinpath(repo, "src", "ab.jl"), "y = 1\nz = 2\ng(x) = x\n")
@@ -766,10 +770,13 @@ end
     # `parse-error` reports at severity info; Julia parses it.
     @testset "a parse-error hit is not printed" begin
         source = "module Fixture\n\nconst SCALE = 1e-3'\n\nend\n"
-        repo, env = fixture(source; extra = [SGCONFIG])
+        repo, env = fixture(source; sgconfig = SGCONFIG)
         # `read` gives the scan no stdin: ast-grep ends at once, and a write to its stdin, as
         # `capture` makes, can then fail with a broken pipe.
-        scan = read(ignorestatus(setenv(`ast-grep scan --custom-languages allow --json=stream -- src/Fixture.jl`, env; dir = repo)), String)
+        config = env["RESEARCH_HARNESS_AST_GREP_CONFIG"]
+        scan = read(ignorestatus(setenv(
+            `ast-grep scan --config $config --custom-languages allow --json=stream -- src/Fixture.jl`,
+            env; dir = repo)), String)
         @test occursin("\"ruleId\":\"parse-error\"", scan)
         code, out, err = capture(`bash $HOOK`, repo, env)
         @test code == 0
@@ -795,10 +802,10 @@ end
                      rule:
                        pattern: hint_me(\$A)
                      """]
-        config = "sgconfig.yml" => replace(last(SGCONFIG), "ruleDirs: [$(repr(RULES))]" =>
-                                                               "ruleDirs: [$(repr(RULES)), fixture-rules]")
+        config = replace(SGCONFIG, "ruleDirs: [$(repr(RULES))]" =>
+                                   "ruleDirs: [$(repr(RULES)), ../Fixture/fixture-rules]")
         source = replace(CLEAN, "    return" => "    warn_me(x)\n    hint_me(x)\n    return")
-        code, out = run_hook(source; extra = [config; rules])
+        code, out = run_hook(source; sgconfig = config, extra = rules)
         @test code == 0
         @test occursin("ast-grep: 2 hit(s) of severity warning or hint — advisory", out)
         @test occursin("    src/Fixture.jl:4: fixture-warning: a warn_me call", out)
@@ -810,14 +817,14 @@ end
     @testset "a silenced hit passes" begin
         for silenced in ("    @show x  # ast-grep-ignore: debug-probe",
                          "    # ast-grep-ignore: debug-probe\n    @show x")
-            code, out = run_hook(replace(PROBE, "    @show x" => silenced); extra = [SGCONFIG])
+            code, out = run_hook(replace(PROBE, "    @show x" => silenced); sgconfig = SGCONFIG)
             @test code == 0
             @test occursin("ast-grep: clean", out)
         end
     end
 
     @testset "without ast-grep on the PATH, the stage is skipped with one line" begin
-        code, out = run_hook(CLEAN; extra = [SGCONFIG], path = without("ast-grep"))
+        code, out = run_hook(CLEAN; sgconfig = SGCONFIG, path = without("ast-grep"))
         @test code == 0
         @test count("ast-grep: skipped — ast-grep is not on the PATH", out) == 1
         @test count(l -> occursin("ast-grep", l), split(out, '\n')) == 1
@@ -825,31 +832,58 @@ end
 
     @testset "an ast-grep that fails is skipped with its exit code" begin
         stub = bindir("ast-grep", "#!/bin/sh\necho boom >&2\nexit 2\n")
-        code, out = run_hook(CLEAN; extra = [SGCONFIG], path = stub * ":" * Sys.BINDIR * ":" * ENV["PATH"])
+        code, out = run_hook(CLEAN; sgconfig = SGCONFIG, path = stub * ":" * Sys.BINDIR * ":" * ENV["PATH"])
         @test code == 0
         @test occursin("ast-grep: skipped — ast-grep exited with status 2: boom", out)
         @test count("ast-grep:", out) == 1
     end
 
-    # ast-grep looks for sgconfig.yml in each parent directory, so one above the fixture would
-    # answer in its place.
-    @testset "without an sgconfig.yml, the stage is skipped with one line" begin
-        repo, env = fixture(PROBE)
-        dirs = [repo]
-        while dirname(last(dirs)) != last(dirs)
-            push!(dirs, dirname(last(dirs)))
+    @testset "a checkout config cannot enable native loading" begin
+        repo, env = fixture(PROBE; extra = ["sgconfig.yml" => SGCONFIG], sgconfig = SGCONFIG)
+        trusted = pop!(env, "RESEARCH_HARNESS_AST_GREP_CONFIG")
+        local_config = joinpath(repo, "sgconfig.yml")
+        parent_config = joinpath(dirname(repo), "sgconfig.yml")
+        alias = joinpath(dirname(trusted), "linked.yml")
+        symlink(local_config, alias)
+        for (config, reason) in ((nothing, "no sgconfig.yml in a directory above the checkout"),
+                                 ("sgconfig.yml", "must be an absolute path"),
+                                 (trusted * ".missing", "is not a file"),
+                                 (local_config, "must be outside the checkout"),
+                                 (alias, "must be outside the checkout"))
+            config === nothing || (env["RESEARCH_HARNESS_AST_GREP_CONFIG"] = config)
+            code, out, err = capture(`bash $HOOK`, repo, env)
+            @test code == 0
+            @test count("ast-grep: skipped — ", out * err) == 1
+            @test occursin(reason, out * err)
         end
-        @test !any(d -> isfile(joinpath(d, "sgconfig.yml")), dirs)
+        pop!(env, "RESEARCH_HARNESS_AST_GREP_CONFIG")
+        # A parent symlink pointing back into the checkout is also refused.
+        symlink(local_config, parent_config)
         code, out, err = capture(`bash $HOOK`, repo, env)
         @test code == 0
         @test count("ast-grep: skipped — ", out * err) == 1
-        @test occursin("ast-grep: skipped — no sgconfig.yml", out * err)
+        @test occursin("must be outside the checkout", out * err)
+        rm(parent_config)
+        # A broken checkout config neither shadows a parent config nor stops its rules.
+        write(local_config, "invalid: [")
+        write(parent_config, SGCONFIG)
+        code, out, err = capture(`bash $HOOK`, repo, env)
+        @test code == 1
+        @test occursin("ast-grep: FAILED", out * err)
+        @test occursin("debug-probe", out * err)
+        # RESEARCH_HARNESS_AST_GREP_CONFIG overrides a parent config.
+        write(parent_config, "invalid: [")
+        env["RESEARCH_HARNESS_AST_GREP_CONFIG"] = trusted
+        code, out, err = capture(`bash $HOOK`, repo, env)
+        @test code == 1
+        @test occursin("ast-grep: FAILED", out * err)
+        @test occursin("debug-probe", out * err)
     end
 
     # With diff.renames off, only the stage's own -M finds the rename. The file with the hit is
     # not the package's module file, so the load test passes.
     @testset "a renamed file with an old hit passes" begin
-        repo, env = fixture(CLEAN; extra = [SGCONFIG, "src/probe.jl" => "function probe(x)\n    @show x\n    return x\nend\n"])
+        repo, env = fixture(CLEAN; sgconfig = SGCONFIG, extra = ["src/probe.jl" => "function probe(x)\n    @show x\n    return x\nend\n"])
         run(setenv(`git -C $repo config diff.renames false`, env))
         run(setenv(`git -C $repo commit -q -m base`, env))
         run(setenv(`git -C $repo mv src/probe.jl src/moved.jl`, env))
@@ -861,7 +895,7 @@ end
 
     # git lists the changed file and the renamed one by status; only the rename has an old path.
     @testset "a renamed file beside a changed file passes" begin
-        repo, env = fixture(CLEAN; extra = [SGCONFIG, "src/probe.jl" => "function probe(x)\n    @show x\n    return x\nend\n"])
+        repo, env = fixture(CLEAN; sgconfig = SGCONFIG, extra = ["src/probe.jl" => "function probe(x)\n    @show x\n    return x\nend\n"])
         run(setenv(`git -C $repo commit -q -m base`, env))
         write(joinpath(repo, "src", "Fixture.jl"), replace(CLEAN, r"end\n$" => "triple(x) = 3x\n\nend\n"))
         run(setenv(`git -C $repo add src/Fixture.jl`, env))
@@ -945,7 +979,7 @@ end
     end
 
     @testset "a fully staged change of a .jl file passes" begin
-        code, out = second_commit(FORMATTED, replace(FORMATTED, r"end\n$" => "triple(x) = 3x\n\nend\n"); extra = [])
+        code, out = second_commit(FORMATTED, replace(FORMATTED, r"end\n$" => "triple(x) = 3x\n\nend\n"); sgconfig = nothing)
         @test code == 0
         @test !occursin("not staged", out)
         @test occursin("loads: ok", out)
@@ -985,7 +1019,7 @@ end
 
     @testset "GIT_GLOB_PATHSPECS, GIT_LITERAL_PATHSPECS and GIT_NOGLOB_PATHSPECS do not hide staged files below the root" begin
         for var in ("GIT_GLOB_PATHSPECS", "GIT_LITERAL_PATHSPECS", "GIT_NOGLOB_PATHSPECS")
-            code, out = run_hook(PROBE; extra = [SGCONFIG], vars = Dict(var => "1"))
+            code, out = run_hook(PROBE; sgconfig = SGCONFIG, vars = Dict(var => "1"))
             @test code == 1
             @test occursin("ast-grep: FAILED", out)
             @test occursin("    src/Fixture.jl:4: debug-probe: ", out)
@@ -1277,9 +1311,11 @@ end
     # Runs the ast-grep stage in this process with `path` as the PATH, and returns its verdict and
     # what it printed. A stub that must give a run that checked a file prints `applied`, the
     # `--inspect entity` line of a file that one rule checks.
-    function ast_grep(files; path = ENV["PATH"], kwargs...)
+    stub_config = joinpath(mktempdir(), "sgconfig.yml")
+    write(stub_config, "ruleDirs: []\n")
+    function ast_grep(files; path = ENV["PATH"], config = stub_config, kwargs...)
         mktemp() do file, io
-            ok = withenv("PATH" => path) do
+            ok = withenv("PATH" => path, "RESEARCH_HARNESS_AST_GREP_CONFIG" => config) do
                 redirect_stdout(() -> Base.invokelatest(hook.ast_grep, files; kwargs...), io)
             end
             flush(io)
@@ -1323,7 +1359,8 @@ end
         box = Module(:InterruptedProgram)
         Base.include(box, PROGRAM)
         Core.eval(box, :(harness_package(name) = throw(InterruptException())))
-        @test_throws InterruptException withenv("PATH" => stubbed(applied * "echo '{}'\nexit 1\n")) do
+        @test_throws InterruptException withenv("PATH" => stubbed(applied * "echo '{}'\nexit 1\n"),
+                                                 "RESEARCH_HARNESS_AST_GREP_CONFIG" => stub_config) do
             redirect_stdout(() -> Base.invokelatest(box.ast_grep, ["x.jl"]), devnull)
         end
     end
@@ -1347,8 +1384,9 @@ end
         mkpath(joinpath(dir, "rules"))
         write(joinpath(dir, "rules", "bad.yml"), "id: bad\nlanguage: nolanguage\nrule:\n  kind: x\n")
         write(joinpath(dir, "sgconfig.yml"), "ruleDirs: [rules]\n")
-        write(joinpath(dir, "x.jl"), "x = 1\n")
-        ok, out = cd(() -> ast_grep(["x.jl"]), dir)
+        scan_dir = mktempdir()
+        write(joinpath(scan_dir, "x.jl"), "x = 1\n")
+        ok, out = cd(() -> ast_grep(["x.jl"]; config = joinpath(dir, "sgconfig.yml")), scan_dir)
         @test ok
         @test occursin(r"ast-grep: skipped — ast-grep exited with status \d+: Error: Cannot parse rule", out)
     end
@@ -1392,8 +1430,9 @@ end
                 write(joinpath(dir, "rules", name), text)
             end
             write(joinpath(dir, "sgconfig.yml"), "ruleDirs: [rules]\n" * config)
-            write(joinpath(dir, "x.jl"), "@show x\n")
-            ok, out = cd(() -> ast_grep(["x.jl"]), dir)
+            scan_dir = mktempdir()
+            write(joinpath(scan_dir, "x.jl"), "@show x\n")
+            ok, out = cd(() -> ast_grep(["x.jl"]; config = joinpath(dir, "sgconfig.yml")), scan_dir)
             @test ok
             @test occursin("ast-grep: skipped — ast-grep applied no rule to the staged files", out)
         end

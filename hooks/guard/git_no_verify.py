@@ -28,16 +28,16 @@ sets `core.hooksPath`, in any case. The value of an option that takes one, such 
     merge of the default branch into a maintenance branch adds no path to the commit scan. The
     source tree must also change only maintenance paths relative to the destination. A refspec's
     source is the part before `:`, with a leading `+` removed; an empty source before a destination deletes
-    and pushes nothing; its destination is the part after `:`, without `refs/heads/`, or without
-    a `:` the branch of the source's name, the current branch for `HEAD`. With no refspec, the
-    source is `HEAD` and the destination is the one of `@{push}`.
+    and pushes nothing; an explicit destination must name a full `refs/heads/<branch>` ref.
+    Without a `:` the destination is the branch of the source's name, the current branch
+    for `HEAD`. With no refspec, the source is `HEAD` and the destination is the one of `@{push}`.
   * **A push whose commits the check cannot tell**: deny, with the reason. That is a push with
     `--all`, `--mirror`, `--tags`, `--branches` or `--follow-tags` (including abbreviations);
     configured tag following or mirroring; a remote selected only through `--repo`;
     the matching refspec `:`; a source or
     destination with a glob, a brace, `$` or a backtick, or one that starts with `-`; a
-    destination that is no branch, as a tag; a destination with no remote-tracking ref, as a new
-    branch; a refspec without `:` where `push.default` is `upstream` or `tracking` or the remote
+    destination outside `refs/heads/` or given in shorthand; a destination with no remote-tracking
+    ref, as a new branch; a refspec without `:` where `push.default` is `upstream` or `tracking` or the remote
     has a `remote.<name>.push` refspec, which can push it to a branch of another name; no refspec
     where `@{push}` names no branch of the remote, `push.default` is `matching` or the remote has
     a `remote.<name>.push` refspec; a `-c` or `--config-env` before the subcommand that sets
@@ -63,9 +63,9 @@ from .git_writes import (
     git,
     is_git,
     located,
+    push_arguments,
     repository_of,
     subcommand,
-    valued,
 )
 from .shell import Tokens, joined, readings
 
@@ -198,28 +198,6 @@ def commit_flag(arguments: list[str]) -> str | None:
     return None
 
 
-def push_arguments(arguments: list[str]) -> tuple[list[str], list[str]]:
-    """Separate option tokens from the remote and refspecs, skipping option values."""
-    options: list[str] = []
-    named: list[str] = []
-    index = 0
-    while index < len(arguments):
-        argument = arguments[index]
-        index += 1
-        if argument == "--":
-            named.extend(arguments[index:])
-            break
-        if not argument.startswith("-") or argument == "-":
-            named.append(argument)
-            continue
-        options.append(argument)
-        if argument.startswith("--"):
-            index += int(valued(argument))
-        elif argument.find("o") == len(argument) - 1:
-            index += 1
-    return options, named
-
-
 def push_flag(arguments: list[str]) -> str | None:
     """The option of `git push <arguments>` that skips the hook, or None."""
     options, _ = push_arguments(arguments)
@@ -311,6 +289,10 @@ def destination(source: str, target: str | None, directory: str) -> str | None:
     without a `:`) updates; None when the check cannot tell, as for a tag or an expansion. Without
     a destination, git pushes a branch to the branch of its own name, and `HEAD` to the current
     branch."""
+    # An explicit shorthand can match a different ref on the remote than the local
+    # tracking name suggests. Do not guess which ref the remote advertises.
+    if target is not None and not target.startswith("refs/heads/"):
+        return None
     if target is None:
         if source == "HEAD":
             found = git(directory, "symbolic-ref", "--short", "-q", "HEAD")
@@ -364,7 +346,10 @@ def targets_of(arguments: list[str], directory: str) -> list[tuple[str, str]] | 
             continue
         branch = destination(source, target if colon else None, directory)
         if branch is None:
-            return f"The check cannot tell which branch the refspec `{refspec}` updates."
+            return (
+                f"The check cannot tell which branch the refspec `{refspec}` updates. "
+                "Name an explicit destination as `refs/heads/<branch>`."
+            )
         targets.append((source, f"refs/remotes/{remote}/{branch}"))
     return targets
 

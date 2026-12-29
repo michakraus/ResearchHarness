@@ -262,8 +262,9 @@ it is; the file of `-F query=@<path>`; and the string `query` of the JSON object
 check cannot read asks: a relative path in a call with no working directory, or in a command with
 a `cd`, `pushd` or `popd`; a file whose name a word of another part of the command holds, because
 that part can write the file before `gh` reads it, as `cp other.graphql q.graphql && gh api graphql
--F query=@q.graphql` would; standard input (`-`); a path that names no regular file; a file that
-is not UTF-8; an `--input` that is no JSON object with a string `query`; and a call with more than
+-F query=@q.graphql` would; any shell output redirection to a file other than `/dev/null`,
+which could refer to the request file under a different name; standard input (`-`); a path that
+names no regular file; a file that is not UTF-8; an `--input` that is no JSON object with a string `query`; and a call with more than
 one query. So write the query file in a call of its own. The check reads the file before `gh`
 runs, so a file that another process changes in between is not the file that it decided on.
 
@@ -617,10 +618,11 @@ full when it is pushed to `main`. A merge counts with the paths that it changes 
 parent, so a merge of the default branch into a maintenance branch adds no path to the commit scan.
 The guard also compares the source tree directly with the destination's remote-tracking tree and
 denies the push if that update changes any path outside the maintenance list. The destination
-is the part of the refspec after `:`, without `refs/heads/`; without a `:`, it is the branch of
-the source's name, or the current branch for `HEAD`. With no refspec, the source is `HEAD` and the
-destination is the one of `@{push}`. A refspec with an empty source before a destination deletes
-and pushes nothing. The check denies a push whose commits it cannot tell: one with `--all`,
+after `:` must name a full branch ref, such as `refs/heads/main`. The guard refuses an explicit
+shorthand because Git can resolve it to a different ref on the remote. Without a `:`, the
+destination is the branch of the source's name, or the current branch for `HEAD`. With no
+refspec, the source is `HEAD` and the destination is the one of `@{push}`. A refspec with an
+empty source before a destination deletes and pushes nothing. The check denies a push whose commits it cannot tell: one with `--all`,
 `--mirror`, `--tags` or `--branches`; the matching refspec `:`; a source or destination with a
 glob, a brace, `$` or a backtick; a destination that is no branch, such as a tag; a destination
 with no remote-tracking ref, such as a new branch; a refspec without `:` where `push.default` is
@@ -1002,22 +1004,27 @@ of Antigravity's terminal sandbox ([the sandbox check](#the-sandbox-check)).
   refuse, so that no `git` reads a config that a sandboxed program chose;
 - `orphan`: git holds no record of it. The sweep never touches an orphan.
 
-The sweep's `git status` and `git merge-base` run as every `git` of the hook does, with
-`GIT_DIR` the worktree's admin directory, `GIT_WORK_TREE` the worktree, and
-`--no-optional-locks`, so that the index keeps the time that tells the last use. The dry run ends
-with `would remove <n> worktrees` and exits 1. `--apply` removes each removable worktree as a
-`WorktreeRemove` does, in the same process, and goes on after a failure; a failure exits 1 with
-one line, `worktree hook: <k> of <n> removals failed: <name>: <reason>; …`. A `SIGINT`, `SIGTERM`
-or `SIGHUP` ends the sweep before the next removal. The launch agent and systemd timer
-`worktree-sweep` run `worktree.py sweep --apply` every night at 05:00, outside any sandbox, where
-the remove of a worktree that holds a `.githooks` or a `.claude` can finish.
+The sweep's `git status` and `git merge-base` run with `GIT_DIR` set to the worktree's admin
+directory, `GIT_WORK_TREE` set to the worktree, and `--no-optional-locks` so the index keeps the
+time that tells the last use. The dry run ends with `would remove <n> worktrees` and exits 1.
+`--apply` removes each removable worktree as `WorktreeRemove` does, in the same process, and
+goes on after a failure; a failure exits 1 with one line,
+`worktree hook: <k> of <n> removals failed: <name>: <reason>; …`. A `SIGINT`, `SIGTERM` or `SIGHUP`
+ends the sweep before the next removal.
+
+The launch agent and systemd timer `worktree-sweep` run `worktree.py sweep --apply` every night
+at 05:00. The hook runs Git through `~/.local/bin/srt` with a private cleanup profile that allows
+no network access and skips system and global Git configuration. If srt is missing or unusable,
+the hook keeps the worktree.
 
 **The hook finds the repository by reading files, before any `git` runs.** The directory, `cwd`
 or the worktree to remove, must lie below `~/Research`. The first `.git` above it must be a
 directory, or the `.git` file of a linked worktree, `gitdir: <repository>/.git/worktrees/<name>`,
-whose admin directory holds `commondir` `../..` and `gitdir` that names the worktree, as git
-writes them. A `.git` that is a symbolic link is refused, and so is a worktree path that is a
-symbolic link. A worktree made with `--relative-paths`, or in a repository or git config with
+whose admin directory holds regular files `commondir` with `../..` and `gitdir` naming the
+worktree, as git writes them. Symlinks in the admin path or either metadata file are refused,
+so Git resolves `../..` to the same `.git` directory whose config the hook checks.
+A symlink at `.git` or at the worktree path is also refused.
+A worktree made with `--relative-paths`, or in a repository or git config with
 `worktree.useRelativePaths=true`, is refused, even one the hook made itself; leave the setting
 off. A repository whose `.git` holds a `commondir` is refused too, because git would read the
 config of the directory that it names. `git` then runs only in the main checkout, and every `git`
@@ -1064,11 +1071,13 @@ and the broker runs the create or the remove above in a process of its own,
 `worktree.py --boxed <profile>`, with `GIT_TERMINAL_PROMPT=0`, and replies with the path or the
 error. The broker answers a request
 larger than 64 KiB, one that is no JSON object, one of another event, and one whose process
-cannot start with an error. An idle broker exits and removes its files within 5 seconds after
-its parent ends. When the parent ends during a request, the broker does not stop the request: it
-reads the request (at most `LOCAL`, 60 s), runs the create or remove to its end or to `WORK`
-(400 s), then looks at its parent and exits without taking another connection. `SIGTERM` and
-`SIGHUP` still end it at once. The broker covers the worktrees of the hook only: a `git pull`,
+cannot start with an error. The broker frames and authenticates up to 16 connections concurrently
+with a 3 second handshake deadline. It closes excess connections and queues up to 16 authenticated
+requests for one worker. A valid request arriving when that queue is full receives a busy error.
+An idle broker exits and removes its files within 5 seconds after its parent ends. If a create or
+remove is running, the broker lets it finish (up to `WORK`, 400 s) before exiting. It closes
+incomplete handshakes and queued requests on exit. `SIGTERM` and `SIGHUP` interrupt the current
+operation and start cleanup. The broker covers the worktrees of the hook only: a `git pull`,
 `git switch` or `git rebase` inside `agentbox` that changes `.githooks/` still fails.
 
 **The broker listens on TCP.** On Linux, the seccomp filter of `srt` refuses
@@ -1178,10 +1187,13 @@ worktree into the staging directory, repairs it and removes it there, without `-
 the worktree back, repairs it, and exits with the first reason; a repair after the rename back that
 fails writes one line on standard error.
 
-`git` writes the files of the new worktree under the profile, so a config of the box can put any
-file into it, `.githooks/` included. That is the box's own power over a worktree of a branch
-that it made. Do not run `git` from a plain terminal in an agent's worktree. Without `agentbox`,
-in the Code tab, in `claudex` and in a plain session, the hook's `git` runs outside `srt`.
+Git writes the files of the new worktree under the profile, so a config of the box can put any
+file into it, `.githooks/` included. That is the box's own power over a worktree of a branch that it
+made. Do not run Git from a plain terminal in an agent's worktree.
+
+Without `agentbox`, creation runs outside `srt`. Direct removal uses the private cleanup profile
+and the same staged, non-forced removal as the broker, so staging and the worktree root must lie
+on one device.
 
 Every `git` of the hook, and the `srt` of a boxed `git`, starts in a session of its own. The
 hook stops one that runs longer than its timeout, 60 seconds or 300 for a fetch, with its whole
@@ -1302,8 +1314,9 @@ and stops at the second model call, so a transcript of 50 MB costs no more than 
 takes about 0.1 s, nearly all of it the start of Python.
 
 At 400k tokens or more, the hook adds one line to the session's context. The line gives the size
-and tells the session to finish the current step, write the state of the work into the task file
-or a hand-off note, propose a new session with a short brief, and stop. On `UserPromptSubmit` the
+and tells a session that dispatches parts to write the state into the task file or a hand-off
+note and start a new session itself without asking, with a short brief, and tells a session with
+one task to finish it in place and start no new body of work. On `UserPromptSubmit` the
 line comes with every prompt. On `PostToolUse` it comes only after the model call that passes
 400k, 500k, 600k and so on, so a long turn gets it once per 100k tokens, with each tool that this
 one model call runs. A call of a sub-agent gets no line: its caller limits its context. A record

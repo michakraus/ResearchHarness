@@ -1,6 +1,6 @@
 ---
 name: build-part
-model: medium
+model: large
 description: "Run the next part of a decomposed task file through the builder-critic loop. Triggers on: work on this task file, build the next part, take the next open part, build part D, what is next in this task file, which parts can run now, run the open parts. Dispatches the builder, and critics beside a full-suite run: in round 1 two critics judge the whole part blind, and in each verify round one critic judges only the fix. A draft pull request opens at round 1. After each round a new builder fixes the blocking defects and those that the branch causes, and lists the rest as issues, until a critic passes the part on a green suite and CI; then a builder finishes it. A question goes to the advisor agent, not to the user. A FAIL only on evidence gets a test round. A loop that does not converge goes to the arbitrator agent: the second critic FAIL, a stop after a PASS, or a defect from a rule outside the part. Use the plan-parts skill to write the table, and the julia-pr-shepherd agent to take a pull request to green."
 ---
 
@@ -10,11 +10,6 @@ A parts table lists the parts of a plan. This skill starts each available part i
 **builder-critic loop**: a specialist builder makes the work, and a separate critic with a fresh
 context judges it blind against the part's benchmark. The loop repeats until a critic passes the
 work.
-
-**The `model: medium` of this skill does not apply**, typed as `/build-part` or invoked through
-the Skill tool: the turn stays on the session's model. Dispatching is table reading, and it is not worth an opus turn: run
-the loop in a session on sonnet. **When this session runs on another model, say so to the user in
-one line before the first spawn**, and go on.
 
 **Spawn `julia-test-runner` without a `model` parameter.** A `model` passed to the `Agent` tool
 replaces the agent's own, so a runner spawned with `model: opus` runs on Opus, not on Sonnet.

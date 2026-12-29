@@ -39,8 +39,9 @@ the path.
 with `pty = true` `(allow pseudo-tty)` and one `(allow file-read* file-write* file-ioctl …)` with
 the `literal` PTY_MASTER and the `regex` PTY_SLAVES, both fixed in this module, one
 `(deny file-write* …)` with a `subpath` per write deny and a `regex` per repository part of
-REPOSITORY_PARTS at any depth below ~/Research, one `(allow file-write* …)` with a `literal` per
-file written back, one `(deny <operation>)` per denied operation, and one `(deny mach-lookup …)`
+REPOSITORY_PARTS at any depth below ~/Research and one exact-path regex for the .git entry,
+one `(allow file-write* …)` with a `literal` per file written back, a deny of directory unlink
+at and below ~/Research, one `(deny <operation>)` per denied operation, and one `(deny mach-lookup …)`
 with a `global-name` per denied service; and last, for a job with `network = "loopback"`, the
 three rules of `network_rules`: `(deny network-outbound)`,
 `(allow network-outbound (remote ip "localhost:*"))`, which allows a connect to 127.0.0.1 and
@@ -57,17 +58,19 @@ and a regex escapes the metacharacters of the home path.
 
 `bwrap_args` gives the static arguments of `bwrap` for one job, in this order: BWRAP_START, which
 makes new namespaces of every kind but the network, ends the job with its unit, and mounts a new
-/proc, the host's /dev, /sys read-only and a new /tmp; `--ro-bind-try` of each path of
+/proc, a private /dev and devpts, /sys read-only and a new /tmp; `--ro-bind-try` of each path of
 `linux_read`; for each entry of `linux_links` as the host has it (`LinuxRoot`, `linux_root`)
 `--symlink` of its target for a link and `--ro-bind` for a directory; `--tmpfs` of the home; then
 `--ro-bind-try` of each read path and read file, `--bind-try` of each write path, write file and
 `linux_write` path with `--bind` of each pin (`pins`) among them (`writable`), `--ro-bind` of
-each write deny, and `--bind-try` of each file written back. Of the job's lists it takes only a
+each write deny, `--bind-try` of each file written back, and for Kaimon optional device binds of
+individual GPU nodes present at render time. Of the job's lists it takes only a
 `~/` path, `~` becoming `home`, and `$HARNESS` and a path below it, `$HARNESS` becoming the
 profile's `harness`: an absolute path, the root `/`, the `$DARWIN` tokens, MACOS_LIBRARY and
 every path below it are macOS's, and `pty`, `network` and `unix_sockets` give no argument, so the
-job keeps the network. A write deny that lies at or below no read path, write path or
-`linux_write` path of the job is left out, because the job cannot see it. A pin is a path from a
+job keeps the network. A write deny at or below a visible directory gets a read-only bind.
+A writable grant at or below a write deny is bound read-only at the grant itself, including
+file grants, so no additional host paths are exposed. A pin is a path from a
 write path of the job down to a bind source of the other job of JOBS, its pins included, which is
 no effective mount point of the job yet (a bind destination that no later bind covers): bound onto
 itself it is a mount point in the job's namespace, which the job cannot rename or remove while the
@@ -96,6 +99,9 @@ check of `harness doctor`, install JOBBOX and UPDATE_SERVER into ~/.local/bin, w
 `.bwrap` render into `~/.config/research-harness/sandbox/<job>.bwrap` and create the directories
 of `linux_dirs` and the files of `linux_files` before they render the units, which start each
 job's program through `jobbox`, and julia-update's unit runs UPDATE_SERVER after it.
+
+On Linux, `jobbox` also pins writable ancestors of static write denies and of Git paths found
+at startup, before applying their read-only binds.
 
 The cases on Linux's side check `load` of the Linux keys and its refusals, the order and the edges
 of `bwrap_args` and its pins, `linux_root` on a scratch root, the render of `sandbox/<job>.bwrap`
@@ -164,6 +170,7 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Sequence
 from typing import cast
+from unittest import mock
 
 from . import REPO, HarnessError
 from .fsutil import Case
@@ -192,7 +199,7 @@ NETWORKS = ("open", "loopback")
 TOP_KEYS = ("deny_operations", "deny_services", "linux_read", "linux_links", "job")
 TOKENS = ("$DARWIN_USER_TEMP_DIR", "$DARWIN_USER_CACHE_DIR", "$HARNESS")
 # The first arguments of `bwrap` for every job: new namespaces of every kind but the network, the
-# end of the job with its unit, a new /proc, the host's devices, /sys read-only, and a new tmpfs
+# end of the job with its unit, a new /proc and /dev, /sys read-only, and a new tmpfs
 # at JOB_TMP, the job's own /tmp, which hides the sockets and files of the host's /tmp.
 JOB_TMP = "/tmp"  # noqa: S108 -- the mount point of the job's own tmpfs, not a file in the host's /tmp
 BWRAP_START = (
@@ -201,8 +208,7 @@ BWRAP_START = (
     "--die-with-parent",
     "--proc",
     "/proc",
-    "--dev-bind",
-    "/dev",
+    "--dev",
     "/dev",
     "--ro-bind",
     "/sys",
@@ -446,11 +452,10 @@ def regex_of(text: str) -> str:
     return REGEX_META.sub(r"\\\1", text)
 
 
-def part_regex(research: pathlib.Path, part: str) -> str:
-    """The filter that matches the repository part `part` at any depth below `research`, and
-    everything below it: the regex in an ordinary SBPL string, because a regex literal `#"…"` takes
-    no escape and so cannot hold a `"`."""
-    pattern = f"^{regex_of(str(research) + '/')}(.+/)?{regex_of(part)}(/|$)"
+def part_regex(research: pathlib.Path, part: str, *, descendants: bool = True) -> str:
+    """Match `part` at any depth below `research`, optionally including its descendants."""
+    tail = "(/|$)" if descendants else "$"
+    pattern = f"^{regex_of(str(research) + '/')}(.+/)?{regex_of(part)}{tail}"
     return f"(regex {quoted(pattern)})"
 
 
@@ -505,6 +510,7 @@ def profile(
             f"(literal {quoted(real(p))})" for p in files
         ]
 
+    research = home / "Research"
     lines = [
         f"; The Seatbelt profile of the job {job}, from sandbox/daemon.toml.",
         "(version 1)",
@@ -516,9 +522,15 @@ def profile(
         *(pty_rules() if rules.pty else []),
         *block(
             "deny file-write*",
-            filters(rules.deny_write, ()) + [part_regex(home / "Research", p) for p in REPOSITORY_PARTS],
+            filters(rules.deny_write, ())
+            + [part_regex(research, p) for p in REPOSITORY_PARTS]
+            + [part_regex(research, ".git", descendants=False)],
         ),
         *block("allow file-write*", filters((), rules.allow_write_files)),
+        # A path deny does not follow a relocated ancestor. Protect directories even for repositories
+        # that appear after rendering; writable regular files can still be replaced atomically.
+        "(deny file-write-unlink",
+        f"    (require-all (subpath {quoted(str(research))}) (vnode-type DIRECTORY)))",
         *(f"(deny {operation})" for operation in policy.deny_operations),
         *block("deny mach-lookup", [f"(global-name {quoted(s)})" for s in policy.deny_services]),
         *(
@@ -549,8 +561,9 @@ def linux_lists(
     rules: JobRules, home: pathlib.Path, harness: pathlib.Path
 ) -> tuple[list[pathlib.Path], list[pathlib.Path], list[pathlib.Path], list[pathlib.Path]]:
     """The Linux paths of a job, in the order of the binds: what it reads, what it writes, its
-    write denies and the files it writes back inside them. A write deny is left out when it lies
-    at or below no read path and no write path, because the job cannot see it."""
+    write denies and the files it writes back inside them. A deny within a visible directory
+    needs a mandatory bind so a missing source cannot be created through a writable parent.
+    A grant wholly inside a deny only needs an optional read-only bind of the grant itself."""
 
     def linux(*keys: tuple[str, ...]) -> list[pathlib.Path]:
         return [q for ps in keys for p in ps if (q := home_path(p, home, harness)) is not None]
@@ -558,8 +571,15 @@ def linux_lists(
     reads = linux(rules.read, rules.read_files)
     writes = linux(rules.write, rules.write_files, rules.linux_write)
     seen = linux(rules.read, rules.write, rules.linux_write)
-    denies = [d for d in linux(rules.deny_write) if any(d.is_relative_to(v) for v in seen)]
-    return reads, writes, denies, linux(rules.allow_write_files)
+    denied = linux(rules.deny_write)
+    denies = [d for d in denied if any(d.is_relative_to(v) for v in seen)]
+    writable_paths: list[pathlib.Path] = []
+    for w in writes:
+        if any(w.is_relative_to(d) for d in denied):
+            reads.append(w)
+        else:
+            writable_paths.append(w)
+    return reads, writable_paths, denies, linux(rules.allow_write_files)
 
 
 def effective(paths: Sequence[pathlib.Path]) -> set[pathlib.Path]:
@@ -669,6 +689,19 @@ def writable(
     return group
 
 
+def gpu_devices(dev: pathlib.Path = pathlib.Path("/dev")) -> list[pathlib.Path]:
+    """The host device nodes for CUDA and ROCm compute, without binding a device directory."""
+    candidates = [
+        dev / "nvidiactl",
+        dev / "nvidia-uvm",
+        dev / "nvidia-uvm-tools",
+        dev / "kfd",
+        *(p for p in dev.glob("nvidia*") if re.fullmatch(r"nvidia[0-9]+", p.name)),
+        *(p for p in dev.glob("dri/renderD*") if re.fullmatch(r"renderD[0-9]+", p.name)),
+    ]
+    return sorted(p for p in candidates if not p.is_symlink() and p.is_char_device())
+
+
 def bwrap_args(
     policy: DaemonPolicy, job: str, home: pathlib.Path, root: LinuxRoot, harness: pathlib.Path | None = None
 ) -> tuple[str, ...]:
@@ -697,6 +730,7 @@ def bwrap_args(
         ),
         *bind("--ro-bind", denies),
         *bind("--bind-try", back),
+        *bind("--dev-bind-try", gpu_devices() if job == "kaimon" else ()),
     ]
     for a in args:
         if "\n" in a:
@@ -1270,8 +1304,7 @@ ROOT = LinuxRoot((("/bin", "usr/bin"), ("/lib", "usr/lib")), ("/lib64",))
 # The arguments that every job's list starts with, joined by spaces, as the decision of the
 # namespaces and the system mounts writes them, and their number.
 BWRAP_HEAD = (
-    "--unshare-all --share-net --die-with-parent --proc /proc --dev-bind /dev /dev --ro-bind /sys /sys "
-    "--tmpfs /tmp"
+    "--unshare-all --share-net --die-with-parent --proc /proc --dev /dev --ro-bind /sys /sys --tmpfs /tmp"
 )
 HEAD = BWRAP_HEAD.count(" ") + 1
 
@@ -1382,11 +1415,43 @@ def bwrap_cases(case: Case, policy: DaemonPolicy) -> None:
     case("two calls give the same arguments", ok=a == bwrap_args(load(POLICY), "kaimon", HOME, ROOT))
 
 
+def bwrap_device_cases(case: Case, policy: DaemonPolicy, root: pathlib.Path) -> None:
+    """GPU binds use only the named compute nodes, even on a host with other devices."""
+    dev = root / "dev"
+    (dev / "pts").mkdir(parents=True)
+    (dev / "dri").mkdir()
+    nodes = ("dri/renderD128", "kfd", "nvidia0", "nvidia-uvm", "nvidia-uvm-tools", "nvidiactl")
+    other = ("pts/0", "tty0", "dri/card0", "nvidia-modeset", "nvidia1backup")
+    for name in (*nodes, *other):
+        (dev / name).touch()
+    (dev / "nvidia1").symlink_to("nvidia0")
+    (dev / "nvidia2").touch()
+
+    def fixture_device(p: pathlib.Path) -> bool:
+        return p.is_file() and p.name != "nvidia2"
+
+    with mock.patch.object(pathlib.Path, "is_char_device", fixture_device):
+        devices = gpu_devices(dev)
+    with mock.patch(f"{__name__}.gpu_devices", return_value=devices):
+        args = bwrap_args(policy, "kaimon", HOME, ROOT)
+    expected = sorted(str(dev / name) for name in nodes)
+    case(
+        "kaimon binds individual compute devices after the private /dev",
+        ok="--dev-bind" not in args
+        and binds(args, "--dev-bind-try") == expected
+        and all(triple(args, "--dev-bind-try", p) >= HEAD for p in expected),
+    )
+
+
 def bwrap_update_cases(case: Case, policy: DaemonPolicy) -> None:
     """The arguments of julia-update, and of a harness outside ~/Research."""
     a = bwrap_args(policy, "kaimon", HOME, ROOT)
     u = bwrap_args(policy, "julia-update", HOME, ROOT)
     u_text = "\n".join(u)
+    case(
+        "julia-update starts with a private /dev and binds no extra devices",
+        ok=" ".join(u[:HEAD]) == BWRAP_HEAD and not ({"--dev-bind", "--dev-bind-try"} & set(u)),
+    )
     case(
         "julia-update binds ~/.juliaup, ~/.julia/juliaup and ~/.cache/julia-update for writing",
         ok=all(
@@ -1591,7 +1656,6 @@ def bwrap_edge_cases(case: Case, policy: DaemonPolicy) -> None:
         ("at a read path", {"read": ("~/x",), "deny_write": ("~/x",)}, "/h/a.b/x", True),
         ("below a read file", {"read_files": ("~/x",), "deny_write": ("~/x/y",)}, "/h/a.b/x/y", False),
         ("beside a read path", {"read": ("~/x",), "deny_write": ("~/xy",)}, "/h/a.b/xy", False),
-        ("above a write path", {"write": ("~/x/y",), "deny_write": ("~/x",)}, "/h/a.b/x", False),
         ("below a linux_write path", {"linux_write": ("~/x",), "deny_write": ("~/x/y",)}, "/h/a.b/x/y", True),
         ("below a macOS path", {"read": ("/usr",), "deny_write": ("~/usr/x",)}, "/h/a.b/usr/x", False),
         (
@@ -1606,6 +1670,39 @@ def bwrap_edge_cases(case: Case, policy: DaemonPolicy) -> None:
             f"a write deny {label} is {'kept' if kept else 'left out'}: {got[HEAD:]}",
             ok=(triple(got, "--ro-bind", deny) > 0) == kept,
         )
+    for key in ("write", "write_files", "linux_write"):
+        got = bwrap_args(
+            rules(**{key: ("~/x/grant", "~/xy/grant"), "deny_write": ("~/x",)}), "kaimon", HOME, ROOT
+        )
+        case(
+            f"a deny above {key} keeps just the protected grant read-only and leaves the sibling writable",
+            ok=triple(got, "--ro-bind-try", "/h/a.b/x/grant") > HEAD
+            and triple(got, "--bind-try", "/h/a.b/x/grant") < 0
+            and triple(got, "--bind-try", "/h/a.b/xy/grant") > HEAD
+            and all(triple(got, flag, "/h/a.b/x") < 0 for flag in ("--ro-bind", "--ro-bind-try")),
+        )
+    path = "/h/a.b/x/file"
+    file_deny = rules(write_files=("~/x/file",), deny_write=("~/x/file",))
+    got = bwrap_args(file_deny, "kaimon", HOME, ROOT)
+    case(
+        "a deny on a file-only grant keeps it read-only without provisioning a directory at that path",
+        ok=triple(got, "--ro-bind-try", path) > HEAD
+        and triple(got, "--bind-try", path) < 0
+        and not linux_dirs(file_deny, "kaimon", HOME, HOME / "Research" / "Harness"),
+    )
+    got = bwrap_args(
+        rules(write=("~/x/grant",), deny_write=("~/x",), allow_write_files=("~/x/grant/exception",)),
+        "kaimon",
+        HOME,
+        ROOT,
+    )
+    case(
+        "an explicit file exception is writable after the grant containing it becomes read-only",
+        ok=HEAD
+        < triple(got, "--ro-bind-try", "/h/a.b/x/grant")
+        < triple(got, "--bind-try", "/h/a.b/x/grant/exception")
+        and triple(got, "--bind-try", "/h/a.b/x/grant") < 0,
+    )
     plain = rules(read=("$HARNESS", "/usr", "$DARWIN_USER_TEMP_DIR"), write=("$DARWIN_USER_CACHE_DIR",))
     got = bwrap_args(plain, "kaimon", HOME, ROOT)
     case(
@@ -1668,12 +1765,21 @@ def linux_root_cases(case: Case, root: pathlib.Path, policy: DaemonPolicy) -> No
 
 def jobbox_cases(case: Case, root: pathlib.Path) -> None:
     """`sandbox/jobbox` with a stub `bwrap` on the PATH that writes its arguments, one per line,
-    into a file: the arguments of the job's file, `--chdir` and the working directory, the three
-    binds of each repository at most four levels below ~/Research, `--`, then the program and its
-    arguments; and each refusal exits 2 with one line on stderr and never starts the stub."""
+    into a file: pins precede the static write denies and dynamic repository parts, and
+    `--chdir` and the working directory precede the repository parts. Each refusal exits 2
+    with one line on stderr and never starts the stub."""
     home = root / "home"
     research = home / "Research"
-    for d in ("A/.git/hooks", "B/C/.git", "D/E/F/G/.git/hooks", "H/I/J/K/L/.git/hooks", "M/.git/x/.git"):
+    for d in (
+        ".git/hooks",
+        "A/.git/hooks",
+        "B/C/.git",
+        "B/S/.git",
+        "D/E/F/G/.git/hooks",
+        "H/I/J/K/L/.git/hooks",
+        "M/.git/x/.git",
+        "group/Harness/githooks",
+    ):
         (research / d).mkdir(parents=True)
     (research / "B" / "C" / ".git" / "config").write_text("", encoding="utf-8")
     # A worktree's .git is a file, which the search does not take.
@@ -1692,7 +1798,10 @@ def jobbox_cases(case: Case, root: pathlib.Path) -> None:
         str(research),
         str(research),
     ]
-    (sandbox / "kaimon.bwrap").write_text("".join(x + "\n" for x in lines), encoding="utf-8")
+    nested = str(research / "B" / "C")
+    deny = str(research / "group" / "Harness" / "githooks")
+    static = ["--bind-try", nested, nested, "--ro-bind", deny, deny]
+    (sandbox / "kaimon.bwrap").write_text("".join(x + "\n" for x in lines + static), encoding="utf-8")
     # A file for a job that is not one of JOBS, so that the job's name alone refuses it.
     (sandbox / "claude-autocommit.bwrap").write_text("--unshare-all\n", encoding="utf-8")
     stubs = root / "stubs"
@@ -1717,27 +1826,55 @@ def jobbox_cases(case: Case, root: pathlib.Path) -> None:
 
     p = jobbox("kaimon", "/bin/true", "x")
     got = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
-    repos = [research / r for r in ("A", "B/C", "D/E/F/G", "M")]
+    repos = [research / r for r in (".", "A", "B/C", "B/S", "D/E/F/G", "M")]
     want_binds = {
         (flag, f"{r}/{part}", f"{r}/{part}")
         for r in repos
         for part in REPOSITORY_PARTS
         for flag in ("--ro-bind-try",)
     }
-    n = len(lines)
+    expected = [
+        ".git",
+        "A",
+        "A/.git",
+        "B",
+        "B/C",
+        "B/C/.git",
+        "B/S",
+        "B/S/.git",
+        "D",
+        "D/E",
+        "D/E/F",
+        "D/E/F/G",
+        "D/E/F/G/.git",
+        "M",
+        "M/.git",
+        "group",
+        "group/Harness",
+    ]
+    n = len(lines) + 3 * (len(expected) + 1) + len(static)
+    case(
+        "pins cover every writable parent, with shared parents bound once per covering write",
+        ok=binds(tuple(got), "--bind") == [str(research / r) for r in expected] + [f"{nested}/.git"]
+        and got[len(lines) : n]
+        == [x for r in expected for x in ("--bind", str(research / r), str(research / r))]
+        + static[:3]
+        + ["--bind", f"{nested}/.git", f"{nested}/.git"]
+        + static[3:],
+    )
     middle = got[n + 2 : -3] if len(got) >= n + 5 else []
     found = {tuple(middle[i : i + 3]) for i in range(0, len(middle), 3)}
     case(
         f"jobbox runs bwrap with the file's lines, --chdir {research}, the binds, -- and the program: "
         f"exit {p.returncode} {p.stderr.strip()!r} {got}",
         ok=p.returncode == 0
-        and got[:n] == lines
+        and got[: len(lines)] == lines
         and got[n : n + 2] == ["--chdir", str(research)]
         and got[-3:] == ["--", "/bin/true", "x"]
         and len(middle) == 3 * len(found),
     )
     case(
-        f"the binds are the three repository parts of A, B/C, D/E/F/G and M, each once: {sorted(found)}",
+        f"the read-only binds are the three parts of each discovered repository, once: {sorted(found)}",
         ok=found == want_binds,
     )
     case(
@@ -1767,6 +1904,7 @@ def jobbox_cases(case: Case, root: pathlib.Path) -> None:
         )
     shutil.rmtree(research)
     research.mkdir()
+    (sandbox / "kaimon.bwrap").write_text("".join(x + "\n" for x in lines), encoding="utf-8")
     p = jobbox("kaimon", "/bin/true")
     got = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
     case(
@@ -2002,6 +2140,48 @@ def jobbox_home_cases(case: Case, box: JobboxRoot) -> None:
         f"a job that binds no ~/Research gets no bind of a repository part: exit {p.returncode} {got}",
         ok=p.returncode == 0 and got != [] and not any("/Research" in x for x in got),
     )
+    research = root / "readonly-research" / "Research"
+    readonly = ["--ro-bind-try", str(research), str(research)]
+    home = box.home_of("readonly-research", readonly)
+    (research / "A" / ".git" / "hooks").mkdir(parents=True)
+    p, got = jobbox(home)
+    case(
+        "a read-only ~/Research mount gets no writable pins",
+        ok=p.returncode == 0 and got[: len(readonly)] == readonly and not binds(tuple(got), "--bind"),
+    )
+
+
+def jobbox_alias_cases(case: Case, box: JobboxRoot) -> None:
+    """The shipped Kaimon binds refuse overlapping aliases and keep aligned depot overlays."""
+    for name, target in (
+        ("depot-inside-research", "Research/depot"),
+        ("depot-is-research", "Research"),
+        ("separate-depot", "Research depot"),
+    ):
+        home = box.rendered(name, "kaimon")
+        depot = home / target
+        (home / "Research").mkdir()
+        for part in ("bin", "config", "juliaup"):
+            (depot / part).mkdir(parents=True)
+        (depot / "juliaup" / ".juliaup-lock").touch()
+        (home / ".julia").symlink_to(depot)
+        if name != "separate-depot":
+            box.refused(name, home, home / "Research")
+            continue
+        p, got = box.run(home)
+        lock = str(home / ".julia" / "juliaup" / ".juliaup-lock")
+        case(
+            f"a separate linked depot retains its read-only overlays and writable lock: {p.stderr!r}",
+            ok=p.returncode == 0
+            and triple(tuple(got), "--ro-bind", str(home / ".julia" / "config")) >= 0
+            and triple(tuple(got), "--bind-try", lock) >= 0,
+        )
+
+    home = box.rendered("research-inside-depot-config", "kaimon")
+    config = home / ".julia" / "config"
+    (config / "research").mkdir(parents=True)
+    (home / "Research").symlink_to(config / "research")
+    box.refused("a writable research source inside protected config", home, home / "Research")
 
 
 def jobbox_text_cases(case: Case) -> None:
@@ -2041,6 +2221,7 @@ def profile_cases(case: Case, policy: DaemonPolicy) -> None:
         PTY_ALLOW,
         "(deny file-write*\n",
         LOCK_ALLOW,
+        '(deny file-write-unlink\n    (require-all (subpath "/h/a.b/Research") (vnode-type DIRECTORY)))',
         "(deny lsopen)",
         "(deny appleevent-send)",
         "(deny file-mount)",
@@ -2105,7 +2286,10 @@ def profile_cases(case: Case, policy: DaemonPolicy) -> None:
         )
     case("/dev/null is a literal of the write block", ok='(literal "/dev/null")' in writes)
     filters = REGEX_FILTER.findall(denies)
-    want = [rf"^/h/a\.b/Research/(.+/)?{p}(/|$)" for p in (r"\.git/hooks", r"\.git/config", r"\.githooks")]
+    want = [
+        *(rf"^/h/a\.b/Research/(.+/)?{p}(/|$)" for p in (r"\.git/hooks", r"\.git/config", r"\.githooks")),
+        r"^/h/a\.b/Research/(.+/)?\.git$",
+    ]
     regexes = [SBPL_ESCAPE.sub(r"\1", f) for f in filters]
     case(
         f"the write denies hold one escaped regex per repository part, as an SBPL string: {filters}",
@@ -2116,6 +2300,7 @@ def profile_cases(case: Case, policy: DaemonPolicy) -> None:
         ("/h/a.b/Research/Packages/X/.git/hooks", True),
         ("/h/a.b/Research/Packages/X/.git/config", True),
         ("/h/a.b/Research/Harness/.githooks/pre-push", True),
+        ("/h/a.b/Research/Packages/X/.git", True),
         ("/h/a.b/Research/Packages/X/.git/objects/ab", False),
         ("/h/a.b/Research/Packages/X/.githooks-notes", False),
         ("/h/aXb/Research/X/.git/hooks", False),
@@ -2519,6 +2704,7 @@ def start_cases(case: Case, root: pathlib.Path, policy: DaemonPolicy) -> None:
             ok=p.returncode == 0,
         )
     pty_cases(case, root / "kaimon.sb")
+    repository_directory_cases(case, root, policy, dirs)
     shim_start_cases(case, root / "kaimon.sb", home, dirs)
     connect_cases(case, root, policy, home, dirs)
     launcher = home / ".juliaup" / "bin" / "julia"
@@ -2540,6 +2726,35 @@ def start_cases(case: Case, root: pathlib.Path, policy: DaemonPolicy) -> None:
         f"the juliaup launcher starts Julia and exits 0 under kaimon's profile: exit {p.returncode} "
         f"{p.stderr.strip()[-300:]!r}",
         ok=p.returncode == 0,
+    )
+
+
+def repository_directory_cases(case: Case, root: pathlib.Path, policy: DaemonPolicy, dirs: UserDirs) -> None:
+    """Check directory protection and normal file edits under the rendered Seatbelt profile."""
+    tree = root / "Research"
+    project = tree / "group" / "project"
+    project.mkdir(parents=True)
+    source = project / "notes"
+    source.touch()
+    sb = root / "research.sb"
+    sb.write_text(profile(policy, "kaimon", root, dirs), encoding="utf-8")
+    for directory in (project, project.parent, tree):
+        dest = directory.with_name(directory.name + "-renamed")
+        p = sandboxed(sb, ["/bin/mv", str(directory), str(dest)])
+        case(
+            f"Seatbelt keeps {directory.name} in place: {p.stderr.strip()!r}",
+            ok=p.returncode != 0 and directory.is_dir() and not dest.exists(),
+        )
+        if not directory.is_dir():
+            return
+    p = sandboxed(sb, ["/bin/mv", str(source), str(source.with_suffix(".txt"))])
+    case(f"Seatbelt allows renaming a regular file: {p.stderr.strip()!r}", ok=p.returncode == 0)
+    empty = project / "empty"
+    p = sandboxed(sb, ["/bin/mkdir", str(empty)])
+    case(f"Seatbelt allows making a directory: {p.stderr.strip()!r}", ok=p.returncode == 0)
+    p = sandboxed(sb, ["/bin/rmdir", str(empty)])
+    case(
+        f"Seatbelt denies removing a directory: {p.stderr.strip()!r}", ok=p.returncode != 0 and empty.is_dir()
     )
 
 
@@ -3639,6 +3854,7 @@ def selftest() -> tuple[int, int]:
         bad_cases(case, root / "bad")
         linux_bad_cases(case, root / "bad")
         bwrap_cases(case, policy)
+        bwrap_device_cases(case, policy, root)
         bwrap_update_cases(case, policy)
         bwrap_pin_cases(case, policy)
         bwrap_edge_cases(case, policy)
@@ -3650,6 +3866,7 @@ def selftest() -> tuple[int, int]:
         box.make()
         jobbox_link_cases(case, box)
         jobbox_home_cases(case, box)
+        jobbox_alias_cases(case, box)
         jobbox_text_cases(case)
         server_cases(case, root)
         server_path_cases(case, root)

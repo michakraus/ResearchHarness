@@ -586,6 +586,57 @@ def installed(repo: pathlib.Path) -> list[str]:
     return [rel for rel in INSTALLED if (repo / rel).exists()]
 
 
+def destination_cases(check: Check, tmp: pathlib.Path) -> None:
+    """Installers refuse links, and normal hooks still get their bytes and execute permission."""
+    root = tmp / "Research"
+    wiki = repository(root, "Knowledge", project("Knowledge", "00000000-0000-0000-0000-000000000001"), None)
+    pkg = repository(root, "Packages/Base", project("Base", "00000000-0000-0000-0000-000000000002"), None)
+    profile = profile_file(tmp / "profile.toml", None)
+    hook_dir = wiki / ".githooks"
+    hook = hook_dir / "pre-commit"
+
+    hook_dir.mkdir()
+    hook.symlink_to(tmp / "missing")
+    code, _ = quiet(githooks.cmd_wiki_lint_hook, profile, apply=True)
+    check(
+        "not a regular file" in str(code) and hook.is_symlink() and not (tmp / "missing").exists(),
+        f"wiki hook install refuses a dangling file link -> {code}",
+    )
+    hook.unlink()
+    code, _ = quiet(githooks.cmd_wiki_lint_hook, profile, apply=True)
+    again, _ = quiet(githooks.cmd_wiki_lint_hook, profile, apply=False)
+    check(
+        code == again == 0
+        and hook.read_bytes() == (githooks.HOOKS / "pre-commit-wiki").read_bytes()
+        and os.access(hook, os.X_OK),
+        f"wiki hook install is executable and up to date -> {code}, {again}",
+    )
+
+    outside = tmp / "elsewhere"
+    outside.mkdir()
+    (pkg / ".github").symlink_to(outside, target_is_directory=True)
+    code, _ = quiet(githooks.cmd_workflows, profile, apply=True)
+    check(
+        ".github" in str(code)
+        and "Cannot open destination directory" in str(code)
+        and not list(outside.iterdir()),
+        f"workflows refuses a linked parent -> {code}",
+    )
+    error = ""
+    try:
+        githooks.remove(pkg, githooks.RETIRED[0], apply=True)
+    except HarnessError as e:
+        error = str(e)
+    check(str(pkg / ".github") in error, f"workflow cleanup refuses a linked parent -> {error}")
+
+    (root / "Tasks").symlink_to(wiki, target_is_directory=True)
+    code, _ = quiet(githooks.cmd_wiki_lint_hook, profile, apply=False)
+    check(
+        str(root / "Tasks") in str(code) and "Cannot open destination directory" in str(code),
+        f"wiki hook dry run refuses a linked repository -> {code}",
+    )
+
+
 def workflow_cases(check: Check, tmp: pathlib.Path) -> None:
     """`harness workflows` on the fixture root, with and without `dependents_bases`."""
     repos = fixture(tmp / "Research")
@@ -1976,6 +2027,17 @@ def verify_cases(check: Check, tmp: pathlib.Path, julia: str) -> None:
         f'verify-workflows fails check 6 for once = ["core"] and prints no required checks of the '
         f"repository -> {p.returncode}, {printed}",
     )
+    with (
+        changed_file(grouped / "test" / "ci-groups.toml", 'groups = ["core", "slow"]\n'),
+        changed_file(grouped / "test" / "runtests.jl", runtests + "#" + "x" * (4 * 1024 * 1024)),
+    ):
+        p = verify(julia, root, listed, quiet=False)
+    check(
+        p.returncode == 1
+        and "runtests.jl scan exceeds" in p.stdout
+        and not printed_checks(p.stdout, "Required status checks of Other,"),
+        f"verify-workflows reports the scan limit and prints no grouped checks -> {p.returncode}",
+    )
     workflow = repos["Base"] / ".github" / "workflows" / "Dependents.yml"
     for label, path, text, repo, phrase in (
         (
@@ -2078,7 +2140,11 @@ def cases(check: Check) -> None:
     julia = shutil.which("julia")
     with tempfile.TemporaryDirectory(prefix="harness-githooks-") as name:
         tmp = pathlib.Path(name).resolve()
-        bodies: list[Callable[[Check, pathlib.Path], None]] = [dependents_cases, workflow_cases]
+        bodies: list[Callable[[Check, pathlib.Path], None]] = [
+            dependents_cases,
+            workflow_cases,
+            destination_cases,
+        ]
         for body in bodies:
             d = tmp / body.__name__
             d.mkdir()

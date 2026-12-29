@@ -39,7 +39,7 @@ profile adds the user's hosts to a frontend's `network` in a `[frontend.<name>]`
 A frontend's read files are its `read_files`; on every platform other than Linux they are
 followed by the PATH of each of its `{file:PATH}` keys, as written, since the frontend reads such
 a key from its file there. On Linux it reads the key from the variable that sandbox/agentbox
-exports, so no file allows a read of it.
+exports, and srt denies reads of the original key files through `credentials.files`.
 
 `srt_settings` renders for a `Machine`: its home directory, its `tmpdir`, its `platform`, a value
 of `sys.platform`, and its `forge_hosts`, the host names of its forge token store; and with the
@@ -160,6 +160,8 @@ SEALED_PATHS = tuple(
 # srt's, so it is off.
 INNER_OFF_NAME = "claude-inner-off.json"
 INNER_OFF = b'{"sandbox": {"enabled": false}}\n'
+# The canonical custom configuration directory that agentbox can use with the installed policy.
+OPENCODE_DIR_NAME = "opencode.config-dir"
 # The directory of the worktree broker's files, relative to the home directory: sandbox/agentbox
 # starts the broker outside srt with its address file and settings file there, and no frontend's
 # file lets the box write there.
@@ -331,13 +333,15 @@ def credential_paths(sandbox: Mapping[str, object]) -> list[str]:
 @dataclass(frozen=True)
 class Machine:
     """The machine that a frontend's srt file is rendered for: its home directory, its temporary
-    directory, which the file lets the frontend write where it is given, its `sys.platform`, and
-    the host names of its forge token store."""
+    directory, which the file lets the frontend write where it is given, its `sys.platform`,
+    the host names of its forge token store, and the file key paths shared across installed boxes."""
 
     home: pathlib.Path
     tmpdir: str | None
     platform: str
     forge_hosts: tuple[str, ...]
+    provider_key_paths: tuple[str, ...] = ()
+    opencode_dir: pathlib.Path | None = None
 
 
 def srt_settings(
@@ -415,7 +419,20 @@ def srt_settings(
                 e for e in allowed if ":" not in e and not any(network.denies(e, h) for h in injected)
             ]
         }
-        credentials["credentials"] = {"envVars": env_vars}
+        key_paths = unique(
+            expanded([*machine.provider_key_paths, *(k.path for k in keys if k.path is not None)])
+        )
+        for path in key_paths:
+            if any(c in path for c in GLOB_CHARS):
+                raise HarnessError(
+                    f"providers.toml: Linux cannot deny reads of the key path {path!r} as a literal; "
+                    "use a path without glob characters"
+                )
+        # An exact read allow can lift an ordinary file deny, including in a broker profile.
+        credentials["credentials"] = {
+            "envVars": env_vars,
+            **({"files": [{"path": path, "mode": "deny"} for path in key_paths]} if key_paths else {}),
+        }
     return {
         "network": net,
         "filesystem": {
@@ -539,12 +556,16 @@ def installed_settings(
     machine: Machine,
     keys: Sequence[providers.Key],
 ) -> dict[str, object]:
-    """Render srt's policy with literal write denials for the installed oh-my-pi guard."""
+    """Render srt's policy with literal write denials for the installed frontend guards."""
     settings = srt_settings(name, sandbox, policy, machine, keys)
+    fs = cast("dict[str, list[object]]", settings["filesystem"])
+    if machine.opencode_dir is not None:
+        # Guard code, plugins and their policy share this directory. Deny writes to the directory
+        # itself so new configuration files and plugins cannot be added either.
+        fs["denyWrite"].append({"path": str(machine.opencode_dir), "literal": True})
     if name == "omp":
         omp = frontends.adapter("omp")
         agent = cast(pathlib.Path, omp.agent_dir(machine.home)).absolute()
-        fs = cast("dict[str, list[object]]", settings["filesystem"])
         # Keep the installed spelling, so srt also protects symlinks along the route to the
         # canonical target. Mark these as literal even when the directory name contains glob characters.
         fs["denyWrite"].extend(
@@ -552,6 +573,14 @@ def installed_settings(
             for entry in ("hooks", "extensions", "config.yml", omp.OVERLAY, ".env", "guard-paths.json")
         )
     return settings
+
+
+def opencode_install_dir(home: pathlib.Path) -> pathlib.Path:
+    opencode = frontends.adapter("opencode")
+    dest = cast(pathlib.Path, opencode.destination(home)).resolve()
+    if "\n" in str(dest):
+        raise HarnessError("the OpenCode configuration directory must not contain a newline")
+    return dest
 
 
 def plan_files(
@@ -609,10 +638,16 @@ def plan_files(
                     f"frontend.{name}.network entry {entry!r} reaches the fetch host {reached[0]!r}, which "
                     f"no sandboxed command may reach; remove one of them"
                 )
-    machine = Machine(home, tmpdir, sys.platform, store_hosts(home))
+    opencode_dir = opencode_install_dir(home) if "opencode" in names else None
+    machine = Machine(home, tmpdir, sys.platform, store_hosts(home), opencode_dir=opencode_dir)
     # providers.toml lies beside the overlay, in the profile's directory, as the adapters read it.
     found = providers.load(overlay.parent / "providers.toml")
     keys = {name: providers.frontend_keys(found, name, FORGE_VARIABLES) for name in names}
+    if machine.platform == "linux":
+        machine = replace(
+            machine,
+            provider_key_paths=tuple(k.path for name in names for k in keys[name] if k.path is not None),
+        )
     # A key path that is a directory would make the whole directory a read allow on macOS.
     for key in (k for name in names for k in keys[name]):
         if key.path is not None and pathlib.Path(expand(key.path, home)).is_dir():
@@ -645,6 +680,15 @@ def plan_files(
         )
     if "claude" in names:
         files.append((home / DIRECTORY / INNER_OFF_NAME, INNER_OFF, None, f"~/{DIRECTORY}/{INNER_OFF_NAME}"))
+    if opencode_dir is not None:
+        files.append(
+            (
+                home / DIRECTORY / OPENCODE_DIR_NAME,
+                f"{opencode_dir}\n".encode(),
+                None,
+                f"~/{DIRECTORY}/{OPENCODE_DIR_NAME}",
+            )
+        )
     files.append((home / LAUNCHER_PATH, LAUNCHER.read_bytes(), LAUNCHER_MODE, f"~/{LAUNCHER_PATH}"))
     if "claude" in names:
         files.append((home / CLAUDEX_PATH, CLAUDEX.read_bytes(), LAUNCHER_MODE, f"~/{CLAUDEX_PATH}"))
@@ -1628,7 +1672,7 @@ def plan_network_cases(check: Check, root: pathlib.Path) -> None:
         return {
             dest.name.removesuffix(".json"): cast("dict[str, Any]", jsonio.loads(data.decode(), where=label))
             for dest, data, _, label in planned
-            if dest.parent.name == DIRECTORY.name and dest.name != INNER_OFF_NAME
+            if dest.parent.name == DIRECTORY.name and dest.suffix == ".json" and dest.name != INNER_OFF_NAME
         }
 
     def domains(text: str | None) -> dict[str, list[str]]:
@@ -2112,7 +2156,7 @@ def provider_key_cases(check: Check, root: pathlib.Path) -> None:
                 "credentials": None,
                 "network": {**bare[name]["network"], "tlsTerminate": None},
             },
-            f"linux, {name}: the keys change nothing but envVars and excludeDomains",
+            f"linux, {name}: the keys change nothing outside credentials and excludeDomains",
         )
     for platform in ("darwin", "freebsd14"):
         got, bare = render(platform, keyed=True), render(platform, keyed=False)
@@ -2162,12 +2206,14 @@ def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
     home = pathlib.Path("/h")
     count = 0
 
-    def planned(text: str | None, platform: str) -> list[tuple[pathlib.Path, bytes, int | None, str]]:
+    def planned(
+        text: str | None, platform: str, home_dir: pathlib.Path = home
+    ) -> list[tuple[pathlib.Path, bytes, int | None, str]]:
         nonlocal count
         count += 1
         overlay = key_overlay(root / f"overlay-{count}", text)
         with mock.patch("sys.platform", platform):
-            return plan_files(profile, overlay, frontends.FRONTENDS, home, None)
+            return plan_files(profile, overlay, frontends.FRONTENDS, home_dir, None)
 
     linux = planned(providers.KEYED, "linux")
     labels = [label for _, _, _, label in linux]
@@ -2224,6 +2270,18 @@ def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
         and names["claude.json"] == names["antigravity.json"] == [],
         f"linux: plan_files gives srt_settings each frontend's keys: {names}",
     )
+    custom = planned(providers.KEYED.replace("~/k/", "~/.config/custom/"), "linux")
+    for dest, data, _, _ in custom:
+        if dest.name in srt:
+            settings = cast("dict[str, Any]", jsonio.loads(data.decode(), where=dest.name))
+            check(
+                "/h/.config" in settings["filesystem"]["allowRead"]
+                and settings["credentials"].get("files")
+                == [
+                    {"path": f"/h/.config/custom/{name}", "mode": "deny"} for name in ("a-key", "c", "b.key")
+                ],
+                f"linux, {dest.name}: key files are denied under the readable .config directory",
+            )
     darwin, unkeyed = planned(providers.KEYED, "darwin"), planned(None, "darwin")
 
     def reads(files: list[tuple[pathlib.Path, bytes, int | None, str]], name: str) -> list[str]:
@@ -2242,6 +2300,11 @@ def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
     check(
         bare == {f"{name}.keys": b"" for name in frontends.FRONTENDS},
         f"linux, no providers.toml: the four key lists are empty: {bare}",
+    )
+    message = refused(lambda: planned(providers.KEYED, "linux", pathlib.Path("/h[1]")))
+    check(
+        message is not None and "/h[1]/k/a-key" in message and "without glob characters" in message,
+        f"linux: the expanded home must not turn a key path into a pattern: {message!r}",
     )
     for label, text, words in [
         ("a relative path", providers.keyed("p", "{file:k/a}"), ["[p]"]),
@@ -3122,6 +3185,33 @@ def standalone_cases(check: Check, root: pathlib.Path) -> None:
             f"{p.returncode}, {got[3:]}, {p.stderr.strip()!r}",
         )
 
+    box = Box.fresh(root, "custom")
+    config_dir = box.home / "Research" / "config [custom]"
+    config_dir.mkdir(parents=True)
+    alias = box.home / "alias"
+    alias.symlink_to(config_dir, target_is_directory=True)
+    p = box.run("opencode", cwd=box.home, OPENCODE_CONFIG_DIR="alias")
+    check(
+        p.returncode == REFUSED and "protected installation" in p.stderr and box.argv() is None,
+        "agentbox refuses a custom OpenCode directory with no installed path record",
+    )
+    record = box.home / DIRECTORY / OPENCODE_DIR_NAME
+    record.write_text(f"{box.home.resolve()}\n")
+    p = box.run("opencode", cwd=box.home, OPENCODE_CONFIG_DIR="alias")
+    check(
+        p.returncode == REFUSED and "protected installation" in p.stderr and box.argv() is None,
+        "agentbox refuses a custom OpenCode directory different from the installed path",
+    )
+    record.write_text(f"{config_dir.resolve()}\n")
+    p = box.run("opencode", cwd=box.home, OPENCODE_CONFIG_DIR="alias")
+    env = box.home / "srt-env"
+    check(
+        p.returncode == 0
+        and env.is_file()
+        and f"OPENCODE_CONFIG_DIR={config_dir.resolve()}" in env.read_text().splitlines(),
+        "agentbox passes the protected absolute OpenCode directory when launched through a relative alias",
+    )
+
 
 def relay_cases(check: Check, root: pathlib.Path) -> None:
     """sandbox/agentbox where `uname -s` gives Linux: srt gets the settings file of the session,
@@ -3826,7 +3916,7 @@ def layer_names(root: pathlib.Path) -> set[str]:
     tree = root / "tree"
     tree.mkdir(parents=True)
     claude: Any = frontends.adapter("claude")
-    profile = replace(profile_module.load(profile_module.DUMMY), tree_agents=str(tree))
+    profile = replace(profile_module.load(profile_module.DUMMY), tree_agents=str(tree.resolve()))
     planned = cast("list[tuple[str, bytes, int]]", claude.claude_plan(profile))
     return {dst.split("/")[0] for dst, _, _ in planned}
 
@@ -5073,6 +5163,8 @@ class Installs:
             Machine(home, tmpdir, sys.platform, store_hosts(home)),
             providers.frontend_keys(providers.load(base / "providers.toml"), name, FORGE_VARIABLES),
         )
+        fs = cast("dict[str, list[object]]", obj["filesystem"])
+        fs["denyWrite"].append({"path": str((base / "opencode").resolve()), "literal": True})
         return (json.dumps(obj, indent=2) + "\n").encode()
 
 
@@ -5109,14 +5201,17 @@ def install_file_cases(check: Check, root: pathlib.Path) -> None:
     labels = [
         *(f"~/{DIRECTORY}/{name}.json" for name in ("claude", "opencode", "claude-inner-off")),
         *(f"~/{DIRECTORY}/{name}" for name in lists),
+        f"~/{DIRECTORY}/{OPENCODE_DIR_NAME}",
         "~/.local/bin/agentbox",
         "~/.local/bin/claudex",
         "~/.local/bin/gh",
     ]
     check(
         codes[:2] == [1, 0]
-        and names == sorted(["claude-inner-off.json", "claude.json", "opencode.json", *lists])
-        and all((directory / name).read_bytes() == b"" for name in lists),
+        and names
+        == sorted(["claude-inner-off.json", "claude.json", "opencode.json", OPENCODE_DIR_NAME, *lists])
+        and all((directory / name).read_bytes() == b"" for name in lists)
+        and (directory / OPENCODE_DIR_NAME).read_text() == f"{(base / 'opencode').resolve()}\n",
         f"two chosen frontends with claude get two files and Claude Code's override, and on Linux an empty "
         f"key list each: {codes}, {names}, {last_line(outs[1])!r}",
     )

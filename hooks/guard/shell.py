@@ -33,7 +33,8 @@ import functools
 import itertools
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from collections.abc import Iterator
 from typing import Literal
 
 
@@ -91,8 +92,8 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 # The reserved words after which the next word stands in a command word's place: `! cmd`,
 # `{ cmd; }`, `if cmd; then cmd; fi`, `while cmd; do cmd; done`.
 RESERVED = frozenset({"!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done"})
-# A heredoc operator, with `-` as group 1 and its delimiter as group 3 (`cut_heredocs`).
-HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+# The delimiter must be a whole word, so an unsupported suffix cannot change where the body ends.
+HEREDOC = re.compile(r"""<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2(?=[ \t\n;&|<>()]|$)""")
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +148,12 @@ WRAPPERS = {
     "unbuffer": Wrapper(),
     "rtk": Wrapper(),
 }
+
+# GNU time accepts unique prefixes of its long options. Apple's time also accepts -l
+# and uses -h for human-readable output; only -o takes a value in its short options.
+TIME_LONG_VALUE = ("format", "output")
+TIME_LONG_FLAG = ("append", "portability", "quiet", "verbose", "help", "version")
+TIME_SHORT_FLAG = frozenset("ahlpqvV")
 
 # An operator of a redirection, whose target is the next word: `>`, `>>`, `<`, `<<`, `<<<`, `<>`,
 # `>&`, `<&`, `>|`, `&>`, `&>>`. A process substitution `<(` or `>(` is none.
@@ -345,9 +352,9 @@ def quoted(text: str, index: int) -> tuple[str, int] | None:
 @functools.lru_cache(maxsize=32)
 def lex(text: str, dialect: Dialect = "bash") -> Tokens | None:
     """The text as ("word", w) and ("op", o) tokens in `dialect`, or None when a quote is open. A
-    digit word right before `<` or `>` names a file descriptor and is dropped. bash reads `$'…'`
-    and `$"…"` as quotes; zsh reads `$'…'` as a quote and the `$` of `$"…"` as a character; `plain`
-    reads the `$` of both as a character. A word ends at a NUL, as `exec` reads it. A word that
+    digit word right before `<` or `>` names a file descriptor and is dropped if unquoted. bash
+    reads `$'…'` and `$"…"` as quotes; zsh reads `$'…'` as a quote and the `$` of `$"…"` as a character;
+    `plain` reads the `$` of both as a character. A word ends at a NUL, as `exec` reads it. A word that
     holds a quote or a backslash other than a backslash-newline is `Quoted`. A run of operator
     characters gives each redirection in it as an operator of its own (`split_operators`)."""
     tokens: list[Token] = []
@@ -396,7 +403,7 @@ def lex(text: str, dialect: Dialect = "bash") -> Tokens | None:
             end = text.find("\n", index)
             index = length if end < 0 else end
         elif char in OPERATOR:
-            if char in "<>" and in_word and "".join(word).isdigit():
+            if char in "<>" and in_word and quote_at is None and "".join(word).isdigit():
                 word, in_word = [], False
             finish()
             end = index
@@ -473,11 +480,12 @@ def script_of(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
     `eval` or the `trap` whose name is the word at `index`, or None. The script of a shell of
     SHELLS is the first word after its options when one of them is `-c`, also in a cluster such as
     `-lc`, or fish's `--command`; the value of `--command=<script>`; the script of `eval` is its
-    words after an optional `--` up to the next operator, joined by blanks; the script of `env` is
+    arguments after an optional `--`, joined by blanks, as `eval` joins them; the script of `env` is
     the value of its `-S` or `--split-string` option (`split_string`); the script of `trap`, which
-    the shell runs at a signal, is its first word after its options (`trap_script`)."""
+    the shell runs at a signal, is its first word after its options (`trap_script`). For these two
+    builtins the span includes any trailing redirections, which `scripts` keeps on the builtin."""
     name = tokens[index][1]
-    if name in ("trap", "eval"):
+    if name in ("trap", "eval") and not (index > 0 and redirection_at(tokens, index - 1)):
         return (trap_script if name == "trap" else eval_script)(tokens, index)
     called = program(name)
     if called == "env":
@@ -503,56 +511,97 @@ def script_of(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
     return tokens[at][1], at, at + 1
 
 
+def redirection_at(tokens: Tokens, at: int) -> bool:
+    """Whether `at` starts a redirection with a word as its target."""
+    kind, text = tokens[at]
+    return (
+        kind == "op"
+        and REDIRECTION.fullmatch(text) is not None
+        and at + 1 < len(tokens)
+        and tokens[at + 1][0] == "word"
+    )
+
+
+def script_arguments(tokens: Tokens, index: int) -> tuple[list[int], int]:
+    """The original indices of the arguments after `index`, skipping redirections and their
+    targets, and the index where the command ends. The lexer has already removed attached
+    descriptor numbers."""
+    arguments: list[int] = []
+    at = index + 1
+    while at < len(tokens):
+        if tokens[at][0] == "word":
+            arguments.append(at)
+            at += 1
+        elif redirection_at(tokens, at):
+            at += 2
+        else:
+            break
+    return arguments, at
+
+
 def eval_script(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
-    """(the script, the index of its first token, the index after its last) of the `eval` at
-    `index`: Bash consumes a leading `--` before joining the remaining words by blanks. The
-    next operator ends the words; return None when no script words remain."""
-    start = index + 1
-    if start < len(tokens) and tokens[start] == ("word", "--"):
-        start += 1
-    end = start
-    while end < len(tokens) and tokens[end][0] == "word":
-        end += 1
-    script = " ".join(text for _, text in tokens[start:end])
-    return (script, start, end) if end > start else None
+    """(the script, the index of its first token, the end of its command) of the `eval` at
+    `index`: Bash consumes a leading `--` before joining the remaining arguments by blanks;
+    None when no script words remain."""
+    arguments, end = script_arguments(tokens, index)
+    if arguments and tokens[arguments[0]][1] == "--":
+        arguments = arguments[1:]
+    if not arguments:
+        return None
+    return " ".join(tokens[at][1] for at in arguments), arguments[0], end
 
 
 def trap_script(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
-    """(the script, the index of its token, the index after the signals that follow it) of the
+    """(the script, the index of its token, the end of its command) of the
     `trap` at `index`: its first word after the options of TRAP_OPTIONS, unless that is `-` or the
     one signal (SIGNAL) that a `trap` with no script resets; None when it has none. The signals are
     no command, so `scripts` makes no part of them."""
-    at = index + 1
-    while at < len(tokens) and tokens[at][0] == "word" and tokens[at][1] in TRAP_OPTIONS:
-        at += 1
-    if at >= len(tokens) or tokens[at][0] != "word" or tokens[at][1] == "-":
-        return None
-    alone = at + 1 >= len(tokens) or tokens[at + 1][0] != "word"
-    if alone and SIGNAL.fullmatch(tokens[at][1]) is not None:
-        return None
-    end = at + 1
-    while end < len(tokens) and tokens[end][0] == "word":
-        end += 1
-    return tokens[at][1], at, end
+    arguments, end = script_arguments(tokens, index)
+    for offset, at in enumerate(arguments):
+        word = tokens[at][1]
+        if word in TRAP_OPTIONS:
+            continue
+        if word == "-" or (offset == len(arguments) - 1 and SIGNAL.fullmatch(word) is not None):
+            return None
+        return word, at, end
+    return None
 
 
 def split_string(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
     """(the string, the index of its token, the index after it) of the `-S <string>`,
     `-S<string>`, `--split-string <string>` or `--split-string=<string>` option of the `env` call
-    at `index`, which `env` splits into a command and runs; None without one. `env` splits the
+    at `index`, which `env` splits into a command and runs; None without one. A short option
+    that takes a value ends its cluster, including `S` in `-iS`. `env` splits the
     string on blanks and reads its quotes, so the check reads it as a shell script, which can only
     find more."""
     at = index + 1
     while at < len(tokens) and tokens[at][0] == "word" and tokens[at][1].startswith("-"):
         option = tokens[at][1]
-        if option in ("-S", "--split-string"):
-            follows = at + 1 < len(tokens) and tokens[at + 1][0] == "word"
-            return (tokens[at + 1][1], at + 1, at + 2) if follows else None
+        if option in ("-", "--"):
+            break
+        operand = ""
+        split = option == "--split-string"
+        valued = option in {"--unset", "--chdir", "--argv0", "--file"}
         if option.startswith("--split-string="):
             return option.removeprefix("--split-string="), at, at + 1
-        if option.startswith("-S"):
-            return option[2:], at, at + 1
-        at += 2 if option in WRAPPERS["env"].valued else 1
+        if not option.startswith("--"):
+            for offset, letter in enumerate(option[1:], 2):
+                if letter in "aCfuPS":
+                    operand = option[offset:]
+                    split, valued = letter == "S", True
+                    break
+                if letter not in "i0v":
+                    return None
+        if split:
+            if operand:
+                return operand, at, at + 1
+            follows = at + 1 < len(tokens) and tokens[at + 1][0] == "word"
+            return (tokens[at + 1][1], at + 1, at + 2) if follows else None
+        if valued and not operand:
+            at += 1
+            if at >= len(tokens) or tokens[at][0] != "word":
+                return None
+        at += 1
     return None
 
 
@@ -567,18 +616,21 @@ def script_tokens(script: str, dialect: Dialect) -> Tokens | None:
     return None
 
 
-def scripts(tokens: Tokens, depth: int = DEPTH) -> Tokens:
+def scripts(tokens: Tokens, depth: int = DEPTH) -> tuple[Tokens, bool]:
     """`tokens` with the script of each shell call, each `eval` and each `trap` (`script_of`)
     spliced in where it stands, as parts of their own between `;` operators; a script inside a
     script is read to `depth` levels. A script is read in each of its `dialects`, and the readings
     follow one another as parts. The words after a script, such as the arguments of `sh -c` or the
     `{} \\;` of a `find -exec`, form a part of their own; the signals after the script of a `trap`
     form none (`trap_script`). A script with an open quote is read with the quote
-    closed (`script_tokens`). With no script, it is `tokens` itself."""
+    closed (`script_tokens`). With no script, it is `tokens` itself. The second result says whether
+    a script remains at the depth limit."""
     result: list[Token] = []
-    index, spliced = 0, False
+    index, spliced, limited = 0, False, False
     while index < len(tokens):
-        found = script_of(tokens, index) if tokens[index][0] == "word" and depth > 0 else None
+        found = script_of(tokens, index) if tokens[index][0] == "word" else None
+        if found is not None and depth == 0:
+            return tokens, True
         inner = [] if found is None else [script_tokens(found[0], dialect) for dialect in dialects(found[0])]
         read = list(dict.fromkeys(reading for reading in inner if reading is not None))
         if found is None or not read:
@@ -587,26 +639,98 @@ def scripts(tokens: Tokens, depth: int = DEPTH) -> Tokens:
             continue
         _, start, stop = found
         result.extend(tokens[index:start])
+        # Keep redirections from the replaced span on the outer command, in their original order.
+        for at in range(start, stop - 1):
+            if redirection_at(tokens, at):
+                result.extend(tokens[at : at + 2])
         for reading in read:
-            result.extend((("op", ";"), *scripts(reading, depth - 1)))
+            expanded, inner_limited = scripts(reading, depth - 1)
+            result.extend((("op", ";"), *expanded))
+            limited = limited or inner_limited
         result.append(("op", ";"))
         index, spliced = stop, True
-    return tuple(result) if spliced else tokens
+    return (tuple(result) if spliced else tokens), limited
 
 
-def cut_heredocs(command: str) -> str:
-    """The command without its heredoc bodies, which are data, not commands."""
+def heredoc_end(text: str, index: int, delimiter: str, *, tabs: bool, expands: bool) -> int | None:
+    """The index after a complete body, or None when the boundary is uncertain."""
+    while index < len(text):
+        end = text.find("\n", index)
+        line = text[index:] if end < 0 else text[index:end]
+        # An expanded body can join physical lines before comparing them with the delimiter.
+        if expands and line.endswith("\\"):
+            return None
+        index = len(text) if end < 0 else end + 1
+        if (line.lstrip("\t") if tabs else line) == delimiter:
+            return index
+    return None
+
+
+def heredoc_quote_end(text: str, index: int) -> int | None:
+    """Skip a quote only when the supported dialects agree on where it ends."""
+    start = index + (text[index] == "$")
+    found = quoted(text, start)
+    if found is None:
+        return None
+    if text.startswith("$'", index):
+        ansi = ansi_c(text, start, "bash")
+        if ansi is None or ansi[1] != found[1]:
+            return None
+    if text[start] == '"' and any(mark in found[0] for mark in ("$(", "${", "$[", "`")):
+        return None
+    return found[1]
+
+
+def cut_heredocs(command: str) -> str | None:
+    """Remove only confirmed heredoc bodies. None means the boundaries could not be established."""
+    last = command.rfind("<<")
     kept: list[str] = []
-    pending: list[tuple[bool, str]] = []
-    for line in command.split("\n"):
-        if pending:
-            tabs, delimiter = pending[0]
-            if (line.lstrip("\t") if tabs else line) == delimiter:
-                pending.pop(0)
+    pending: list[re.Match[str]] = []
+    start = index = 0
+    in_word = False
+    while index <= last or pending:
+        char = command[index : index + 1]
+        if char == "\n" and pending:
+            kept.append(command[start : index + 1])
+            index += 1
+            for match in pending:
+                end = heredoc_end(command, index, match[3], tabs=match[1] == "-", expands=not match[2])
+                if end is None:
+                    return None
+                index = end
+            start, in_word = index, False
+            pending.clear()
             continue
-        pending.extend((match.group(1) == "-", match.group(3)) for match in HEREDOC.finditer(line))
-        kept.append(line)
-    return "\n".join(kept)
+        if not char or command.startswith(("\\\n", "${", "$(", "$["), index) or char in "`([":
+            # This scanner does not parse nested shell grammars, arithmetic, or joined operators.
+            return None
+        if char == "#" and not in_word:
+            end = command.find("\n", index)
+            index = len(command) if end < 0 else end
+            continue
+        if char in "'\"" or command.startswith(("$'", '$"'), index):
+            end = heredoc_quote_end(command, index)
+            if end is None:
+                return None
+            index, in_word = end, True
+            continue
+        if command.startswith("<<<", index):
+            index, in_word = index + 3, False
+            continue
+        if command.startswith("<<", index):
+            match = HEREDOC.match(command, index)
+            if match is None:
+                return None
+            pending.append(match)
+            index, in_word = match.end(), True
+            continue
+        if char == "\\":
+            index, in_word = index + 2, True
+            continue
+        index += 1
+        in_word = char not in OPERATOR and char not in " \t"
+    kept.append(command[start:])
+    return "".join(kept)
 
 
 def readings(text: str, *, nested: bool = False) -> list[Tokens] | None:
@@ -619,12 +743,20 @@ def readings(text: str, *, nested: bool = False) -> list[Tokens] | None:
     the same command, so the readings are made once (`cached_readings`); each caller gets a list of
     its own."""
     found = cached_readings(text, nested=nested)
-    return None if found is None else list(found)
+    return None if found is None else list(found.tokens)
+
+
+@dataclass(frozen=True, slots=True)
+class Inspection:
+    """The available readings, and whether any reading reached the script inspection limit."""
+
+    tokens: tuple[Tokens, ...]
+    limited: bool
 
 
 @functools.lru_cache(maxsize=4)
-def cached_readings(text: str, *, nested: bool) -> tuple[Tokens, ...] | None:
-    """The readings of `readings`, made once for each text."""
+def cached_readings(text: str, *, nested: bool) -> Inspection | None:
+    """The readings in `readings` and their script inspection status, made once for each text."""
     if lex(text, "bash") is None:
         return None
     found: list[Tokens] = []
@@ -640,14 +772,16 @@ def cached_readings(text: str, *, nested: bool) -> tuple[Tokens, ...] | None:
             if tokens is not None:
                 add(tokens)
     cut = cut_heredocs(text) if "<<" in text else text
-    if cut != text:
+    if cut is not None and cut != text:
         for dialect in dialects(cut):
             tokens = script_tokens(cut, dialect)
             if tokens is not None:
                 add(tokens)
+    limited = False
     if nested:
         for reading in list(found):
-            spliced = scripts(reading)
+            spliced, reading_limited = scripts(reading)
+            limited = limited or reading_limited
             if spliced is reading:
                 # No script: the reading and its operator reading are in `found` already.
                 continue
@@ -656,7 +790,7 @@ def cached_readings(text: str, *, nested: bool) -> tuple[Tokens, ...] | None:
                     found.append(extra)
     # A `Quoted` word equals its plain text, so `in` would find each bash reading in `found`.
     found.extend(marked for reading in list(found) if (marked := redirected(reading)) is not None)
-    return tuple(found)
+    return Inspection(tuple(found), limited)
 
 
 def parts(tokens: Tokens) -> list[list[str]]:
@@ -772,18 +906,58 @@ def after_wrapper(words: list[str], at: int, wrapper: Wrapper) -> int | None:
     return at + wrapper.operands
 
 
+def after_time(words: list[str], at: int) -> int | None:
+    """Read the option prefix of external time (also accepts the shell keyword's -p).
+
+    A value can be attached or in the next word, even when that word starts with a dash.
+    Return None for an unrecognised option rather than guessing where the command starts.
+    """
+    at += 1
+    while at < len(words):
+        word = words[at]
+        if word == "--":
+            return at + 1
+        if word == "-" or not word.startswith("-"):
+            break
+        if word.startswith("--"):
+            name, equals, _ = word[2:].partition("=")
+            if name and any(option.startswith(name) for option in TIME_LONG_VALUE):
+                at += 1 if equals else 2
+            elif name and not equals and any(option.startswith(name) for option in TIME_LONG_FLAG):
+                at += 1
+            else:
+                return None
+        else:
+            at += 1
+            for index, flag in enumerate(word[1:], start=1):
+                if flag in "fo":
+                    at += index == len(word) - 1
+                    break
+                if flag not in TIME_SHORT_FLAG:
+                    return None
+    return at
+
+
 def command_word(words: list[str]) -> int | None:
     """The index of the command word of the simple command `words`, or None when it runs nothing:
     the first word after the reserved words of RESERVED, the assignments, and each wrapper of
-    WRAPPERS with its options and operands, as in `env X=1 sudo -u u git`."""
+    WRAPPERS with its options and operands, as in `env X=1 sudo -u u git`. Keep `time`
+    itself if its options cannot be read."""
     at = 0
     while at < len(words):
         if words[at] in RESERVED or ASSIGNMENT.match(words[at]):
             at += 1
             continue
-        wrapper = WRAPPERS.get(program(words[at]))
+        head = program(words[at])
+        wrapper = WRAPPERS.get(head)
         if wrapper is None:
             return at
+        if head == "time":
+            found = after_time(words, at)
+            if found is None:
+                return at
+            at = found
+            continue
         found = after_wrapper(words, at, wrapper)
         if found is None:
             return None
@@ -818,6 +992,8 @@ def runs_of(prefix: list[str], word: str) -> Runs:
 # The builtins that end the shell, so that the commands after `cd x || exit` run only where the
 # `cd` succeeded (`flow`). Not `return`: bash goes on after a `return` outside a function.
 STOPS = frozenset({"exit"})
+# Only these builtins can narrow the directories a subsequent command runs in.
+FLOW_BUILTINS = STOPS | {"cd", "pushd", "popd"}
 # The mark that `cached_commands` puts in the reserved words of each command of the body of a
 # function that zsh's short form defines (`carried`), before the command's own reserved words, as
 # for the `cd x` of `f() cd x && y`, which does not run there, so that `y` runs where the shell
@@ -1189,20 +1365,26 @@ def cached_commands(tokens: Tokens) -> tuple[Simple, ...]:
     return commands_of(tokens, tuple(isinstance(text, Quoted) for _, text in tokens))
 
 
+# Keep token boundaries and the pending part together in this pass.
 @functools.lru_cache(maxsize=4)
-def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]:
+def commands_of(  # noqa: PLR0915 -- one pass shares the state of shell parts and function heads
+    tokens: Tokens, _quoted: tuple[bool, ...]
+) -> tuple[Simple, ...]:
     """The simple commands of `cached_commands`, for the reading `tokens` whose quoted words
     `_quoted` marks; only the key of the cache reads it."""
     found: list[Simple] = []
     current: list[str] = []
     lead: list[str] = []
+    shadowed: set[str] = set()
+    lookups: dict[int, str] = {}
     # `shut`: whether zsh may close a group after the current part (`closings`).
-    depth, before, shut = 0, "", False
+    depth, before, shut, prefix = 0, "", False, 0
     body = Defined()
 
     def close(then: str) -> None:
-        nonlocal current, lead, depth, before, body, shut
+        nonlocal current, lead, depth, before, body, shut, prefix
         body, (current, cut), short = unwaited(body, current), unrepeated(current), repeats(current, then)
+        shadowed.update(function_names(current, then))
         if (at := command_word(current)) is not None:
             # The body of a function that zsh's short form defines, or of a `repeat`, may run
             # nothing here, and bash runs the words after `repeat` as its arguments (`DEFINED`).
@@ -1211,9 +1393,11 @@ def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]
                 + reserved_lead(current[:at])
                 + (kept_opens(current[at:]) if cut else [])
             )
-            found.append(
-                Simple(current[at:], runs_of(current[:at], current[at]), then, tuple(lead), depth, shut)
-            )
+            wrappers, word = current[:at], current[at]
+            runs = runs_of(wrappers, word)
+            if runs == "shell" and word in FLOW_BUILTINS:
+                lookups[len(found)] = "builtin" if "builtin" in wrappers else word
+            found.append(Simple(current[at:], runs, then, tuple(lead), depth, shut))
             lead = []
         else:
             # A part that runs nothing, such as `}`, `fi` or an assignment, passes its reserved
@@ -1234,11 +1418,20 @@ def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]
                 )
         body = carried(body, current, then, depth, short=short)
         depth += then.count("(") - then.count(")")
-        current, before, shut = [], then, False
+        current, before, shut, prefix = [], then, False, 0
+
+    def word(text: str) -> None:
+        nonlocal prefix
+        # Bash permits `for name do ...; done` without a separator before `do`.
+        if text == "do" and len(current) == prefix + 2 and current[prefix] in ("for", "select"):
+            close("")
+        if len(current) == prefix and leads(text):
+            prefix += 1
+        current.append(text)
 
     # A pattern of a `case` runs nothing, and its `(` and `)` open and close no parenthesis.
     pattern: Pattern = None
-    for kind, text, closing in closings(tuple(map(unreserved, tokens))):
+    for kind, text, closing in function_operators(tokens):
         shut = shut or closing
         if pattern is not None:
             pattern, inside = in_pattern(pattern, kind, text)
@@ -1258,7 +1451,7 @@ def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]
                 pattern = "start"
             continue
         if "`" not in text:
-            current.append(text)
+            word(text)
             continue
         for index, piece in enumerate(text.split("`")):
             if index > 0:
@@ -1266,7 +1459,26 @@ def commands_of(tokens: Tokens, _quoted: tuple[bool, ...]) -> tuple[Simple, ...]
             if piece:
                 current.append(piece)
     close("")
-    return tuple(found)
+    # A definition can run on a different branch or on an earlier loop iteration. Do not
+    # infer execution order or scope from the flattened commands. A genuine `builtin`
+    # bypasses the function lookup for its operand, but itself can be shadowed.
+    return tuple(
+        replace(simple, runs="either") if lookups.get(index, "") in shadowed else simple
+        for index, simple in enumerate(found)
+    )
+
+
+def function_operators(tokens: Tokens) -> Iterator[tuple[Kind, str, bool]]:
+    """Read the empty parentheses of a function head as one operator, even with blanks."""
+    parts = iter(closings(tuple(map(unreserved, tokens))))
+    part = next(parts, None)
+    while part is not None:
+        kind, text, closing = part
+        part = next(parts, None)
+        if kind == "op" and text == "(" and part and part[0] == "op" and part[1].startswith(")"):
+            text += part[1]
+            part = next(parts, None)
+        yield kind, text, closing
 
 
 # The body of a function that zsh's short form defines (`defines`): one command, or the whole
@@ -1292,6 +1504,18 @@ def defines(current: list[str], text: str) -> Body:
     # `;` and newlines, then the body: `function f;(true)` and `function f; ;true` define `f` too.
     separators = itertools.takewhile(lambda operator: operator != "(", operators(text))
     return "list" if named and set(separators) <= {";"} else None
+
+
+def function_names(current: list[str], then: str) -> frozenset[str]:
+    """Names relevant to builtin lookup in a possible bash or zsh function head."""
+    head = list(itertools.dropwhile(leads, current))
+    if head[:1] == ["function"]:
+        names = itertools.takewhile(lambda word: word not in OPENS, head[1:])
+    elif then.startswith("()"):
+        names = iter(head)
+    else:
+        return frozenset()
+    return (FLOW_BUILTINS | {"builtin"}).intersection(names)
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,0 +1,1 @@
+- **Extract `eval` and `trap` scripts across redirections.** The shell guard now skips redirections and their targets when reading `eval` and `trap` arguments, preserves outer redirections, keeps quoted numeric arguments, and does not treat redirection targets as builtins.

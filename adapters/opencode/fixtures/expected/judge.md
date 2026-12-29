@@ -1,8 +1,8 @@
 ---
 description: "Decide one question in place of the user."
 mode: subagent
-model: provider-a/large-model
-variant: high
+model: "provider-a/large-model"
+variant: "high"
 permission:
   edit: deny
   bash: deny

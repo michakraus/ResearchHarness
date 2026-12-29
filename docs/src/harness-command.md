@@ -771,8 +771,9 @@ JuliaFormatter crashes. The dry run counts the files that would change.
 **Exit status:** 0 when no file would change, or after `--apply`; 1 when the dry run counts a
 file; 2 on a failure.
 
-**Files:** the marker, the skip list and the log go to `$FMT_OUT`, or `$TMPDIR` if that is not
-set. The skip list that remains names the files that JuliaFormatter cannot format.
+**Files:** each run creates a private directory under `$FMT_OUT`, or under the system temporary
+directory if that is not set. The command prints the log path. The skip list in the same directory
+names the files that JuliaFormatter cannot format.
 
 **Where to run it:** in your own terminal; it runs Julia over the whole tree.
 
@@ -1066,7 +1067,7 @@ cannot log in or does not start, else 1.
 | `RESEARCH_HARNESS_PYTHON` | the Python environment of the harness; `~/.local/share/research-harness/python/` if it is not set |
 | `OPENCODE_CONFIG_DIR` | OpenCode's configuration directory; `~/.config/opencode` if it is not set |
 | `PI_CODING_AGENT_DIR` | oh-my-pi's agent directory; `~/.omp/agent` if it is not set |
-| `FMT_OUT` | the directory of the marker, the skip list and the log of `format` |
+| `FMT_OUT` | the parent directory for each run's `format` diagnostics |
 | `SANDBOX_RUNTIME` | set by the Claude Code sandbox; `doctor` reports a refused check as `SKIP` |
 
 ## Files
@@ -1528,18 +1529,21 @@ directories that it writes on Linux only; `profile` leaves `linux_write` out, so
 profiles do not change. `load` refuses a Linux path that is not `/` and segments, none of them
 empty, `.` or `..`, a `linux_links` entry below the root's first level, and a `linux_write` path
 that is not below `~/`. `bwrap_args` gives the arguments of one job: `--unshare-all --share-net
---die-with-parent`, a new `/proc`, the host's `/dev`, `/sys` read-only and a new `/tmp`; each path
+--die-with-parent`, a new `/proc`, a private `/dev` and `devpts`, `/sys` read-only and a new `/tmp`; each path
 of `linux_read` read-only where it exists; each entry of `linux_links` as the host has it
 (`linux_root`), a link or a read-only directory; an empty home; then the job's `~/` and `$HARNESS`
 paths, the reads, the writes and `linux_write` with the pins (`pins`) among them, the write denies
-read-only and the files written back. A pin is a path from a write path of the job down to a bind
+read-only and the files written back; then, for Kaimon, individual GPU compute devices present
+at render time. A pin is a path from a write path of the job down to a bind
 source of the other job, its pins included, that is no effective mount point of the job yet. The
 job binds it onto itself with `--bind`, before any of its write binds below it, so that it cannot
 rename or remove it while it runs; a pin below the job's own write deny raises `HarnessError`.
 The pins of the two jobs are computed against each other until no new pin appears. An absolute
 path, the `$DARWIN` tokens, `~/Library`, `pty`, `network` and `unix_sockets` are macOS's and
-give no argument, so both jobs keep the network on Linux, a write deny that no read or write
-path of the job holds is left out, and an argument with a newline raises
+give no argument, so both jobs keep the network on Linux. A deny at or below a visible directory
+gets a mandatory read-only bind. A writable directory or file grant within a deny is bound
+read-only where it exists, without exposing the deny's other paths. Explicit file exceptions
+are bound writable afterward. An argument with a newline raises
 `HarnessError`. `harness setup` and the services script of the dotfiles kit check `bwrap` first,
 install `sandbox/jobbox` and `scripts/julia-update-server` into `~/.local/bin`, write each render
 into `~/.config/research-harness/sandbox/<job>.bwrap` and create each write deny, `linux_write`
@@ -1668,11 +1672,11 @@ JuliaFormatter over each tracked `.jl` file of the tree.
 JuliaFormatter can stop the whole Julia process on some files. `format-tree.jl` records the file
 that it is about to format in a marker. When the process stops, the subcommand moves that file
 into a skip list and runs the script again, at most 40 times. At the end it prints the files that
-JuliaFormatter cannot handle. The marker, the skip list and the log go to `$FMT_OUT`, or to
-`$TMPDIR` if it is not set.
+JuliaFormatter cannot handle. The marker, the skip list and the log use a private directory
+for each run under `$FMT_OUT`, or under the system temporary directory if it is not set.
 
-The dry run counts the files that the script would format, from its summary line. The module has
-no `selftest`, and the sweep does not run it, because it runs Julia over the tree.
+The dry run counts the files that the script would format, from its summary line. The module's
+`selftest` uses a disposable formatter process. The sweep does not run Julia over the tree.
 
 ### `worktree.py`
 

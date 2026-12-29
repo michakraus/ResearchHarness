@@ -40,10 +40,11 @@ GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXP
     `--input <path>`. A relative path resolves against the call's working
     directory. The query asks when the check cannot read it: a call with no working directory and
     a relative path, a relative path in a command with `cd`, `pushd`, `popd` or an `env` option
-    that can change where `gh` reads from, a file whose name another part of the command holds,
-    which can write the file before `gh` reads it, standard input (`-`), a path that names no regular
-    file, a file that is not UTF-8, an `--input` that is no JSON object with a string `query`, and a
-    call with more than one query.
+    that can change where `gh` reads from, a query with an unterminated string, a file whose name
+    another part of the command holds,
+    which can write the file before `gh` reads it, a shell output redirection to a file other than
+    `/dev/null`, standard input (`-`), a path that names no regular file, a file that is not UTF-8,
+    an `--input` that is no JSON object with a string `query`, and a call with more than one query.
   * **Any other write**: ask, so the user sees a prompt. That includes an edit of a comment outside
     an own organisation, because the token can edit other people's comments there.
 
@@ -62,6 +63,7 @@ from typing import cast
 from . import HarnessError
 from .contract import PASS, Call, Verdict, strongest
 from .jsonio import loads
+from .no_shell_file_write import split
 from .paths import contents, regular_text
 from .shell import Tokens, commands, env_short_option, joined, parts, program, readings, unredirected
 
@@ -142,9 +144,8 @@ REVIEW_MUTATIONS = frozenset(
     }
 )
 
-STRING = re.compile(r'"""(?:.|\n)*?"""|"(?:\\.|[^"\\])*"')
-# Match strings and comments in source order. GraphQL comments end at CR, LF or EOF.
-LEXEME = re.compile(rf"{STRING.pattern}|#[^\r\n]*")
+LEXEME_START = re.compile(r'["#]')
+LINE_END = re.compile(r"[\r\n]")
 NAME = re.compile(r"[_A-Za-z][_0-9A-Za-z]*")
 
 TOOLS = ("gh", "glab")
@@ -164,8 +165,9 @@ own terminal.
 GRAPHQL_MESSAGE = (
     "gh api graphql holds a mutation outside the review and comment operations, or a query that the "
     "check cannot read: give the query with -f query=…, -F query=@<file> or --input <file>.json, "
-    "with an absolute path or a relative path from a known working directory, and "
-    "a query file that no other part of the command names: write the file in a call of its own."
+    "with an absolute path or a relative path from a known working directory, a query file that no "
+    "other part of the command names, and no shell output redirection to a file: write the file in "
+    "a call of its own."
 )
 
 FOREIGN_MESSAGE = (
@@ -297,9 +299,52 @@ def own_review_write(endpoint: str, *, hosted: bool) -> bool:
     return not hosted and found is not None and found.group(1).lower() in own_organisations()
 
 
-def mutation_fields(text: str) -> set[str] | None:
-    """The top-level field names of every mutation in a query, or None if it has none."""
-    text = LEXEME.sub(lambda found: "" if found.group().startswith("#") else '""', text)
+def string_end(text: str, start: int) -> int | None:
+    """The index after a GraphQL string, or None if it has no closing delimiter."""
+    block = text.startswith('"""', start)
+    delimiter = '"""' if block else '"'
+    index = start + len(delimiter)
+    while index < len(text):
+        if text.startswith(delimiter, index):
+            return index + len(delimiter)
+        if block:
+            index += 4 if text.startswith(r'\"""', index) else 1
+        elif text[index] == "\\":
+            if text.startswith(("\r", "\n"), index + 1):
+                break
+            index += 2
+        elif text[index] in "\r\n":
+            break
+        else:
+            index += 1
+    return None
+
+
+def bare_query(text: str) -> str | None:
+    """Remove comments and replace strings with empty strings, without retrying an open string."""
+    chunks: list[str] = []
+    index = 0
+    while start := LEXEME_START.search(text, index):
+        at = start.start()
+        chunks.append(text[index:at])
+        if text[at] == "#":
+            end = LINE_END.search(text, at + 1)
+            index = end.start() if end else len(text)
+        else:
+            after = string_end(text, at)
+            if after is None:
+                return None
+            chunks.append('""')
+            index = after
+    chunks.append(text[index:])
+    return "".join(chunks)
+
+
+def mutation_fields(query: str) -> set[str] | None:
+    """Mutation field names, None for no mutation, or an empty set for an unreadable string."""
+    text = bare_query(query)
+    if text is None:
+        return set()
     if not re.search(r"\bmutation\b", text):
         return None
     names: set[str] = set()
@@ -341,12 +386,13 @@ def selection_fields(text: str, start: int) -> set[str]:
     return names
 
 
-def file_text(path: str, cwd: str | None, others: tuple[str, ...]) -> str | None:
+def file_text(path: str, cwd: str | None, others: tuple[str, ...] | None) -> str | None:
     """The UTF-8 text of the regular file `path`, a relative one resolved against `cwd`; None when
     it cannot be read: `-`, a relative path with no `cwd`, no regular file, or no UTF-8 text. None
     also when a word of `others`, the other parts of the command, holds the file's name: such a
-    part can write the file before `gh` reads it."""
-    if path == "-" or any(PurePosixPath(path).name in word for word in others):
+    part can write the file before `gh` reads it. None for `others` means the shell can redirect
+    output to a file, which might be the request file under another name."""
+    if path == "-" or others is None or any(PurePosixPath(path).name in word for word in others):
         return None
     found = PurePosixPath(path)
     if not found.is_absolute():
@@ -356,7 +402,7 @@ def file_text(path: str, cwd: str | None, others: tuple[str, ...]) -> str | None
     return regular_text(str(found))
 
 
-def input_query(path: str, cwd: str | None, others: tuple[str, ...]) -> str | None:
+def input_query(path: str, cwd: str | None, others: tuple[str, ...] | None) -> str | None:
     """The string `query` of the JSON object in the file `path` (`file_text`), or None."""
     text = file_text(path, cwd, others)
     if text is None:
@@ -368,9 +414,9 @@ def input_query(path: str, cwd: str | None, others: tuple[str, ...]) -> str | No
     return query if isinstance(query, str) else None
 
 
-def graphql(call: Request, cwd: str | None, others: tuple[str, ...]) -> str | None:
+def graphql(call: Request, cwd: str | None, others: tuple[str, ...] | None) -> str | None:
     """None to pass a GraphQL call, or 'ask'; `cwd` is None when a relative path is unreadable, and
-    `others` holds the words of the command's other parts (`file_text`)."""
+    `others` holds the words of the command's other parts, or None for file redirections (`file_text`)."""
     queries: list[str | None] = []
     for flag, field in call.fields:
         key, _, value = field.partition("=")
@@ -387,7 +433,7 @@ def graphql(call: Request, cwd: str | None, others: tuple[str, ...]) -> str | No
     return "ask"
 
 
-def decide(call: Request, cwd: str | None, others: tuple[str, ...], *, tool: str) -> str | None:
+def decide(call: Request, cwd: str | None, others: tuple[str, ...] | None, *, tool: str) -> str | None:
     """None to pass, 'deny', 'ask', 'unread' for a call with a flag that the check cannot read, or
     'foreign' for a write of REVIEW_WRITES that is no `own_review_write`, before the own Git Data
     writes (`own_git_write`)."""
@@ -431,13 +477,20 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
     found_parts = commands(tokens)
     if any(program(words[0]) in MOVES for words in found_parts):
         cwd = None
+    redirects_to_file = any(kind == "op" and ">" in word for kind, word in tokens) and any(
+        target != "/dev/null" for _, targets, _ in split(tokens, {}) for target in targets
+    )
     best = PASS
     for index, words in enumerate(found_parts):
         tool = program(words[0])
         if tool not in TOOLS or (arguments := api_arguments(words, tool)) is None:
             continue
         api = request(arguments)
-        others = tuple(word for at, part in enumerate(found_parts) if at != index for word in part)
+        others = (
+            None
+            if redirects_to_file
+            else tuple(word for at, part in enumerate(found_parts) if at != index for word in part)
+        )
         found = decide(api, cwd, others, tool=tool)
         if found == "ask" and own_git_write(api.method, api.endpoint, hosted=api.hosted):
             found = None
@@ -492,6 +545,13 @@ def check(call: Call) -> Verdict:
     keywords = joined(command).lower()
     if "gh" not in keywords and "glab" not in keywords:
         return PASS
-    forms = readings(command, nested=True) or []
-    cwd = None if any(env_may_move(tokens) for tokens in forms) else call.cwd
-    return strongest(verdict_of(tokens, cwd) for tokens in forms)
+    found = readings(command, nested=True)
+    if found is None:
+        # Bash can run a complete command before a syntax error on a later line.
+        return Verdict(
+            "deny",
+            "The check cannot read a shell command that may contain a gh or glab API call. "
+            "Fix the shell syntax before retrying.",
+        )
+    cwd = None if any(env_may_move(tokens) for tokens in found) else call.cwd
+    return strongest(verdict_of(tokens, cwd) for tokens in found)
