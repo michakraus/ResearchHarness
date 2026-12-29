@@ -2,7 +2,7 @@
 description: "A member of the round-1 critic council of build-part under OpenCode, on provider-c/other-model. The same agent as critic, which has the full description. Spawn it only as the build-part dispatcher."
 mode: subagent
 hidden: true
-model: provider-c/other-model
+model: "provider-c/other-model"
 permission:
   task: deny
   webfetch: deny

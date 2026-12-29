@@ -1,7 +1,7 @@
 ---
 description: "Plan a change and edit nothing."
 mode: subagent
-model: provider-b/medium-model
+model: "provider-b/medium-model"
 permission:
   edit: deny
   task: deny
