@@ -1,0 +1,1 @@
+- **Check index flags before allowing forced worktree removal.** Forced `git worktree remove` now asks for approval when the worktree index holds `assume-unchanged` or `skip-worktree` entries that can hide changes to tracked files.
