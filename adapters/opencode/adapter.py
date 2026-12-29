@@ -103,8 +103,6 @@ from collections.abc import Callable
 from typing import Any, cast
 from unittest import mock
 
-import yaml
-
 from harness import REPO, HarnessError, changing, frontends, frontmatter, install, jsonio, outcome, providers
 from harness import cli
 from harness import sources
@@ -301,6 +299,9 @@ def preamble(name: str, meta: dict[str, Any], body: str, models: profile_module.
 
 
 def yaml_string(value: str) -> str:
+    # Defer PyYAML so bootstrap commands that load adapters run before the environment has site-packages.
+    import yaml
+
     # Keep model table data on one physical line so it cannot change the frontmatter structure.
     return yaml.safe_dump(value, default_style='"', width=float("inf")).rstrip("\n")
 
@@ -911,6 +912,8 @@ def selftest():
         check(got == want, f"one effort on the model with variant medium, {variants} {reasoning}: {got}")
 
     # Multiline and YAML-looking values must round trip as strings in the original header.
+    import yaml
+
     path = FIXTURES / "agents" / "judge.md"
     model = 'provider/model:1 # label\nsecond "line" \U0001f9ea'
     for key, effort in (
