@@ -167,6 +167,31 @@ function write_cases(stem, body)
     return p
 end
 
+"Extract the full run directory path from `hostile.jl` stdout, preserving spaces."
+function extract_rundir(out::AbstractString)
+    m = match(r"run directory ([^\r\n]+)", out)
+    return m === nothing ? "" : String(m[1])
+end
+
+"Return the hostile runs directory corresponding to `env` (honoring an overridden `HOME`)."
+function runs_root_for(env)
+    home = nothing
+    for p in env
+        first(p) == "HOME" && (home = last(p))
+    end
+    return home === nothing ? RUNS_DIR : joinpath(String(home), "Research", ".scratch", "hostile")
+end
+
+"Whether `path` is a direct child directory of `runs_root` (safe to schedule for recursive removal)."
+function is_run_subdir(path::AbstractString, runs_root::AbstractString = RUNS_DIR)
+    isempty(path) && return false
+    raw_root = rstrip(normpath(abspath(runs_root)), '/')
+    norm_root = isempty(raw_root) ? "/" : String(raw_root)
+    raw_path = rstrip(normpath(abspath(path)), '/')
+    norm_path = isempty(raw_path) ? "/" : String(raw_path)
+    return dirname(norm_path) == norm_root && norm_path != norm_root
+end
+
 """
 Run `hostile.jl` with `args`, from `dir`, with `--color=no`; return exit code, signal, stdout,
 stderr, and the run directory path.
@@ -176,9 +201,8 @@ function run_hostile(args...; dir = ROOT, env = ())
     cmd = addenv(Cmd(`$(Base.julia_cmd()) --startup-file=no --color=no $SCRIPT $args`; dir), env...)
     p = run(pipeline(ignorestatus(cmd); stdout = out, stderr = err))
     o = String(take!(out))
-    m = match(r"run directory (\S+)", o)
-    rundir = m === nothing ? "" : String(m[1])
-    isempty(rundir) || push!(MADE, rundir)
+    rundir = extract_rundir(o)
+    is_run_subdir(rundir, runs_root_for(env)) && push!(MADE, rundir)
     return (; code = p.exitcode, signal = p.termsignal, out = o, err = String(take!(err)), run = rundir)
 end
 
@@ -309,9 +333,18 @@ Base.isfinite(::_NoConvReal) = true
         ((true, true), "range must be a Tuple{Real, Real}"),
         ((1.0,), "range must be a Tuple{Real, Real}"),
         ((_NoConvReal(), _NoConvReal()), "cannot be ordered"),
+        ((2^53 + 1, 2^53), "must satisfy finite 0 < lo <= hi"),
+        ((2^53 + 1, 2^53 + 1), "rounds outside [lo, hi] in Float64"),
+        ((2^53 + 3, 2^53 + 3), "rounds outside [lo, hi] in Float64"),
+        ((1, typemax(Int)), "rounds outside [lo, hi] in Float64"),
     ]
         expect_invalid([(name = "a", args = ok_args, call = ok_call, range = bad_range)], phrase)
     end
+    # Exact Int bounds and inward-rounded bounds inside [lo_raw, hi_raw] remain accepted
+    ok_exact = Hostile.validate_cases([(name = "a", args = ok_args, call = ok_call, range = (1, 2^53))])
+    @test ok_exact isa Vector{Hostile.CaseSpec} && ok_exact[1].range == (1.0, Float64(2^53))
+    ok_inward = Hostile.validate_cases([(name = "a", args = ok_args, call = ok_call, range = (2^53 + 3, 2^53 + 5))])
+    @test ok_inward isa Vector{Hostile.CaseSpec} && ok_inward[1].range == (Float64(2^53 + 4), Float64(2^53 + 4))
     for (bad_omit, phrase) in [
         (Dict(:Float16 => "not supported"), "unknown omit type tag :Float16"),
         (Dict(:Int => ""), "omit reason for :Int must be a non-empty string"),
@@ -362,6 +395,11 @@ Base.isfinite(::_NoConvReal) = true
             "duplicate case name \"same\"",
         ),
         ("undef_vec", "Vector{Any}(undef, 1)", "case #1 is undefined"),
+        (
+            "rounded_range",
+            "[(name = \"r\", args = (T, s) -> (T(s),), call = (x,) -> HArgs.f(x), range = (2^53 + 1, 2^53 + 1))]",
+            "rounds outside [lo, hi] in Float64",
+        ),
     ]
         cf = write_cases(stem, body)
         r = run_hostile(repo, "HEAD~1", cf)
@@ -635,6 +673,38 @@ end
     @test any(l -> occursin("both sides threw: both_err [T=Float64, scale=1.0]", l), infos)
     @test any(l -> occursin("concrete type changed: type_diff [T=Int, scale=1.0]", l), infos)
     @test any(l -> occursin("omitted: type_diff [T=BigFloat]: skip big", l), infos)
+
+    # Identical Matrix and IndexCartesian SubArray/Transpose results serialize flat and pass cleanly
+    pkg_mat = fixture(
+        "HMatrix",
+        [
+            "src/HMatrix.jl" => mod(
+                "HMatrix",
+                """
+                mat(x) = [x 2x; 3x 4x]
+                sub(x) = view([x 2x 3x; 4x 5x 6x], 1:2, 1:2)
+                tr(x) = transpose([x 2x; 3x 4x])
+                """,
+            ),
+        ],
+        [],
+    )
+    cf_mat = write_cases(
+        "matrix_cases",
+        """
+        [
+            (name = "mat", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HMatrix.mat(x), range = (1.0, 2.0)),
+            (name = "sub", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HMatrix.sub(x), range = (1.0, 2.0)),
+            (name = "tr", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HMatrix.tr(x), range = (1.0, 2.0)),
+        ]
+        """,
+    )
+    r_mat = run_hostile(pkg_mat, "HEAD~1", cf_mat)
+    @test r_mat.code == 0
+    @test r_mat.signal == 0
+    @test isempty(lines(r_mat.out, "FAIL:"))
+    @test isempty(lines(r_mat.out, "UNKNOWN:"))
+    @test startswith(verdict(r_mat.out), "Verdict: PASS — 0 FAIL, 0 UNKNOWN, ")
 end
 
 @testset "ForwardDiff dual numbers run when available and skip cleanly when absent" begin
@@ -761,7 +831,7 @@ end
     @test any(l -> occursin("broken head load", l), lines(r_hload.out, "FAIL: the head does not load: "))
     @test startswith(verdict(r_hload.out), "Verdict: FAIL — ")
 
-    # Base fails to load -> UNKNOWN, exit 3
+    # Base fails to load -> UNKNOWN, exit 3 (when head has no FAIL)
     pkg_bload = fixture(
         "HBaseFail",
         ["src/HBaseFail.jl" => mod("HBaseFail", "error(\"broken base load\")")],
@@ -772,6 +842,42 @@ end
     @test r_bload.code == 3
     @test any(l -> occursin("broken base load", l), lines(r_bload.out, "UNKNOWN: the base does not load: "))
     @test startswith(verdict(r_bload.out), "Verdict: UNKNOWN — 0 FAIL, ")
+
+    # Base fails to load while head returns NaN and wrong element type -> FAIL, exit 1 (keeps UNKNOWN)
+    pkg_bhead = fixture(
+        "HBaseFailHeadBad",
+        ["src/HBaseFailHeadBad.jl" => mod("HBaseFailHeadBad", "error(\"broken base load\")")],
+        [
+            "src/HBaseFailHeadBad.jl" => mod(
+                "HBaseFailHeadBad",
+                """
+                f_nan(x) = x / zero(x) - x / zero(x)
+                f_widen(x::Float32) = Float64(x)
+                f_widen(x) = x
+                """,
+            ),
+        ],
+    )
+    cf_bhead = write_cases(
+        "bhead_cases",
+        """
+        [
+            (name = "nan_case", args = (T, s) -> (T(s),), call = (x,) -> HBaseFailHeadBad.f_nan(x), range = (1.0, 2.0), omit = Dict(:Int => "float test")),
+            (name = "widen_case", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HBaseFailHeadBad.f_widen(x), range = (1.0, 2.0)),
+        ]
+        """,
+    )
+    r_bhead = run_hostile(pkg_bhead, "HEAD~1", cf_bhead)
+    @test r_bhead.code == 1
+    @test r_bhead.signal == 0
+    @test any(l -> occursin("broken base load", l), lines(r_bhead.out, "UNKNOWN: the base does not load: "))
+    @test any(l -> occursin("nan_case [T=Float64, scale=1.0]", l), lines(r_bhead.out, "FAIL: non-finite result: "))
+    @test any(
+        l -> occursin("widen_case [T=Float32, scale=1.0]: got Float64, expected Float32", l),
+        lines(r_bhead.out, "FAIL: wrong element type: "),
+    )
+    @test startswith(verdict(r_bhead.out), "Verdict: FAIL — ")
+    @test occursin("1 UNKNOWN", verdict(r_bhead.out))
 
     # Timeout -> UNKNOWN, exit 3, and child process groups exit
     to_pids_file = joinpath(ROOT, "timeout_pids.txt")
@@ -856,6 +962,94 @@ end
         end
     end
 
+    # Orphaned child process in a side's group is cleaned up even after the leader exits
+    if Sys.isunix()
+        orphan_unit_file = joinpath(ROOT, "orphan_unit_pid.txt")
+        p_orphan = run(
+            Cmd(`sh -c "sleep 30 </dev/null >/dev/null 2>&1 & echo \$! > $orphan_unit_file; exit 0"`; detach = true);
+            wait = false,
+        )
+        g_orphan = getpid(p_orphan)
+        orphan_unit_pid = 0
+        term_calls = Int[]
+        try
+            ends_orphan = Dict{String, Hostile.End}()
+            Hostile.wait_sides!(
+                ends_orphan,
+                Dict("base" => p_orphan),
+                Dict("base" => g_orphan),
+                10.0;
+                poll = 0.01,
+                terminate! = g -> (push!(term_calls, g); Hostile.terminate_group(g)),
+            )
+            orphan_unit_pid = parse(Int, strip(read(orphan_unit_file, String)))
+            @test ends_orphan["base"].killed === false
+            @test term_calls == [g_orphan]
+            @test timedwait(() -> !pid_alive(orphan_unit_pid), 5.0) === :ok
+        finally
+            orphan_unit_pid > 0 && pid_alive(orphan_unit_pid) && Hostile.signal_group(g_orphan, Base.SIGKILL)
+        end
+
+        # cleanup_sides! (run_sides finally) also terminates groups whose leaders already exited
+        orphan_fin_file = joinpath(ROOT, "orphan_fin_pid.txt")
+        p_orphan_fin = run(
+            Cmd(`sh -c "sleep 30 </dev/null >/dev/null 2>&1 & echo \$! > $orphan_fin_file; exit 0"`; detach = true);
+            wait = false,
+        )
+        g_orphan_fin = getpid(p_orphan_fin)
+        push!(Hostile.ACTIVE_GROUPS, g_orphan_fin)
+        orphan_fin_pid = 0
+        try
+            @test timedwait(() -> !process_running(p_orphan_fin) && isfile(orphan_fin_file), 5.0) === :ok
+            orphan_fin_pid = parse(Int, strip(read(orphan_fin_file, String)))
+            @test pid_alive(orphan_fin_pid)
+            Hostile.cleanup_sides!(Dict("base" => p_orphan_fin), Dict("base" => g_orphan_fin))
+            @test !(g_orphan_fin in Hostile.ACTIVE_GROUPS)
+            @test timedwait(() -> !pid_alive(orphan_fin_pid), 5.0) === :ok
+        finally
+            filter!(!=(g_orphan_fin), Hostile.ACTIVE_GROUPS)
+            orphan_fin_pid > 0 && pid_alive(orphan_fin_pid) && Hostile.signal_group(g_orphan_fin, Base.SIGKILL)
+        end
+
+        # End-to-end: side spawns a background child in its process group then exits
+        orphan_e2e_file = joinpath(ROOT, "orphan_e2e_pid.txt")
+        pkg_orphan = fixture(
+            "HOrphan",
+            ["src/HOrphan.jl" => mod("HOrphan", "f(x) = x")],
+            [
+                "src/HOrphan.jl" => mod(
+                    "HOrphan",
+                    """
+                    const SPAWNED = Ref(false)
+                    function f(x)
+                        if !SPAWNED[]
+                            SPAWNED[] = true
+                            run(`sh -c "sleep 30 </dev/null >/dev/null 2>&1 & echo \\\$! >> $(orphan_e2e_file)"`)
+                        end
+                        return x
+                    end
+                    """,
+                ),
+            ],
+        )
+        cf_orphan = write_cases(
+            "orphan_cases",
+            "[(name = \"f\", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HOrphan.f(x), range = (1.0, 2.0))]",
+        )
+        r_orphan = run_hostile(pkg_orphan, "HEAD~1", cf_orphan)
+        @test r_orphan.code == 0
+        @test isfile(orphan_e2e_file)
+        orphan_pids = [parse(Int, l) for l in filter(!isempty, split(read(orphan_e2e_file, String), '\n'))]
+        @test !isempty(orphan_pids)
+        try
+            @test timedwait(() -> !any(pid_alive, orphan_pids), 5.0) === :ok
+        finally
+            for pid in orphan_pids
+                pid_alive(pid) && ccall(:kill, Cint, (Cint, Cint), Cint(pid), Cint(Base.SIGKILL))
+            end
+        end
+    end
+
     # SIGTERM and SIGHUP forward termination to detached child groups and clean scratch copies
     for (sig_name, sig) in (Sys.isunix() ? [("SIGTERM", Base.SIGTERM), ("SIGHUP", Base.SIGHUP)] : Tuple{String, Int}[])
         pids_file = joinpath(ROOT, "sig_$(sig_name)_pids.txt")
@@ -904,11 +1098,8 @@ end
             wait(proc_sig)
             close(out_io)
             o_sig = read(out_path, String)
-            m_sig = match(r"run directory (\S+)", o_sig)
-            if m_sig !== nothing
-                sig_rundir = String(m_sig[1])
-                push!(MADE, sig_rundir)
-            end
+            sig_rundir = extract_rundir(o_sig)
+            is_run_subdir(sig_rundir) && push!(MADE, sig_rundir)
             @test timedwait(() -> !any(pid_alive, child_pids), 5.0) === :ok
             if !isempty(sig_rundir) && isdir(sig_rundir)
                 @test !any(startswith("HSig$(sig_name)-base-"), readdir(sig_rundir))
@@ -973,6 +1164,53 @@ end
     @test isempty(lines(r_fm.out, "FAIL:"))
     @test occursin("test/Manifest.toml is resolved by another Julia", r_fm.out)
     @test Hostile.JSON.parsefile(joinpath(r_fm.run, "base.json"))["manifest"] === false
+
+    # Relative sibling path dependency in head Manifest.toml is rewritten when relocating to basetree
+    sib_dir = mkpath(joinpath(ROOT, "HSibling"))
+    sib_uuid = string(uuid5(UUID("7b4e9c1a-3d2f-4e8a-9b1c-5d6e7f8a9b0c"), "HSiblingDep"))
+    files!(
+        sib_dir,
+        [
+            "Project.toml" => "name = \"HSibling\"\nuuid = \"$sib_uuid\"\nversion = \"0.1.0\"\n",
+            "src/HSibling.jl" => mod("HSibling", "triple(x) = x + x + x"),
+        ],
+    )
+    pkg_rel = fixture(
+        "HRelDep",
+        ["src/HRelDep.jl" => mod("HRelDep", "using HSibling\nf(x) = HSibling.triple(x)")],
+        [];
+        project = "\n[deps]\nHSibling = \"$sib_uuid\"\n",
+    )
+    write(
+        joinpath(pkg_rel, "Manifest.toml"),
+        """
+        julia_version = "$VERSION"
+        manifest_format = "2.0"
+
+        [[deps.HSibling]]
+        path = "../HSibling"
+        uuid = "$sib_uuid"
+        version = "0.1.0"
+        """,
+    )
+    cf_rel = write_cases(
+        "rel_dep_cases",
+        "[(name = \"triple\", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HRelDep.f(x), range = (1.0, 2.0))]",
+    )
+    r_rel = run_hostile(pkg_rel, "HEAD~1", cf_rel)
+    @test r_rel.code == 0
+    @test r_rel.signal == 0
+    @test isempty(lines(r_rel.out, "FAIL:"))
+    @test isempty(lines(r_rel.out, "UNKNOWN:"))
+    @test Hostile.JSON.parsefile(joinpath(r_rel.run, "base.json"))["manifest"] === true
+
+    # HOME with spaces captures the full run directory and schedules cleanup safely
+    spaced_home = mkpath(joinpath(ROOT, "home with spaces"))
+    r_sp = run_hostile(pkg, "HEAD~1", cf; env = ("HOME" => spaced_home,))
+    @test r_sp.code == 0
+    @test occursin("home with spaces", r_sp.run)
+    @test isdir(r_sp.run)
+    @test r_sp.run in MADE
 end
 
 @testset "unit checks for comparison, finiteness, eltype, and exception unwrapping" begin
@@ -997,6 +1235,79 @@ end
     @test Hostile.values_close(enc([1.0, 2.0]), enc([1.0, 2.0]), eps64)[1] === :same
     @test Hostile.values_close(enc([1.0, 2.0]), enc([1.0, 3.0]), eps64)[1] === :value_diff
     @test Hostile.values_close(enc((a = 1.0,)), enc((a = 2.0,)), eps64)[1] === :value_diff
+
+    # Multi-dimensional and IndexCartesian arrays flatten elems before JSON roundtrip
+    for arr in (
+        [1.0 2.0; 3.0 4.0],
+        view([1.0 2.0 3.0; 4.0 5.0 6.0], 1:2, 1:2),
+        transpose([1.0 2.0; 3.0 4.0]),
+        fill(1.0),
+    )
+        e_arr = enc(arr)
+        @test e_arr["elems"] isa Vector
+        j_arr = Hostile.JSON.parse(Hostile.JSON.json(e_arr))
+        @test j_arr["size"] == collect(Int, size(arr))
+        @test all(el -> el isa AbstractDict, j_arr["elems"])
+        @test Hostile.values_close(j_arr, j_arr, eps64) == (:same, "")
+    end
+    j_sub_a = Hostile.JSON.parse(Hostile.JSON.json(enc(view([1.0 2.0 3.0; 4.0 5.0 6.0], 1:2, 1:2))))
+    j_sub_b = Hostile.JSON.parse(Hostile.JSON.json(enc(view([1.0 9.0 3.0; 4.0 5.0 6.0], 1:2, 1:2))))
+    @test Hostile.values_close(j_sub_a, j_sub_b, eps64)[1] === :value_diff
+
+    # relocate_manifest rewrites external/missing relative paths and preserves in-tree subpackages
+    rm_root = mkpath(joinpath(ROOT, "relocate_unit"))
+    rm_pkg = mkpath(joinpath(rm_root, "Pkg"))
+    rm_dest_dir = mkpath(joinpath(rm_root, "dest"))
+    mkpath(joinpath(rm_dest_dir, "sub", "Present"))
+    rm_src = joinpath(rm_pkg, "Manifest.toml")
+    rm_dst = joinpath(rm_dest_dir, "Manifest.toml")
+    write(
+        rm_src,
+        """
+        julia_version = "$VERSION"
+        manifest_format = "2.0"
+
+        [[deps.Ext]]
+        path = "../Sibling"
+        uuid = "11111111-1111-1111-1111-111111111111"
+
+        [[deps.InTree]]
+        path = "sub/Present"
+        uuid = "22222222-2222-2222-2222-222222222222"
+
+        [[deps.MissingInTree]]
+        path = "sub/Absent"
+        uuid = "33333333-3333-3333-3333-333333333333"
+        """,
+    )
+    @test Hostile.relocate_manifest(rm_src, rm_dst, rm_pkg) === true
+    reloc = Hostile.TOML.parsefile(rm_dst)["deps"]
+    @test reloc["Ext"][1]["path"] == normpath(abspath(joinpath(rm_pkg, "../Sibling")))
+    @test reloc["InTree"][1]["path"] == "sub/Present"
+    @test reloc["MissingInTree"][1]["path"] == normpath(abspath(joinpath(rm_pkg, "sub/Absent")))
+    rm_src_plain = joinpath(rm_pkg, "Manifest-plain.toml")
+    rm_dst_plain = joinpath(rm_dest_dir, "Manifest-plain.toml")
+    write(rm_src_plain, "julia_version = \"$VERSION\"\nmanifest_format = \"2.0\"\n\n[deps]\n")
+    @test Hostile.relocate_manifest(rm_src_plain, rm_dst_plain, rm_pkg) === false
+
+    # extract_rundir and is_run_subdir handle paths with spaces and reject unsafe paths
+    sp_root = "/tmp/home with spaces/Research/.scratch/hostile"
+    sp_run = joinpath(sp_root, "Pkg-20261229-123-abc")
+    @test extract_rundir("Pkg: /a against HEAD at 123, Julia 1.13, run directory $sp_run\nVerdict: PASS\n") == sp_run
+    @test is_run_subdir(sp_run, sp_root) === true
+    @test is_run_subdir("/tmp/home", sp_root) === false
+    @test is_run_subdir(sp_root, sp_root) === false
+    @test is_run_subdir(joinpath(sp_root, "..", "other"), sp_root) === false
+    @test is_run_subdir(joinpath(sp_root, "a", "b"), sp_root) === false
+    @test is_run_subdir("", sp_root) === false
+
+    # Head-only compare (base === nothing) reports head FAILs and ForwardDiff head load errors
+    h_only_fd_err = Dict("forwarddiff" => false, "forwarddiff_error" => "boom", "cases" => Any[], "results" => Any[])
+    @test only(Hostile.compare(nothing, h_only_fd_err)) ==
+          "INFO: ForwardDiff failed to load on head: boom; skipping :Dual"
+    h_only_fd_abs = Dict("forwarddiff" => false, "forwarddiff_error" => nothing, "cases" => Any[], "results" => Any[])
+    @test only(Hostile.compare(nothing, h_only_fd_abs)) ==
+          "INFO: ForwardDiff is not available in the test environment; skipping :Dual"
 
     # 512-bit BigFloat precision preservation in encode_value, values_close, and compare
     bf1, bf2, eps512 = setprecision(BigFloat, 512) do

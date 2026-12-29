@@ -17,8 +17,9 @@
 #                                 to a non-empty, single-line reason string
 #
 # The base goes with base-tree.jl into <run>/<Pkg>-base-<sha7>, under a unique run directory in
-# ~/Research/.scratch/hostile/. A compatible head Manifest.toml goes into the base tree so both
-# sides load the same dependency versions; foreign manifests are left out of a copy as in
+# ~/Research/.scratch/hostile/. A compatible head Manifest.toml goes into the base tree (resolving
+# external relative dependency paths against <package>) so both sides load the same dependency
+# versions; foreign manifests are left out of a copy as in
 # run-tests.jl, and a head with no Manifest.toml also runs from a copy so TestEnv does not write a
 # Manifest.toml into <package>. Each side runs in its own process group with --project=<tree>, the
 # harness Julia environment appended to LOAD_PATH, and TestEnv.activate(). --timeout defaults to 600 s.
@@ -241,6 +242,14 @@ function validate_cases(raw)
         end
         isfinite(lo) && isfinite(hi) && lo > 0 && lo <= hi ||
             return "case $cname: range $(repr(r)) must satisfy finite 0 < lo <= hi"
+        bounds_ok = try
+            lo_raw <= lo && hi <= hi_raw
+        catch e
+            unwrap_exception(e) isa InterruptException && rethrow()
+            return "case $cname: range $(repr(r)) cannot compare converted Float64 bounds: $(first_line(sprint(showerror, e)))"
+        end
+        bounds_ok ||
+            return "case $cname: range $(repr(r)) rounds outside [lo, hi] in Float64 (($lo, $hi))"
         omit_dict = if :omit in ks
             od = validate_omit(cname, c.omit)
             od isa String && return od
@@ -403,10 +412,15 @@ function encode_value(x, fd)
         end
         return Dict{String, Any}("kind" => "real", "type" => t, "val" => s, "finite" => f)
     elseif x isa AbstractArray
-        elems = [
-            isassigned(x, i) ? encode_value(x[i], fd) :
-            Dict{String, Any}("kind" => "other", "type" => "Undef", "repr" => "#undef") for i in eachindex(x)
-        ]
+        elems = Dict{String, Any}[]
+        sizehint!(elems, length(x))
+        for i in eachindex(x)
+            push!(
+                elems,
+                isassigned(x, i) ? encode_value(x[i], fd) :
+                Dict{String, Any}("kind" => "other", "type" => "Undef", "repr" => "#undef"),
+            )
+        end
         return Dict{String, Any}("kind" => "array", "type" => t, "size" => collect(Int, size(x)), "elems" => elems)
     elseif x isa Tuple
         return Dict{String, Any}(
@@ -725,15 +739,16 @@ signal_group(group::Integer, sig::Integer) = ccall(:kill, Cint, (Cint, Cint), -C
 
 "Send SIGTERM to all `groups`, wait up to `grace` seconds, then send SIGKILL to any still alive."
 function terminate_groups!(groups; grace::Real = 2.0, non_yielding::Bool = false)
-    isempty(groups) && return nothing
-    for g in groups
+    alive = [g for g in groups if signal_group(g, 0) == 0]
+    isempty(alive) && return nothing
+    for g in alive
         signal_group(g, Base.SIGTERM)
     end
     t0 = time_ns()
-    while any(g -> signal_group(g, 0) == 0, groups) && (time_ns() - t0) * 1e-9 < grace
+    while any(g -> signal_group(g, 0) == 0, alive) && (time_ns() - t0) * 1e-9 < grace
         non_yielding ? Libc.systemsleep(0.05) : sleep(0.05)
     end
-    for g in groups
+    for g in alive
         signal_group(g, 0) == 0 && signal_group(g, Base.SIGKILL)
     end
     return nothing
@@ -818,11 +833,33 @@ function wait_sides!(
                 terminate!(groups[s])
             end
             wait(p)
+            !running && signal_group(groups[s], 0) == 0 && terminate!(groups[s])
             ends[s] = End(p.termsignal, p.exitcode, running)
         end
         all(s -> haskey(ends, s), keys(procs)) || sleep(poll)
     end
     return ends
+end
+
+"Reap exited side leaders, terminate every recorded process group (including orphans), and clear `ACTIVE_GROUPS`."
+function cleanup_sides!(procs, groups)
+    for (_, p) in procs
+        if !process_running(p)
+            try
+                wait(p)
+            catch
+            end
+        end
+    end
+    terminate_groups!(collect(values(groups)))
+    for (s, p) in procs
+        try
+            wait(p)
+        catch
+        end
+        haskey(groups, s) && filter!(!=(groups[s]), ACTIVE_GROUPS)
+    end
+    return nothing
 end
 
 """
@@ -849,15 +886,7 @@ function run_sides(rundir, trees, name, cases_path, timeout)
         end
         wait_sides!(ends, procs, groups, timeout)
     finally
-        still_running = [groups[s] for (s, p) in procs if process_running(p) && haskey(groups, s)]
-        terminate_groups!(still_running)
-        for (s, p) in procs
-            try
-                wait(p)
-            catch
-            end
-            haskey(groups, s) && filter!(!=(groups[s]), ACTIVE_GROUPS)
-        end
+        cleanup_sides!(procs, groups)
         foreach(close, values(logs))
     end
     return ends
@@ -896,11 +925,12 @@ function bigfloat_precision_for(eps_str::AbstractString, hint::Integer = 0)
     return max(precision(BigFloat), Int(hint), derived)
 end
 
-"Compare base (`b`) and head (`h`) JSON records and return `FAIL:` and `INFO:` output lines."
+"Compare base (`b`, or `nothing` when unavailable) and head (`h`) JSON records and return `FAIL:` and `INFO:` output lines."
 function compare(b, h)
     out = String[]
     eps_str = get(h, "bigfloat_eps", string(eps(BigFloat)))
-    hint = max(Int(get(b, "bigfloat_prec", 0)), Int(get(h, "bigfloat_prec", 0)))
+    hint = b === nothing ? Int(get(h, "bigfloat_prec", 0)) :
+        max(Int(get(b, "bigfloat_prec", 0)), Int(get(h, "bigfloat_prec", 0)))
     big_prec = bigfloat_precision_for(eps_str, hint)
     big_eps = setprecision(BigFloat, big_prec) do
         parse(BigFloat, eps_str)
@@ -912,42 +942,53 @@ function compare(b, h)
             haskey(omit, ts) && push!(out, "INFO: omitted: $(c["name"]) [T=$ts]: $(omit[ts])")
         end
     end
-    b_fd = get(b, "forwarddiff", false)
     h_fd = get(h, "forwarddiff", false)
-    b_fd_err = get(b, "forwarddiff_error", nothing)
     h_fd_err = get(h, "forwarddiff_error", nothing)
-    if !b_fd && !h_fd
-        if b_fd_err === nothing && h_fd_err === nothing
-            push!(out, "INFO: ForwardDiff is not available in the test environment; skipping :Dual")
-        elseif b_fd_err !== nothing && h_fd_err !== nothing && b_fd_err == h_fd_err
-            push!(out, "INFO: ForwardDiff failed to load in the test environment: $h_fd_err; skipping :Dual")
-        elseif b_fd_err !== nothing && h_fd_err !== nothing
-            push!(out, "INFO: ForwardDiff failed to load on base: $b_fd_err; skipping :Dual")
-            push!(out, "INFO: ForwardDiff failed to load on head: $h_fd_err; skipping :Dual")
-        elseif b_fd_err !== nothing
-            push!(
-                out,
-                "INFO: ForwardDiff failed to load on base: $b_fd_err; not available on head; skipping :Dual",
-            )
-        else
-            push!(out, "INFO: ForwardDiff failed to load on head: $h_fd_err; skipping :Dual")
+    if b === nothing
+        if !h_fd
+            if h_fd_err !== nothing
+                push!(out, "INFO: ForwardDiff failed to load on head: $h_fd_err; skipping :Dual")
+            else
+                push!(out, "INFO: ForwardDiff is not available in the test environment; skipping :Dual")
+            end
         end
-    elseif !b_fd && h_fd
-        if b_fd_err !== nothing
-            push!(out, "INFO: ForwardDiff failed to load on base: $b_fd_err; running :Dual on head only")
-        else
-            push!(out, "INFO: ForwardDiff is not available on base; running :Dual on head only")
-        end
-    elseif b_fd && !h_fd
-        if h_fd_err !== nothing
-            push!(out, "INFO: ForwardDiff failed to load on head: $h_fd_err; skipping :Dual")
-        else
-            push!(out, "INFO: ForwardDiff is not available on head; skipping :Dual")
+    else
+        b_fd = get(b, "forwarddiff", false)
+        b_fd_err = get(b, "forwarddiff_error", nothing)
+        if !b_fd && !h_fd
+            if b_fd_err === nothing && h_fd_err === nothing
+                push!(out, "INFO: ForwardDiff is not available in the test environment; skipping :Dual")
+            elseif b_fd_err !== nothing && h_fd_err !== nothing && b_fd_err == h_fd_err
+                push!(out, "INFO: ForwardDiff failed to load in the test environment: $h_fd_err; skipping :Dual")
+            elseif b_fd_err !== nothing && h_fd_err !== nothing
+                push!(out, "INFO: ForwardDiff failed to load on base: $b_fd_err; skipping :Dual")
+                push!(out, "INFO: ForwardDiff failed to load on head: $h_fd_err; skipping :Dual")
+            elseif b_fd_err !== nothing
+                push!(
+                    out,
+                    "INFO: ForwardDiff failed to load on base: $b_fd_err; not available on head; skipping :Dual",
+                )
+            else
+                push!(out, "INFO: ForwardDiff failed to load on head: $h_fd_err; skipping :Dual")
+            end
+        elseif !b_fd && h_fd
+            if b_fd_err !== nothing
+                push!(out, "INFO: ForwardDiff failed to load on base: $b_fd_err; running :Dual on head only")
+            else
+                push!(out, "INFO: ForwardDiff is not available on base; running :Dual on head only")
+            end
+        elseif b_fd && !h_fd
+            if h_fd_err !== nothing
+                push!(out, "INFO: ForwardDiff failed to load on head: $h_fd_err; skipping :Dual")
+            else
+                push!(out, "INFO: ForwardDiff is not available on head; skipping :Dual")
+            end
         end
     end
 
     index_results(d) = Dict((r["case"], r["type"], Float64(r["scale"])) => r for r in d["results"])
-    bmap, hmap = index_results(b), index_results(h)
+    bmap = b === nothing ? Dict{Tuple{String, String, Float64}, Any}() : index_results(b)
+    hmap = index_results(h)
     for c in h["cases"]
         cname = c["name"]
         omit = get(c, "omit", Dict{String, Any}())
@@ -1074,6 +1115,9 @@ function analyse(rundir, ends; timeout)
     if haskey(data, "base") && haskey(data, "head")
         pushfirst!(out, "json: $(joinpath(rundir, "base.json")) $(joinpath(rundir, "head.json"))")
         append!(out, compare(data["base"], data["head"]))
+    elseif haskey(data, "head")
+        pushfirst!(out, "json: $(joinpath(rundir, "head.json"))")
+        append!(out, compare(nothing, data["head"]))
     end
     f, u, i = (count(startswith(p), out) for p in ("FAIL: ", "UNKNOWN: ", "INFO: "))
     status = f > 0 ? 1 : decisive ? 3 : 0
@@ -1085,6 +1129,46 @@ end
 function lacking(manifest, project)
     have = Set(e["uuid"] for es in values(get(TOML.parsefile(manifest), "deps", Dict())) for e in es)
     return sort!([n for (n, u) in get(TOML.parsefile(project), "deps", Dict()) if !(u in have)])
+end
+
+"""
+Copy `src` (`Manifest.toml` of `pkg`) to `dest`, rewriting any relative `deps.*.path` entry that
+does not point to an existing path inside `dirname(dest)` to an absolute path resolved against
+`pkg`. Returns whether any path was rewritten.
+"""
+function relocate_manifest(src::AbstractString, dest::AbstractString, pkg::AbstractString)
+    data = TOML.parsefile(src)
+    changed = false
+    raw_pkg = rstrip(normpath(abspath(pkg)), '/')
+    norm_pkg = isempty(raw_pkg) ? "/" : String(raw_pkg)
+    pkg_prefix = norm_pkg == "/" ? "/" : norm_pkg * "/"
+    dest_dir = dirname(abspath(dest))
+    deps = get(data, "deps", nothing)
+    if deps isa AbstractDict
+        for es in values(deps)
+            es isa AbstractVector || continue
+            for e in es
+                e isa AbstractDict || continue
+                p = get(e, "path", nothing)
+                if p isa AbstractString && !isempty(p) && !isabspath(p)
+                    resolved = normpath(abspath(joinpath(pkg, p)))
+                    in_pkg = resolved == norm_pkg || startswith(resolved, pkg_prefix)
+                    if !in_pkg || !ispath(joinpath(dest_dir, p))
+                        e["path"] = resolved
+                        changed = true
+                    end
+                end
+            end
+        end
+    end
+    if changed
+        open(dest, "w") do io
+            TOML.print(io, data)
+        end
+    else
+        cp(src, dest; force = true)
+    end
+    return changed
 end
 
 function main(args)
@@ -1123,7 +1207,7 @@ function main(args)
         elseif "Manifest.toml" in manifests
             lack = lacking(joinpath(pkg, "Manifest.toml"), joinpath(basetree, "Project.toml"))
             if isempty(lack)
-                cp(joinpath(pkg, "Manifest.toml"), joinpath(basetree, "Manifest.toml"); force = true)
+                relocate_manifest(joinpath(pkg, "Manifest.toml"), joinpath(basetree, "Manifest.toml"), pkg)
                 println("manifest: the head's Manifest.toml goes into the base tree")
             else
                 println(
