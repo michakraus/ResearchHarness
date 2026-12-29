@@ -13,7 +13,8 @@
   macOS `/bin/bash` 3.2 under `set -u` exits 0 when no file failed. `scripts/parts-table.awk`
   parses `## Parts` and `### File collisions` rows and separator lines both with and without a
   trailing `|`. `scripts/session-tokens.py` exits 0 on empty project trees and zero
-  call/cost/carried totals and checks `"subagents" in pathlib.Path(path).parts` instead of
-  substring matching. `examples/dotfiles/dot_local/bin/executable_dotfiles-absorb.tmpl` fails
+  call/cost/carried totals (reporting `0.0%` share when `total_carried` is zero) and checks
+  `"subagents"` in path components relative to `~/.claude/projects` instead of substring matching.
+  `examples/dotfiles/dot_local/bin/executable_dotfiles-absorb.tmpl` fails
   `unchanged_in_source` on failed `chezmoi`/`sha256` pipelines or an empty `written` hash so empty
   outputs never compare equal as unchanged.

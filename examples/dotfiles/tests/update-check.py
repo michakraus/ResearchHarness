@@ -1826,6 +1826,28 @@ def absorb_failed_source_check():
     )
     source_kept(w, "absorb, after failed cat on empty file", base)
 
+    # `chezmoi state get` exiting non-zero while still emitting matching `contentsSHA256` must fail
+    # `unchanged_in_source` (catches dropping `|| return 1` on the `written=` pipeline alone).
+    w = absorb_world("absorb-failed-state-with-hash")
+    base = w.head()
+    (w.home / ".plain").write_text("plain live\n")
+    real_chezmoi = shutil.which("chezmoi")
+    stub = (w.bindir / "chezmoi").read_text()
+    (w.bindir / "chezmoi").write_text(
+        stub.replace(
+            "exec ",
+            f'if [ "$1" = state ]; then "{real_chezmoi}" "$@"; exit 1; fi\nexec ',
+            1,
+        )
+    )
+    code, out = w.run("dotfiles-absorb", answers="y\n")
+    check(
+        code == 0 and "chezmoi merge ~/.plain" in out and "[y/N]" not in out and remote_absorbs(w) == [],
+        f"absorb, failing chezmoi state with matching hash treats file as changed in both sides: "
+        f"exit {code}, branches {remote_absorbs(w)}",
+    )
+    source_kept(w, "absorb, after failed state with matching hash", base)
+
 
 def absorb_edges():
     print("\n== 17: dotfiles-absorb, the stops")

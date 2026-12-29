@@ -104,8 +104,9 @@ runs them.
 - scripts/parts-table.awk: parses `## Parts` and `### File collisions` rows both with and without
   a trailing `|`, skipping separator rows and preserving the last column and pipes inside code spans.
 - scripts/session-tokens.py: exits 0 on an empty `$HOME/.claude/projects`, a 0-byte `.jsonl`, and
-  zero calls/cost/carried totals, and detects subagents by `"subagents" in Path(path).parts` rather
-  than substring matching.
+  zero calls/cost/carried totals (printing `0.0%` share when `total_carried == 0`), and detects
+  subagents by `"subagents"` in path components relative to `$HOME/.claude/projects` rather than
+  substring matching.
 """
 
 import importlib.util
@@ -8416,22 +8417,75 @@ def parts_table_cases(check: Callable[[object, str], None]) -> None:
     )
 
 
+def _run_session_tokens(home: pathlib.Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SESSION_TOKENS)],
+        env={**os.environ, "HOME": str(home)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+def session_tokens_carried_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """scripts/session-tokens.py carried-share calculation for zero and positive totals."""
+    # When total_carried == 0 and a "Bash: " group has non-zero carried cost, its share must be
+    # 0.0% rather than tool_carried / 1.0.
+    bash_zero_home = tmp / "tokens-bash-only-carried0"
+    bz_jsonl = bash_zero_home / ".claude" / "projects" / "proj" / "bash_only.jsonl"
+    bz_jsonl.parent.mkdir(parents=True)
+    bz_jsonl.write_text(
+        '{"type":"assistant","requestId":"r1","message":{"model":"claude-opus-4","usage":'
+        '{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},'
+        '"content":[{"type":"tool_use","id":"t1","name":"Bash: ls","input":{}}]}}\n'
+        '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1",'
+        '"content":"non-empty bash output"}]}}\n',
+        encoding="utf-8",
+    )
+    p_bz = _run_session_tokens(bash_zero_home)
+    bash_lines = [line for line in p_bz.stdout.splitlines() if line.startswith("Bash: ls")]
+    check(
+        p_bz.returncode == 0 and len(bash_lines) == 1 and bash_lines[0].endswith(" 0.0%"),
+        f"session-tokens prints 0.0% share when total_carried == 0 -> rc={p_bz.returncode}, {bash_lines!r}",
+    )
+
+    # When total_carried > 0, tool and Bash-by-program tables report actual shares.
+    nonzero_home = tmp / "tokens-nonzero-carried"
+    nz_jsonl = nonzero_home / ".claude" / "projects" / "proj" / "nz.jsonl"
+    nz_jsonl.parent.mkdir(parents=True)
+    nz_jsonl.write_text(
+        '{"type":"assistant","requestId":"r1","message":{"model":"claude-opus-4","usage":'
+        '{"input_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},'
+        '"content":['
+        '{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.py"}},'
+        '{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"ls"}}'
+        "]}}\n"
+        '{"type":"user","message":{"content":['
+        '{"type":"tool_result","tool_use_id":"t1","content":"1234567"},'
+        '{"type":"tool_result","tool_use_id":"t2","content":"123456789012345678901"}'
+        "]}}\n",
+        encoding="utf-8",
+    )
+    p_nz = _run_session_tokens(nonzero_home)
+    read_lines = [line for line in p_nz.stdout.splitlines() if line.startswith("Read ")]
+    bash_prog_lines = [line for line in p_nz.stdout.splitlines() if line.startswith("Bash: ls ")]
+    check(
+        p_nz.returncode == 0
+        and len(read_lines) == 1
+        and read_lines[0].endswith(" 25.0%")
+        and len(bash_prog_lines) == 1
+        and bash_prog_lines[0].endswith(" 75.0%"),
+        f"session-tokens computes positive carried shares -> rc={p_nz.returncode}, "
+        f"{read_lines!r}, {bash_prog_lines!r}",
+    )
+
+
 def session_tokens_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
     """scripts/session-tokens.py on empty trees, zero totals, and subagents path-part detection."""
-
-    def run_tokens(home: pathlib.Path) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, str(SESSION_TOKENS)],
-            env={**os.environ, "HOME": str(home)},
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=60,
-        )
-
     empty_home = tmp / "tokens-empty"
     (empty_home / ".claude" / "projects").mkdir(parents=True)
-    p = run_tokens(empty_home)
+    p = _run_session_tokens(empty_home)
     check(
         p.returncode == 0 and "0 transcripts" in p.stdout,
         f"session-tokens exits 0 on empty projects dir -> rc={p.returncode}, {p.stderr.strip()!r}",
@@ -8441,7 +8495,7 @@ def session_tokens_cases(check: Callable[[object, str], None], tmp: pathlib.Path
     empty_jsonl = zero_byte_home / ".claude" / "projects" / "empty.jsonl"
     empty_jsonl.parent.mkdir(parents=True)
     empty_jsonl.write_text("", encoding="utf-8")
-    p = run_tokens(zero_byte_home)
+    p = _run_session_tokens(zero_byte_home)
     check(
         p.returncode == 0 and "1 transcripts" in p.stdout,
         f"session-tokens exits 0 on 0-byte jsonl -> rc={p.returncode}, {p.stderr.strip()!r}",
@@ -8458,7 +8512,7 @@ def session_tokens_cases(check: Callable[[object, str], None], tmp: pathlib.Path
         '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":""}]}}\n',
         encoding="utf-8",
     )
-    p = run_tokens(zero_cost_home)
+    p = _run_session_tokens(zero_cost_home)
     check(
         p.returncode == 0 and "1 transcripts" in p.stdout and "Read" in p.stdout,
         f"session-tokens exits 0 with zero cost and zero carried tokens -> rc={p.returncode}, "
@@ -8474,7 +8528,7 @@ def session_tokens_cases(check: Callable[[object, str], None], tmp: pathlib.Path
         '{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":1000},"content":[]}}\n'
     )
     main_file.write_text(record, encoding="utf-8")
-    p_main = run_tokens(sub_home)
+    p_main = _run_session_tokens(sub_home)
     check(
         p_main.returncode == 0
         and "main sessions 100.0%" in p_main.stdout
@@ -8488,12 +8542,27 @@ def session_tokens_cases(check: Callable[[object, str], None], tmp: pathlib.Path
     agent_file = agent_home / ".claude" / "projects" / "proj" / "subagents" / "a.jsonl"
     agent_file.parent.mkdir(parents=True)
     agent_file.write_text(record, encoding="utf-8")
-    p_agent = run_tokens(agent_home)
+    p_agent = _run_session_tokens(agent_home)
     check(
         p_agent.returncode == 0 and "subagents 100.0%" in p_agent.stdout,
         f"session-tokens classifies .../subagents/... as subagents -> rc={p_agent.returncode}, "
         f"{p_agent.stdout!r}",
     )
+
+    # An ancestor directory named "subagents" above $HOME/.claude/projects must stay main sessions.
+    ancestor_home = tmp / "subagents" / "home"
+    ancestor_main = ancestor_home / ".claude" / "projects" / "proj" / "main.jsonl"
+    ancestor_main.parent.mkdir(parents=True)
+    ancestor_main.write_text(record, encoding="utf-8")
+    p_ancestor = _run_session_tokens(ancestor_home)
+    check(
+        p_ancestor.returncode == 0
+        and "main sessions 100.0%" in p_ancestor.stdout
+        and "subagents" not in p_ancestor.stdout,
+        f"session-tokens ignores ancestor 'subagents' above projects root -> rc={p_ancestor.returncode}, "
+        f"{p_ancestor.stdout!r}",
+    )
+    session_tokens_carried_cases(check, tmp)
 
 
 def selftest() -> tuple[int, int]:

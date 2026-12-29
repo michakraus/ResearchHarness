@@ -89,7 +89,7 @@ def program(command):
 
 
 for path in paths:
-    subagent = "subagents" in pathlib.Path(path).parts
+    subagent = "subagents" in pathlib.Path(path).relative_to(root).parts
     write_price = 1.25 if subagent else 2.0
     calls = []  # usage per API call, in order
     results = []  # (call index at the time, tool group, chars)
@@ -203,15 +203,15 @@ for band in BANDS:
 print(", ".join(f"{kind} {cost / cost_denom:.1%}" for kind, cost in sorted(kind_cost.items())))
 
 total_carried = sum(v for g, v in tool_carried.items() if not g.startswith("Bash: "))
-carried_denom = total_carried or 1.0
 
 
 def table(title, groups):
     print(f"\n{title:<28}{'results':>8}{'Mchars':>9}{'max kchars':>12}{'carried':>10}{'share':>8}")
     for group in sorted(groups, key=lambda g: -tool_carried[g])[:12]:
+        share = tool_carried[group] / total_carried if total_carried else 0.0
         print(
             f"{group:<28}{tool_n[group]:>8}{tool_chars[group] / 1e6:>9.2f}{tool_max[group] / 1e3:>12.1f}"
-            f"{tool_carried[group] / 1e6:>9.1f}M{tool_carried[group] / carried_denom:>8.1%}"
+            f"{tool_carried[group] / 1e6:>9.1f}M{share:>8.1%}"
         )
 
 
