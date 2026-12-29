@@ -456,10 +456,11 @@ julia --startup-file=no hostile.jl <package> <base> <cases.jl> [--timeout <s>]
 The head is the working tree of `<package>` as it is; `<base>` is a git ref of it that does not
 start with `-`. The script exports the base with `base-tree.jl` into a unique run directory under
 `~/Research/.scratch/hostile/`, copies a compatible head `Manifest.toml` into the base tree (or
-omits foreign manifests through `copy-tree.jl` as `run-tests.jl` does), and runs both sides in
-separate process groups with `--project=<tree>`, the harness Julia environment appended to
-`LOAD_PATH`, and `TestEnv.activate()`. `--timeout` defaults to 600 positive finite seconds per
-run; past the limit, the script sends `SIGTERM` and then `SIGKILL` to the side's process group.
+runs the head from a copy through `copy-tree.jl` when it has foreign manifests or no
+`Manifest.toml`, leaving `<package>` unchanged), and runs both sides in separate process groups
+with `--project=<tree>`, the harness Julia environment appended to `LOAD_PATH`, and
+`TestEnv.activate()`. `--timeout` defaults to 600 positive finite seconds per run; past the limit,
+the script sends `SIGTERM` and then `SIGKILL` to the side's process group.
 
 `<cases.jl>` evaluates in a fresh module with the package loaded (supporting `include` and
 `@eval`) to a vector of `NamedTuple`s. Each entry defines:

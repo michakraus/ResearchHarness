@@ -19,8 +19,9 @@
 # The base goes with base-tree.jl into <run>/<Pkg>-base-<sha7>, under a unique run directory in
 # ~/Research/.scratch/hostile/. A compatible head Manifest.toml goes into the base tree so both
 # sides load the same dependency versions; foreign manifests are left out of a copy as in
-# run-tests.jl. Each side runs in its own process group with --project=<tree>, the harness Julia
-# environment appended to LOAD_PATH, and TestEnv.activate(). --timeout defaults to 600 s.
+# run-tests.jl, and a head with no Manifest.toml also runs from a copy so TestEnv does not write a
+# Manifest.toml into <package>. Each side runs in its own process group with --project=<tree>, the
+# harness Julia environment appended to LOAD_PATH, and TestEnv.activate(). --timeout defaults to 600 s.
 #
 # Output lines:
 #   FAIL: non-finite result: <case> [T=<tag>, scale=<s>]
@@ -82,8 +83,15 @@ function unwrap_exception(e)
     return e
 end
 
-"The first line of `s`, as a `String`."
-first_line(s::AbstractString) = String(first(split(s, '\n')))
+"A single-line summary of `s`; appends the second non-empty line when the first ends with `:`."
+function first_line(s::AbstractString)
+    ls = split(s, '\n')
+    l1 = strip(ls[1])
+    if endswith(l1, ':') && length(ls) >= 2 && !isempty(strip(ls[2]))
+        return string(l1, " ", strip(ls[2]))
+    end
+    return String(l1)
+end
 
 """
 Validate `<base>` as a commit ref of `pkg`, rejecting empty strings and leading dashes before
@@ -223,12 +231,15 @@ end
 
 "Whether every numeric scalar inside `x` (including Dual partials, arrays, tuples, namedtuples) is finite."
 function numeric_finite(x, fd)
-    if x isa Number
-        isfinite(x) || return false
-        if fd !== nothing && x isa fd.Dual && isdefined(fd, :partials)
-            return all(isfinite, fd.partials(x))
-        end
-        return true
+    if x isa Complex
+        return numeric_finite(real(x), fd) && numeric_finite(imag(x), fd)
+    elseif fd !== nothing && x isa fd.Dual
+        val = isdefined(fd, :value) ? fd.value(x) : x.value
+        numeric_finite(val, fd) || return false
+        parts = isdefined(fd, :partials) ? fd.partials(x) : hasfield(typeof(x), :partials) ? x.partials : ()
+        return all(p -> numeric_finite(p, fd), parts)
+    elseif x isa Number
+        return isfinite(x)
     elseif x isa AbstractArray
         return all(v -> numeric_finite(v, fd), x)
     elseif x isa Tuple
@@ -805,7 +816,7 @@ function analyse(rundir, ends; timeout)
         json = joinpath(rundir, "$s.json")
         err = joinpath(rundir, "$s.error")
         log = joinpath(rundir, "$s.log")
-        if e.signal != 0
+        if e.signal != 0 || (e.killed && !isfile(json))
             push!(
                 out,
                 e.killed ? "UNKNOWN: $s timed out after $timeout s" : "UNKNOWN: $s ended by signal $(e.signal)",
@@ -907,7 +918,9 @@ function main(args)
                 )
             end
         else
-            println("manifest: the head has no Manifest.toml, so each side resolves its own")
+            RunTests.copy_tree(pkg, headcopy)
+            head = headcopy
+            println("manifest: the head has no Manifest.toml, so each side resolves its own in a copy")
         end
         ends = run_sides(rundir, Dict("base" => basetree, "head" => head), name, cases, timeout)
         out, status, err_msg = analyse(rundir, ends; timeout)
