@@ -616,12 +616,17 @@ its destination: `git log --name-only --diff-merges=dense-combined <source> --no
 refs/remotes/<remote>/<branch>`. So a topic branch that the remote already holds still counts in
 full when it is pushed to `main`. A merge counts with the paths that it changes against every
 parent, so a merge of the default branch into a maintenance branch adds no path to the commit scan.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:eee01b7000c6bca11e9c098fe745e40eeac3490e9d75b10fcefd072c1d3fa310 -->
+
 The guard also compares the source tree directly with the destination's remote-tracking tree and
 denies the push if that update changes any path outside the maintenance list. The destination
-is the part of the refspec after `:`, without `refs/heads/`; without a `:`, it is the branch of
-the source's name, or the current branch for `HEAD`. With no refspec, the source is `HEAD` and the
-destination is the one of `@{push}`. A refspec with an empty source before a destination deletes
-and pushes nothing. The check denies a push whose commits it cannot tell: one with `--all`,
+after `:` must name a full branch ref, such as `refs/heads/main`. The guard refuses an explicit
+shorthand because Git can resolve it to a different ref on the remote. Without a `:`, the
+destination is the branch of the source's name, or the current branch for `HEAD`. With no
+refspec, the source is `HEAD` and the destination is the one of `@{push}`. A refspec with an
+empty source before a destination deletes and pushes nothing. The check denies a push whose commits it cannot tell: one with `--all`,
 `--mirror`, `--tags` or `--branches`; the matching refspec `:`; a source or destination with a
 glob, a brace, `$` or a backtick; a destination that is no branch, such as a tag; a destination
 with no remote-tracking ref, such as a new branch; a refspec without `:` where `push.default` is
@@ -634,6 +639,8 @@ cannot place, such as after an assignment of `GIT_DIR`, `GIT_WORK_TREE` or `GIT_
 it cannot know, such as `git pus{h,}`, with `--no-verify` is denied, and so is a command that it
 cannot read that holds `--no-veri` or `hookspath`. A permission rule cannot state this: it sees
 neither the cluster `-an` nor the commits that a push carries.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 `harness repos push --no-verify` runs `git` inside the `harness` process, so the check does not
 see it.
