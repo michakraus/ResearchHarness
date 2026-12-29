@@ -464,6 +464,71 @@ point 3 on every branch.
 builds with git under `tempdir()` (`julia --startup-file=no dispatch-delta-test.jl`, about
 6 minutes at a load average of 10).
 
+## `hostile.jl` and `hostile-test.jl`
+
+`hostile.jl` runs the base and the head of a package side by side on a structured table of
+hostile numeric inputs — extreme scales within each case's stated range, multiple numeric element
+types, and dual numbers — and compares their results. It is ready for the adoption trial and is
+not wired into `gate.jl`.
+
+```bash
+julia --startup-file=no hostile.jl <package> <base> <cases.jl> [--timeout <s>]
+```
+
+The head is the working tree of `<package>` as it is; `<base>` is a git ref of it that does not
+start with `-`. The script exports the base with `base-tree.jl` into a unique run directory under
+`~/Research/.scratch/hostile/`, copies a compatible head `Manifest.toml` into the base tree,
+relocates external or missing relative dependency paths in copied project `[sources]` and
+manifests against `<package>`, and runs the head from a copy through `copy-tree.jl` when it has
+foreign manifests or no `Manifest.toml` (leaving `<package>` unchanged). Both sides run in
+separate process groups with `--project=<tree>`, the harness Julia environment appended to
+`LOAD_PATH`, and `TestEnv.activate()`. `--timeout` defaults to 600 positive finite seconds per run;
+past the limit, the script sends `SIGTERM` and then `SIGKILL` to the side's process group. `SIGINT`,
+`SIGTERM`, and `SIGHUP` forward termination to active child process groups and remove scratch
+copies; `SIGKILL` cannot be caught and can leave child groups or scratch copies behind.
+
+`<cases.jl>` evaluates in a fresh module with the package loaded (supporting `include` and
+`@eval`) to a vector of `NamedTuple`s. Each entry defines:
+
+- `name::AbstractString`: a unique, non-empty, single-line case name;
+- `args::Function`: `(T, s) -> Tuple`, returning positional arguments for element type `T` and
+  scale `s::Float64`;
+- `call::Function`: `(args...) -> result`;
+- `range::Tuple{Real, Real}`: `(lo, hi)` with finite `0 < lo <= hi`;
+- `omit` (optional): a mapping from omitted type tags (`:Float32`, `:Float64`, `:BigFloat`,
+  `:Int`, `:Dual`) to non-empty, single-line reason strings.
+
+For each case, the script supplies `Float32`, `Float64`, `BigFloat`, `Int`, and
+`ForwardDiff.Dual{Nothing, Float64, 1}` whenever `ForwardDiff` is loadable in the side's test
+environment. When `ForwardDiff` is absent from the test environment, `:Dual` is skipped with an
+`INFO:` note; when `ForwardDiff` is declared in the test environment and fails to load, the load
+error is recorded in `INFO:` rather than claiming absence. For `range = (lo, hi)`, it runs `lo`,
+`1.0` only when `lo <= 1 <= hi`, and `hi`, deduplicated and sorted; no scale outside `[lo, hi]`
+runs.
+
+| line | means | exit |
+|:--|:--|:--|
+| `FAIL: non-finite result: <case> [T=<tag>, scale=<s>]` | all numeric inputs from `args(T, s)` are finite and head returns a non-finite numeric scalar, array, tuple or named tuple | 1 |
+| `FAIL: wrong element type: <case> [T=<tag>, scale=<s>]: got <E>, expected <expected>` | head returns a numeric value (excluding `Bool` and `AbstractArray{Bool}`) whose element type violates the contract for `T` (`Float32`, `Float64`, `BigFloat` keep `real(E) === T`; `Dual` keeps `real(E) <: ForwardDiff.Dual`; `Int` keeps a concrete `Number`) | 1 |
+| `FAIL: head threw where base returned: <case> [T=<tag>, scale=<s>]: <error>` | base returned a value and head threw an error | 1 |
+| `FAIL: the head does not load: <error>` | with a `log:` line | 1 |
+| `UNKNOWN: the base does not load: <error>` | with a `log:` line | 3 |
+| `UNKNOWN: base could not load cases file: <error>` | head loaded `<cases.jl>` and base failed to evaluate it | 3 |
+| `UNKNOWN: <side> does not resolve: <error>` | `TestEnv.activate()` failed | 3 |
+| `UNKNOWN: <side> timed out after <n> s` | the side's process group was stopped at its limit | 3 |
+| `UNKNOWN: <side> ended by signal <n>` | a signal that the script did not send ended the side | 3 |
+| `UNKNOWN: <side> gave no result, exit code <n>` | the side wrote no JSON and no error file | 3 |
+| `INFO: ...` | any other base-head difference (values differing beyond `8 * eps(real(T)) * max(one(real(T)), abs(b), abs(h))`, differing concrete types, base threw while head returned, both threw, omitted types with reasons, absent or unloadable `ForwardDiff`, or `args` errors on both sides) | — |
+
+The last line is `Verdict: <PASS|FAIL|UNKNOWN> — <f> FAIL, <u> UNKNOWN, <i> INFO`. The exit
+status is 0 on `PASS`, 1 on `FAIL`, 2 on bad CLI arguments (before running git or the package) or
+invalid case definitions (after loading the package in the side subprocesses, with a diagnostic on
+`stderr`), and 3 on `UNKNOWN` with no `FAIL`.
+
+`hostile-test.jl` checks `hostile.jl` on small git fixture packages under `tempdir()`, including
+an offline stub `ForwardDiff` package for the `:Dual` cases
+(`julia --startup-file=no hostile-test.jl`).
+
 ## `julia-methods.jl` and `julia-methods-test.jl`
 
 `julia-methods.jl` lists every method of a Julia name, with its signature and location. It does

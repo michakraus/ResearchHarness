@@ -48,7 +48,7 @@ function section(text, name)
 end
 
 const NUMBERS = Dict("nine" => 9, "ten" => 10, "eleven" => 11, "twelve" => 12, "thirteen" => 13,
-    "fourteen" => 14)
+    "fourteen" => 14, "fifteen" => 15)
 
 @testset "julia-methods.jl" verbose = true begin
     if Sys.which("fatou") === nothing
