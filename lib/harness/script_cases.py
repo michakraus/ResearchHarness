@@ -1395,9 +1395,11 @@ EDGE_INDEX_ROW = re.compile(
     r"^\|\s*[^|]+\|\s*`([A-Z]{2})`\s*\|\s*`(edges/[a-z0-9-]+\.md)`\s*\|\s*"
     r"`(edges/[a-z0-9-]+-evidence\.md)`\s*\|$"
 )
+EDGE_TITLE = re.compile(r"^# \S")
+EDGE_PROSE = re.compile(r'^(?!```)[A-Za-z`"(]')
 EDGE_CHECKLIST_BULLET = re.compile(r"^- \[([A-Z]{2})-([0-9]{2,3})\] \S")
 EDGE_EVIDENCE_BULLET = re.compile(r"^- \*\*\[([A-Z]{2})-([0-9]{2,3})\]\*\* \S")
-EDGE_UNSUPPORTED_BULLET = re.compile(r"^(?:[ \t]+[-*+][ \t]|[*+][ \t]|-\t)")
+EDGE_EVIDENCE_CONTINUATION = re.compile(r"^  (?![-*+][ \t]|[0-9]+[.)][ \t])\S")
 EVIDENCE_RULES = "skills/build-part/evidence.md"
 WHOLE = "the file"
 HEAD = "the head"
@@ -2083,7 +2085,7 @@ def builder_text_fixture(check: Callable[[object, str], None], tmp: pathlib.Path
 def _edge_index_section(text: str) -> tuple[list[str] | None, list[str]]:
     """Locate the `## Kinds of part` section lines, tolerating CRLF and rejecting duplicates."""
     lines = text.splitlines()
-    heading_indices = [i for i, line in enumerate(lines) if line.rstrip() == EDGE_KINDS_HEADING]
+    heading_indices = [i for i, line in enumerate(lines) if line == EDGE_KINDS_HEADING]
     if not heading_indices:
         return None, [f"{EDGE_CATALOGUE}: missing {EDGE_KINDS_HEADING} section"]
     problems: list[str] = []
@@ -2095,6 +2097,32 @@ def _edge_index_section(text: str) -> tuple[list[str] | None, list[str]]:
             break
         section_lines.append(line)
     return section_lines, problems
+
+
+def _edge_index_table_lines(section_lines: list[str]) -> tuple[list[str], list[str]]:
+    """Extract a single contiguous column-0 table block from `section_lines`."""
+    table_lines: list[str] = []
+    problems: list[str] = []
+    state = "before_table"
+    for line in section_lines:
+        if state == "in_table" and not line.startswith("|"):
+            state = "after_table"
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            problems.append(f"{EDGE_CATALOGUE}: unexpected heading in {EDGE_KINDS_HEADING}: {line[:60]!r}")
+            continue
+        if stripped.startswith("|") and not line.startswith("|"):
+            problems.append(f"{EDGE_CATALOGUE}: indented table line in {EDGE_KINDS_HEADING}: {line[:60]!r}")
+            continue
+        if line.startswith("|"):
+            if state == "after_table":
+                problems.append(
+                    f"{EDGE_CATALOGUE}: unexpected table line in {EDGE_KINDS_HEADING}: {line[:60]!r}"
+                )
+            else:
+                state = "in_table"
+                table_lines.append(line)
+    return table_lines, problems
 
 
 def _edge_index_table_frame(table_lines: list[str]) -> list[str]:
@@ -2122,7 +2150,8 @@ def _edge_index_rows(text: str) -> tuple[list[tuple[str, str, str]], list[str]]:
     rows: list[tuple[str, str, str]] = []
     seen_prefixes: set[str] = set()
     seen_paths: set[str] = set()
-    table_lines = [line.strip() for line in section_lines if line.strip().startswith("|")]
+    table_lines, tbl_probs = _edge_index_table_lines(section_lines)
+    problems.extend(tbl_probs)
     problems.extend(_edge_index_table_frame(table_lines))
     for line in table_lines[2:]:
         m = EDGE_INDEX_ROW.match(line)
@@ -2150,36 +2179,75 @@ def _edge_index_rows(text: str) -> tuple[list[tuple[str, str, str]], list[str]]:
     return rows, problems
 
 
-def _edge_bullets(text: str, rel: str, prefix: str, pattern: re.Pattern[str]) -> tuple[list[str], list[str]]:
-    """Extract ordered entry IDs from top-level bullets in `text`, reporting unsupported bullet
-    forms, missing or zero IDs, wrong prefixes, duplicate IDs, and empty files."""
+def _edge_preamble_step(state: str, line: str) -> tuple[str, bool]:
+    """Advance the pre-entry line grammar (`title` -> `after_title` -> `preamble_or_entries` /
+    `preamble` -> `entries`), returning `(next_state, line_accepted)`."""
+    if state == "title":
+        return "after_title", EDGE_TITLE.match(line) is not None
+    if state == "after_title":
+        return "preamble_or_entries", line == ""
+    if line == "":
+        return "preamble_or_entries", True
+    if state == "preamble_or_entries" and line.startswith("- "):
+        return "entries", True
+    if EDGE_PROSE.match(line) is not None:
+        return "preamble", True
+    return state, False
+
+
+def _edge_bullet_id(
+    line: str, prefix: str, pattern: re.Pattern[str], seen: set[str]
+) -> tuple[str | None, bool, str | None]:
+    """Validate one `- ` entry line, returning `(entry_id, matched_format, reason)`."""
+    m = pattern.match(line)
+    if m is None:
+        return None, False, f"bullet lacks valid {prefix}-NN ID: {line[:60]!r}"
+    bullet_prefix, number = m.group(1), m.group(2)
+    entry_id = f"{bullet_prefix}-{number}"
+    if bullet_prefix != prefix:
+        return None, True, f"bullet ID {entry_id} has wrong prefix (expected {prefix})"
+    if int(number) == 0:
+        return None, True, f"bullet ID {entry_id} must start at 01"
+    if entry_id in seen:
+        return None, True, f"duplicate ID {entry_id}"
+    seen.add(entry_id)
+    return entry_id, True, None
+
+
+def _edge_bullets(text: str, rel: str, prefix: str, *, is_evidence: bool) -> tuple[list[str], list[str]]:
+    """Parse a checklist or evidence file with a closed line grammar, returning ordered entry IDs
+    and any syntax, ID, prefix, duplicate, or zero-entry problems."""
+    pattern = EDGE_EVIDENCE_BULLET if is_evidence else EDGE_CHECKLIST_BULLET
     ids: list[str] = []
     seen: set[str] = set()
     problems: list[str] = []
     bullet_count = 0
-    for line in text.splitlines():
-        if not line.startswith("- "):
-            if EDGE_UNSUPPORTED_BULLET.match(line):
-                problems.append(f"{rel}: unsupported bullet syntax: {line[:60]!r}")
+    state = "title"
+    in_entry = False
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if state != "entries":
+            state, accepted = _edge_preamble_step(state, line)
+            if not accepted:
+                problems.append(f"{rel}: line {lineno}: unexpected line: {line[:60]!r}")
+                continue
+            if state != "entries":
+                continue
+        if line == "":
+            in_entry = False
             continue
-        bullet_count += 1
-        m = pattern.match(line)
-        if m is None:
-            problems.append(f"{rel}: bullet lacks valid {prefix}-NN ID: {line[:60]!r}")
+        if line.startswith("- "):
+            bullet_count += 1
+            entry_id, matched, reason = _edge_bullet_id(line, prefix, pattern, seen)
+            in_entry = matched
+            if reason is not None:
+                problems.append(f"{rel}: line {lineno}: {reason}")
+            elif entry_id is not None:
+                ids.append(entry_id)
             continue
-        bullet_prefix, number = m.group(1), m.group(2)
-        entry_id = f"{bullet_prefix}-{number}"
-        if bullet_prefix != prefix:
-            problems.append(f"{rel}: bullet ID {entry_id} has wrong prefix (expected {prefix})")
+        if is_evidence and in_entry and EDGE_EVIDENCE_CONTINUATION.match(line) is not None:
             continue
-        if int(number) == 0:
-            problems.append(f"{rel}: bullet ID {entry_id} must start at 01")
-            continue
-        if entry_id in seen:
-            problems.append(f"{rel}: duplicate ID {entry_id}")
-            continue
-        seen.add(entry_id)
-        ids.append(entry_id)
+        in_entry = False
+        problems.append(f"{rel}: line {lineno}: unexpected line: {line[:60]!r}")
     if bullet_count == 0:
         problems.append(f"{rel}: has zero entries")
     return ids, problems
@@ -2215,10 +2283,10 @@ def _edge_pair_problems(
     c_ids: list[str] = []
     e_ids: list[str] = []
     if c_text is not None:
-        c_ids, b_probs = _edge_bullets(c_text, checklist_rel, prefix, EDGE_CHECKLIST_BULLET)
+        c_ids, b_probs = _edge_bullets(c_text, checklist_rel, prefix, is_evidence=False)
         problems.extend(b_probs)
     if e_text is not None:
-        e_ids, b_probs = _edge_bullets(e_text, evidence_rel, prefix, EDGE_EVIDENCE_BULLET)
+        e_ids, b_probs = _edge_bullets(e_text, evidence_rel, prefix, is_evidence=True)
         problems.extend(b_probs)
     if c_text is not None and e_text is not None:
         only_c = sorted(set(c_ids) - set(e_ids))
@@ -2246,8 +2314,12 @@ def edge_catalogue(root: pathlib.Path) -> list[str]:
     if not edges_dir.is_dir():
         problems.append("skills/build-part/edges: missing directory")
         return problems
+    try:
+        entries = sorted(edges_dir.iterdir())
+    except OSError as exc:
+        return [*problems, f"skills/build-part/edges: cannot list directory ({exc})"]
     indexed = {rel for _, c_rel, e_rel in rows for rel in (c_rel, e_rel)}
-    for entry in sorted(edges_dir.iterdir()):
+    for entry in entries:
         rel = f"edges/{entry.name}"
         if rel not in indexed:
             problems.append(f"skills/build-part/{rel}: unlisted orphan in edges/")
@@ -2399,11 +2471,16 @@ def _edge_catalogue_structure_cases(check: Callable[[object, str], None], tmp: p
         ),
         ("zero-id-2", "# S\n\n- [SM-00] zero\n", "# S\n\n- **[SM-00]** zero\n", "must start at 01"),
         ("zero-id-3", "# S\n\n- [SM-000] zero\n", "# S\n\n- **[SM-000]** zero\n", "must start at 01"),
-        ("plus-bullet-cl", "# S\n\n- [SM-01] ok\n+ [SM-02] extra\n", None, "unsupported bullet"),
-        ("star-bullet-cl", "# S\n\n- [SM-01] ok\n* second edge\n", None, "unsupported bullet"),
-        ("star-bullet-ev", None, "# S\n\n- **[SM-01]** ok\n* **[SM-02]** second\n", "unsupported bullet"),
-        ("nested-bullet-cl", "# S\n\n- [SM-01] ok\n  - nested unid\n", None, "unsupported bullet"),
-        ("tab-bullet-cl", "# S\n\n- [SM-01] ok\n-\t[SM-02] tab\n", None, "unsupported bullet"),
+        ("plus-bullet-cl", "# S\n\n- [SM-01] ok\n+ [SM-02] extra\n", None, "line 4: unexpected line"),
+        ("star-bullet-cl", "# S\n\n- [SM-01] ok\n* second edge\n", None, "line 4: unexpected line"),
+        (
+            "star-bullet-ev",
+            None,
+            "# S\n\n- **[SM-01]** ok\n* **[SM-02]** second\n",
+            "line 4: unexpected line",
+        ),
+        ("nested-bullet-cl", "# S\n\n- [SM-01] ok\n  - nested unid\n", None, "line 4: unexpected line"),
+        ("tab-bullet-cl", "# S\n\n- [SM-01] ok\n-\t[SM-02] tab\n", None, "line 4: unexpected line"),
     )
     for name, cl, ev, needle in defect_cases:
         case_root = tmp / name
@@ -2411,6 +2488,13 @@ def _edge_catalogue_structure_cases(check: Callable[[object, str], None], tmp: p
         probs = edge_catalogue(case_root)
         check(any(needle in p for p in probs), f"edge_catalogue {name} reports {needle!r} -> {probs}")
 
+    _edge_catalogue_io_cases(check, tmp)
+    _edge_catalogue_grammar_cases(check, tmp)
+    _edge_catalogue_index_cases(check, tmp)
+
+
+def _edge_catalogue_io_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """Non-UTF-8, directory-collision, and unreadable-path cases for `edge_catalogue`."""
     # Non-UTF-8 checklist reports invalid UTF-8 cleanly
     r_utf8 = tmp / "bad-utf8"
     _write_edge_fixture(r_utf8)
@@ -2442,7 +2526,126 @@ def _edge_catalogue_structure_cases(check: Callable[[object, str], None], tmp: p
     finally:
         cl_unreadable.chmod(0o644)
 
-    _edge_catalogue_index_cases(check, tmp)
+    # Unreadable edges/ directory reports an I/O error cleanly instead of raising PermissionError
+    r_unreadable_dir = tmp / "unreadable-edges-dir"
+    _write_edge_fixture(r_unreadable_dir)
+    edges_unreadable = r_unreadable_dir / "skills" / "build-part" / "edges"
+    edges_unreadable.chmod(0)
+    try:
+        if not os.access(edges_unreadable, os.R_OK):
+            probs = edge_catalogue(r_unreadable_dir)
+            check(
+                any("cannot list directory" in p for p in probs),
+                f"unreadable edges/ directory fails -> {probs}",
+            )
+    finally:
+        edges_unreadable.chmod(0o755)
+
+
+def _edge_catalogue_grammar_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """Closed line-grammar cases for checklists and evidence files."""
+    for name, cl, ev in (
+        (
+            "valid-cl-preamble",
+            "# S\n\nShort triggers; search `x`.\n`y` continues.\n\n- [SM-01] ok\n",
+            None,
+        ),
+        (
+            "valid-ev-continuation",
+            None,
+            "# S\n\nFull details.\n\n- **[SM-01]** ok\n  wrapped continuation line.\n",
+        ),
+    ):
+        case_root = tmp / name
+        _write_edge_fixture(case_root, checklist_text=cl, evidence_text=ev)
+        probs = edge_catalogue(case_root)
+        check(not probs, f"edge_catalogue {name} passes -> {probs or 'holds'}")
+
+    grammar_defects = (
+        ("no-title-cl", "- [SM-01] ok\n", None, "line 1: unexpected line"),
+        ("empty-title-cl", "# \n\n- [SM-01] ok\n", None, "line 1: unexpected line"),
+        ("no-blank-after-title-cl", "# S\n- [SM-01] ok\n", None, "line 2: unexpected line"),
+        ("ordered-paren-cl", "# S\n\n- [SM-01] ok\n1) [SM-02] second\n", None, "line 4: unexpected line"),
+        ("ordered-dot-cl", "# S\n\n- [SM-01] ok\n1. [SM-02] second\n", None, "line 4: unexpected line"),
+        (
+            "ordered-dot-ev",
+            None,
+            "# S\n\n- **[SM-01]** ok\n1. **[SM-02]** second\n",
+            "line 4: unexpected line",
+        ),
+        ("ordered-preamble-cl", "# S\n\n1) [SM-01] a\n\n- [SM-02] b\n", None, "line 3: unexpected line"),
+        (
+            "ordered-preamble-cont-cl",
+            "# S\n\nShort triggers.\n1) [SM-01] a\n\n- [SM-02] b\n",
+            None,
+            "line 4: unexpected line",
+        ),
+        (
+            "bullet-after-preamble-no-blank",
+            "# S\n\nShort triggers.\n- [SM-01] ok\n",
+            None,
+            "line 4: unexpected line",
+        ),
+        ("bullet-preamble-cl", "# S\n\n* [SM-01] a\n\n- [SM-02] b\n", None, "line 3: unexpected line"),
+        ("fence-preamble-cl", "# S\n\n```md\nfoo\n```\n\n- [SM-01] ok\n", None, "line 3: unexpected line"),
+        ("tight-dash-cl", "# S\n\n- [SM-01] ok\n-[SM-02] tight\n", None, "line 4: unexpected line"),
+        ("nbsp-dash-cl", "# S\n\n- [SM-01] ok\n-\u00a0[SM-02] nbsp\n", None, "line 4: unexpected line"),
+        ("ordered-tab-cl", "# S\n\n- [SM-01] ok\n1.\t[SM-02] tab\n", None, "line 4: unexpected line"),
+        ("blockquote-cl", "# S\n\n- [SM-01] ok\n> - [SM-02] quote\n", None, "line 4: unexpected line"),
+        ("unicode-bullet-cl", "# S\n\n- [SM-01] ok\n• [SM-02] dot\n", None, "line 4: unexpected line"),
+        ("bare-dash-cl", "# S\n\n- [SM-01] ok\n-\n", None, "line 4: unexpected line"),
+        ("bare-id-cl", "# S\n\n- [SM-01] ok\n[SM-02] bare\n", None, "line 4: unexpected line"),
+        ("bare-id-ev", None, "# S\n\n- **[SM-01]** ok\n**[SM-02]** bare\n", "line 4: unexpected line"),
+        ("thematic-break-cl", "# S\n\n- [SM-01] ok\n* * *\n", None, "line 4: unexpected line"),
+        (
+            "fence-entries-cl",
+            "# S\n\n- [SM-01] ok\n```md\n  - inside\n```\n",
+            None,
+            "line 4: unexpected line",
+        ),
+        ("cl-continuation", "# S\n\n- [SM-01] ok\n  continuation\n", None, "line 4: unexpected line"),
+        ("ev-orphan-cont", None, "# S\n\n- **[SM-01]** ok\n\n  orphan line\n", "line 5: unexpected line"),
+        ("ev-nested-dash", None, "# S\n\n- **[SM-01]** ok\n  - [SM-02] nested\n", "line 4: unexpected line"),
+        (
+            "ev-nested-paren",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  1) [SM-02] nested\n",
+            "line 4: unexpected line",
+        ),
+        ("ev-nested-dot", None, "# S\n\n- **[SM-01]** ok\n  1. [SM-02] nested\n", "line 4: unexpected line"),
+        ("ev-nested-star", None, "# S\n\n- **[SM-01]** ok\n  * [SM-02] nested\n", "line 4: unexpected line"),
+        ("ev-nested-plus", None, "# S\n\n- **[SM-01]** ok\n  + [SM-02] nested\n", "line 4: unexpected line"),
+        (
+            "ev-nested-dash-tab",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  -\t[SM-02] nested\n",
+            "line 4: unexpected line",
+        ),
+        (
+            "ev-nested-ord-tab",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  1.\t[SM-02] nested\n",
+            "line 4: unexpected line",
+        ),
+        (
+            "ev-three-space-cont",
+            None,
+            "# S\n\n- **[SM-01]** ok\n   three spaces\n",
+            "line 4: unexpected line",
+        ),
+        ("ev-bad-bullet-cont", None, "# S\n\n- plain\n  after malformed\n", "line 4: unexpected line"),
+        (
+            "ev-cont-after-bad-line",
+            None,
+            "# S\n\n- **[SM-01]** ok\n> quote\n  after quote\n",
+            "line 5: unexpected line",
+        ),
+    )
+    for name, cl, ev, needle in grammar_defects:
+        case_root = tmp / name
+        _write_edge_fixture(case_root, checklist_text=cl, evidence_text=ev)
+        probs = edge_catalogue(case_root)
+        check(any(needle in p for p in probs), f"edge_catalogue {name} reports {needle!r} -> {probs}")
 
 
 def _edge_catalogue_index_edge_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
@@ -2619,6 +2822,105 @@ def _edge_catalogue_index_cases(check: Callable[[object, str], None], tmp: pathl
         _write_edge_fixture(case_root, index_text=idx_text)
         probs = edge_catalogue(case_root)
         check(any(needle in p for p in probs), f"edge_catalogue {name} reports {needle!r} -> {probs}")
+
+    _edge_catalogue_table_block_cases(check, tmp)
+
+
+def _edge_catalogue_table_block_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """Contiguous table-block, subsection-heading, trailing-space, and column-count index cases."""
+    # Blank or prose line between header and separator breaks the table frame
+    for name, sep_gap in (("blank-hdr-sep", "\n"), ("prose-hdr-sep", "Some prose.\n")):
+        case_root = tmp / name
+        _write_edge_fixture(
+            case_root,
+            index_text=(
+                f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n"
+                "| kind | prefix | checklist | evidence |\n"
+                f"{sep_gap}"
+                "|:--|:--|:--|:--|\n"
+                "| Sample | `SM` | `edges/sample.md` | `edges/sample-evidence.md` |\n"
+            ),
+        )
+        probs = edge_catalogue(case_root)
+        check(
+            any("malformed index table separator" in p for p in probs),
+            f"edge_catalogue {name} reports malformed separator -> {probs}",
+        )
+
+    # Blank line, prose line, or second table block between two valid kinds fails
+    row_sm = "| Sample | `SM` | `edges/sample.md` | `edges/sample-evidence.md` |\n"
+    row_ot = "| Other | `OT` | `edges/other.md` | `edges/other-evidence.md` |\n"
+    hdr = f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n"
+    for name, idx_text in (
+        ("blank-between-rows", f"{hdr}{row_sm}\n{row_ot}"),
+        ("prose-between-rows", f"{hdr}{row_sm}Intervening prose.\n{row_ot}"),
+        (
+            "second-table-block",
+            f"{hdr}{row_sm}\n| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n{row_ot}",
+        ),
+    ):
+        case_root = tmp / name
+        _write_edge_fixture(case_root, index_text=idx_text)
+        edges = case_root / "skills" / "build-part" / "edges"
+        (edges / "other.md").write_text("# Other\n\n- [OT-01] second\n", encoding="utf-8")
+        (edges / "other-evidence.md").write_text(
+            "# Other — evidence\n\n- **[OT-01]** second\n", encoding="utf-8"
+        )
+        probs = edge_catalogue(case_root)
+        check(
+            any("unexpected table line" in p for p in probs),
+            f"edge_catalogue {name} reports unexpected table line -> {probs}",
+        )
+
+    # Subsection heading, indented table line, and trailing-space heading
+    for name, idx_text, needle in (
+        (
+            "subheading-table-in-kinds",
+            f"{hdr}{row_sm}\n### Notes\n\n| a | b |\n|:--|:--|\n| 1 | 2 |\n",
+            "unexpected heading",
+        ),
+        (
+            "indented-table-line",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n  | kind | prefix | checklist | evidence |\n"
+            "|:--|:--|:--|:--|\n"
+            f"{row_sm}",
+            "indented table line",
+        ),
+        (
+            "trailing-space-heading",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}  \n\n"
+            "| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n"
+            f"{row_sm}",
+            "missing ## Kinds of part",
+        ),
+    ):
+        case_root = tmp / name
+        _write_edge_fixture(case_root, index_text=idx_text)
+        probs = edge_catalogue(case_root)
+        check(any(needle in p for p in probs), f"edge_catalogue {name} reports {needle!r} -> {probs}")
+
+    # 3-column and 5-column matching header + separator pairs isolate `{4}` in both regexes
+    for name, idx_text in (
+        (
+            "idx-3col-hdr-sep",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n| kind | prefix | checklist |\n|:--|:--|:--|\n{row_sm}",
+        ),
+        (
+            "idx-5col-hdr-sep",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n"
+            "| kind | prefix | checklist | evidence | extra |\n"
+            "|:--|:--|:--|:--|--:|\n"
+            f"{row_sm}",
+        ),
+    ):
+        case_root = tmp / name
+        _write_edge_fixture(case_root, index_text=idx_text)
+        probs = edge_catalogue(case_root)
+        check(
+            any("malformed index table header" in p for p in probs)
+            and any("malformed index table separator" in p for p in probs),
+            f"edge_catalogue {name} reports both malformed header and separator -> {probs}",
+        )
 
 
 def edge_catalogue_cases(check: Callable[[object, str], None]) -> None:
