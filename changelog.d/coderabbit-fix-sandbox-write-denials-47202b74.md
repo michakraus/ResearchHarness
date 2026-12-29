@@ -1,0 +1,1 @@
+- **Enforce Linux job-sandbox write denies on nested directory and file grants.** Keep writable grants that lie inside a `deny_write` path read-only instead of dropping the write deny, while still allowing explicit `allow_write_files` exceptions.
