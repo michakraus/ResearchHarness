@@ -2027,6 +2027,17 @@ def verify_cases(check: Check, tmp: pathlib.Path, julia: str) -> None:
         f'verify-workflows fails check 6 for once = ["core"] and prints no required checks of the '
         f"repository -> {p.returncode}, {printed}",
     )
+    with (
+        changed_file(grouped / "test" / "ci-groups.toml", 'groups = ["core", "slow"]\n'),
+        changed_file(grouped / "test" / "runtests.jl", runtests + "#" + "x" * (4 * 1024 * 1024)),
+    ):
+        p = verify(julia, root, listed, quiet=False)
+    check(
+        p.returncode == 1
+        and "runtests.jl scan exceeds" in p.stdout
+        and not printed_checks(p.stdout, "Required status checks of Other,"),
+        f"verify-workflows reports the scan limit and prints no grouped checks -> {p.returncode}",
+    )
     workflow = repos["Base"] / ".github" / "workflows" / "Dependents.yml"
     for label, path, text, repo, phrase in (
         (
