@@ -1218,22 +1218,28 @@ contract.
 
 ### `cli.py`
 
-The argument parser of `harness`. `main` loads the adapters through `frontends.py` first.
-When an adapter fails to load, `harness` exits with status 2 before any subcommand runs. Then
-`main` adds the global options `--profile F` and `--models F`, each subcommand of the modules and
-the adapters, and `harness test` from `testrun.py`. On a `HarnessError` of a subcommand,
-`harness` prints one line, `harness <subcommand>: <message>`, and exits with status 2. A program
-that a subcommand runs and that runs longer than its timeout is such an error, and the line names
-the program's command and the timeout (`dispatch`).
+The argument parser of `harness`. For a known top-level subcommand in `SUBCOMMANDS`, `main`
+imports and registers only the owning module or adapter (`_register_one`). When no subcommand is
+clear (such as `--help`), the subcommand is not in `SUBCOMMANDS`, or `modules`/`MODULES` is
+patched, `main` loads every module and adapter through `modules()` and `frontends.py` and
+registers every subcommand (`_register_all`). When an adapter fails to load, `harness` exits with
+status 2 before any subcommand runs. `main` adds the global options `--profile F` and
+`--models F`, each subcommand of the loaded modules and adapters, and `harness test` from
+`testrun.py`. On a `HarnessError` of a subcommand, `harness` prints one line,
+`harness <subcommand>: <message>`, and exits with status 2. A program that a subcommand runs and
+that runs longer than its timeout is such an error, and the line names the program's command and
+the timeout (`dispatch`).
 
 ### `testrun.py`
 
 The subcommand `harness test`. `parts` gives the table of the parts, by name: each module and
-adapter with a `selftest`, the groups of `doctor.py` (its `GROUPS`) and of `hooks/probe.py`
-(`PROBE_GROUPS`, which a case checks against the probe's `GROUPS`), and the sweep. A part runs in
-a child process: a probe group as `hooks/probe.py <group>`, every other part as
-`harness test --part <name>`, an option that `--help` does not show. The child prints one line
-per case and, last, `<n> cases, <w> wrong`.
+adapter with a `selftest` (inline or in `tests/harness/<name>.py` and
+`tests/adapters/<name>.py`), each guard test module in `tests/guard/test_<name>.py` as
+`guard:<name>`, the groups of `doctor.py` (its `GROUPS`) and of `hooks/probe.py` (`PROBE_GROUPS`,
+which a case checks against the probe's `GROUPS`), and the sweep. A part runs in a child process:
+a probe group as `hooks/probe.py <group>`, every other part as `harness test --part <name>`, an
+option that `--help` does not show and that resolves a single part without importing unrelated
+modules. The child prints one line per case and, last, `<n> cases, <w> wrong`.
 
 `run_parts` runs the parts in a pool of `--jobs` threads, each of which waits on one child, and
 `report` prints each part's output whole, in the order of the part names. A child that prints no

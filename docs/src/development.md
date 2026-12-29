@@ -6,10 +6,11 @@
 prints one summary line, `<n> cases, <w> wrong`. It exits 1 when a test case fails, and 2 on a
 usage error. `harness test --list` prints the part names. The parts are:
 
-1. Each module's own cases, by the module's name (`install`, `profile`, …), and each adapter's,
-   by the name of its directory (`claude`, `opencode`, `omp`, `antigravity`). The cases of
-   `doctor` run as five groups, `doctor:minimum`, `doctor:linux`, `doctor:darwin`, `doctor:exit`
-   and `doctor:process`.
+1. Each module's own cases, by the module's name (`install`, `profile`, …), each adapter's, by the
+   name of its directory (`claude`, `opencode`, `omp`, `antigravity`), whether inline or under
+   `tests/harness/` and `tests/adapters/`, and each guard test module in
+   `tests/guard/test_<name>.py` as `guard:<name>`. The cases of `doctor` run as five groups,
+   `doctor:minimum`, `doctor:linux`, `doctor:darwin`, `doctor:exit` and `doctor:process`.
 2. The hook probe, `hooks/probe.py`, which runs every Python hook with the same interpreter on a
    fixture `HOME`. Its ten groups run as the parts `probe:commands`, `probe:mib`, `probe:payloads`,
    `probe:manifest`, `probe:drift`, `probe:omp`, `probe:opencode`, `probe:antigravity`,
@@ -25,7 +26,9 @@ usage error. `harness test --list` prints the part names. The parts are:
 With no argument, `harness test` runs every part. Part names select those parts, and
 `--changed BASE` selects the parts that own a path of `git diff --name-status BASE...HEAD`; both
 paths of a rename count. The table `OWNERS` of `lib/harness/testrun.py` gives the owners: a
-module's own file, an adapter's directory, `hooks/` for the probe's groups, `docs/` for `docs`,
+module's own file, an adapter's directory, external test modules under `tests/harness/`,
+`tests/adapters/` and `tests/guard/test_*.py`, `lib/harness/jsonio.py` and `hooks/guard/jsonio.py`
+for `jsonio` and `guard:jsonio`, `hooks/` for the probe's groups, `docs/` for `docs`,
 `docs/src/dependencies.md` also for `doctor:minimum`, `ast-grep/` for `docs`, whose cases read
 the rule files (the rule tests run in the Julia workflow), `changelog.d/` for `changelog`, and
 `KNOWN_ISSUES.md` for `docs`, whose cases check the file's anchor citations. The
@@ -74,8 +77,8 @@ TID`, bans `os.system`, `os.popen`, `json.load` and `json.loads`, and ignores `S
 `launchagents/claude-autocommit` have no `.py` suffix, and `pyproject.toml` names all five for
 ruff; the formatter and the `UP` family leave `bin/harness` and `githooks/pre-commit-wiki`, whose
 syntax is a closed set of Python 3.0 forms, and ruff reads `.githooks/pre-push` as Python 3.9.
-`basedpyright` checks `lib`, `hooks`, `adapters`, `scripts` and `bin` in strict mode for Python
-3.14; it reads only `.py` files, so it checks none of the five.
+`basedpyright` checks `lib`, `hooks`, `adapters`, `scripts`, `bin` and `tests` in strict mode for
+Python 3.14; it reads only `.py` files, so it checks none of the five.
 
 The findings of the code that the profile met are recorded, not fixed: the table
 `[tool.ruff.lint.extend-per-file-ignores]` of `pyproject.toml`, and the baseline

@@ -402,7 +402,9 @@ def _part_selftest(name: str, modules: object, root: pathlib.Path = REPO) -> Cal
     if name in external and name != "doctor":
         return load_external_selftest(name, external[name])
     cli_mod = importlib.import_module("harness.cli")
-    if modules is cli_mod.modules:
+    if modules is cli_mod.modules and tuple(cast("Sequence[object]", cli_mod.MODULES)) == cast(
+        "tuple[str, ...]", cli_mod.MODULE_NAMES
+    ):
         return _single_module_selftest(name)
     resolved = cast("Callable[[], Sequence[object]]", modules)()
     if name not in parts(resolved, root):
@@ -506,7 +508,11 @@ def register(sub: _Subparsers, modules: Callable[[], Sequence[object]]) -> None:
         "--log", metavar="FILE", help="write every line to FILE, and print only the BAD lines and the summary"
     )
     p.add_argument("--part", help=argparse.SUPPRESS)  # the child process of one part
-    p.set_defaults(run=lambda args: cmd_test(args, modules))
+
+    def run(args: argparse.Namespace) -> int:
+        return cmd_test(args, modules)
+
+    p.set_defaults(run=run)
 
 
 def selftest():
