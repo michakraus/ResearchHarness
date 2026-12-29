@@ -97,8 +97,9 @@ runs them.
   or `metadata.json`, refuses non-localhost Ollama URLs before any network request, and produces
   cold-process `measurement.md` reports with a one-line D1/D2 verdict.
 - adapters/claude/statusline-command.sh: preserves empty rate-limit fields without shifting
-  `seven_day` into `five_hour` and formats numeric values under `LC_ALL=C` even when invoked under
-  `LC_ALL=de_DE.UTF-8`.
+  `seven_day` into `five_hour` under `LC_ALL=C`, and formats numeric values under `LC_ALL=C` even
+  when invoked under an available comma-decimal locale (starting with `de_DE.UTF-8`; skipped when
+  none is installed).
 - scripts/audit/crosscheck.sh: exits 0 under `/bin/bash` when `$HOME/.claude/projects` holds no
   failing transcripts, and prints each unparsable file when present.
 - scripts/parts-table.awk: parses `## Parts` and `### File collisions` rows both with and without
@@ -8252,14 +8253,58 @@ def screen_pdf_cases(check: Callable[[object, str], None]) -> None:
         screen_pdf_measure_edge_cases(check, tmp, stub_dir)
 
 
+COMMA_DECIMAL_LOCALES = (
+    "de_DE.UTF-8",
+    "fr_FR.UTF-8",
+    "es_ES.UTF-8",
+    "it_IT.UTF-8",
+    "nl_NL.UTF-8",
+    "pt_BR.UTF-8",
+)
+
+
+def _comma_decimal_locale(sh: str) -> str | None:
+    """Return an installed comma-decimal UTF-8 locale accepted silently by `sh`, or None."""
+    locale_cmd = shutil.which("locale")
+    if locale_cmd is None:
+        return None
+    run = subprocess.run(
+        [locale_cmd, "-a"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=30,
+        check=False,
+    )
+    if run.returncode != 0:
+        return None
+    by_norm = {name.lower().replace("-", ""): name for name in run.stdout.split()}
+    for candidate in COMMA_DECIMAL_LOCALES:
+        found = by_norm.get(candidate.lower().replace("-", ""))
+        if found is None:
+            continue
+        probe = subprocess.run(
+            [sh, "-c", ":"],
+            env={**os.environ, "LC_ALL": found},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if probe.returncode == 0 and probe.stderr == "":
+            return found
+    return None
+
+
 def statusline_cases(check: Callable[[object, str], None]) -> None:
-    """adapters/claude/statusline-command.sh preserves empty fields and formats under LC_ALL=C."""
+    """adapters/claude/statusline-command.sh preserves empty fields under LC_ALL=C and formats
+    numbers under LC_ALL=C when invoked under an available comma-decimal locale."""
     sh = shutil.which("sh") or "/bin/sh"
     if shutil.which("jq") is None:
         print("skip  scripts: no jq on the PATH; statusline-command.sh cases skipped")
         return
 
-    def run_status(payload: str, *, locale: str = "de_DE.UTF-8") -> tuple[int, str, str]:
+    def run_status(payload: str, *, locale: str = "C") -> tuple[int, str, str]:
         p = subprocess.run(
             [sh, str(STATUSLINE)],
             input=payload + "\n",
@@ -8271,7 +8316,7 @@ def statusline_cases(check: Callable[[object, str], None]) -> None:
         )
         return p.returncode, ANSI_ESCAPE.sub("", p.stdout), p.stderr
 
-    # Missing five_hour must not shift seven_day into 5h, and de_DE.UTF-8 must not break floats.
+    # Missing five_hour must not shift seven_day into 5h.
     payload = (
         '{"model":{"display_name":"M"},"effort":{"level":"high"},'
         '"context_window":{"total_input_tokens":1500,"total_output_tokens":5},'
@@ -8282,10 +8327,9 @@ def statusline_cases(check: Callable[[object, str], None]) -> None:
         rc == 0
         and err == ""
         and "1.5k" in out
-        and "1,5k" not in out
         and "5h -" in out
         and re.search(r"week (42|43)%", out) is not None,
-        f"statusline keeps empty five_hour and formats floats under de_DE.UTF-8 -> rc={rc}, {out!r}, {err!r}",
+        f"statusline keeps empty five_hour without shifting seven_day -> rc={rc}, {out!r}, {err!r}",
     )
 
     # Empty resets_at must not shift seven_day into reset.
@@ -8315,6 +8359,25 @@ def statusline_cases(check: Callable[[object, str], None]) -> None:
         and "5h -" in out
         and "week -" in out,
         f"statusline handles UTF-8, newline in model, and absent rate limits -> rc={rc}, {out!r}, {err!r}",
+    )
+
+    # Non-C comma-decimal locale formatting: pin LC_ALL=C inside the script so floats never use commas.
+    comma_locale = _comma_decimal_locale(sh)
+    if comma_locale is None:
+        print(
+            "skip  scripts: no comma-decimal locale accepted by sh; "
+            "statusline-command.sh non-C formatting case skipped"
+        )
+        return
+    rc, out, err = run_status(payload, locale=comma_locale)
+    check(
+        rc == 0
+        and err == ""
+        and "1.5k" in out
+        and "1,5k" not in out
+        and "5h -" in out
+        and re.search(r"week (42|43)%", out) is not None,
+        f"statusline formats floats under LC_ALL={comma_locale} -> rc={rc}, {out!r}, {err!r}",
     )
 
 
