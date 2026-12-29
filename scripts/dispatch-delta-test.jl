@@ -1398,4 +1398,410 @@ end
     @test length(h["cover"]["names"]) == 8 && !any(n -> n["name"] == "notyet", h["cover"]["names"])
 end
 
+# Undocumented public names: new exports and public names, a docstring detached by a comment,
+# old gaps, re-exported undocumented names from Base and LinearAlgebra, a public submodule without
+# a docstring, a documented alias, an undocumented name moved to another public path, and a binding
+# public at two paths.
+const DOC_BASE = mod("DDDoc", """
+using LinearAlgebra: chkstride1
+export old_undoc, lost_doc, kept_doc, moved_undoc, Sub, OldSub
+public old_pub_undoc
+
+old_undoc(x) = x
+"documented on base"
+lost_doc(x) = x
+"still documented"
+kept_doc(x) = x
+moved_undoc(x) = x
+old_pub_undoc(x) = x
+
+"documented submodule"
+module Sub
+export old_sub_undoc
+old_sub_undoc(x) = x
+end
+
+"old submodule"
+module OldSub
+export stay_here
+"doc"
+stay_here(x) = x
+end""")
+const DOC_HEAD = mod("DDDoc", """
+using LinearAlgebra: chkstride1
+import Base: CanonicalIndexError
+export old_undoc, lost_doc, kept_doc, new_undoc, new_doc, V_alias,
+    chkstride1, CanonicalIndexError, Sub, OldSub, NewSub, both_f, undef_exp
+public old_pub_undoc, new_pub_undoc
+
+old_undoc(x) = x
+"docstring detached by a comment"
+# a comment between docstring and definition
+lost_doc(x) = x
+"still documented"
+kept_doc(x) = x
+new_undoc(x) = x
+"documented on head"
+new_doc(x) = x
+new_pub_undoc(x) = x
+const V_alias = Vector{Int}
+
+"documented submodule"
+module Sub
+export old_sub_undoc, sub_new_undoc, sub_new_doc, both_f, moved_undoc
+old_sub_undoc(x) = x
+sub_new_undoc(x) = x
+"documented in Sub"
+sub_new_doc(x) = x
+both_f(x) = x
+moved_undoc(x) = x
+end
+
+using .Sub: both_f
+
+"old submodule"
+module OldSub
+export stay_here
+"doc"
+stay_here(x) = x
+end
+
+module NewSub
+export inner_doc
+"doc"
+inner_doc(x) = x
+end""")
+const DOC = fixture("DDDoc", ["src/DDDoc.jl" => DOC_BASE], ["src/DDDoc.jl" => DOC_HEAD]; project = LA_DEPS)
+const DC = dd(DOC, "HEAD~1", "--no-jet")
+const DOC_HEAD_JSON = DD.JSON.parsefile(joinpath(DC.run, "head.json"))
+
+@testset "a new public name without a docstring fails" begin
+    fs = lines(DC.out, "FAIL: new undocumented public name: ")
+    @test "FAIL: new undocumented public name: new_undoc" in fs
+    @test "FAIL: new undocumented public name: new_pub_undoc" in fs
+    @test "FAIL: new undocumented public name: Sub.sub_new_undoc" in fs
+    @test "FAIL: new undocumented public name: NewSub" in fs
+    # documented names, aliases of documented bindings, the module's own name and undefined exports pass
+    for ok in ("new_doc", "kept_doc", "Sub.sub_new_doc", "NewSub.inner_doc", "V_alias", "DDDoc", "undef_exp", "OldSub")
+        @test !any(l -> endswith(l, ": $ok"), fs)
+    end
+    @test !any(l -> endswith(l, ": Sub"), fs)
+    @test DC.code == 1 && startswith(verdict(DC.out), "Verdict: FAIL — ")
+    # each public record records whether its docstring is missing
+    pub = Dict((r["module"], r["name"]) => r for r in DOC_HEAD_JSON["public"])
+    @test pub[("", "new_undoc")]["undocumented"] === true
+    @test pub[("", "new_doc")]["undocumented"] === false
+    @test pub[("Sub", "sub_new_undoc")]["undocumented"] === true
+    @test pub[("Sub", "sub_new_doc")]["undocumented"] === false
+    @test pub[("", "V_alias")]["undocumented"] === false
+end
+
+@testset "a public name that loses its docstring fails" begin
+    @test "FAIL: new undocumented public name: lost_doc" in lines(DC.out, "FAIL: ")
+    @test DC.code == 1
+end
+
+@testset "an undocumented name of the base does not fail" begin
+    fs = lines(DC.out, "FAIL: new undocumented public name: ")
+    for old in ("old_undoc", "old_pub_undoc", "Sub.old_sub_undoc")
+        @test !any(l -> endswith(l, ": $old"), fs)
+    end
+    # an undocumented public name that moves to another public path counts as new
+    @test "FAIL: new undocumented public name: Sub.moved_undoc" in fs
+end
+
+@testset "a re-exported name does not fail" begin
+    fs = lines(DC.out, "FAIL: new undocumented public name: ")
+    # both re-exported names have no docstring in Julia, so only the defining-module filter excludes them
+    pub = Dict((r["module"], r["name"]) => r for r in DOC_HEAD_JSON["public"])
+    @test pub[("", "chkstride1")]["undocumented"] === true && pub[("", "chkstride1")]["own"] === false
+    @test pub[("", "CanonicalIndexError")]["undocumented"] === true && pub[("", "CanonicalIndexError")]["own"] === false
+    @test !any(l -> occursin("chkstride1", l) || occursin("CanonicalIndexError", l), fs)
+end
+
+@testset "one binding at two public paths gives one line" begin
+    fs = lines(DC.out, "FAIL: new undocumented public name: ")
+    @test count(l -> occursin("both_f", l), fs) == 1
+    @test "FAIL: new undocumented public name: both_f" in fs
+    # two distinct bindings with the same name still give two lines
+    rec(m, n, owner) = Dict("module" => m, "name" => n, "kind" => "function",
+        "undocumented" => true, "own" => true, "owner" => owner)
+    b = merge(side("base"), Dict("public" => []))
+    h = merge(side("head"), Dict("public" => [rec("", "dup", "Pkg"), rec("Sub", "dup", "Pkg.Sub")]))
+    ls = lines(join(DD.compare(b, h), '\n'), "FAIL: new undocumented public name: ")
+    @test ls == ["FAIL: new undocumented public name: Sub.dup", "FAIL: new undocumented public name: dup"]
+    # the shorter path wins even when the longer path appears first in the records
+    h2 = merge(side("head"), Dict("public" => [rec("A.Deep", "shared", "Pkg.A.Deep"), rec("B", "shared", "Pkg.A.Deep")]))
+    @test lines(join(DD.compare(b, h2), '\n'), "FAIL: new undocumented public name: ") ==
+          ["FAIL: new undocumented public name: B.shared"]
+    # fewer dots beats fewer characters, shorter length beats earlier alphabetical order, and
+    # alphabetical order breaks ties of equal dot count and length
+    h3 = merge(side("head"), Dict("public" => [rec("A.B", "f", "Pkg.A.B"), rec("LongMod", "f", "Pkg.A.B")]))
+    @test lines(join(DD.compare(b, h3), '\n'), "FAIL: new undocumented public name: ") ==
+          ["FAIL: new undocumented public name: LongMod.f"]
+    h4 = merge(side("head"), Dict("public" => [rec("AA.Long", "f", "Pkg.AA.Long"), rec("Z.B", "f", "Pkg.AA.Long")]))
+    @test lines(join(DD.compare(b, h4), '\n'), "FAIL: new undocumented public name: ") ==
+          ["FAIL: new undocumented public name: Z.B.f"]
+    h5 = merge(side("head"), Dict("public" => [rec("BB", "f", "Pkg.BB"), rec("AA", "f", "Pkg.BB")]))
+    @test lines(join(DD.compare(b, h5), '\n'), "FAIL: new undocumented public name: ") ==
+          ["FAIL: new undocumented public name: AA.f"]
+end
+
+# Uses of removed names: a renamed function, a removed macro, a moved function (to a submodule or
+# extension), names re-bound through `using X: f` and `import X: f`, a gone name in an extension,
+# Unicode identifier boundaries and normalization, short names, an operator, Markdown prose vs
+# code spans and fenced blocks, and ignored directories and changelog files.
+const GONE_PROJECT = """
+
+[deps]
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+
+[weakdeps]
+Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
+
+[extensions]
+DDGoneStatisticsExt = "Statistics"
+
+[extras]
+Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
+
+[targets]
+test = ["Statistics"]
+"""
+const GONE_BASE = mod("DDGone", """
+solve_old(x) = x
+macro old_mac(x)
+    x
+end
+moved_fn(x) = x
+ext_moved(x) = x
+chkstride1(x) = x
+checksquare(x) = x
+μold(x) = x
+abc(x) = x
+αβγ(x) = x
+αβγδ(x) = x
+<-->(a, b) = a
+module Sub
+sub_stay(x) = x
+end""")
+const GONE_HEAD = mod("DDGone", """
+using LinearAlgebra: chkstride1
+import LinearAlgebra: checksquare
+solve_new(x) = x
+use_chk(A) = chkstride1(A)
+use_csq(A) = checksquare(A)
+module Sub
+sub_stay(x) = x
+moved_fn(x) = x
+end""")
+const GONE_SCRIPT = """
+using DDGone
+DDGone.solve_old(1)
+solve_old!(1)
+resolve_old(1)
+abc(1)
+αβγ(1)
+αβγδ(1)
+1 <--> 2
+@old_mac 1
+DDGone.@old_mac 2
+@old_mac! 3
+DDGone.moved_fn(1)
+DDGone.chkstride1([1])
+DDGone.checksquare([1;;])
+ext_moved(1)
+solve_old′(1)
+solve_old″(1)
+solve_old‴(1)
+solve_old⁗(1)
+solve_old‵(1)
+solve_old⁺(1)
+solve_old⁻(1)
+solve_old₊(1)
+🐱solve_old(1)
+µold(1)
+"""
+const GONE_DOC = """
+The old solve_old function and @old_mac macro in prose do not match.
+
+Inline `solve_old(1)` matches, and prose solve_old after it does not.
+
+```julia
+DDGone.solve_old(2)
+```
+"""
+const GONE = fixture("DDGone",
+    ["src/DDGone.jl" => GONE_BASE,
+     "ext/DDGoneStatisticsExt.jl" => mod("DDGoneStatisticsExt", "using DDGone, Statistics\next_gone(x) = x")],
+    ["src/DDGone.jl" => GONE_HEAD,
+     "ext/DDGoneStatisticsExt.jl" => mod("DDGoneStatisticsExt", "using DDGone, Statistics\next_moved(x) = x"),
+     "scripts/run.jl" => GONE_SCRIPT,
+     "test/runtests.jl" => "ext_gone(1)\n",
+     "docs/src/guide.md" => GONE_DOC,
+     "docs/build/index.md" => "Built `solve_old(1)` is ignored.\n",
+     "examples/ex.jl" => "solve_old(1)\n",
+     "benchmark/b1.jl" => "solve_old(1)\n",
+     "benchmarks/b2.jl" => "solve_old(1)\n",
+     "ext/DDGoneExtra.jl" => "solve_old(1)\n",
+     "README.md" => "Prose solve_old is ignored.\nCode `solve_old` matches on line 2.\n",
+     "CHANGELOG.md" => "- Removed `solve_old`.\n",
+     "changelog.d/part.md" => "- Removed `solve_old`.\n",
+     "KNOWN_ISSUES.md" => "- `solve_old` was removed.\n"];
+    project = GONE_PROJECT)
+const GN = dd(GONE, "HEAD~1", "--no-jet")
+
+@testset "a use of a gone name is information" begin
+    gs = lines(GN.out, "INFO: gone name still used: ")
+    @test "INFO: gone name still used: solve_old at scripts/run.jl:2" in gs
+    @test "INFO: gone name still used: ext_gone at test/runtests.jl:1" in gs
+    @test "INFO: gone name still used: solve_old at docs/src/guide.md:3" in gs
+    @test "INFO: gone name still used: solve_old at docs/src/guide.md:6" in gs
+    @test "INFO: gone name still used: solve_old at examples/ex.jl:1" in gs
+    @test "INFO: gone name still used: solve_old at benchmark/b1.jl:1" in gs
+    @test "INFO: gone name still used: solve_old at benchmarks/b2.jl:1" in gs
+    @test "INFO: gone name still used: solve_old at ext/DDGoneExtra.jl:1" in gs
+    @test "INFO: gone name still used: solve_old at README.md:2" in gs
+    # docs/build/, CHANGELOG.md, changelog.d/ and KNOWN_ISSUES.md are not searched
+    for skip in ("docs/build/", "CHANGELOG.md", "changelog.d/", "KNOWN_ISSUES.md")
+        @test !any(l -> occursin(skip, l), gs)
+    end
+    # a re-exported external name is not recorded as defined by the package
+    @eval module DefExtCheck
+    using LinearAlgebra: eigvals
+    export eigvals
+    local_fn(x) = x
+    end
+    defs = DD.defined_names([DefExtCheck])
+    @test "local_fn" in defs && !("eigvals" in defs)
+    @test isempty(lines(GN.out, "FAIL:"))
+    @test GN.code == 0 && startswith(verdict(GN.out), "Verdict: PASS — 0 FAIL, 0 UNKNOWN, ")
+end
+
+@testset "a moved name is not gone" begin
+    gs = lines(GN.out, "INFO: gone name still used: ")
+    @test !any(l -> occursin("moved_fn", l), gs)
+    @test !any(l -> occursin("ext_moved", l), gs)
+    @test !any(l -> occursin("chkstride1", l), gs)
+    @test !any(l -> occursin("checksquare", l), gs)
+end
+
+@testset "a gone name is matched as a whole word in code" begin
+    gs = lines(GN.out, "INFO: gone name still used: ")
+    # solve_old! (line 3), resolve_old (line 4), and Unicode extensions (lines 16–24) do not match solve_old
+    @test lines(GN.out, "INFO: gone name still used: solve_old at scripts/run.jl:") ==
+          ["INFO: gone name still used: solve_old at scripts/run.jl:2"]
+    # micro sign `µold` (line 25) normalizes to Greek `μold` as Julia's parser does
+    @test "INFO: gone name still used: μold at scripts/run.jl:25" in gs
+    # short names (< 4 chars by length, including 3-char Unicode) and operators do not match; 4-char Unicode does
+    @test !any(l -> occursin(": abc ", l) || occursin(": αβγ ", l) || occursin("<-->", l), gs)
+    @test "INFO: gone name still used: αβγδ at scripts/run.jl:7" in gs
+    # gone macro matches bare and module-qualified, not with trailing !
+    @test lines(GN.out, "INFO: gone name still used: @old_mac at ") ==
+          ["INFO: gone name still used: @old_mac at scripts/run.jl:9",
+           "INFO: gone name still used: @old_mac at scripts/run.jl:10"]
+    # Markdown prose lines (guide.md:1, README.md:1) do not match
+    @test !any(l -> occursin("docs/src/guide.md:1", l) || occursin("README.md:1", l), gs)
+    # unit checks for Markdown code extraction, duplicate hits on one line, Unicode normalization,
+    # boundary edges, and large removal sets
+    t = mktempdir(ROOT)
+    files!(t, [
+        "scripts/edge.jl" => "solve_old(solve_old(1))\n@solve_old 1\nuser@old_mac\n@@old_mac 1\n" *
+                             "solve_old'\n123solve_old\nsolve_old\u0301(1)\n" *
+                             "e\u0301old(1)\nPkg.@µold 1\nremoved_func_2500(1)\n" *
+                             "user@solve_old\n" * String(UInt8[0xff]) * " solve_old(1)\n",
+        "docs/edge.md" => "Unmatched `backtick with solve_old.\n\nEscaped \\`solve_old\\`.\n\n" *
+                          "Double ``solve_old``.\n~~~julia\nsolve_old(1)\n~~~\n" *
+                          "````md\n```julia\nsolve_old(2)\n```\n````\n" *
+                          "Multi `Pkg.solve_old(\n    @old_mac)`.\n\n" *
+                          "!!! note\n    Prose solve_old.\n\n    ```julia\n    a = 1\n\n    solve_old(3)\n    ```\n\n" *
+                          "    ```julia\n    x = 1\n\nprose solve_old\n\n" *
+                          "\t```julia\n\ty = 1\n\nprose solve_old\n\n" *
+                          "> ```julia\n> a = 1\n>\n> solve_old(4)\n> ```\n\n" *
+                          "> ```julia\n> b = 1\n\nprose solve_old\n\n" *
+                          "> Unmatched `x\n>\n> prose solve_old `y`\n\n" *
+                          String(UInt8[0xff]) * " `solve_old(1)`\n" *
+                          String(UInt8[0xc3]) * " `solve_old(1)`\n",
+    ])
+    big_gone = vcat(["solve_old", "@old_mac", "éold", "@μold"], ["removed_func_$(k)" for k in 1:3000])
+    @test DD.gone_uses(t, big_gone) == [
+        ("@old_mac", "docs/edge.md", 15),
+        ("@μold", "scripts/edge.jl", 9),
+        ("removed_func_2500", "scripts/edge.jl", 10),
+        ("solve_old", "docs/edge.md", 5),
+        ("solve_old", "docs/edge.md", 7),
+        ("solve_old", "docs/edge.md", 11),
+        ("solve_old", "docs/edge.md", 14),
+        ("solve_old", "docs/edge.md", 23),
+        ("solve_old", "docs/edge.md", 39),
+        ("solve_old", "docs/edge.md", 51),
+        ("solve_old", "docs/edge.md", 52),
+        ("solve_old", "scripts/edge.jl", 1),
+        ("solve_old", "scripts/edge.jl", 5),
+        ("solve_old", "scripts/edge.jl", 12),
+        ("éold", "scripts/edge.jl", 8),
+    ]
+    # canonical Markdown prefix expansion, tab stops after `>`, closing-fence indent caps, and fall-through
+    @test DD.expand_md_prefix(">\t```julia") == (1, 2, "  ```julia")
+    @test DD.expand_md_prefix(">>\t```julia") == (2, 1, " ```julia")
+    @test DD.expand_md_prefix(">>>\t```julia") == (3, 0, "```julia")
+    @test DD.expand_md_prefix("> \t>```julia") == (2, 0, "```julia")
+    @test DD.expand_md_prefix("   >foo") == (1, 0, "foo")
+    @test DD.expand_md_prefix("    >foo") == (0, 4, "    >foo")
+    @test DD.expand_md_prefix("    >") == (0, 4, "    >")
+    @test DD.expand_md_prefix("> >\tfoo"; max_bq = 1) == (1, 0, ">\tfoo")
+    @test DD.expand_md_prefix(String(UInt8[0xff]) * " x") == (0, 0, String(UInt8[0xff]) * " x")
+    function md_hits(rel, text)
+        d = mktempdir(ROOT)
+        files!(d, [rel => text])
+        return DD.gone_uses(d, ["solve_old"])
+    end
+    @test md_hits("docs/bq_tab.md", ">\t```julia\n>   solve_old(1)\n>   ```\n> prose solve_old\n") ==
+          [("solve_old", "docs/bq_tab.md", 2)]
+    @test md_hits("docs/bq2_tab.md", ">>\t```julia\n>>  solve_old(1)\n>>  ```\n>> prose solve_old\n") ==
+          [("solve_old", "docs/bq2_tab.md", 2)]
+    @test md_hits("docs/bq_tab_sp.md", ">\t ```julia\n>    solve_old(1)\n>    ```\n> prose solve_old\n") ==
+          [("solve_old", "docs/bq_tab_sp.md", 2)]
+    @test md_hits("docs/bq2_tab_sp.md", ">>\t  ```julia\n>>    solve_old(1)\n>>    ```\n>> prose solve_old\n") ==
+          [("solve_old", "docs/bq2_tab_sp.md", 2)]
+    @test md_hits("docs/bq_4sp.md", "    >```julia\n    > a = 1\n    >\n    > solve_old(1)\n") ==
+          Tuple{String, String, Int}[]
+    @test md_hits("docs/bq_3sp.md", "   >```julia\n   > solve_old(1)\n   >```\n") ==
+          [("solve_old", "docs/bq_3sp.md", 2)]
+    @test md_hits("docs/bq_nested_close.md", "> ```julia\n> > ```\n> solve_old(1)\n> ```\n") ==
+          [("solve_old", "docs/bq_nested_close.md", 3)]
+    @test md_hits("docs/close3.md", "```julia\n    ```\nsolve_old(1)\n```\n") ==
+          [("solve_old", "docs/close3.md", 3)]
+    @test md_hits("docs/close3_edge.md", "```julia\n   ```\nprose solve_old\n") ==
+          Tuple{String, String, Int}[]
+    @test md_hits("docs/closehi.md", "    ```julia\n        ```\n    solve_old(1)\n    ```\n") ==
+          [("solve_old", "docs/closehi.md", 3)]
+    @test md_hits("docs/closehi_edge.md", "    ```julia\n       ```\n    prose solve_old\n") ==
+          Tuple{String, String, Int}[]
+    @test md_hits("docs/fallthrough.md", "    ```julia\n    a = 1\n> ```julia\n>\n> solve_old(1)\n> ```\n") ==
+          [("solve_old", "docs/fallthrough.md", 5)]
+    @test md_hits("docs/bq_sp_tab.md", "> \t>```julia\n> \t>\n> \t> solve_old(1)\n> \t>```\n") ==
+          [("solve_old", "docs/bq_sp_tab.md", 3)]
+    @test md_hits("docs/blank_4sp_bq.md", "Unmatched `x\n    >\nprose solve_old `y`\n") ==
+          [("solve_old", "docs/blank_4sp_bq.md", 3)]
+    @test md_hits("docs/info_tick.md", "```julia `x`\nprose solve_old\n") ==
+          Tuple{String, String, Int}[]
+    @test md_hits("docs/close_trailing.md", "```julia\n```julia\nsolve_old(1)\n``` \t\nprose solve_old\n") ==
+          [("solve_old", "docs/close_trailing.md", 3)]
+    @test md_hits("docs/fence_min2.md", "~~\nprose solve_old\n~~\n") ==
+          Tuple{String, String, Int}[]
+end
+
+@testset "the API mode prints no docstring line and no use of a gone name" begin
+    da = dd(DOC, "HEAD~1", "--api")
+    ga = dd(GONE, "HEAD~1", "--api")
+    @test da.code == 1 && startswith(verdict(da.out), "Verdict: FAIL — ")
+    @test "FAIL: gone public name: moved_undoc" in lines(da.out, "FAIL: ")
+    @test !occursin("undocumented public name", da.out)
+    @test !occursin("gone name still used", da.out)
+    @test !occursin("undocumented public name", ga.out)
+    @test !occursin("gone name still used", ga.out)
+    @test ga.code == 0 && startswith(verdict(ga.out), "Verdict: PASS — 0 FAIL, 0 UNKNOWN, ")
+end
+
 foreach(d -> rm(d; recursive = true, force = true), MADE)
