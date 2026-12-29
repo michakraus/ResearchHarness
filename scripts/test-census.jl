@@ -33,7 +33,7 @@ function census(repo)
             aqua = occursin("Aqua", alltext), jet = occursin("JET", alltext),
             files = length(files), reached = length(reached),
             unreached = length(setdiff(Set(files), reached)), mirrored = mirrored,
-            parse_error = !isempty(L.parse_errors))
+            parse_error = !isempty(L.parse_errors), scan_error = L.scan_error)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
@@ -43,6 +43,7 @@ if abspath(PROGRAM_FILE) == @__FILE__
     println("| repository | files | reached | not reached | `@safetestset` | `@testset` include | bare include | `TESTS` | nested runtests | gates | test deps | Aqua | JET | mirrors src |")
     println("|:--|--:|--:|--:|--:|--:|--:|--:|--:|--:|:--|:-:|:-:|--:|")
     for r in rows
-        println("| $(r.name)$(r.parse_error ? " (parse error)" : "") | $(r.files) | $(r.reached) | $(r.unreached) | $(r.safe) | $(r.testset) | $(r.bare) | $(r.parallel) | $(r.nested) | $(r.gates) | $(r.deps) | $(r.aqua ? "yes" : "—") | $(r.jet ? "yes" : "—") | $(r.mirrored) of $(r.reached) |")
+        status = r.scan_error !== nothing ? " (scan incomplete)" : r.parse_error ? " (parse error)" : ""
+        println("| $(r.name)$status | $(r.files) | $(r.reached) | $(r.unreached) | $(r.safe) | $(r.testset) | $(r.bare) | $(r.parallel) | $(r.nested) | $(r.gates) | $(r.deps) | $(r.aqua ? "yes" : "—") | $(r.jet ? "yes" : "—") | $(r.mirrored) of $(r.reached) |")
     end
 end

@@ -1,0 +1,1 @@
+- **Reject path traversal characters in council seat names.** Require every council seat name in `models.toml` to be a single filename component without `/`, `\`, NUL, `.`, or `..`.
