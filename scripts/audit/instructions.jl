@@ -43,6 +43,7 @@ let env = get(
     env in LOAD_PATH || pushfirst!(LOAD_PATH, env)
 end
 using JSON: JSON
+using Dates: DateTime, Millisecond
 
 const HOME = homedir()
 const INSTALLED = joinpath(HOME, ".claude")
@@ -197,7 +198,34 @@ end
 
 g(x, k) = x isa AbstractDict ? get(x, k, nothing) : nothing
 str(x) = x isa AbstractString ? String(x) : ""
-inwindow(ts, from, to) = !isempty(ts) && from <= ts < to
+function parse_iso(s)
+    m = match(
+        r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:[Zz]|([+-])(\d{2})(?::?(\d{2}))?)?$",
+        s,
+    )
+    m === nothing && return DateTime(s)
+    dt = DateTime(m[1])
+    if m[2] !== nothing
+        dt += Millisecond(parse(Int, rpad(first(m[2], 3), 3, '0')))
+    end
+    if m[3] !== nothing
+        mins = m[5] === nothing ? 0 : parse(Int, m[5])
+        offset = (parse(Int, m[4]) * 60 + mins) * 60_000
+        dt += Millisecond(m[3] == "+" ? -offset : offset)
+    end
+    return dt
+end
+
+function inwindow(ts, from, to)
+    isempty(ts) && return false
+    t = try
+        parse_iso(ts)
+    catch e
+        e isa ArgumentError && return false
+        rethrow()
+    end
+    return parse_iso(from) <= t < parse_iso(to)
+end
 
 function scan(path, from, to)
     sub = occursin("/subagents/", path)

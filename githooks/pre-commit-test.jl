@@ -1550,9 +1550,10 @@ end
         @test isempty(b_lines)
     end
 
-    @testset "added_lines ignores diff.noprefix, diff.mnemonicPrefix and handles non-ASCII and space paths" begin
+    @testset "added_lines ignores diff.noprefix, diff.mnemonicPrefix, diff.srcPrefix/dstPrefix and handles non-ASCII, space and C-quoted paths" begin
         repo, env = two_hunks()
-        for (key, val) in (("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"))
+        for (key, val) in (("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"),
+                           ("diff.dstPrefix", "X/"), ("diff.srcPrefix", "Y/"))
             run(setenv(`git -C $repo config $key $val`, env))
             lines = withenv(env...) do
                 cd(() -> Base.invokelatest(hook.added_lines, "src/Fixture.jl", nothing), repo)
@@ -1560,13 +1561,34 @@ end
             @test lines == [4:4, 8:8]
             run(setenv(`git -C $repo config --unset $key`, env))
         end
-        repo2, env2 = fixture(CLEAN; extra = ["src/Größe.jl" => "a = 1\n", "src/my file.jl" => "b = 2\n"])
-        for path in ("src/Größe.jl", "src/my file.jl")
+        special_paths = [
+            "src/Größe.jl",
+            "src/my file.jl",
+            "src/a\"b.jl",
+            "src/a\tb.jl",
+            "src/a\\b.jl",
+            "src/a \"b.jl",
+            "src/Größe \"1\".jl",
+            "src/a\x01b.jl",
+        ]
+        repo2, env2 = fixture(CLEAN; extra = [p => "a = 1\n" for p in special_paths])
+        for path in special_paths
             lines = withenv(env2...) do
                 cd(() -> Base.invokelatest(hook.added_lines, path, nothing), repo2)
             end
             @test lines == [1:1]
         end
+        # Unit checks for unquote_git_path: every C escape, octal bytes and malformed inputs.
+        unquote(s) = Base.invokelatest(hook.unquote_git_path, s)
+        @test unquote("\"b/a\\a\\b\\t\\n\\v\\f\\r\\\"\\\\\"") == "b/a\a\b\t\n\v\f\r\"\\"
+        @test unquote("\"b/\\001\\177\\303\\266\"") == "b/\x01\x7fö"
+        @test unquote("\"\"") == ""
+        @test unquote("unquoted") === nothing
+        @test unquote("\"") === nothing
+        @test unquote("\"abc\\\"") === nothing
+        @test unquote("\"\\x\"") === nothing
+        @test unquote("\"\\400\"") === nothing
+        @test unquote("\"\\01\"") === nothing
     end
 
     @testset "unstaged ignores GIT_GLOB_PATHSPECS" begin

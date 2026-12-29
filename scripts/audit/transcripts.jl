@@ -558,7 +558,7 @@ end
 
 function parse_iso(s)
     m = match(
-        r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):?(\d{2}))?$",
+        r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:[Zz]|([+-])(\d{2})(?::?(\d{2}))?)?$",
         s,
     )
     m === nothing && return DateTime(s)
@@ -567,7 +567,8 @@ function parse_iso(s)
         dt += Millisecond(parse(Int, rpad(first(m[2], 3), 3, '0')))
     end
     if m[3] !== nothing
-        offset = (parse(Int, m[4]) * 60 + parse(Int, m[5])) * 60_000
+        mins = m[5] === nothing ? 0 : parse(Int, m[5])
+        offset = (parse(Int, m[4]) * 60 + mins) * 60_000
         dt += Millisecond(m[3] == "+" ? -offset : offset)
     end
     return dt

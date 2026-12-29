@@ -368,6 +368,54 @@ function merge_heads()
     return split(read(readchomp(`git rev-parse --git-path MERGE_HEAD`), String))
 end
 
+const GIT_UNESCAPES = Dict{UInt8, UInt8}(
+    UInt8('a') => 0x07,
+    UInt8('b') => 0x08,
+    UInt8('t') => 0x09,
+    UInt8('n') => 0x0a,
+    UInt8('v') => 0x0b,
+    UInt8('f') => 0x0c,
+    UInt8('r') => 0x0d,
+    UInt8('"') => UInt8('"'),
+    UInt8('\\') => UInt8('\\')
+)
+
+"Decode a C-quoted git path literal (including its surrounding quotes), or return `nothing` if malformed."
+function unquote_git_path(s)
+    ncodeunits(s) >= 2 && first(s) == '"' && last(s) == '"' || return nothing
+    raw = codeunits(s)
+    last_inner = length(raw) - 1
+    out = UInt8[]
+    sizehint!(out, last_inner - 1)
+    i = 2
+    while i <= last_inner
+        b = raw[i]
+        if b != UInt8('\\')
+            push!(out, b)
+            i += 1
+            continue
+        end
+        i += 1
+        i <= last_inner || return nothing
+        e = raw[i]
+        mapped = get(GIT_UNESCAPES, e, nothing)
+        if mapped !== nothing
+            push!(out, mapped)
+            i += 1
+        elseif UInt8('0') <= e <= UInt8('3') && i + 2 <= last_inner &&
+               UInt8('0') <= raw[i + 1] <= UInt8('7') &&
+               UInt8('0') <= raw[i + 2] <= UInt8('7')
+            val = ((e - UInt8('0')) << 6) | ((raw[i + 1] - UInt8('0')) << 3) |
+                  (raw[i + 2] - UInt8('0'))
+            push!(out, UInt8(val))
+            i += 3
+        else
+            return nothing
+        end
+    end
+    return String(out)
+end
+
 """
 The lines, counted from 1, that the commit adds to the staged file `file`, whose path before a
 rename is `old` (`nothing` for a file that the commit does not rename): one range per hunk, from
@@ -381,11 +429,12 @@ thus no added line.
 
 Rename detection pairs two paths only when both are in the pathspec, so `old` goes in beside
 `file`, and a pure rename adds no line. `-M` asks for the detection whatever `diff.renames`
-says. The diff pins `core.quotePath=false`, `diff.noprefix=false` and `diff.mnemonicPrefix=false`
-so `+++ b/<path>` headers carry unescaped paths with a fixed `b/` prefix, and collects `@@` hunks
-only for `file`, ignoring `+++ b/` lines inside hunk bodies. The other options keep the
-repository's configuration from changing the hunks: an external diff program, a textconv driver,
-a `-diff` attribute and `diff.interHunkContext`. The paths are literal, so a name such as
+says. The diff pins `core.quotePath=false`, `diff.noprefix=false`, `diff.mnemonicPrefix=false`,
+`--src-prefix=a/`, and `--dst-prefix=b/` so `+++` headers carry a fixed `b/` prefix, decodes
+C-quoted `+++ "b/..."` headers for paths with quotes, backslashes or control characters, and
+collects `@@` hunks only for `file`, ignoring `+++` lines inside hunk bodies. The other options
+keep the repository's configuration from changing the hunks: an external diff program, a textconv
+driver, a `-diff` attribute and `diff.interHunkContext`. The paths are literal, so a name such as
 `a[b].jl` matches no other file. The diff runs without `GIT_DIFF_OPTS`, which sets the context of
 each hunk, and without `GIT_ICASE_PATHSPECS` and `GIT_GLOB_PATHSPECS`, with which git refuses
 literal paths; every other variable, such as `GIT_DIR` and `GIT_INDEX_FILE`, stays.
@@ -395,7 +444,7 @@ function added_lines(file, old)
     options = `--no-color --no-ext-diff --no-textconv --text --inter-hunk-context=0 -M`
     # No commit diffs against HEAD, and against the empty tree before the first commit.
     function against(commit...)
-        cmd = `git -c core.quotePath=false -c diff.noprefix=false -c diff.mnemonicPrefix=false --literal-pathspecs diff --cached $commit -U0 $options -- $paths`
+        cmd = `git -c core.quotePath=false -c diff.noprefix=false -c diff.mnemonicPrefix=false --literal-pathspecs diff --cached $commit -U0 --src-prefix=a/ --dst-prefix=b/ $options -- $paths`
         diff = read(
             addenv(cmd, "GIT_DIFF_OPTS" => nothing, "GIT_ICASE_PATHSPECS" => nothing,
                 "GIT_GLOB_PATHSPECS" => nothing),
@@ -412,6 +461,12 @@ function added_lines(file, old)
                 # git appends a trailing tab to `+++ b/<path>` when `<path>` contains a space.
                 match_file = target == file ||
                              (occursin(' ', file) && target == file * "\t")
+            elseif in_header && startswith(line, "+++ \"")
+                # git also appends a trailing tab after the closing quote when the path has a space.
+                quoted = endswith(line, "\"\t") ? chop(SubString(line, 5); tail = 1) :
+                         SubString(line, 5)
+                decoded = unquote_git_path(quoted)
+                match_file = decoded !== nothing && decoded == "b/" * file
             elseif startswith(line, "@@ ")
                 in_header = false
                 match_file || continue
