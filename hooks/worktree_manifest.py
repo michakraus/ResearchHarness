@@ -92,7 +92,8 @@ def _dep_entry(
     if len(records) != len(record_list):
         return None, f"the manifest entry for {name} is malformed"
     if isinstance(expected_uuid, str):
-        by_uuid = [r for r in records if r.get("uuid") == expected_uuid]
+        expected_lower = expected_uuid.lower()
+        by_uuid = [r for r in records if isinstance(u := r.get("uuid"), str) and u.lower() == expected_lower]
         if by_uuid:
             return by_uuid[0], None
         if any(isinstance(r.get("uuid"), str) for r in records):
@@ -123,11 +124,11 @@ def manifest_fits(project: object, manifest: object) -> str | None:
     """None when `manifest` fits `project`, else the reason it does not.
 
     It fits when it is of format 2, holds every package of the project's `[deps]` with a matching
-    UUID when both project and manifest entries carry string UUIDs, and the version of each lies
-    inside that package's `[compat]` entry. A package with no version, a standard library, has
-    nothing to compare. The test reads the names, UUIDs and versions, not Pkg's `project_hash`:
-    Pkg computes that hash with an internal function whose input changes between Pkg versions, so a
-    hash computed here would disagree with a manifest that fits.
+    UUID (case-insensitively) when both project and manifest entries carry string UUIDs, and the
+    version of each lies inside that package's `[compat]` entry. A package with no version, a
+    standard library, has nothing to compare. The test reads the names, UUIDs and versions, not
+    Pkg's `project_hash`: Pkg computes that hash with an internal function whose input changes
+    between Pkg versions, so a hash computed here would disagree with a manifest that fits.
     """
     if not isinstance(project, dict) or not isinstance(manifest, dict):
         return "the project or manifest is not a TOML table"

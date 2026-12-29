@@ -485,7 +485,8 @@ def manifest_cases():
             f"{'ok ' if got == expected else 'BAD'} exp {expected} got {got}  [worktree ]  manifest {deps} for {names} {compat}"
         )
     # A mismatched UUID between Project.toml and Manifest.toml is refused, while a multi-entry
-    # manifest selects the entry matching the project's UUID.
+    # manifest selects the entry matching the project's UUID (case-insensitively on string UUIDs,
+    # never coercing non-string manifest UUIDs).
     mismatch_why = seed.manifest_fits(
         {"deps": {"Foo": "1111"}, "compat": {"Foo": "1"}},
         {"manifest_format": "2.0", "deps": {"Foo": [{"uuid": "2222", "version": "1.0.0"}]}},
@@ -493,6 +494,39 @@ def manifest_cases():
     ok = mismatch_why is not None and "UUID" in mismatch_why
     total, wrong = total + 1, wrong + (not ok)
     print(f"{'ok ' if ok else 'BAD'} [worktree ] mismatched UUID refused: {mismatch_why!r}")
+    mixed_case_ok = seed.manifest_fits(
+        {"deps": {"Foo": "AaBbCcDd"}, "compat": {"Foo": "1"}},
+        {"manifest_format": "2.0", "deps": {"Foo": [{"uuid": "aAbBcCdD", "version": "1.0.0"}]}},
+    )
+    ok = mixed_case_ok is None
+    total, wrong = total + 1, wrong + (not ok)
+    print(
+        f"{'ok ' if ok else 'BAD'} [worktree ] mixed-case UUID matches case-insensitively: {mixed_case_ok!r}"
+    )
+    non_str_mismatch = seed.manifest_fits(
+        {"deps": {"Foo": "1111"}, "compat": {"Foo": "1"}},
+        {
+            "manifest_format": "2.0",
+            "deps": {"Foo": [{"uuid": 1111, "version": "1.0.0"}, {"uuid": "2222", "version": "1.0.0"}]},
+        },
+    )
+    ok = non_str_mismatch is not None and "UUID" in non_str_mismatch
+    total, wrong = total + 1, wrong + (not ok)
+    print(
+        f"{'ok ' if ok else 'BAD'} [worktree ] non-string manifest UUID does not coerce to match: {non_str_mismatch!r}"
+    )
+    non_str_skip = seed.manifest_fits(
+        {"deps": {"Foo": "1111"}, "compat": {"Foo": "1"}},
+        {
+            "manifest_format": "2.0",
+            "deps": {"Foo": [{"uuid": 1111, "version": "9.0.0"}, {"uuid": "1111", "version": "1.0.0"}]},
+        },
+    )
+    ok = non_str_skip is None
+    total, wrong = total + 1, wrong + (not ok)
+    print(
+        f"{'ok ' if ok else 'BAD'} [worktree ] non-string manifest UUID skipped in favor of string UUID: {non_str_skip!r}"
+    )
     multi_ok = seed.manifest_fits(
         {"deps": {"Foo": "1111"}, "compat": {"Foo": "1"}},
         {

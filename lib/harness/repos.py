@@ -432,29 +432,58 @@ def pull(args, found: list[Entry]):
     return planned, failed
 
 
+PUSH_OK_FLAGS = frozenset({" ", "+", "*", "="})
+PORCELAIN_FIELDS = 3
+
+
 def _git_config(repo_path: pathlib.Path, key: str) -> str:
     """Return the trimmed Git config value for `key`, or an empty string if unset."""
     res = git(repo_path, "config", "--get", key)
     return res.stdout.strip() if res.returncode == 0 else ""
 
 
-def _push_target(repo_path: pathlib.Path, branch: str, upstream: str) -> tuple[str, str]:
-    """Return `(remote, ref)` that `git push` updates for `branch`, from Git's push config."""
-    fetch_remote = _git_config(repo_path, f"branch.{branch}.remote") or upstream.partition("/")[0]
-    remote_name = (
+def _push_remote(repo_path: pathlib.Path, branch: str, upstream: str) -> str:
+    """Return the remote name that `git push` targets for `branch`."""
+    return (
         _git_config(repo_path, f"branch.{branch}.pushRemote")
         or _git_config(repo_path, "remote.pushDefault")
-        or fetch_remote
+        or _git_config(repo_path, f"branch.{branch}.remote")
+        or upstream.partition("/")[0]
     )
-    push_default = _git_config(repo_path, "push.default") or "simple"
-    merge_ref = _git_config(repo_path, f"branch.{branch}.merge")
-    if merge_ref and not merge_ref.startswith("refs/"):
-        merge_ref = f"refs/heads/{merge_ref}"
-    if push_default in ("upstream", "tracking") or (push_default == "simple" and remote_name == fetch_remote):
-        remote_ref = merge_ref or f"refs/heads/{branch}"
-    else:
-        remote_ref = f"refs/heads/{branch}"
-    return remote_name, remote_ref
+
+
+def _porcelain_pushed_refs(stdout: str, branch: str) -> list[str]:
+    """Return destination refs updated for `branch` from `git push --porcelain` stdout.
+
+    Return an empty list if no line matches `branch` (or `HEAD`) or if any matching line
+    carries a non-success flag (such as `!` or `-`) or an empty destination ref.
+    """
+    sources = (f"refs/heads/{branch}", "HEAD")
+    refs: list[str] = []
+    for line in stdout.splitlines():
+        parts = line.split("\t", PORCELAIN_FIELDS - 1)
+        if len(parts) != PORCELAIN_FIELDS:
+            continue
+        flag, mapping, _summary = parts
+        src, sep, dst = mapping.partition(":")
+        if not sep or src not in sources:
+            continue
+        if flag not in PUSH_OK_FLAGS or not dst:
+            return []
+        refs.append(dst)
+    return refs
+
+
+def _remote_sha(repo_path: pathlib.Path, remote_name: str, remote_ref: str) -> str:
+    """Return the commit SHA of `remote_ref` on `remote_name`, or an empty string."""
+    ls = git(repo_path, "ls-remote", remote_name, remote_ref)
+    if ls.returncode != 0:
+        return ""
+    for line in ls.stdout.splitlines():
+        sha, sep, ref = line.partition("\t")
+        if sep and ref == remote_ref:
+            return sha.strip()
+    return ""
 
 
 def push(args, found):
@@ -506,17 +535,30 @@ def push(args, found):
         repo_path = cast("pathlib.Path", e.path)
         no_verify = bool(cast("Any", args).no_verify)
         p = subprocess.run(  # no timeout: pre-push suites run 10-30 minutes
-            [git_program, "-C", str(repo_path), "push", *(["--no-verify"] if no_verify else [])],
+            [
+                git_program,
+                "-C",
+                str(repo_path),
+                "push",
+                "--porcelain",
+                *(["--no-verify"] if no_verify else []),
+            ],
             capture_output=True,
             text=True,
             check=False,
         )
-        remote_name, remote_ref = _push_target(repo_path, cast("str", branch), upstream)
+        remote_name = _push_remote(repo_path, cast("str", branch), upstream)
         head = git(repo_path, "rev-parse", "HEAD")
         local = head.stdout.strip() if head.returncode == 0 else ""
-        ls = git(repo_path, "ls-remote", remote_name, remote_ref)
-        remote = ls.stdout.split("\t")[0].strip() if ls.returncode == 0 else ""
-        if p.returncode == 0 and local and local == remote:
+        pushed_refs = _porcelain_pushed_refs(p.stdout, cast("str", branch))
+        if (
+            p.returncode == 0
+            and pushed_refs
+            and all(
+                local and local == _remote_sha(repo_path, remote_name, remote_ref)
+                for remote_ref in pushed_refs
+            )
+        ):
             print(" done")
             pushed += 1
         else:
@@ -857,7 +899,12 @@ def selftest():
         def record_push_run(cmd: Any, **kw: Any) -> subprocess.CompletedProcess[str]:
             if isinstance(cmd, list) and "push" in cmd:
                 seen_push_timeouts.append(kw.get("timeout"))
-                return subprocess.CompletedProcess(cast("list[str]", cmd), 0, "", "")
+                return subprocess.CompletedProcess(
+                    cast("list[str]", cmd),
+                    0,
+                    "To origin\n \trefs/heads/main:refs/heads/main\t0000000..1111111\nDone\n",
+                    "",
+                )
             return cast("subprocess.CompletedProcess[str]", real_run(cast("Any", cmd), **kw))
 
         with (
@@ -876,13 +923,19 @@ def selftest():
         # Non-zero push exit status must fail even if remote already matches local.
         def failing_push_run(cmd: Any, **kw: Any) -> subprocess.CompletedProcess[str]:
             if isinstance(cmd, list) and "push" in cmd:
-                return subprocess.CompletedProcess(cast("list[str]", cmd), 1, "", "pre-push failed")
+                return subprocess.CompletedProcess(
+                    cast("list[str]", cmd),
+                    1,
+                    "To origin\n \trefs/heads/main:refs/heads/main\t0000000..1111111\nDone\n",
+                    "pre-push failed",
+                )
             return cast("subprocess.CompletedProcess[str]", real_run(cast("Any", cmd), **kw))
 
         def matching_git(repo: pathlib.Path, *gargs: str, **kw: Any) -> subprocess.CompletedProcess[str]:
             if gargs[:1] == ("ls-remote",):
                 sha = real_git(repo, "rev-parse", "HEAD").stdout.strip()
-                return subprocess.CompletedProcess(["git", *gargs], 0, f"{sha}\trefs/heads/main\n", "")
+                ref = gargs[2] if len(gargs) > 2 else "refs/heads/main"
+                return subprocess.CompletedProcess(["git", *gargs], 0, f"{sha}\t{ref}\n", "")
             return real_git(repo, *gargs, **kw)
 
         with (
@@ -893,6 +946,63 @@ def selftest():
                 raises(lambda: cmd_push(args(selection=["knowledge"], apply=True))),
                 "push --apply fails when git push exits non-zero even if remote matches local",
             )
+
+        # Negative porcelain outputs must fail closed even when rc=0 and ls-remote matches HEAD.
+        for porcelain_out, label in (
+            ("To origin\n!\trefs/heads/main:refs/heads/main\t[rejected]\nDone\n", "rejected flag"),
+            ("To origin\nDone\n", "no matching ref line"),
+        ):
+
+            def bad_porcelain_run(
+                cmd: Any, _out: str = porcelain_out, **kw: Any
+            ) -> subprocess.CompletedProcess[str]:
+                if isinstance(cmd, list) and "push" in cmd:
+                    return subprocess.CompletedProcess(cast("list[str]", cmd), 0, _out, "")
+                return cast("subprocess.CompletedProcess[str]", real_run(cast("Any", cmd), **kw))
+
+            with (
+                mock.patch.object(sys.modules[__name__], "git", side_effect=matching_git),
+                mock.patch.object(subprocess, "run", side_effect=bad_porcelain_run),
+            ):
+                check(
+                    raises(lambda: cmd_push(args(selection=["knowledge"], apply=True))),
+                    f"push --apply fails closed on porcelain {label} even if ls-remote matches local",
+                )
+
+        # Multi-destination porcelain push must verify every matched destination ref, not only the first.
+        def multi_porcelain_run(cmd: Any, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if isinstance(cmd, list) and "push" in cmd:
+                return subprocess.CompletedProcess(
+                    cast("list[str]", cmd),
+                    0,
+                    "To origin\n"
+                    " \trefs/heads/main:refs/heads/main\t0000000..1111111\n"
+                    " \trefs/heads/main:refs/heads/mirror\t0000000..1111111\n"
+                    "Done\n",
+                    "",
+                )
+            return cast("subprocess.CompletedProcess[str]", real_run(cast("Any", cmd), **kw))
+
+        def partial_matching_git(
+            repo: pathlib.Path, *gargs: str, **kw: Any
+        ) -> subprocess.CompletedProcess[str]:
+            if gargs[:1] == ("ls-remote",):
+                ref = gargs[2] if len(gargs) > 2 else ""
+                if ref == "refs/heads/main":
+                    sha = real_git(repo, "rev-parse", "HEAD").stdout.strip()
+                    return subprocess.CompletedProcess(["git", *gargs], 0, f"{sha}\t{ref}\n", "")
+                return subprocess.CompletedProcess(["git", *gargs], 0, "", "")
+            return real_git(repo, *gargs, **kw)
+
+        with (
+            mock.patch.object(sys.modules[__name__], "git", side_effect=partial_matching_git),
+            mock.patch.object(subprocess, "run", side_effect=multi_porcelain_run),
+        ):
+            check(
+                raises(lambda: cmd_push(args(selection=["knowledge"], apply=True))),
+                "push --apply fails when a second matched porcelain destination ref does not match HEAD",
+            )
+
         # Push the local commit cleanly so Knowledge stays synced for later cases.
         code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True))
         check(code == 0, "push --apply succeeds after restoring real git")
@@ -982,6 +1092,146 @@ def selftest():
         run("git", "branch", "-q", "-D", "alt", "tri", "cur", "upbranch", cwd=root / "Knowledge")
         run("git", "remote", "remove", "fork", cwd=root / "Knowledge")
         run("git", "remote", "remove", "upstream", cwd=root / "Knowledge")
+        # Custom remote.<remote>.push refspec overrides branch.<name>.merge under push.default=simple.
+        run("git", "push", "-q", "origin", "HEAD:refs/heads/other", cwd=root / "Knowledge")
+        run("git", "fetch", "-q", "origin", cwd=root / "Knowledge")
+        run("git", "branch", "-q", "--set-upstream-to=origin/other", "main", cwd=root / "Knowledge")
+        run("git", "config", "push.default", "simple", cwd=root / "Knowledge")
+        run(
+            "git",
+            "config",
+            "remote.origin.push",
+            "refs/heads/main:refs/heads/main",
+            cwd=root / "Knowledge",
+        )
+        commit(root / "Knowledge", "refspec-commit")
+        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True))
+        rs_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
+        rs_main = (
+            git(root / "Knowledge", "ls-remote", "origin", "refs/heads/main").stdout.split("\t")[0].strip()
+        )
+        rs_other = (
+            git(root / "Knowledge", "ls-remote", "origin", "refs/heads/other").stdout.split("\t")[0].strip()
+        )
+        check(
+            code == 0 and bool(rs_local) and rs_main == rs_local and rs_other != rs_local,
+            "push --apply verifies remote.origin.push refspec over origin/other tracking",
+        )
+        # Multi-refspec remote.origin.push with literal HEAD source updates and verifies every destination.
+        run("git", "config", "remote.origin.push", "HEAD:refs/heads/custom", cwd=root / "Knowledge")
+        run(
+            "git",
+            "config",
+            "--add",
+            "remote.origin.push",
+            "refs/heads/main:refs/heads/main",
+            cwd=root / "Knowledge",
+        )
+        commit(root / "Knowledge", "head-multi-commit")
+        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True))
+        hm_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
+        hm_custom = (
+            git(root / "Knowledge", "ls-remote", "origin", "refs/heads/custom").stdout.split("\t")[0].strip()
+        )
+        hm_main = (
+            git(root / "Knowledge", "ls-remote", "origin", "refs/heads/main").stdout.split("\t")[0].strip()
+        )
+        check(
+            code == 0 and bool(hm_local) and hm_custom == hm_local and hm_main == hm_local,
+            "push --apply verifies HEAD and multi-refspec destinations from porcelain output",
+        )
+        run("git", "config", "--unset-all", "remote.origin.push", cwd=root / "Knowledge")
+        run("git", "config", "--unset", "push.default", cwd=root / "Knowledge")
+        run("git", "branch", "-q", "--set-upstream-to=origin/main", "main", cwd=root / "Knowledge")
+
+        # Remote name containing '/' must be resolved via branch.<branch>.remote, not upstream.partition('/').
+        slash_url = remote("slash")
+        run("git", "remote", "add", "team/up", slash_url, cwd=root / "Knowledge")
+        run("git", "fetch", "-q", "team/up", cwd=root / "Knowledge")
+        run("git", "checkout", "-q", "-B", "slashbr", "team/up/main", cwd=root / "Knowledge")
+        run("git", "push", "-q", "-u", "team/up", "slashbr", cwd=root / "Knowledge")
+        commit(root / "Knowledge", "slash-remote-commit")
+        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True, include_topic_branches=True))
+        sl_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
+        sl_remote = (
+            git(root / "Knowledge", "ls-remote", "team/up", "refs/heads/slashbr")
+            .stdout.split("\t")[0]
+            .strip()
+        )
+        check(
+            code == 0 and bool(sl_local) and sl_local == sl_remote,
+            "push --apply resolves remote names containing '/' via branch.<branch>.remote",
+        )
+        run("git", "checkout", "-q", "main", cwd=root / "Knowledge")
+        run("git", "branch", "-q", "-D", "slashbr", cwd=root / "Knowledge")
+        run("git", "remote", "remove", "team/up", cwd=root / "Knowledge")
+
+        # _remote_sha matches the exact ref and ignores other refs or non-zero ls-remote exits.
+        with mock.patch.object(
+            sys.modules[__name__],
+            "git",
+            return_value=subprocess.CompletedProcess(
+                ["git", "ls-remote"],
+                0,
+                "aaaa\trefs/heads/other\nbbbb\trefs/heads/main\n",
+                "",
+            ),
+        ):
+            check(
+                _remote_sha(root / "Knowledge", "origin", "refs/heads/main") == "bbbb",
+                "_remote_sha selects only the exact matching destination ref",
+            )
+        with mock.patch.object(
+            sys.modules[__name__],
+            "git",
+            return_value=subprocess.CompletedProcess(
+                ["git", "ls-remote"],
+                128,
+                "bbbb\trefs/heads/main\n",
+                "fatal",
+            ),
+        ):
+            check(
+                _remote_sha(root / "Knowledge", "origin", "refs/heads/main") == "",
+                "_remote_sha returns empty string on non-zero ls-remote exit",
+            )
+
+        # Porcelain parser unit checks across accepted flags, rejected/deleted flags, and multi-destination.
+        for flag in (" ", "+", "*", "="):
+            got = _porcelain_pushed_refs(
+                f"To origin\n{flag}\trefs/heads/main:refs/heads/dst\tsummary\nDone\n", "main"
+            )
+            check(got == ["refs/heads/dst"], f"porcelain accepts flag {flag!r}: {got}")
+        for flag in ("!", "-"):
+            got = _porcelain_pushed_refs(
+                f"To origin\n{flag}\trefs/heads/main:refs/heads/dst\tsummary\nDone\n", "main"
+            )
+            check(got == [], f"porcelain rejects flag {flag!r}: {got}")
+        check(
+            _porcelain_pushed_refs(
+                "To origin\n \trefs/heads/main:refs/heads/a\ta..b\n!\trefs/heads/main:refs/heads/b\t[rejected]\nDone\n",
+                "main",
+            )
+            == [],
+            "porcelain rejects mixed accepted and rejected lines for the same branch",
+        )
+        check(
+            _porcelain_pushed_refs("To origin\nDone\n", "main") == []
+            and _porcelain_pushed_refs(
+                "To origin\n \trefs/heads/other:refs/heads/other\ta..b\nDone\n", "main"
+            )
+            == []
+            and _porcelain_pushed_refs("To origin\n \trefs/heads/main:\ta..b\nDone\n", "main") == [],
+            "porcelain returns empty on missing match or empty destination",
+        )
+        check(
+            _porcelain_pushed_refs(
+                "To origin\n \tHEAD:refs/heads/custom\ta..b\n \trefs/heads/main:refs/heads/main\ta..b\nDone\n",
+                "main",
+            )
+            == ["refs/heads/custom", "refs/heads/main"],
+            "porcelain collects HEAD and branch multi-destination refs",
+        )
         alpha = root / "Packages" / "Alpha"
         run("git", "merge", "-q", "--ff-only", "@{u}", cwd=alpha)
         run("git", "switch", "-q", "-c", "topic", cwd=alpha)

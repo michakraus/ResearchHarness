@@ -1,7 +1,8 @@
 - **Fix eight core library, CLI bootstrap, and worktree hook defects.** `harness repos push` runs
-  `git push` without a 60 s cutoff, resolves Git's configured push remote and destination ref
-  instead of hardcoding `origin`, and requires a zero exit status plus non-empty matching local and
-  remote SHAs before reporting success. Non-Claude `[setup]` profiles skip loading `[claude]`
+  `git push --porcelain` without a 60 s cutoff, resolves Git's configured push remote instead of
+  hardcoding `origin`, parses the destination ref(s) reported by `--porcelain`, and verifies every
+  matched destination ref against non-empty `HEAD` via `git ls-remote` (requiring exit status 0 and
+  no rejected or deleted status). Non-Claude `[setup]` profiles skip loading `[claude]`
   models when `models.toml` omits `[claude]` (while still validating neutral frontmatter), and
   `harness worktree` falls back to the checkout's `hooks/worktree.py` when a non-Claude frontend
   is installed without `~/.claude/hooks/worktree.py`. `harness update` invokes
@@ -15,4 +16,5 @@
   empty or whitespace-only `worktree_path` values before resolving paths and treats unreadable
   `.git` files in `record_of` as `orphan` rather than aborting sweeps. `hooks/worktree_manifest.py`
   computes `=X.Y` and `=X` compat bounds as single-version ranges (`bump(v, PATCH)`), verifies
-  manifest UUIDs against `Project.toml` `[deps]`, and warns cleanly on malformed TOML field types.
+  manifest string UUIDs case-insensitively against `Project.toml` `[deps]`, and warns cleanly on
+  malformed TOML field types.
