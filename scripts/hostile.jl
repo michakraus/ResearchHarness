@@ -17,12 +17,13 @@
 #                                 to a non-empty, single-line reason string
 #
 # The base goes with base-tree.jl into <run>/<Pkg>-base-<sha7>, under a unique run directory in
-# ~/Research/.scratch/hostile/. A compatible head Manifest.toml goes into the base tree (resolving
-# external relative dependency paths against <package>) so both sides load the same dependency
-# versions; foreign manifests are left out of a copy as in
-# run-tests.jl, and a head with no Manifest.toml also runs from a copy so TestEnv does not write a
-# Manifest.toml into <package>. Each side runs in its own process group with --project=<tree>, the
-# harness Julia environment appended to LOAD_PATH, and TestEnv.activate(). --timeout defaults to 600 s.
+# ~/Research/.scratch/hostile/. A compatible head Manifest.toml goes into the base tree so both
+# sides load the same dependency versions, and external or missing relative dependency paths in
+# copied project [sources] and manifests are resolved against <package>; foreign manifests are
+# left out of a copy as in run-tests.jl, and a head with no Manifest.toml also runs from a copy so
+# TestEnv does not write a Manifest.toml into <package>. Each side runs in its own process group
+# with --project=<tree>, the harness Julia environment appended to LOAD_PATH, and TestEnv.activate().
+# --timeout defaults to 600 s.
 # SIGINT, SIGTERM, and SIGHUP forward termination to active child process groups and remove scratch
 # copies; SIGKILL cannot be caught and can leave child groups or scratch copies behind.
 #
@@ -169,6 +170,7 @@ function arguments(args)
     end
     name = get(proj_toml, "name", nothing)
     name isa String && !isempty(name) || return "$project has no name"
+    Base.isidentifier(name) || return "$project has invalid package name $(repr(name))"
     base_err = validate_base(pkg, base)
     base_err === nothing || return base_err
     isfile(cases) || return "<cases.jl> $cases does not exist"
@@ -723,10 +725,20 @@ driver(s, rundir, tree, name, cases_path) = """
         write($(repr(joinpath(rundir, "$s.error"))), "resolve\\n", sprint(showerror, e))
         exit(10)
     end
-    module HostileRunner
-    include($(repr(SCRIPT)))
+    try
+        @eval module HostileRunner
+            include($(repr(SCRIPT)))
+        end
+    catch e
+        ue = e
+        while ue isa LoadError
+            ue = ue.error
+        end
+        ue isa InterruptException && rethrow()
+        write($(repr(joinpath(rundir, "$s.error"))), "load\\n", sprint(showerror, ue))
+        exit(11)
     end
-    exit(HostileRunner.side($(repr(s)), $(repr(rundir)), $(repr(name)), $(repr(cases_path)), manifest))
+    exit(Base.invokelatest(HostileRunner.side, $(repr(s)), $(repr(rundir)), $(repr(name)), $(repr(cases_path)), manifest))
     """
 
 const ACTIVE_GROUPS = Int[]
@@ -1075,6 +1087,13 @@ function analyse(rundir, ends; timeout)
                 "log: $log",
             )
             decisive = true
+            if isfile(json)
+                try
+                    data[s] = JSON.parsefile(json)
+                catch ex
+                    unwrap_exception(ex) isa InterruptException && rethrow()
+                end
+            end
         elseif isfile(err)
             stage, msg = split(read(err, String), '\n'; limit = 2)
             if stage == "resolve"
@@ -1131,12 +1150,47 @@ function lacking(manifest, project)
     return sort!([n for (n, u) in get(TOML.parsefile(project), "deps", Dict()) if !(u in have)])
 end
 
+"Normalize a relative dependency path `p` against `src_dir` when it leaves `pkg` or is absent in `dest_dir`."
+function relocate_path(
+    p,
+    src_dir::AbstractString,
+    dest_dir::AbstractString,
+    norm_pkg::AbstractString,
+    pkg_prefix::AbstractString,
+)
+    p isa AbstractString && !isempty(p) && !isabspath(p) || return nothing
+    resolved = normpath(abspath(joinpath(src_dir, p)))
+    in_pkg = resolved == norm_pkg || startswith(resolved, pkg_prefix)
+    (!in_pkg || !ispath(joinpath(dest_dir, p))) && return resolved
+    return nothing
+end
+
+"Write `data` as TOML to `dest` when `changed`, or copy `src` to `dest` when distinct; never writes through a symlink."
+function write_relocated_toml(src::AbstractString, dest::AbstractString, data, changed::Bool)
+    if changed
+        rm(dest; force = true)
+        open(dest, "w") do io
+            TOML.print(io, data)
+        end
+    elseif normpath(abspath(src)) != normpath(abspath(dest))
+        rm(dest; force = true)
+        cp(src, dest; force = true, follow_symlinks = true)
+    end
+    return changed
+end
+
 """
-Copy `src` (`Manifest.toml` of `pkg`) to `dest`, rewriting any relative `deps.*.path` entry that
-does not point to an existing path inside `dirname(dest)` to an absolute path resolved against
-`pkg`. Returns whether any path was rewritten.
+Copy `src` (a `Manifest.toml` of `pkg`) to `dest`, rewriting any relative `deps.*.path` entry that
+leaves `pkg` or does not point to an existing path inside `dirname(dest)` to an absolute path
+resolved against `src_dir` (default `pkg`). Unlinks any symlink at `dest` before writing.
+Returns whether any path was rewritten.
 """
-function relocate_manifest(src::AbstractString, dest::AbstractString, pkg::AbstractString)
+function relocate_manifest(
+    src::AbstractString,
+    dest::AbstractString,
+    pkg::AbstractString;
+    src_dir::AbstractString = pkg,
+)
     data = TOML.parsefile(src)
     changed = false
     raw_pkg = rstrip(normpath(abspath(pkg)), '/')
@@ -1149,26 +1203,69 @@ function relocate_manifest(src::AbstractString, dest::AbstractString, pkg::Abstr
             es isa AbstractVector || continue
             for e in es
                 e isa AbstractDict || continue
-                p = get(e, "path", nothing)
-                if p isa AbstractString && !isempty(p) && !isabspath(p)
-                    resolved = normpath(abspath(joinpath(pkg, p)))
-                    in_pkg = resolved == norm_pkg || startswith(resolved, pkg_prefix)
-                    if !in_pkg || !ispath(joinpath(dest_dir, p))
-                        e["path"] = resolved
-                        changed = true
-                    end
+                newp = relocate_path(get(e, "path", nothing), src_dir, dest_dir, norm_pkg, pkg_prefix)
+                if newp !== nothing
+                    e["path"] = newp
+                    changed = true
                 end
             end
         end
     end
-    if changed
-        open(dest, "w") do io
-            TOML.print(io, data)
+    return write_relocated_toml(src, dest, data, changed)
+end
+
+"""
+Rewrite any external or missing relative `[sources].*.path` entry in project file `src` to an
+absolute path resolved against `src_dir` (default `pkg`) and write to `dest`. Unlinks any symlink
+at `dest` before writing. Returns whether any path was rewritten.
+"""
+function relocate_project_sources(
+    src::AbstractString,
+    dest::AbstractString,
+    pkg::AbstractString;
+    src_dir::AbstractString = pkg,
+)
+    data = TOML.parsefile(src)
+    changed = false
+    raw_pkg = rstrip(normpath(abspath(pkg)), '/')
+    norm_pkg = isempty(raw_pkg) ? "/" : String(raw_pkg)
+    pkg_prefix = norm_pkg == "/" ? "/" : norm_pkg * "/"
+    dest_dir = dirname(abspath(dest))
+    sources = get(data, "sources", nothing)
+    if sources isa AbstractDict
+        for e in values(sources)
+            e isa AbstractDict || continue
+            newp = relocate_path(get(e, "path", nothing), src_dir, dest_dir, norm_pkg, pkg_prefix)
+            if newp !== nothing
+                e["path"] = newp
+                changed = true
+            end
         end
-    else
-        cp(src, dest; force = true)
     end
-    return changed
+    return write_relocated_toml(src, dest, data, changed)
+end
+
+"Relocate external or missing relative dependency paths in project `[sources]` and manifests of a copied `tree`."
+function relocate_tree_paths(tree::AbstractString, pkg::AbstractString)
+    for rel in ("Project.toml", joinpath("test", "Project.toml"))
+        p = joinpath(tree, rel)
+        isfile(p) || continue
+        try
+            relocate_project_sources(p, p, pkg; src_dir = dirname(joinpath(pkg, rel)))
+        catch e
+            unwrap_exception(e) isa InterruptException && rethrow()
+        end
+    end
+    for rel in ("Manifest.toml", joinpath("test", "Manifest.toml"))
+        p = joinpath(tree, rel)
+        isfile(p) || continue
+        try
+            relocate_manifest(p, p, pkg; src_dir = dirname(joinpath(pkg, rel)))
+        catch e
+            unwrap_exception(e) isa InterruptException && rethrow()
+        end
+    end
+    return nothing
 end
 
 function main(args)
@@ -1184,6 +1281,7 @@ function main(args)
     runs_root = mkpath(expanduser("~/Research/.scratch/hostile"))
     rundir = mktempdir(runs_root; prefix = "$name-$stamp-$(getpid())-", cleanup = false)
     println("$name: $pkg against $base at $sha, Julia $VERSION, run directory $rundir")
+    flush(stdout)
     basetree, headcopy = joinpath(rundir, "$name-base-$sha"), joinpath(rundir, "$name-head")
     push!(CLEANUP_DIRS, basetree, headcopy)
     try
@@ -1221,6 +1319,8 @@ function main(args)
             head = headcopy
             println("manifest: the head has no Manifest.toml, so each side resolves its own in a copy")
         end
+        relocate_tree_paths(basetree, pkg)
+        head == headcopy && relocate_tree_paths(headcopy, pkg)
         STOP_SIGNAL[] != 0 && return 128 + Int(STOP_SIGNAL[])
         ends = run_sides(rundir, Dict("base" => basetree, "head" => head), name, cases, timeout)
         STOP_SIGNAL[] != 0 && return 128 + Int(STOP_SIGNAL[])
@@ -1242,7 +1342,6 @@ if abspath(PROGRAM_FILE) == @__FILE__
     # An interrupt throws, so that the sides' process groups are killed on the way out;
     # SIGTERM runs `atexit(cleanup_active!)`, and SIGHUP sets `STOP_SIGNAL`.
     Base.exit_on_sigint(false)
-    cleanup_active!()
     atexit(cleanup_active!)
     h_sighup = start_sighup_handler()
     code = try

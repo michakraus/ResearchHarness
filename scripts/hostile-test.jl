@@ -231,6 +231,15 @@ Base.isfinite(::_NoConvReal) = true
     noname = mkpath(joinpath(ROOT, "noname"))
     git(noname, "init", "-q", ".")
     write(joinpath(noname, "Project.toml"), "version = \"0.1.0\"\n")
+    badname_path = mkpath(joinpath(ROOT, "badname_path"))
+    git(badname_path, "init", "-q", ".")
+    write(joinpath(badname_path, "Project.toml"), "name = \"../victim\"\n")
+    badname_slash = mkpath(joinpath(ROOT, "badname_slash"))
+    git(badname_slash, "init", "-q", ".")
+    write(joinpath(badname_slash, "Project.toml"), "name = \"a/b\"\n")
+    badname_space = mkpath(joinpath(ROOT, "badname_space"))
+    git(badname_space, "init", "-q", ".")
+    write(joinpath(badname_space, "Project.toml"), "name = \"a b\"\n")
 
     runs() = isdir(RUNS_DIR) ? filter(d -> startswith(d, "HArgs-") || startswith(d, "HNoGit-"), readdir(RUNS_DIR)) : String[]
     before = runs()
@@ -257,6 +266,9 @@ Base.isfinite(::_NoConvReal) = true
         ([nogit, "HEAD", good_cases], "is not a git repository"),
         ([noproject, "HEAD", good_cases], "has no Project.toml"),
         ([noname, "HEAD", good_cases], "Project.toml has no name"),
+        ([badname_path, "HEAD", good_cases], "has invalid package name \"../victim\""),
+        ([badname_slash, "HEAD", good_cases], "has invalid package name \"a/b\""),
+        ([badname_space, "HEAD", good_cases], "has invalid package name \"a b\""),
         ([repo, "HEAD", joinpath(ROOT, "no_such_cases.jl")], "does not exist"),
     ]
         r = run_hostile(args...)
@@ -879,6 +891,23 @@ end
     @test startswith(verdict(r_bhead.out), "Verdict: FAIL — ")
     @test occursin("1 UNKNOWN", verdict(r_bhead.out))
 
+    # Target package named JSON failing to load during driver's include(SCRIPT) reports load failure
+    pkg_json_fail = fixture(
+        "JSON",
+        ["src/JSON.jl" => mod("JSON", "error(\"broken JSON base\")")],
+        ["src/JSON.jl" => mod("JSON", "error(\"broken JSON head\")")],
+    )
+    cf_json_fail = write_cases(
+        "json_fail_cases",
+        "[(name = \"f\", args = (T, s) -> (T(s),), call = (x,) -> x, range = (1.0, 2.0))]",
+    )
+    r_json_fail = run_hostile(pkg_json_fail, "HEAD~1", cf_json_fail)
+    @test r_json_fail.code == 1
+    @test r_json_fail.signal == 0
+    @test any(l -> occursin("broken JSON head", l), lines(r_json_fail.out, "FAIL: the head does not load: "))
+    @test any(l -> occursin("broken JSON base", l), lines(r_json_fail.out, "UNKNOWN: the base does not load: "))
+    @test startswith(verdict(r_json_fail.out), "Verdict: FAIL — 1 FAIL, 1 UNKNOWN, ")
+
     # Timeout -> UNKNOWN, exit 3, and child process groups exit
     to_pids_file = joinpath(ROOT, "timeout_pids.txt")
     pkg_to = fixture(
@@ -964,9 +993,25 @@ end
 
     # Orphaned child process in a side's group is cleaned up even after the leader exits
     if Sys.isunix()
+        # SIGTERM-ignoring descendant is escalated to SIGKILL after grace
+        p_ign = run(Cmd(`sh -c 'trap "" TERM; sleep 30 </dev/null >/dev/null 2>&1'`; detach = true); wait = false)
+        g_ign = getpid(p_ign)
+        try
+            @test timedwait(() -> pid_alive(g_ign), 2.0) === :ok
+            Hostile.terminate_group(g_ign; grace = 0.2)
+            wait(p_ign)
+            @test timedwait(() -> !pid_alive(g_ign), 5.0) === :ok
+        finally
+            pid_alive(g_ign) && Hostile.signal_group(g_ign, Base.SIGKILL)
+            try
+                wait(p_ign)
+            catch
+            end
+        end
+
         orphan_unit_file = joinpath(ROOT, "orphan_unit_pid.txt")
         p_orphan = run(
-            Cmd(`sh -c "sleep 30 </dev/null >/dev/null 2>&1 & echo \$! > $orphan_unit_file; exit 0"`; detach = true);
+            Cmd(`sh -c 'sleep 30 </dev/null >/dev/null 2>&1 & echo $! > "$1"; exit 0' _ $orphan_unit_file`; detach = true);
             wait = false,
         )
         g_orphan = getpid(p_orphan)
@@ -993,7 +1038,7 @@ end
         # cleanup_sides! (run_sides finally) also terminates groups whose leaders already exited
         orphan_fin_file = joinpath(ROOT, "orphan_fin_pid.txt")
         p_orphan_fin = run(
-            Cmd(`sh -c "sleep 30 </dev/null >/dev/null 2>&1 & echo \$! > $orphan_fin_file; exit 0"`; detach = true);
+            Cmd(`sh -c 'sleep 30 </dev/null >/dev/null 2>&1 & echo $! > "$1"; exit 0' _ $orphan_fin_file`; detach = true);
             wait = false,
         )
         g_orphan_fin = getpid(p_orphan_fin)
@@ -1021,10 +1066,11 @@ end
                     "HOrphan",
                     """
                     const SPAWNED = Ref(false)
+                    const ORPHAN_FILE = $(repr(orphan_e2e_file))
                     function f(x)
                         if !SPAWNED[]
                             SPAWNED[] = true
-                            run(`sh -c "sleep 30 </dev/null >/dev/null 2>&1 & echo \\\$! >> $(orphan_e2e_file)"`)
+                            run(`sh -c 'sleep 30 </dev/null >/dev/null 2>&1 & echo \$! >> "\$1"' _ \$ORPHAN_FILE`)
                         end
                         return x
                     end
@@ -1096,17 +1142,24 @@ end
             @test length(child_pids) >= 2
             ccall(:kill, Cint, (Cint, Cint), Cint(parent_pid), Cint(sig))
             wait(proc_sig)
+            if sig == Base.SIGHUP
+                @test proc_sig.exitcode == 128 + Base.SIGHUP
+                @test proc_sig.termsignal == 0
+            else
+                @test proc_sig.termsignal == Base.SIGTERM
+                @test proc_sig.exitcode == 0
+            end
             close(out_io)
             o_sig = read(out_path, String)
             sig_rundir = extract_rundir(o_sig)
             is_run_subdir(sig_rundir) && push!(MADE, sig_rundir)
             @test timedwait(() -> !any(pid_alive, child_pids), 5.0) === :ok
-            if !isempty(sig_rundir) && isdir(sig_rundir)
-                @test !any(startswith("HSig$(sig_name)-base-"), readdir(sig_rundir))
-                @test !any(startswith("HSig$(sig_name)-head"), readdir(sig_rundir))
-                @test !isfile(joinpath(sig_rundir, "base.json"))
-                @test !isfile(joinpath(sig_rundir, "head.json"))
-            end
+            @test !isempty(sig_rundir)
+            @test isdir(sig_rundir)
+            @test !any(startswith("HSig$(sig_name)-base-"), readdir(sig_rundir))
+            @test !any(startswith("HSig$(sig_name)-head"), readdir(sig_rundir))
+            @test !isfile(joinpath(sig_rundir, "base.json"))
+            @test !isfile(joinpath(sig_rundir, "head.json"))
         finally
             isopen(out_io) && close(out_io)
             for pid in child_pids
@@ -1204,9 +1257,49 @@ end
     @test isempty(lines(r_rel.out, "UNKNOWN:"))
     @test Hostile.JSON.parsefile(joinpath(r_rel.run, "base.json"))["manifest"] === true
 
+    # Relative sibling dependency in test/Project.toml [sources] (no root Manifest.toml) works in basetree and headcopy
+    pkg_test_src = fixture(
+        "HRelTestSrc",
+        [
+            "src/HRelTestSrc.jl" => mod("HRelTestSrc", "f(x) = x + one(x)"),
+            "test/Project.toml" => """
+                [deps]
+                HSibling = "$sib_uuid"
+
+                [sources]
+                HSibling = { path = "../../HSibling" }
+                """,
+        ],
+        [],
+    )
+    cf_test_src = write_cases(
+        "rel_test_src_cases",
+        """
+        using HSibling
+        [
+            (name = "sib_test", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HSibling.triple(HRelTestSrc.f(x)), range = (1.0, 2.0)),
+        ]
+        """,
+    )
+    r_test_src = run_hostile(pkg_test_src, "HEAD~1", cf_test_src)
+    @test r_test_src.code == 0
+    @test r_test_src.signal == 0
+    @test isempty(lines(r_test_src.out, "FAIL:"))
+    @test isempty(lines(r_test_src.out, "UNKNOWN:"))
+    @test startswith(verdict(r_test_src.out), "Verdict: PASS — 0 FAIL, 0 UNKNOWN, ")
+
     # HOME with spaces captures the full run directory and schedules cleanup safely
     spaced_home = mkpath(joinpath(ROOT, "home with spaces"))
-    r_sp = run_hostile(pkg, "HEAD~1", cf; env = ("HOME" => spaced_home,))
+    r_sp = run_hostile(
+        pkg,
+        "HEAD~1",
+        cf;
+        env = (
+            "HOME" => spaced_home,
+            "RESEARCH_HARNESS_JULIA" => Hostile.HARNESS_ENV,
+            "JULIA_DEPOT_PATH" => join(DEPOT_PATH, Sys.iswindows() ? ';' : ':'),
+        ),
+    )
     @test r_sp.code == 0
     @test occursin("home with spaces", r_sp.run)
     @test isdir(r_sp.run)
@@ -1289,6 +1382,137 @@ end
     rm_dst_plain = joinpath(rm_dest_dir, "Manifest-plain.toml")
     write(rm_src_plain, "julia_version = \"$VERSION\"\nmanifest_format = \"2.0\"\n\n[deps]\n")
     @test Hostile.relocate_manifest(rm_src_plain, rm_dst_plain, rm_pkg) === false
+
+    # Symlink destinations are unlinked and replaced rather than writing through to targets
+    if Sys.isunix()
+        victim_changed = joinpath(rm_root, "victim_changed.toml")
+        victim_plain = joinpath(rm_root, "victim_plain.toml")
+        write(victim_changed, "sentinel = \"untouched-changed\"\n")
+        write(victim_plain, "sentinel = \"untouched-plain\"\n")
+        sym_changed = joinpath(rm_dest_dir, "Manifest-sym-changed.toml")
+        sym_plain = joinpath(rm_dest_dir, "Manifest-sym-plain.toml")
+        symlink(victim_changed, sym_changed)
+        symlink(victim_plain, sym_plain)
+        @test Hostile.relocate_manifest(rm_src, sym_changed, rm_pkg) === true
+        @test !islink(sym_changed)
+        @test read(victim_changed, String) == "sentinel = \"untouched-changed\"\n"
+        @test Hostile.relocate_manifest(rm_src_plain, sym_plain, rm_pkg) === false
+        @test !islink(sym_plain)
+        @test read(victim_plain, String) == "sentinel = \"untouched-plain\"\n"
+    end
+
+    # relocate_project_sources and relocate_tree_paths rewrite external/missing [sources] and test/Manifest.toml
+    rt_root = mkpath(joinpath(ROOT, "relocate_tree_unit"))
+    rt_pkg = mkpath(joinpath(rt_root, "Pkg"))
+    rt_copy = mkpath(joinpath(rt_root, "Copy"))
+    mkpath(joinpath(rt_copy, "test", "local_sub"))
+    write(
+        joinpath(rt_copy, "Project.toml"),
+        """
+        name = "Pkg"
+
+        [sources]
+        Ext = { path = "../Sib" }
+        """,
+    )
+    write(
+        joinpath(rt_copy, "test", "Project.toml"),
+        """
+        [sources]
+        Ext = { path = "../../Sib" }
+        Self = { path = ".." }
+        Local = { path = "local_sub" }
+        Missing = { path = "absent_sub" }
+        """,
+    )
+    write(
+        joinpath(rt_copy, "test", "Manifest.toml"),
+        """
+        julia_version = "$VERSION"
+        manifest_format = "2.0"
+
+        [[deps.Ext]]
+        path = "../../Sib"
+        uuid = "11111111-1111-1111-1111-111111111111"
+
+        [[deps.Self]]
+        path = ".."
+        uuid = "22222222-2222-2222-2222-222222222222"
+        """,
+    )
+    Hostile.relocate_tree_paths(rt_copy, rt_pkg)
+    rt_root_proj = Hostile.TOML.parsefile(joinpath(rt_copy, "Project.toml"))["sources"]
+    @test rt_root_proj["Ext"]["path"] == normpath(abspath(joinpath(rt_pkg, "../Sib")))
+    rt_test_proj = Hostile.TOML.parsefile(joinpath(rt_copy, "test", "Project.toml"))["sources"]
+    @test rt_test_proj["Ext"]["path"] == normpath(abspath(joinpath(rt_pkg, "../Sib")))
+    @test rt_test_proj["Self"]["path"] == ".."
+    @test rt_test_proj["Local"]["path"] == "local_sub"
+    @test rt_test_proj["Missing"]["path"] == normpath(abspath(joinpath(rt_pkg, "test", "absent_sub")))
+    rt_test_man = Hostile.TOML.parsefile(joinpath(rt_copy, "test", "Manifest.toml"))["deps"]
+    @test rt_test_man["Ext"][1]["path"] == normpath(abspath(joinpath(rt_pkg, "../Sib")))
+    @test rt_test_man["Self"][1]["path"] == ".."
+
+    # analyse preserves completed JSON results when a side subsequently receives a signal
+    sig_json_dir = mkpath(joinpath(ROOT, "analyse_sig_json"))
+    sig_head_fail = Dict(
+        "forwarddiff" => false,
+        "bigfloat_eps" => string(eps(BigFloat)),
+        "cases" => [Dict("name" => "c", "scales" => [1.0], "omit" => Dict())],
+        "results" => [
+            Dict(
+                "case" => "c",
+                "type" => "Float64",
+                "scale" => 1.0,
+                "status" => "ok",
+                "input_finite" => true,
+                "output_finite" => false,
+                "bad_eltype" => nothing,
+                "expected_eltype" => "Float64",
+                "value" => enc(NaN),
+            ),
+        ],
+    )
+    Hostile.write_json(joinpath(sig_json_dir, "head.json"), sig_head_fail)
+    sig_out, sig_status, sig_err = Hostile.analyse(
+        sig_json_dir,
+        Dict("head" => Hostile.End(Base.SIGTERM, 0, false));
+        timeout = 10.0,
+    )
+    @test sig_err === nothing
+    @test sig_status == 1
+    @test any(startswith("UNKNOWN: head ended by signal "), sig_out)
+    @test any(startswith("FAIL: non-finite result: c [T=Float64, scale=1.0]"), sig_out)
+    @test startswith(sig_out[end], "Verdict: FAIL — 1 FAIL, 1 UNKNOWN, ")
+
+    sig_json_ok_dir = mkpath(joinpath(ROOT, "analyse_sig_json_ok"))
+    sig_head_ok = Dict(
+        "forwarddiff" => false,
+        "bigfloat_eps" => string(eps(BigFloat)),
+        "cases" => [Dict("name" => "c", "scales" => [1.0], "omit" => Dict())],
+        "results" => [
+            Dict(
+                "case" => "c",
+                "type" => "Float64",
+                "scale" => 1.0,
+                "status" => "ok",
+                "input_finite" => true,
+                "output_finite" => true,
+                "bad_eltype" => nothing,
+                "expected_eltype" => "Float64",
+                "value" => enc(1.0),
+            ),
+        ],
+    )
+    Hostile.write_json(joinpath(sig_json_ok_dir, "head.json"), sig_head_ok)
+    sig_ok_out, sig_ok_status, sig_ok_err = Hostile.analyse(
+        sig_json_ok_dir,
+        Dict("head" => Hostile.End(Base.SIGTERM, 0, true));
+        timeout = 10.0,
+    )
+    @test sig_ok_err === nothing
+    @test sig_ok_status == 3
+    @test any(startswith("UNKNOWN: head timed out after 10.0 s"), sig_ok_out)
+    @test startswith(sig_ok_out[end], "Verdict: UNKNOWN — 0 FAIL, 1 UNKNOWN, ")
 
     # extract_rundir and is_run_subdir handle paths with spaces and reject unsafe paths
     sp_root = "/tmp/home with spaces/Research/.scratch/hostile"
