@@ -966,8 +966,12 @@ def render_data(obj: Any, profile: Profile | Context) -> Any:
 def render_file(path: str | os.PathLike[str], profile: Profile | Context) -> str:
     """A template rendered as text, so its bytes stay; parsed and re-serialised only for a
     `.json` that holds a list placeholder, which needs the structure."""
+    return render_template(path, pathlib.Path(path).read_text(), profile)
+
+
+def render_template(path: str | os.PathLike[str], text: str, profile: Profile | Context) -> str:
+    """Render already-read template text, using its path for the format and diagnostics."""
     given = rendering(profile)
-    text = pathlib.Path(path).read_text()
     lists = [n for n in PLACEHOLDER.findall(text) if isinstance(given.get(n), list)]
     try:
         if lists and pathlib.Path(path).suffix == ".json":

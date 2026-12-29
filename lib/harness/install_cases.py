@@ -25,13 +25,21 @@ from . import profile as profile_module
 RULE_HEAD = '---\npaths: ["**/*.x"]\ndescription: A rule of the scratch tree.\n---\n'
 
 
-def scratch_profile(path, tree, raw=None):
+def scratch_profile(
+    path: pathlib.Path, tree: str | pathlib.Path | None, raw: str | None = None
+) -> pathlib.Path:
     """The dummy profile with `home` set to `profile_module.DUMMY_HOME`, so that a load in this
     process and one under the scratch HOME give the same values, `harness` set to this checkout,
     so that the `SessionStart` hook reads the sources that the stamp names, and `tree_agents` set
     to `tree`, or without the key for None; `raw` is the key's TOML value as written, in place of
     `tree`. examples/providers.toml goes beside it."""
-    line = f"tree_agents = {raw}" if raw is not None else "" if tree is None else f'tree_agents = "{tree}"'
+    if raw is not None:
+        line = f"tree_agents = {raw}"
+    elif tree is None:
+        line = ""
+    else:
+        # macOS can spell the temporary directory through /var, a symlink.
+        line = f'tree_agents = "{pathlib.Path(tree).resolve()}"'
     text = f"home = {json.dumps(profile_module.DUMMY_HOME)}\n" + re.sub(
         r"(?m)^harness = .*$", lambda _: f'harness = "{REPO}"', profile_module.DUMMY.read_text()
     )
@@ -105,7 +113,7 @@ class Scratch:
     counts each case."""
 
     def __init__(self, check, tmp):
-        self.check, self.tmp, self.n = check, pathlib.Path(tmp), 0
+        self.check, self.tmp, self.n = check, pathlib.Path(tmp).resolve(), 0
 
     def fresh(
         self, tree_files: Iterable[str] = (), *, key: bool = True, raw: str | None = None

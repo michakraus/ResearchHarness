@@ -3864,7 +3864,7 @@ def layer_names(root: pathlib.Path) -> set[str]:
     tree = root / "tree"
     tree.mkdir(parents=True)
     claude: Any = frontends.adapter("claude")
-    profile = replace(profile_module.load(profile_module.DUMMY), tree_agents=str(tree))
+    profile = replace(profile_module.load(profile_module.DUMMY), tree_agents=str(tree.resolve()))
     planned = cast("list[tuple[str, bytes, int]]", claude.claude_plan(profile))
     return {dst.split("/")[0] for dst, _, _ in planned}
 
