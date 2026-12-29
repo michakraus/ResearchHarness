@@ -8777,6 +8777,11 @@ def path_list_edge_cases(report: Callable[..., None]) -> None:
             ["[-0-9]", "[-0-9][-0-9]", "[-0-9][-0-9][-0-9]"],
         ),
         ("group_globs many slashes", lambda: path_list.group_globs("/" * 300), [deep]),
+        (
+            "starred preserves deep on product overflow",
+            lambda: path_list.starred("{1..10000}" * 4 + "{" + "/" * 256 + ",b}"),
+            [dot_star * 4 + deep],
+        ),
     ):
         try:
             got = call_fn()
@@ -8785,17 +8790,21 @@ def path_list_edge_cases(report: Callable[..., None]) -> None:
             got = type(exc).__name__
             ok = False
         report(ok=ok, line=f"exp {repr(expected)[:60]} got {repr(got)[:60]}  [path_list]  {label}")
-    seq_exc = ""
-    try:
-        path_list.sequence("1.." + "9" * 4400)
-    except path_list.TooLargeError:
-        seq_exc = "TooLargeError"
-    except ValueError as exc:
-        seq_exc = type(exc).__name__
-    report(
-        ok=seq_exc == "TooLargeError",
-        line=f"exp TooLargeError got {seq_exc or 'none'}  [path_list]  sequence giant int",
-    )
+    for label, body in (
+        ("sequence giant int", "1.." + "9" * 4400),
+        ("sequence giant letter step", "a..z.." + "9" * 4400),
+    ):
+        seq_exc = ""
+        try:
+            path_list.sequence(body)
+        except path_list.TooLargeError:
+            seq_exc = "TooLargeError"
+        except ValueError as exc:
+            seq_exc = type(exc).__name__
+        report(
+            ok=seq_exc == "TooLargeError",
+            line=f"exp TooLargeError got {seq_exc or 'none'}  [path_list]  {label}",
+        )
     try:
         deep_segs = path_list.segments("(" * 1500)
         ok_deep = len(deep_segs) == 1500

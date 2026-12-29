@@ -2417,7 +2417,7 @@ def sequence(body: str) -> list[str] | None:
     found = numbers or LETTERS.fullmatch(body)
     if found is None:
         return None
-    if numbers is not None and len(body) > LONGEST:
+    if len(body) > LONGEST:
         raise TooLargeError(body)
     ends = found.group(1), found.group(2)
     first, last = (int(ends[0]), int(ends[1])) if numbers else (ord(ends[0]), ord(ends[1]))
@@ -2683,7 +2683,9 @@ def starred(word: str) -> list[str]:
         start = end = close + 1
     texts.append(word[end:])
     if not too_long and math.prod(map(len, groups)) > ITEMS:
-        groups = [[DEEP if any("/" in glob for glob in globs) else DOT_STAR] for globs in groups]
+        groups = [
+            [DEEP if any("/" in glob or DEEP in glob for glob in globs) else DOT_STAR] for globs in groups
+        ]
     globs = [
         "".join(itertools.chain.from_iterable(zip(texts, (*choice, ""), strict=True)))
         for choice in itertools.product(*groups)
