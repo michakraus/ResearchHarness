@@ -993,13 +993,12 @@ def folded_range(low: str, high: str) -> list[tuple[str, str]]:
 
 
 def bracket(body: str) -> Test:
-    """The test of the bracket expression `[body]` of a shell glob: a leading `!` or `^` negates
-    it, `a-z` is a range expanded in original code-point order before case-folding; one that holds
-    a `[`, as `[[:lower:]]`, or a negated bracket covering a non-1-to-1 Unicode fold (`U+0130` or
-    `U+03A3`), reads any character of a name."""
+    """The test of the bracket expression `[body]` of a shell glob: `a-z` is a range expanded in
+    original code-point order before case-folding; any negated bracket (leading `!` or `^`) or one
+    that holds a `[`, as `[[:lower:]]`, returns `NAME` (any character of a name)."""
     negated = body[:1] in ("!", "^")
     body = body[1:] if negated else body
-    if "[" in body:
+    if negated or "[" in body:
         return NAME
     chars: set[str] = set()
     ranges: list[tuple[str, str]] = []
@@ -1017,8 +1016,6 @@ def bracket(body: str) -> Test:
             index += 1
         for special, folded_chars in SPECIAL_FOLDS:
             if low <= special <= high:
-                if negated:
-                    return NAME
                 chars.update(folded_chars)
     return Test(frozenset(chars), tuple(ranges), negated)
 

@@ -8785,7 +8785,7 @@ def segment_budget_cases(path_list: Any, report: Callable[..., None]) -> None:
     )
 
 
-def path_list_fold_cases(path_list: Any, report: Callable[..., None]) -> None:
+def path_list_fold_cases(path_list: Any, contract: Any, report: Callable[..., None]) -> None:
     """Verify ASCII and Unicode bracket and literal case-folding across overlaps, steps, and matchers."""
     for path_glob, rule_glob, free, expected in (
         ("/[Z-f]", "/a", True, True),
@@ -8802,8 +8802,10 @@ def path_list_fold_cases(path_list: Any, report: Callable[..., None]) -> None:
         ("/[A-Z]", "/m", True, True),
         ("/[A-Z]", "/_", True, False),
         ("/[z-f]", "/a", True, False),
-        ("/[!Z-f]", "/a", True, False),
+        ("/[!Z-f]", "/a", True, True),
+        ("/[!Z-f]", "/z", True, True),
         ("/[!Z-f]", "/g", True, True),
+        ("/[!A-Z]", "/a", True, True),
         ("/[0-f]", "/5", True, True),
         ("/[\u00c0-\u00d6]", "/\u00e0", True, True),
         ("/[\u0391-\u03a9]", "/\u03c9", True, True),
@@ -8824,6 +8826,11 @@ def path_list_fold_cases(path_list: Any, report: Callable[..., None]) -> None:
         ("/[\u0100-\u0105]", "/\u0101", True, True),
         ("/[\u0100-\u0105]", "/\u0103", True, True),
         ("/[\u0100-\u0105]", "/\u0106", True, False),
+        ("/\u0130*z", "/i\u0307z", True, True),
+        ("/\u0130*z", "/iz", True, False),
+        ("/\u0130*z", "/\u0307z", True, False),
+        ("/\u0130?*", "/i\u0307x", True, True),
+        ("/\u0130?*", "/ix", True, False),
         ("/[\u0130]*", "/i\u0307", True, True),
         ("/[\u0130-\u0130]*", "/i\u0307", True, True),
         ("/[A-\u0130]*", "/i\u0307", True, True),
@@ -8877,14 +8884,29 @@ def path_list_fold_cases(path_list: Any, report: Callable[..., None]) -> None:
         ("!\u0391-\u03a9", "\u03c2", True),
         ("!\u0391-\u03a9", "\u03c3", True),
         ("^\u0130", "i", True),
-        ("!Z-f", "a", False),
+        ("!Z-f", "a", True),
         ("!Z-f", "g", True),
+        ("[:lower:]", "z", True),
     ):
         got = path_list.bracket(body).admits(char)
         report(
             ok=got is expected,
             line=f"exp {expected} got {got}  [path_list]  bracket({body!r}).admits({char!r})",
         )
+    rg_dir = pathlib.Path(FIXTURE.name, "rg-neg-bracket")
+    (rg_dir / "secret").mkdir(parents=True, exist_ok=True)
+    (rg_dir / "secret" / "z").write_text("x\n", encoding="utf-8")
+    rg_deny = (
+        ("**/secret/*", path_list.rule("**/secret/*"), path_list.literal_prefix("**/secret/*").lower()),
+    )
+    rg_refused = path_list.denied(
+        contract.Call("shell", "rg --files -g '[!Z-f]' .", (), str(rg_dir), "main"), rg_deny
+    )
+    rg_decision = "pass" if rg_refused is None else "deny"
+    report(
+        ok=rg_decision == "deny",
+        line=f"exp deny got {rg_decision}  [path_list]  rg --files -g '[!Z-f]' . on secret/z",
+    )
 
 
 def path_list_edge_cases(report: Callable[..., None]) -> None:
@@ -8892,6 +8914,7 @@ def path_list_edge_cases(report: Callable[..., None]) -> None:
     sys.path.insert(0, HOOKS)
     try:
         path_list: Any = importlib.import_module("guard.path_list")
+        contract: Any = importlib.import_module("guard.contract")
     finally:
         sys.path.remove(HOOKS)
     dot_star = path_list.DOT_STAR
@@ -8948,18 +8971,19 @@ def path_list_edge_cases(report: Callable[..., None]) -> None:
             ok=seq_exc == "TooLargeError",
             line=f"exp TooLargeError got {seq_exc or 'none'}  [path_list]  {label}",
         )
+    depth = 1500
     try:
-        deep_segs = path_list.segments("(" * 1500)
-        ok_deep = len(deep_segs) == 1500
+        deep_segs = path_list.segments("(" * depth)
+        ok_deep = len(deep_segs) == depth
     except RecursionError as exc:
         deep_segs = type(exc).__name__
         ok_deep = False
     report(
         ok=ok_deep,
-        line=f"exp 1500 segments got {1500 if ok_deep else deep_segs}  [path_list]  deep parens",
+        line=f"exp {depth} segments got {depth if ok_deep else deep_segs}  [path_list]  deep parens",
     )
     try:
-        nested_segs = path_list.segments("(" * 1500 + "git push --force" + ")" * 1500)
+        nested_segs = path_list.segments("(" * depth + "git push --force" + ")" * depth)
         ok_nested = "git push --force" in nested_segs
     except RecursionError as exc:
         nested_segs = type(exc).__name__
@@ -8977,7 +9001,7 @@ def path_list_edge_cases(report: Callable[..., None]) -> None:
         ok=quoted_close == want_qc, line=f"exp {want_qc!r} got {quoted_close!r}  [path_list]  quoted close"
     )
     segment_budget_cases(path_list, report)
-    path_list_fold_cases(path_list, report)
+    path_list_fold_cases(path_list, contract, report)
 
 
 def rm_sandbox_cases(report: Callable[..., None]) -> None:
@@ -9055,6 +9079,7 @@ def git_heredoc_cases(report: Callable[..., None]) -> None:
         ("git -C /work/git -C /repo1 push --force-with-lease origin topic", False),
         ("git -C /work/git push --force-with-lease origin main", True),
         ("echo git push git push --force-with-lease --all", True),
+        ("echo git git push --force-with-lease --all", True),
     ):
         verdict = git_writes.push_refusal(shell.lex(command, "bash"), FIXTURE.name)
         got_deny = verdict is not None and verdict.decision == "deny"
@@ -9117,11 +9142,29 @@ def git_heredoc_cases(report: Callable[..., None]) -> None:
         mock.patch.object(git_writes, "push_arguments", side_effect=counted_push_args),
     ):
         many_verdict = git_writes.push_refusal(many_tokens, FIXTURE.name)
+    max_parsed_args = 10_000
     report(
-        ok=many_verdict is None and counts[0] == 1 and counts[1] <= 10_000,
+        ok=many_verdict is None and counts[0] == 1 and counts[1] <= max_parsed_args,
         line=(
-            f"exp None/1/<=10000 got {many_verdict!r}/{counts[0]}/{counts[1]}  "
+            f"exp None/1/<={max_parsed_args} got {many_verdict!r}/{counts[0]}/{counts[1]}  "
             "[git_write]  1000 pushes cached and linear"
+        ),
+    )
+    header_words = ["git", *["-C", "/work/git"] * 4000, "push", "--force-with-lease", "origin", "topic"]
+    sub_calls = [0]
+    orig_subcommand = git_writes.subcommand
+
+    def counted_subcommand(*args: Any, **kwargs: Any) -> tuple[int, bool]:
+        sub_calls[0] += 1
+        return orig_subcommand(*args, **kwargs)
+
+    with mock.patch.object(git_writes, "subcommand", side_effect=counted_subcommand):
+        header_writes = list(git_writes.writes(header_words, FIXTURE.name))
+    report(
+        ok=len(header_writes) == 1 and sub_calls[0] == 1,
+        line=(
+            f"exp 1/1 got {len(header_writes)}/{sub_calls[0]}  "
+            "[git_write]  4000x -C /work/git skips option header"
         ),
     )
     for words, expected in (
@@ -9160,9 +9203,15 @@ def command_cases():
         print(f"{'ok ' if ok else 'BAD'} {line}")
 
     for stdin, expected, profile in corpus_records():
-        got, _ = guard_run(stdin.encode("utf-8"), env={**ENV, **profile})
+        got, output = guard_run(stdin.encode("utf-8"), env={**ENV, **profile})
         named = f" with {profile}" if profile else ""
-        report(ok=got == expected, line=f"exp {expected} got {got}  [guard    ]  {stdin[:200]!r}{named}")
+        report(
+            ok=got == expected,
+            line=(
+                f"exp {expected} got {got}  [guard    ]  {stdin[:200]!r}{named}"
+                + ("" if got == expected or not output else f"  out={output[:200]!r}")
+            ),
+        )
     launcher_cases(report)
     quoted_reserved_cases(report)
     eval_script_cases(report)

@@ -729,10 +729,14 @@ def writes(
     last_lease = next((index for index in reversed(options) if lease_option(words[index])), -1)
     configured = -1 if configured_before else configuring(words)
     head = command_index(words)
+    covered = -1
     for index, word in enumerate(words):
         if not is_git(word):
             continue
+        if index < covered:
+            continue
         at, unknown = subcommand(words, index, directory, configured, head=head)
+        covered = at
         name = words[at] if at < len(words) else None
         if unknown:
             yield ("push" if last_lease > at else "cherry-pick"), index, at + 1
