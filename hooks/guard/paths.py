@@ -34,6 +34,7 @@ once per process, the last as the age of a Kaimon gate file, and `link_target` r
 per process, as the PID namespace of the guard.
 """
 
+import errno
 import functools
 import os
 import stat
@@ -186,7 +187,11 @@ def start(path: PurePosixPath, mode: Mode) -> Place:
 def through(link: str) -> Place:
     """The `Place` that the symbolic link `link` resolves to; a chain of `cd` that passes one link
     many times resolves it once."""
-    return settled(str(Path(link).resolve()))
+    try:
+        resolved = str(Path(link).resolve())
+    except OSError, ValueError:
+        return settled(link)
+    return settled(resolved)
 
 
 def settled(path: str) -> Place:
@@ -239,7 +244,10 @@ WALKS: dict[tuple[Place, str, Mode], Place] = {}
 def contents(path: str) -> str:
     """The text of the file `path`, read once per process; an `OSError` or a `UnicodeDecodeError`
     when it cannot be read as UTF-8."""
-    return Path(path).read_text(encoding="utf-8")
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except UnicodeEncodeError as error:
+        raise OSError(errno.EINVAL, error.reason, path) from None
 
 
 def regular_text(path: str) -> str | None:
@@ -248,7 +256,7 @@ def regular_text(path: str) -> str | None:
     block."""
     try:
         return contents(path) if Path(path).is_file() else None
-    except OSError, UnicodeDecodeError:
+    except OSError, ValueError:
         return None
 
 
@@ -259,7 +267,7 @@ def regular_prefix(path: str) -> str:
     reads only a descriptor that is a regular file once open, so a FIFO returns at once."""
     try:
         handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-    except OSError:
+    except OSError, ValueError:
         return ""
     try:
         if not stat.S_ISREG(os.fstat(handle).st_mode):
@@ -286,7 +294,7 @@ def startup_text(path: str) -> str | None:
         handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     except FileNotFoundError, NotADirectoryError:
         return ""
-    except OSError:
+    except OSError, ValueError:
         return None
     try:
         info = os.fstat(handle)
@@ -306,25 +314,37 @@ def startup_text(path: str) -> str | None:
 def entries(path: str) -> tuple[str, ...]:
     """The names in the directory `path`, sorted, listed once per process; an `OSError` when it
     cannot be listed, such as a `FileNotFoundError` when it does not exist."""
-    return tuple(sorted(entry.name for entry in Path(path).iterdir()))
+    try:
+        return tuple(sorted(entry.name for entry in Path(path).iterdir()))
+    except UnicodeEncodeError as error:
+        raise OSError(errno.EINVAL, error.reason, path) from None
 
 
 @functools.cache
 def physical_path(path: str, *, allow_missing: bool = False) -> str:
     """Resolve all symlinks in order, raising on errors except missing names when allowed."""
-    return os.path.realpath(path, strict=os.path.ALLOW_MISSING if allow_missing else True)
+    try:
+        return os.path.realpath(path, strict=os.path.ALLOW_MISSING if allow_missing else True)
+    except UnicodeEncodeError as error:
+        raise OSError(errno.EINVAL, error.reason, path) from None
 
 
 @functools.cache
 def is_directory(path: str) -> bool:
     """Whether `path` names a directory, a symbolic link followed, asked once per process."""
-    return Path(path).is_dir()
+    try:
+        return Path(path).is_dir()
+    except OSError, ValueError:
+        return False
 
 
 @functools.cache
 def names_file(path: str) -> bool:
     """Whether `path` names a file of any kind, a symbolic link followed, asked once per process."""
-    return Path(path).exists()
+    try:
+        return Path(path).exists()
+    except OSError, ValueError:
+        return False
 
 
 @functools.cache
@@ -344,7 +364,7 @@ def modified(path: str) -> float | None:
     process; None when it cannot be read."""
     try:
         return Path(path).stat().st_mtime
-    except OSError:
+    except OSError, ValueError:
         return None
 
 
@@ -353,7 +373,7 @@ def link_target(path: str) -> str | None:
     """The target of the symbolic link `path`, read once per process; None when it cannot be read."""
     try:
         return str(Path(path).readlink())
-    except OSError:
+    except OSError, ValueError:
         return None
 
 
@@ -368,7 +388,7 @@ def typed_entries(path: str, most: int) -> tuple[tuple[str, bool, bool], ...] | 
                 (entry.name, entry.is_dir(), entry.is_dir(follow_symlinks=False))
                 for _index, entry in zip(range(most + 1), listing, strict=False)
             )
-    except OSError:
+    except OSError, ValueError:
         return None
     return found if len(found) <= most else None
 

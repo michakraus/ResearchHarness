@@ -1184,7 +1184,8 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git 2>&1 push --force-with-lease origin main"}, "cwd": "@@R@@/Packages/Own"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git >/dev/null push --force-with-lease origin main"}, "cwd": "@@R@@/Packages/Own"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git 2>&1 push --force-with-lease origin feature"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git 2>/dev/null cherry-pick abc123"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git 2>/dev/null cherry-pick abc123"}, "cwd": "@@R@@/Packages/Own"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git 2>&1 cherry-pick abc123"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "diff <(git push --force-with-lease origin main) x"}, "cwd": "@@R@@/Packages/Own"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "GIT push --force-with-lease origin main"}, "cwd": "@@R@@/Packages/Own"}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "Git push --force-with-lease origin feature"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
@@ -2796,3 +2797,10 @@
 {"frontend": "antigravity", "tool": "webview_browser", "args": {"action": "navigate", "url": "https://example.org/user?token=@@GHP@@"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "webview_browser", "args": {"action": "navigate", "Path": "@@AGYHOME@@/.ssh/id_rsa"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "unknown_tool", "args": {"text": "hello"}, "decision": "ask", "bypass": null}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git > out push"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C init -C /tmp/abs init rel"}, "cwd": "@@FIXTURE@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "echo git push --force-with-lease origin feat git push --force-with-lease --all"}, "cwd": "@@CWD@@"}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "[ -n x ] && cat <<< \"rm\""}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git rm a && rm -rf @@AGYHOME@@/secret"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git merge feat && rm -rf @@AGYHOME@@/secret"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "cat @@FIXTURE@@/missing/.[Z-f]nv"}, "decision": "deny", "bypass": null}
