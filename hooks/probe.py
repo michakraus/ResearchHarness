@@ -8086,6 +8086,32 @@ def directory_builtin_cases(report: Callable[..., None]) -> None:
         report(ok=got == expected, line=f"exp {expected} got {got}  [dir flow ]  {command!r}")
 
 
+def env_split_cases(report: Callable[..., None]) -> None:
+    """The nested command reader sees the split string after GNU env short option clusters."""
+    sys.path.insert(0, HOOKS)
+    try:
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    for options, want in (
+        ('-S "printf hello"', True),
+        ('--split-string="printf hello"', True),
+        ('-iS "printf hello"', True),
+        ('-viS"printf hello"', True),
+        ('-iu NAME -S "printf hello"', True),
+        ('-iaS -S "printf hello"', True),
+        ('-iuS "printf hello"', False),
+        ('-iu "-Sprintf hello" printenv', False),
+        ('-- -S "printf hello"', False),
+        ("-iS", False),
+    ):
+        got = any(
+            ["printf", "hello"] in shell.commands(tokens)
+            for tokens in shell.readings(f"env {options}", nested=True)
+        )
+        report(ok=got == want, line=f"exp {want} got {got}  [env      ]  {options}")
+
+
 def heredoc_boundary_cases(report: Callable[..., None]) -> None:
     """Check which shell text is kept without executing any of the commands."""
     sys.path.insert(0, HOOKS)
@@ -8633,6 +8659,7 @@ def command_cases():
     quoted_reserved_cases(report)
     eval_script_cases(report)
     directory_builtin_cases(report)
+    env_split_cases(report)
     heredoc_boundary_cases(report)
     redirected_script_cases(report)
     startup_source_cases(report)

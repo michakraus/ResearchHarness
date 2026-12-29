@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from typing import Protocol
 from unittest import mock
 
@@ -30,14 +31,17 @@ from .githooks import git
 from .sweep import GIT
 
 
+UPDATE_REF = "refs/remotes/origin/main"
+
+
 class Subcommands(Protocol):
     """The `sub` that `register` receives: what `add_subparsers` returns."""
 
     def add_parser(self, name: str, *, help: str, description: str) -> argparse.ArgumentParser: ...
 
 
-def plan(repo: pathlib.Path) -> int:
-    """Fetch, then the number of commits of `origin/main` that `HEAD` lacks; a checkout that
+def plan(repo: pathlib.Path) -> tuple[str, int]:
+    """Fetch, then return the target commit ID and the number of commits `HEAD` lacks. A checkout that
     cannot be fast-forwarded is a `HarnessError`."""
     branch = git(repo, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
     if not branch:
@@ -48,17 +52,27 @@ def plan(repo: pathlib.Path) -> int:
         )
     if branch != "main":
         raise HarnessError(f"{repo} is on {branch}, not main; switch to main first")
-    upstream = git(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").stdout.strip()
-    if upstream != "origin/main":
+    upstream = git(repo, "rev-parse", "--symbolic-full-name", "@{u}").stdout.strip()
+    if upstream != UPDATE_REF:
         raise HarnessError(f"main of {repo} tracks {upstream or 'nothing'}, not origin/main")
     p = git(repo, "fetch", "--quiet", "origin", timeout=300)
     if p.returncode:
         raise HarnessError(f"git fetch failed: {(p.stderr.strip().splitlines() or [''])[-1]}")
-    counts = git(repo, "rev-list", "--left-right", "--count", "HEAD...origin/main").stdout.split()
-    ahead, behind = int(counts[0]), int(counts[1])
+    # Look up the exact ref, then keep its commit ID through review and merge.
+    ref = git(repo, "show-ref", "--verify", "--hash", UPDATE_REF)
+    if ref.returncode:
+        raise HarnessError(f"git fetch did not leave a {UPDATE_REF} ref")
+    commit = git(repo, "rev-parse", "--verify", f"{ref.stdout.strip()}^{{commit}}")
+    if commit.returncode:
+        raise HarnessError(f"{UPDATE_REF} does not point to a commit")
+    target = commit.stdout.strip()
+    counts = git(repo, "rev-list", "--left-right", "--count", f"HEAD...{target}", "--")
+    if counts.returncode:
+        raise HarnessError(f"git rev-list failed: {(counts.stderr.strip().splitlines() or [''])[-1]}")
+    ahead, behind = map(int, counts.stdout.split())
     if ahead:
         raise HarnessError(f"main has {ahead} commit(s) that origin/main lacks; push or rebase them first")
-    return behind
+    return target, behind
 
 
 def confirm(question: str) -> bool:
@@ -69,12 +83,12 @@ def confirm(question: str) -> bool:
         return False
 
 
-def show_diff(repo: pathlib.Path) -> None:
+def show_diff(repo: pathlib.Path, target: str) -> None:
     """The whole diff, through git's pager when the output is a terminal. Its exit status is not
     read: the diff only informs the question that follows, which still decides."""
     git_program = shutil.which("git") or "git"
     subprocess.run(  # no timeout: git's pager waits for the user to read the diff
-        [git_program, "-C", str(repo), "diff", "HEAD", "origin/main"], check=False
+        [git_program, "-C", str(repo), "diff", "HEAD", target, "--"], check=False
     )
 
 
@@ -94,26 +108,27 @@ def install(args: argparse.Namespace) -> int:
 def update(args: argparse.Namespace, repo: pathlib.Path) -> int:
     if args.apply and not sys.stdin.isatty():
         raise HarnessError("--apply asks on the terminal; run it yourself, in a terminal")
-    behind = plan(repo)
+    target, behind = plan(repo)
     if behind == 0:
         print(
             f"up to date: main is origin/main at {git(repo, 'rev-parse', '--short', 'HEAD').stdout.strip()}"
         )
         return 0
-    print(git(repo, "log", "--oneline", "HEAD..origin/main").stdout.rstrip())
-    print(git(repo, "diff", "--stat", "HEAD", "origin/main").stdout.rstrip())
+    print(git(repo, "log", "--oneline", f"HEAD..{target}", "--").stdout.rstrip())
+    print(git(repo, "diff", "--stat", "HEAD", target, "--").stdout.rstrip())
     if not args.apply:
         print(f"\n{behind} new commit(s). harness update --apply shows the diff and asks before the merge.")
         return 1
     if git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip():
         raise HarnessError(f"{repo} has changes to tracked files; commit or set them aside first")
-    show_diff(repo)
+    show_diff(repo, target)
     if not confirm(
-        f"harness update: merge {behind} commit(s) of origin/main and run harness install --apply?"
+        f"harness update: merge {behind} commit(s) of origin/main through {target} "
+        "and run harness install --apply?"
     ):
         print("harness update: nothing merged, nothing installed.")
         return 0
-    p = git(repo, "merge", "--ff-only", "--quiet", "origin/main")
+    p = git(repo, "merge", "--ff-only", "--quiet", target)
     if p.returncode:
         raise HarnessError(f"git merge --ff-only failed: {(p.stderr.strip().splitlines() or [''])[-1]}")
     if install(args):
@@ -152,26 +167,25 @@ def selftest():
         subprocess.run(command, cwd=cwd, check=True, capture_output=True, timeout=60)
 
     def attempt(
-        repo: pathlib.Path, *, apply: bool = False, answer: str = "n", tty: bool = True
+        repo: pathlib.Path,
+        *,
+        apply: bool = False,
+        answer: str = "n",
+        tty: bool = True,
+        before_answer: Callable[[], None] | None = None,
     ) -> tuple[int | str, bool]:
         """(exit status or the error text, whether install ran)."""
-        installed: list[argparse.Namespace] = []
 
         def ask(_question: str) -> str:
+            if before_answer is not None:
+                before_answer()
             return answer
-
-        def install_stub(a: argparse.Namespace) -> int:
-            installed.append(a)
-            return 0
-
-        def show_diff_stub(_repo: pathlib.Path) -> None:
-            return None
 
         with (
             mock.patch.object(sys.stdin, "isatty", lambda: tty),
             mock.patch("builtins.input", ask),
-            mock.patch(f"{__name__}.install", install_stub),
-            mock.patch(f"{__name__}.show_diff", show_diff_stub),
+            mock.patch(f"{__name__}.install", return_value=0) as install_stub,
+            mock.patch(f"{__name__}.show_diff"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             code: int | str
@@ -179,7 +193,7 @@ def selftest():
                 code = update(argparse.Namespace(apply=apply, profile=None, models=None), repo)
             except HarnessError as e:
                 code = str(e)
-        return code, bool(installed)
+        return code, install_stub.called
 
     with tempfile.TemporaryDirectory() as name, mock.patch.dict("os.environ", GIT):
         tmp = pathlib.Path(name)
@@ -205,19 +219,23 @@ def selftest():
             code == 0 and not installed and git(local, "rev-parse", "HEAD").stdout == head,
             "the answer no merges and installs nothing",
         )
-        code, installed = attempt(local, apply=True, answer="y")
+        reviewed = git(local, "rev-parse", UPDATE_REF).stdout
+
+        def advance_upstream() -> None:
+            commit(author, "three")
+            run("git", "fetch", "-q", "origin", cwd=local)
+
+        code, installed = attempt(local, apply=True, answer="y", before_answer=advance_upstream)
         check(
             code == 0
             and installed
-            and git(local, "rev-list", "--count", "HEAD..origin/main").stdout.strip() == "0",
-            "the answer y merges and installs",
+            and git(local, "rev-parse", "HEAD").stdout == reviewed
+            and git(local, "rev-parse", UPDATE_REF).stdout != reviewed,
+            "the answer y merges and installs the reviewed commit even if origin/main advances",
         )
         run("git", "checkout", "-q", "--detach", "HEAD", cwd=local)
         check("pinned" in str(attempt(local)[0]), "a pinned checkout stops")
         run("git", "switch", "-q", "main", cwd=local)
-        commit(author, "three")
-        (local / "other").write_text("x")
-        run("git", "add", "other", cwd=local)
-        run("git", "commit", "-q", "-m", "local", cwd=local)
+        run("git", "commit", "-q", "--allow-empty", "-m", "local", cwd=local)
         check("lacks" in str(attempt(local)[0]), "a checkout ahead of origin/main stops")
     return len(results), results.count(False)

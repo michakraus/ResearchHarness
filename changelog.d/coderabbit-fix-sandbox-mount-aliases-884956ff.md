@@ -1,0 +1,1 @@
+- **Reject overlapping writable bind aliases in `sandbox/jobbox`.** Refuse Linux bind sources whose resolved paths overlap under different sandbox mappings when either bind is writable, while preserving aligned overlays and pins.
