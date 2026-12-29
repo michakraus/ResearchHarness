@@ -4788,6 +4788,11 @@ LINK = R + "/probe-link-out"
 # until `--record` grants it to the session; a main checkout always asks.
 WT2 = R + "/.worktrees/Foo-other"
 EDITSCOPE = HOOKS + "edit-scope.py"
+EDITSCOPE_LINKS = {
+    WT + "/.githooks/linked": WT + "/src",
+    WT + "/hook-alias": WT + "/.githooks",
+    WT + "/.githooks/shared": WT2 + "/.githooks",
+}
 EDITSCOPE_CASES: list[tuple[bool, str, str | None, dict[str, str], str]] = [
     (False, "a", WT + "/.githooks/pre-commit", {}, "ask"),
     (False, "a", WT + "/.github/workflows/CI.yml", {}, "ask"),
@@ -4808,6 +4813,14 @@ EDITSCOPE_CASES: list[tuple[bool, str, str | None, dict[str, str], str]] = [
     (False, "", WT + "/.githooks/pre-commit", {}, "ask"),
     (False, "a", PKG + "/.githooks/pre-commit", {}, "ask"),
     (False, "a", None, {"notebook_path": WT2 + "/.github/workflows/n.ipynb"}, "ask"),
+    # A symlinked directory must preserve protection on either side and respect grant scope.
+    (False, "link", "../.githooks/linked/Foo.jl", {"cwd": WT + "/src"}, "ask"),
+    (False, "link", WT + "/hook-alias/pre-commit", {}, "ask"),
+    (True, "link", WT + "/.githooks/linked/Foo.jl", {}, "pass"),
+    (False, "link", WT + "/hook-alias/pre-commit", {}, "pass"),
+    (False, "link", WT + "/.githooks/shared/pre-commit", {}, "ask"),
+    (True, "link", WT + "/.githooks/shared/pre-commit", {}, "pass"),
+    (False, "link", WT2 + "/.githooks/pre-commit", {}, "ask"),
     # Fail closed before the edit; never block after it.
     (False, "a", ".githooks/pre-push", {}, "ask"),
     (True, "a", ".githooks/pre-push", {}, "pass"),
@@ -8974,6 +8987,16 @@ def token_cases(report: Callable[..., None]) -> None:
         )
 
 
+def edit_scope_links() -> None:
+    """Create directory symlinks for the edit approval cases."""
+    for link, destination in EDITSCOPE_LINKS.items():
+        dest = pathlib.Path(destination)
+        dest.mkdir(parents=True, exist_ok=True)
+        alias = pathlib.Path(link)
+        alias.parent.mkdir(parents=True, exist_ok=True)
+        alias.symlink_to(dest, target_is_directory=True)
+
+
 def payload_cases():
     """The other hooks on their payloads."""
     wrong = 0
@@ -8982,6 +9005,7 @@ def payload_cases():
     grants = pathlib.Path(HOME, ".claude", "logs", "edit-scope.jsonl")
     grants.parent.mkdir(parents=True, exist_ok=True)
     grants.write_text("not json\n", encoding="utf-8")
+    edit_scope_links()
     for record, session, path, fields, expected in EDITSCOPE_CASES:
         tool_input = {"file_path": path} if path is not None else {}
         tool_input.update({k: v for k, v in fields.items() if k != "cwd"})

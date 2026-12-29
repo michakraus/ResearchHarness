@@ -1,0 +1,1 @@
+- **Protect both requested and resolved paths in the edit-scope hook.** Symlinks into or across worktree boundaries can no longer bypass approval for hooks and workflows or share session grants across different worktrees.
