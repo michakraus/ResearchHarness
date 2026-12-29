@@ -242,8 +242,9 @@ it spawns a new builder instead (*Spawned after a critic round*). Each input is 
   changes or makes false. Commit, and return with `Verdict: ready for critic` again.
   **A critic's *Fix* is a suggestion, not the fix.** A fix that adds an exit, a stop, a guard or a
   status changes the result on inputs that no reproducer names. Before you commit one, read the
-  section of `~/.claude/skills/build-part/edges.md` for the part's kind, and test the new rule on
-  each edge class that it can reach. Example: a stop on two merits equal to `φ(0)` returns
+  checklist for the part's kind under `~/.claude/skills/build-part/edges/` (indexed in
+  `~/.claude/skills/build-part/edges.md`), and test the new rule on each edge class that it can
+  reach. Example: a stop on two merits equal to `φ(0)` returns
   *stalled* on a merit that decreases at a smaller step.
 - **An other defect that your branch causes is fixed, not recorded** (`~/.claude/rules/known-issues.md`).
   It is branch-caused when it is absent on `origin/main` and a line that your branch adds or changes

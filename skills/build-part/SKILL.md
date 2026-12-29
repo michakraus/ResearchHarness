@@ -163,7 +163,7 @@ For a `SPANS`, move each file of the other repository out of the part's *Files* 
 your own after the merge, name that step in the part, and run the gate again. A section key it prints as
 `unresolved` matches no heading: read that section by hand for the labels. Where a label is
 missing, spawn the `advisor`:
-write the missing heading for this part, from its sections and
+write the missing heading for this part, from its sections and the kind's checklist indexed in
 `~/.claude/skills/build-part/edges.md`. Then go on as *A question inside the loop goes to the
 advisor* says: **Parks: no** writes the heading into the section, marked
 `(advisor, <date>, <confidence>)`, commits the task file, and starts the loop; **Parks: yes** sets
@@ -530,28 +530,34 @@ round starts.
 
 **6 · After the loop, record what it measured**, in the part's section, one line each: the rounds
 to the end, each advisor decision, and each arbitrator ruling with its trigger, its move and the
-cause that dominated. For each *found late* defect whose class is not in
-`~/.claude/skills/build-part/edges.md`, write one line for the section of the part's kind, with
-the part that found it and each package named by its role, as the tree instructions name it.
+cause that dominated. For each *found late* defect whose class is not in the kind's checklist
+under `~/.claude/skills/build-part/edges/` (indexed in `~/.claude/skills/build-part/edges.md`),
+write a short `[XX-NN]` trigger line for `skills/build-part/edges/<kind>.md` and the full entry
+with the same `**[XX-NN]**` ID, the part that found it, and each package named by its role (as the
+tree instructions name it) for `skills/build-part/edges/<kind>-evidence.md`.
 
-The lines go to the harness through a pull request of their own. Edit neither the installed copy
+The entries go to the harness through a pull request of their own. Edit neither the installed copy
 nor the main checkout `~/Research/Harness`: the harness takes a change only through a branch, and
 an uncommitted edit in its main checkout blocks the user's `harness update --apply`.
 
 1. Run `cd ~/Research/Harness` as a Bash call of its own, then call `EnterWorktree` with the
    branch `edges/<slug>` as `name`, the slug from the classes.
-2. In the worktree, add the lines to `skills/build-part/edges.md`, and add the changelog fragment
-   that `changelog.d/README.md` names for the branch.
-3. Run `python-branch-verifier` on the branch. On `clear to open`, commit `edges.md`, the
-   fragment and each path that the verifier returns, and push the branch. Open the pull request
-   with `gh pr create -R <owner>/<repo> --title '<title>' --body-file <file>`, the repository from
+2. In the worktree, add each short `[XX-NN]` line to `skills/build-part/edges/<kind>.md` (keeping
+   the checklist at or below 8,192 bytes) and the matching full `**[XX-NN]**` entry to
+   `skills/build-part/edges/<kind>-evidence.md`, and add the changelog fragment that
+   `changelog.d/README.md` names for the branch.
+3. Run `python-branch-verifier` on the branch. On `clear to open`, commit the edited
+   `skills/build-part/edges/` files, the fragment and each path that the verifier returns, and push
+   the branch. Open the pull request with
+   `gh pr create -R <owner>/<repo> --title '<title>' --body-file <file>`, the repository from
    `git remote get-url origin`, and the verifier's block in its body. Never merge it: the user
-   merges it, and the user's `harness update --apply` installs the lines.
+   merges it, and the user's `harness update --apply` installs the entries.
 4. Call `ExitWorktree` with `keep`, and write the pull request's URL into the part's section.
 
-When you cannot open the pull request, put each line into the part's section and into your
-report for the user, with the name of its section of `edges.md`. You cannot open it when you work
-in a worktree already, when an agent that you spawned still runs, or when a step above fails.
+When you cannot open the pull request, put each checklist line and evidence entry into the part's
+section and into your report for the user, with its `edges/<kind>.md` and
+`edges/<kind>-evidence.md` file names from `edges.md`. You cannot open it when you work in a
+worktree already, when an agent that you spawned still runs, or when a step above fails.
 
 **7 · After the finish, mark the pull request ready, file follow-up issues, queue follow-up PRs, and
 answer CodeRabbit.**

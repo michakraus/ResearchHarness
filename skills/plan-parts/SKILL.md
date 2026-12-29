@@ -222,8 +222,9 @@ stays scannable, and a done-condition that fits in a cell is usually too weak.
    that set. **A numerical clause states its range**: the range of magnitudes at which it holds, in
    each precision, taken from an application or from the tests of the package. "Avoids overflow"
    with no range gives the critics a new input in every round.
-2. **Decided at the edges** — what the code does at each edge the part reaches, from the list for
-   its kind in `~/.claude/skills/build-part/edges.md`: for a numerical method `NaN` and `Inf`,
+2. **Decided at the edges** — what the code does at each edge the part reaches, from the checklist
+   for its kind under `~/.claude/skills/build-part/edges/` (indexed in
+   `~/.claude/skills/build-part/edges.md`): for a numerical method `NaN` and `Inf`,
    a zero input, an empty or one-element case, a zero-width interval, both ends of the clause's
    range, the other precision, a device array. Every part whose code takes numbers also
    decides the first two classes of *Every part whose code takes numbers* there: non-concrete element

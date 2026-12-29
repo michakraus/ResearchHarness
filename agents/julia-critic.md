@@ -128,8 +128,10 @@ Judge `cd <worktree> && git diff origin/main...HEAD`.
    unit runs longer than 600 s cold, the command sets `MUTATE_TIME_LIMIT=<seconds>`. Run no
    generated sweep of the whole diff.
 4. **Probe adversarially, and broadly: this is the one broad search of the loop.** Probe every
-   edge of `~/.claude/skills/build-part/edges.md` for the part's kind that its section does not
-   decide, then inputs the builder did not try, in each clause's domain first, then beyond it:
+   edge in the checklist for the part's kind under `~/.claude/skills/build-part/edges/` (indexed in
+   `~/.claude/skills/build-part/edges.md`) that its section does not decide, searching the paired
+   evidence file when needed, then inputs the builder did not try, in each clause's domain first,
+   then beyond it:
    *Hostile inputs* in `evidence.md`, the other precision, an empty or a one-element case, an edge
    of a grid, a device array under `allowscalar(false)` where the part claims device support.
 5. **Sweep every line that the diff adds or changes in `src/`.** Step 4 probes by clause; this step

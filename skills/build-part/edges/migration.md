@@ -1,0 +1,104 @@
+# A migration of tests or of text
+
+Short triggers; search `migration-evidence.md` by ID for full mechanisms and remedies.
+
+- [MG-01] `@docs` renders moved symbol; link to owner manual
+- [MG-02] `[compat]` bump adds unresolved `@ref` via `@docs`/`@autodocs`
+- [MG-03] Spec grep misses code literals, reordered words, or wraps
+- [MG-04] Doctests in manual pages, not only docstrings
+- [MG-05] API works on new Julia, fails floor (`eps(ComplexF32)` on 1.12)
+- [MG-06] New `test/Project.toml` writes unignored `test/Manifest.toml`
+- [MG-07] Renamed file leaves old name in `src/`/`ext/`/`scripts/` comments
+- [MG-08] Relative path breaks after doc moves depth; check `test -e`
+- [MG-09] Path-only removal grep misses bare filenames or nested pages
+- [MG-10] `CHANGELOG` entry overclaims change or rewrites old entry
+- [MG-11] Migrating entry already marked closed or withdrawn
+- [MG-12] Migrated entry exceeds target one-sentence field limit
+- [MG-13] Generated `.gitignore` copy (`docs/src/releasenotes.md`)
+- [MG-14] Stale copy of source under `.worktrees/` or `.claude/worktrees/`
+- [MG-15] Local path (`Tasks/…`) left inside moved public prose
+- [MG-16] Plan-wide rule rewrites existing `[compat]` on `origin/main`
+- [MG-17] Removed narrower `test/`/`docs/` bound resolves different floor
+- [MG-18] Floor raise needs sibling release in later gate (resolve cycle)
+- [MG-19] Floor raise passes registered `julia` range of `test/` floor
+- [MG-20] Test cut by local share still exceeds slowest CI runner budget
+- [MG-21] Floor raise hits timing failure on CI `min` (Aqua 30 s limit)
+- [MG-22] Code removal leaves orphaned helpers; check `git grep -w`
+- [MG-23] Name-grep removal misses prose citing removed feature via `@cite`
+- [MG-24] Removing route drops real-server test covered only in-process
+- [MG-25] *Tests catch* names check outside mutant's domain (`test/` vs `src/`)
+- [MG-26] Floor raise hits LLVM crash on other arch (`x86_64` vs `aarch64`)
+- [MG-27] Floor raise leaves earlier `[Unreleased]` bullet with old floor
+- [MG-28] Floor raise invalidates `upstream` `KNOWN_ISSUES.md` entry
+- [MG-29] Shrunk exception list leaves stale counts in templates/messages
+- [MG-30] Rebase carries `main` hunk into moved file with broken `include`
+- [MG-31] Earlier `[Unreleased]` bullet quotes superseded time or count
+- [MG-32] "Added lines only" conflicts with fixing stale `[Unreleased]`
+- [MG-33] Case-sensitive grep misses lowercase org/name in hostnames
+- [MG-34] Rewritten line drops sole definition of term used later
+- [MG-35] Removed user-warning instruction still lives in another repo
+- [MG-36] Sister page carries same outdated instruction; grep all *Files*
+- [MG-37] Tool history claim written from memory; verify release notes
+- [MG-38] Move changelog says "only X" while adding headings or links
+- [MG-39] Table column mixes two counting rules across rows
+- [MG-40] Page describes subcommand from help, omitting skips/writes/deletes
+- [MG-41] Security page overclaims sandbox, omitting excluded cmds/redirects
+- [MG-42] Setup block uses relative checkout path, failing from other cwd
+- [MG-43] Clause expects framework feature dropped by layout (`home`)
+- [MG-44] Check skips page lacking `<main>` container silently; fail empty
+- [MG-45] Component map written from main use omits secondary references
+- [MG-46] Layout size bound unachievable on largest graph; measure first
+- [MG-47] Graph edge label nearer wrong edge; verify edge passes through
+- [MG-48] Reworded upstream error breaks consumer `@test_throws` match
+- [MG-49] Nested `@testset` mutates outer loop fixture, making tests vacuous
+- [MG-50] New `KNOWN_ISSUES.md` entry copies legacy format vs `### K<n>`
+- [MG-51] New `KNOWN_ISSUES.md` ID collides with `origin/main` or open PR
+- [MG-52] New `KNOWN_ISSUES.md` ID reuses deleted historical ID
+- [MG-53] Dispatch comment written from critic prose instead of method table
+- [MG-54] Rewritten comment removes history but leaves stale second clause
+- [MG-55] Test file header claims no callers after part adds first caller
+- [MG-56] Moved table cites first-written version, not last re-measured one
+- [MG-57] Verbatim-moved block keeps broken "table above"/"section below"
+- [MG-58] Decided docstring convention skipped by code-only checks; test it
+- [MG-59] Mutant killed by `UndefVarError` instead of intended defect
+- [MG-60] Mutant harness reports killed when unmutated baseline already fails
+- [MG-61] Constant relative tolerance (`1e-9·n`) ignores actual error scale
+- [MG-62] Moved `Float32` test keeps absolute must-fail below pass bound
+- [MG-63] Rename grep over `src/ test/ docs/ scripts/` misses `README.md`
+- [MG-64] Type-promotion test uses matching types; add mixed-type pair
+- [MG-65] Prose count ("runs three testsets") stale after deleting member
+- [MG-66] Decided bound uses absolute tol for evidence in relative metric
+- [MG-67] Moved testset inside seeded `for T` loop shifts RNG stream
+- [MG-68] Test helper copies numeric constant instead of options argument
+- [MG-69] Boundary error inside window masks PDE term mutant; narrow window
+- [MG-70] Manual bare `@ref` to unexported symbol fails `makedocs`
+- [MG-71] `@autodocs` page exceeds 200 KiB `size_threshold`; split by layer
+- [MG-72] Testset label claims stronger property than assertions verify
+- [MG-73] `KNOWN_ISSUES.md` blames branch for budget without paired cold run
+- [MG-74] Post-PASS fix above release commit breaks release tip checks
+- [MG-75] Part *Files* excludes doc page counting items branch invalidates
+- [MG-76] Docstring `@extref` without `DocumenterInterLinks` fails build
+- [MG-77] Included `.md` under `docs/src/` builds orphan HTML w/o `pagesonly`
+- [MG-78] Text fix generalises verified claim to unchecked neighbours
+- [MG-79] Script asserts training loss with extra term while clause stayed flat
+- [MG-80] Named mutant test fails on clean code too; add positive contrast
+- [MG-81] Output-series test checks length/type only; recompute values
+- [MG-82] In-place `f!(out, ...)` checks return only; assert `=== out`
+- [MG-83] Loose allocation ceiling admits forbidden temporary array
+- [MG-84] Formula constant factor tested only at `1` lets drop survive
+- [MG-85] Feature summary in `README`/docs index outside *Files* stale
+- [MG-86] Quoted table number checked whole-page passes in wrong row
+- [MG-87] Results-table check iterates listed cells, skipping unlisted ones
+- [MG-88] Docstring in test helper after `import SymPyPythonCall` costs 48 s
+- [MG-89] Branch verifier rewrites spec-decided verbatim phrase
+- [MG-90] Comment/docstring line change shifts `file:line` citations below
+- [MG-91] Formal instance in parallel setting misread as full source theorem
+- [MG-92] macOS `libmalloc` >2 MiB reuse inflates `@allocated`; keep `<=2 MiB`
+- [MG-93] `min_allocated` test spikes only early/interior or omits `; kw...`
+- [MG-94] Positive control using `@views` elides to `0` B on Julia 1.14+
+- [MG-95] Stateful solver/integrator measured across warm calls w/o reset
+- [MG-96] Unescaped allocation elides on Julia 1.13; use `Ref`/`donotdelete`
+- [MG-97] `min_allocated` test never makes final call `n+1` sole clean run
+- [MG-98] Migration census stale after concurrent `origin/main` merges
+- [MG-99] Process rule duplicated across passages drifts on single edit
+- [MG-100] Rule phrase check omits condition or verb, letting swap pass

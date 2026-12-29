@@ -1,0 +1,60 @@
+# A type or an interface
+
+Short triggers for round-1 probing and planning. Search `type-or-interface-evidence.md` by ID for
+full mechanisms and remedies.
+
+- [TI-01] Argument of another integer type (`Int32`) where code widened `Int`
+- [TI-02] View sharing mutable cache with wrapped object run twice leaks prior state
+- [TI-03] Call clears state before validating later argument, losing state on throw
+- [TI-04] Concrete storage type passed via `Type{<:X{T}}` silently ignored by method
+- [TI-05] Forwarded keyword tested only at default lets drop mutant survive on returned field
+- [TI-06] Guarantee stated for inner method broken by wrapping entry point's defaults (`mode="w"`)
+- [TI-07] Occupied-target check ignores secondary markers (attribute, lock file, key)
+- [TI-08] Every structured leaf of container (skew-symmetric, triangular, symmetric)
+- [TI-09] Validity check wider than arithmetic (`applicable(length, "ab")`, `Complex <: Number`)
+- [TI-10] Device array under `allowscalar(false)`
+- [TI-11] `JLArray` failure/pass misread as Metal support for `lu!`/`ldiv!`; test Metal vs host ref
+- [TI-12] Device precision (`Float32`-only Metal, no `qr`/`svd`); query `supports_float64`
+- [TI-13] Off-by-default `Bool` field in kernel struct breaks device compiler; use type parameter
+- [TI-14] Mutable static array (`MVector`/`MMatrix`) iterate allocates on heap; restrict to `SVector`
+- [TI-15] Non-`isbits` eltype (`BigFloat`) fails `setindex!` on `MMatrix` kernel path
+- [TI-16] Result array backend matches input device (`zero(Y)`), not only that it runs
+- [TI-17] Deleted dependency method falls back to generic returning wrong shape
+- [TI-18] Default accessor on supertype fails on one of the package's own subtypes
+- [TI-19] Structured-leaf cotangent and mixed-precision cotangent in AD hook
+- [TI-20] Pullback seeded with other float type (`Float64` seed on `Float32` network)
+- [TI-21] Device test checked only against same-code host twin or mutating all blocks at once
+- [TI-22] New non-allocating call in constructor blocks caller inlining, raising allocations
+- [TI-23] Plug-in loaded by path missing required member or calling `sys.exit` at import
+- [TI-24] Plug-in member checked for presence only, not required type (e.g. `str` vs `list`/`None`)
+- [TI-25] Stencil length `(2w+1)^D` overflows `Int` (`typemax(Int)` reports 1); use checked ops
+- [TI-26] Mixed `CartesianIndex`/`Tuple`/`Integer` `Vararg` `getindex` admitted then rejected
+- [TI-27] Unspecialised `rhs::Base.Callable` parameter allocates via runtime dispatch; use `::F`
+- [TI-28] Preallocating result with `similar(operand, …)` pins operand eltype on mixed precisions
+- [TI-29] Restoring `allowscalar` copies task-local value into process-wide default
+- [TI-30] Host `Matrix` mixed into `JLArray` broadcast passes value test; assert result backend
+- [TI-31] `NamedTuple` parameter set read by position instead of name fails when reordered
+- [TI-32] Helper definition between docstring and target attaches docstring to helper, breaking `@ref`
+- [TI-33] Field rename updates one type in family while sibling type keeps old field name
+- [TI-34] Indexing one sample per step in Zygote batch allocates O(k²); map `eachcol`, test 2 sizes
+- [TI-35] Cost premise times generated-function build instead of first compiled call
+- [TI-36] Allocation reading on state-rebuilding entry fluctuates in buckets; take min across calls
+- [TI-37] Name lookup reads view that omits a type field (`harness get develop`)
+- [TI-38] Constructor stores mutable caller argument while compiled trace freezes initial values
+- [TI-39] Untyped keyword passes length guard then fails in `new` with `TypeError`
+- [TI-40] Shared size guard behind shape-dispatched methods throws `MethodError` on mixed shapes
+- [TI-41] Value guard without shape check lets broadcasting shapes (`n×1`, vector, scalar) pass
+- [TI-42] `i isa Integer && i ≥ 1` admits `Bool` (`true`); decide and test `true`
+- [TI-43] Collection-of-pairs guard skips container type and pair length (`[(1,)]`, `((1,2),)`)
+- [TI-44] Entry ordering tested only within one item lets global reordering survive
+- [TI-45] Test fixture defining symbols in `Main` pollutes later test files in shared process
+- [TI-46] Report names importing module instead of defining owner (`parentmodule(f)`)
+- [TI-47] Comprehension/closure capturing reassigned loop variable boxes as `Core.Box` (`Any`)
+- [TI-48] Makie recipe positional arg replaced with different concrete type throws `MethodError`
+- [TI-49] Result eltype predicted for abstract `T` (`Any`, `Real`, `Integer`) fails; check `isconcretetype`
+- [TI-50] `Base.return_types` with `Type{T}` loses inference on Julia 1.14+; use `Core.Typeof(T)`
+- [TI-51] Dependency constructor builds type parameter from runtime value, widening return to `Any`
+- [TI-52] Keyword guard `x == DEFAULT || throw(...)` raises `TypeError` on `missing`; use `isequal`
+- [TI-53] GC during `@allocated` measurement causes CI flake; guard warm call with `GC.enable(false)`
+- [TI-54] Allocation ratio `b_shared / b_fresh` double-counts moved solver state; assert `b_buffers` too
+- [TI-55] `merge(work, (; solver))` with small `Union` widens `NamedTuple`; use union-splitting barrier

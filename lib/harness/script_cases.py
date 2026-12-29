@@ -44,6 +44,10 @@ runs them.
 - One rule per topic across the instruction files: `one_rule(read)` checks that each required
   phrase stands in its file and no conflicting passage appears, and each control that restores a
   banned passage or drops a required phrase is a problem.
+- The edge catalogue: `skills/build-part/edges.md` and every per-kind checklist under
+  `skills/build-part/edges/` are at most 8,192 UTF-8 bytes, every indexed pair exists with no
+  orphan files, every bullet carries a unique kind-prefixed ID, checklist and evidence IDs match
+  1-to-1, and `*-evidence.md` files may exceed 8,192 bytes.
 - The builder's text: no Markdown file below agents/, skills/ and instructions/ names
   `.scratch/builder/`, and none says in a "which owns" clause that `changelog-scribe` owns
   `CHANGELOG.md`.
@@ -1383,6 +1387,14 @@ ARBITRATOR = "agents/arbitrator.md"
 ADVISOR = "agents/advisor.md"
 PLAN_PARTS = "skills/plan-parts/SKILL.md"
 EDGE_CATALOGUE = "skills/build-part/edges.md"
+EDGE_LIST_LIMIT = 8192
+EDGE_KINDS_HEADING = "## Kinds of part"
+EDGE_INDEX_ROW = re.compile(
+    r"^\|\s*[^|]+\|\s*`([A-Z]{2})`\s*\|\s*`(edges/[a-z0-9-]+\.md)`\s*\|\s*"
+    r"`(edges/[a-z0-9-]+-evidence\.md)`\s*\|$"
+)
+EDGE_CHECKLIST_BULLET = re.compile(r"^- \[([A-Z]{2})-(\d{2,3})\] \S")
+EDGE_EVIDENCE_BULLET = re.compile(r"^- \*\*\[([A-Z]{2})-(\d{2,3})\]\*\* \S")
 EVIDENCE_RULES = "skills/build-part/evidence.md"
 WHOLE = "the file"
 HEAD = "the head"
@@ -2063,6 +2075,346 @@ def builder_text_fixture(check: Callable[[object, str], None], tmp: pathlib.Path
         got == want,
         f"the fixture's three problems, and none outside agents/, skills/, instructions/ -> {got}",
     )
+
+
+def _edge_index_rows(text: str) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Parse the `## Kinds of part` table of `skills/build-part/edges.md` into
+    `(prefix, checklist_rel, evidence_rel)` rows and any structural problems."""
+    section = text.partition(f"\n{EDGE_KINDS_HEADING}\n")[2].partition("\n## ")[0]
+    if not section.strip():
+        return [], [f"{EDGE_CATALOGUE}: missing {EDGE_KINDS_HEADING} section"]
+    rows: list[tuple[str, str, str]] = []
+    problems: list[str] = []
+    seen_prefixes: set[str] = set()
+    seen_paths: set[str] = set()
+    table_lines = [line.strip() for line in section.splitlines() if line.strip().startswith("|")]
+    for line in table_lines[2:]:
+        m = EDGE_INDEX_ROW.match(line)
+        if m is None:
+            problems.append(f"{EDGE_CATALOGUE}: malformed index row {line!r}")
+            continue
+        prefix, checklist_rel, evidence_rel = m.group(1), m.group(2), m.group(3)
+        expected_ev = f"{checklist_rel.removesuffix('.md')}-evidence.md"
+        if evidence_rel != expected_ev:
+            problems.append(
+                f"{EDGE_CATALOGUE}: {checklist_rel} pairs with {evidence_rel}, expected {expected_ev}"
+            )
+        if prefix in seen_prefixes:
+            problems.append(f"{EDGE_CATALOGUE}: duplicate prefix {prefix}")
+        if checklist_rel in seen_paths or evidence_rel in seen_paths:
+            problems.append(f"{EDGE_CATALOGUE}: duplicate path in row for {prefix}")
+        seen_prefixes.add(prefix)
+        seen_paths.update((checklist_rel, evidence_rel))
+        rows.append((prefix, checklist_rel, evidence_rel))
+    if not rows:
+        problems.append(f"{EDGE_CATALOGUE}: {EDGE_KINDS_HEADING} lists no kinds")
+    return rows, problems
+
+
+def _edge_bullets(text: str, rel: str, prefix: str, pattern: re.Pattern[str]) -> tuple[list[str], list[str]]:
+    """Extract ordered entry IDs from top-level bullets in `text`, reporting missing IDs, wrong
+    prefixes, duplicate IDs, and empty files."""
+    ids: list[str] = []
+    seen: set[str] = set()
+    problems: list[str] = []
+    bullet_count = 0
+    for line in text.splitlines():
+        if not line.startswith("- "):
+            continue
+        bullet_count += 1
+        m = pattern.match(line)
+        if m is None:
+            problems.append(f"{rel}: bullet lacks valid {prefix}-NN ID: {line[:60]!r}")
+            continue
+        bullet_prefix, number = m.group(1), m.group(2)
+        entry_id = f"{bullet_prefix}-{number}"
+        if bullet_prefix != prefix:
+            problems.append(f"{rel}: bullet ID {entry_id} has wrong prefix (expected {prefix})")
+            continue
+        if entry_id in seen:
+            problems.append(f"{rel}: duplicate ID {entry_id}")
+            continue
+        seen.add(entry_id)
+        ids.append(entry_id)
+    if bullet_count == 0:
+        problems.append(f"{rel}: has zero entries")
+    return ids, problems
+
+
+def _read_edge_file(path: pathlib.Path, rel: str, *, enforce_limit: bool) -> tuple[str | None, list[str]]:
+    """Read an edge catalogue file as UTF-8 bytes, checking existence, optional byte-size cap, and
+    UTF-8 validity."""
+    if not path.is_file():
+        return None, [f"{rel}: missing file"]
+    raw = path.read_bytes()
+    problems: list[str] = []
+    if enforce_limit and len(raw) > EDGE_LIST_LIMIT:
+        problems.append(f"{rel}: {len(raw)} bytes exceeds {EDGE_LIST_LIMIT}")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        problems.append(f"{rel}: invalid UTF-8 ({exc})")
+        return None, problems
+    return text, problems
+
+
+def _edge_pair_problems(
+    base_dir: pathlib.Path, prefix: str, checklist_rel: str, evidence_rel: str
+) -> list[str]:
+    """Validate one checklist/evidence pair under `skills/build-part/`."""
+    c_text, c_probs = _read_edge_file(base_dir / checklist_rel, checklist_rel, enforce_limit=True)
+    e_text, e_probs = _read_edge_file(base_dir / evidence_rel, evidence_rel, enforce_limit=False)
+    problems = [*c_probs, *e_probs]
+    c_ids: list[str] = []
+    e_ids: list[str] = []
+    if c_text is not None:
+        c_ids, b_probs = _edge_bullets(c_text, checklist_rel, prefix, EDGE_CHECKLIST_BULLET)
+        problems.extend(b_probs)
+    if e_text is not None:
+        e_ids, b_probs = _edge_bullets(e_text, evidence_rel, prefix, EDGE_EVIDENCE_BULLET)
+        problems.extend(b_probs)
+    if c_text is not None and e_text is not None:
+        only_c = sorted(set(c_ids) - set(e_ids))
+        only_e = sorted(set(e_ids) - set(c_ids))
+        if only_c:
+            problems.append(f"{checklist_rel}: IDs missing from {evidence_rel}: {only_c}")
+        if only_e:
+            problems.append(f"{evidence_rel}: IDs missing from {checklist_rel}: {only_e}")
+        if not only_c and not only_e and c_ids != e_ids:
+            problems.append(f"{checklist_rel}: ID order differs from {evidence_rel}")
+    return problems
+
+
+def edge_catalogue(root: pathlib.Path) -> list[str]:
+    """Validate the split edge catalogue under `root`: UTF-8 byte cap on `edges.md` and every
+    checklist, complete index-to-file pairing with no orphan files under `skills/build-part/edges/`,
+    per-bullet kind-prefixed IDs, and 1-to-1 checklist/evidence ID parity."""
+    index_text, problems = _read_edge_file(root / EDGE_CATALOGUE, EDGE_CATALOGUE, enforce_limit=True)
+    if index_text is None:
+        return problems
+    rows, idx_probs = _edge_index_rows(index_text)
+    problems.extend(idx_probs)
+    base_dir = root / "skills" / "build-part"
+    edges_dir = base_dir / "edges"
+    if not edges_dir.is_dir():
+        problems.append("skills/build-part/edges: missing directory")
+        return problems
+    indexed = {rel for _, c_rel, e_rel in rows for rel in (c_rel, e_rel)}
+    for entry in sorted(edges_dir.iterdir()):
+        rel = f"edges/{entry.name}"
+        if not entry.is_file() or rel not in indexed:
+            problems.append(f"skills/build-part/{rel}: unlisted orphan in edges/")
+    for prefix, checklist_rel, evidence_rel in rows:
+        problems.extend(_edge_pair_problems(base_dir, prefix, checklist_rel, evidence_rel))
+    return problems
+
+
+def _write_edge_fixture(
+    root: pathlib.Path,
+    *,
+    index_text: str | None = None,
+    checklist_text: str | None = None,
+    evidence_text: str | None = None,
+) -> None:
+    """Write a minimal valid split edge catalogue fixture under `root`."""
+    base = root / "skills" / "build-part"
+    edges = base / "edges"
+    edges.mkdir(parents=True, exist_ok=True)
+    default_index = (
+        "# The edge catalogue\n\n"
+        f"{EDGE_KINDS_HEADING}\n\n"
+        "| kind of part | prefix | checklist | evidence |\n"
+        "|:--|:--|:--|:--|\n"
+        "| Sample kind | `SM` | `edges/sample.md` | `edges/sample-evidence.md` |\n"
+    )
+    (base / "edges.md").write_text(default_index if index_text is None else index_text, encoding="utf-8")
+    if checklist_text is not None:
+        (edges / "sample.md").write_text(checklist_text, encoding="utf-8")
+    else:
+        (edges / "sample.md").write_text("# Sample\n\n- [SM-01] first edge\n", encoding="utf-8")
+    if evidence_text is not None:
+        (edges / "sample-evidence.md").write_text(evidence_text, encoding="utf-8")
+    else:
+        (edges / "sample-evidence.md").write_text(
+            "# Sample — evidence\n\n- **[SM-01]** first edge detail\n", encoding="utf-8"
+        )
+
+
+def _pad_to_bytes(base: str, target_bytes: int, fill: str = "a") -> str:
+    """Pad `base` with `fill` characters (and trailing ASCII if needed) to `target_bytes` UTF-8 bytes."""
+    fill_len = len(fill.encode("utf-8"))
+    remaining = target_bytes - len(base.encode("utf-8")) - 1
+    count, rem = divmod(remaining, fill_len)
+    return f"{base}{fill * count}{'x' * rem}\n"
+
+
+def _edge_catalogue_size_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """Boundary byte-size cases for `edge_catalogue`."""
+    base_idx = (
+        "# The edge catalogue\n\n"
+        f"{EDGE_KINDS_HEADING}\n\n"
+        "| kind of part | prefix | checklist | evidence |\n"
+        "|:--|:--|:--|:--|\n"
+        "| Sample kind | `SM` | `edges/sample.md` | `edges/sample-evidence.md` |\n\n"
+    )
+    base_cl = "# Sample\n\n- [SM-01] "
+    utf8_idx = _pad_to_bytes(base_idx, EDGE_LIST_LIMIT + 1, "—")
+    utf8_cl_ok = _pad_to_bytes(base_cl, EDGE_LIST_LIMIT, "—")
+    utf8_cl_bad = _pad_to_bytes(base_cl, EDGE_LIST_LIMIT + 1, "—")
+    check(
+        len(utf8_cl_bad) <= EDGE_LIST_LIMIT and len(utf8_cl_bad.encode("utf-8")) == EDGE_LIST_LIMIT + 1,
+        "utf-8 checklist fixture has <= 8192 chars and 8193 bytes",
+    )
+    for name, idx, cl, ev, expect_ok in (
+        ("index-8192", _pad_to_bytes(base_idx, EDGE_LIST_LIMIT), None, None, True),
+        ("index-8193", _pad_to_bytes(base_idx, EDGE_LIST_LIMIT + 1), None, None, False),
+        ("index-utf8-8193", utf8_idx, None, None, False),
+        ("checklist-8192", None, _pad_to_bytes(base_cl, EDGE_LIST_LIMIT), None, True),
+        ("checklist-8193", None, _pad_to_bytes(base_cl, EDGE_LIST_LIMIT + 1), None, False),
+        ("checklist-utf8-8192", None, utf8_cl_ok, None, True),
+        ("checklist-utf8-8193", None, utf8_cl_bad, None, False),
+        ("evidence-20000", None, None, _pad_to_bytes("# Sample\n\n- **[SM-01]** ", 20000), True),
+    ):
+        case_root = tmp / name
+        _write_edge_fixture(case_root, index_text=idx, checklist_text=cl, evidence_text=ev)
+        probs = edge_catalogue(case_root)
+        if expect_ok:
+            check(not probs, f"edge_catalogue {name} passes -> {probs or 'holds'}")
+        else:
+            check(
+                any(f"exceeds {EDGE_LIST_LIMIT}" in p for p in probs),
+                f"edge_catalogue {name} reports exceeds {EDGE_LIST_LIMIT} -> {probs}",
+            )
+
+
+def _edge_catalogue_structure_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """Structural and ID-parity cases for `edge_catalogue`."""
+    # Missing evidence file
+    r_miss_ev = tmp / "miss-ev"
+    _write_edge_fixture(r_miss_ev)
+    (r_miss_ev / "skills" / "build-part" / "edges" / "sample-evidence.md").unlink()
+    probs = edge_catalogue(r_miss_ev)
+    check(any("missing file" in p for p in probs), f"missing evidence file fails -> {probs}")
+
+    # Missing checklist file
+    r_miss_cl = tmp / "miss-cl"
+    _write_edge_fixture(r_miss_cl)
+    (r_miss_cl / "skills" / "build-part" / "edges" / "sample.md").unlink()
+    probs = edge_catalogue(r_miss_cl)
+    check(any("missing file" in p for p in probs), f"missing checklist file fails -> {probs}")
+
+    # Unlisted orphan file
+    r_orphan = tmp / "orphan"
+    _write_edge_fixture(r_orphan)
+    (r_orphan / "skills" / "build-part" / "edges" / "stray.md").write_text("# Stray\n", encoding="utf-8")
+    probs = edge_catalogue(r_orphan)
+    check(any("orphan" in p for p in probs), f"unlisted orphan file fails -> {probs}")
+
+    # Bullet ID, prefix, duplicate, empty, parity, and order defects
+    defect_cases = (
+        ("unid-checklist", "# S\n\n- plain bullet\n", None, "lacks valid"),
+        ("unid-evidence", None, "# S\n\n- plain evidence\n", "lacks valid"),
+        ("wrong-prefix-cl", "# S\n\n- [ZZ-01] wrong\n", None, "wrong prefix"),
+        ("wrong-prefix-ev", None, "# S\n\n- **[ZZ-01]** wrong\n", "wrong prefix"),
+        ("dup-cl", "# S\n\n- [SM-01] a\n- [SM-01] b\n", None, "duplicate ID"),
+        ("dup-ev", None, "# S\n\n- **[SM-01]** a\n- **[SM-01]** b\n", "duplicate ID"),
+        ("empty-cl", "# S\n", None, "zero entries"),
+        ("empty-ev", None, "# S\n", "zero entries"),
+        (
+            "only-in-cl",
+            "# S\n\n- [SM-01] a\n- [SM-02] b\n",
+            "# S\n\n- **[SM-01]** a\n",
+            "missing from",
+        ),
+        (
+            "only-in-ev",
+            "# S\n\n- [SM-01] a\n",
+            "# S\n\n- **[SM-01]** a\n- **[SM-02]** b\n",
+            "missing from",
+        ),
+        (
+            "order-diff",
+            "# S\n\n- [SM-01] a\n- [SM-02] b\n",
+            "# S\n\n- **[SM-02]** b\n- **[SM-01]** a\n",
+            "ID order differs",
+        ),
+    )
+    for name, cl, ev, needle in defect_cases:
+        case_root = tmp / name
+        _write_edge_fixture(case_root, checklist_text=cl, evidence_text=ev)
+        probs = edge_catalogue(case_root)
+        check(any(needle in p for p in probs), f"edge_catalogue {name} reports {needle!r} -> {probs}")
+
+    # Non-UTF-8 checklist reports invalid UTF-8 cleanly
+    r_utf8 = tmp / "bad-utf8"
+    _write_edge_fixture(r_utf8)
+    (r_utf8 / "skills" / "build-part" / "edges" / "sample.md").write_bytes(b"\xff\xfe\n")
+    probs = edge_catalogue(r_utf8)
+    check(any("invalid UTF-8" in p for p in probs), f"non-UTF-8 checklist fails -> {probs}")
+
+    _edge_catalogue_index_cases(check, tmp)
+
+
+def _edge_catalogue_index_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """Index-table and directory-level defect cases for `edge_catalogue`."""
+    # Missing index file and missing edges/ directory
+    check(
+        any("missing file" in p for p in edge_catalogue(tmp / "no-index")),
+        "missing edges.md fails",
+    )
+    r_nodir = tmp / "no-edges-dir"
+    _write_edge_fixture(r_nodir)
+    shutil.rmtree(r_nodir / "skills" / "build-part" / "edges")
+    probs = edge_catalogue(r_nodir)
+    check(any("missing directory" in p for p in probs), f"missing edges/ directory fails -> {probs}")
+
+    # Subdirectory inside edges/ counts as an orphan
+    r_subdir = tmp / "orphan-subdir"
+    _write_edge_fixture(r_subdir)
+    (r_subdir / "skills" / "build-part" / "edges" / "nested").mkdir()
+    probs = edge_catalogue(r_subdir)
+    check(any("orphan" in p for p in probs), f"subdirectory in edges/ fails -> {probs}")
+
+    # Index table defects
+    hdr = f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n"
+    idx_cases = (
+        ("no-kinds-sec", "# Cat\n\nNo section.\n", "missing ## Kinds of part"),
+        ("empty-kinds-tbl", hdr, "lists no kinds"),
+        ("malformed-row", f"{hdr}| Bad | `SM` | `edges/sample.md` |\n", "malformed index row"),
+        (
+            "partner-mismatch",
+            f"{hdr}| Sample | `SM` | `edges/sample.md` | `edges/other-evidence.md` |\n",
+            "expected edges/sample-evidence.md",
+        ),
+        (
+            "dup-prefix",
+            f"{hdr}| A | `SM` | `edges/a.md` | `edges/a-evidence.md` |\n"
+            "| B | `SM` | `edges/b.md` | `edges/b-evidence.md` |\n",
+            "duplicate prefix",
+        ),
+        (
+            "dup-path",
+            f"{hdr}| A | `SA` | `edges/sample.md` | `edges/sample-evidence.md` |\n"
+            "| B | `SB` | `edges/sample.md` | `edges/sample-evidence.md` |\n",
+            "duplicate path",
+        ),
+    )
+    for name, idx_text, needle in idx_cases:
+        case_root = tmp / name
+        _write_edge_fixture(case_root, index_text=idx_text)
+        probs = edge_catalogue(case_root)
+        check(any(needle in p for p in probs), f"edge_catalogue {name} reports {needle!r} -> {probs}")
+
+
+def edge_catalogue_cases(check: Callable[[object, str], None]) -> None:
+    """`edge_catalogue` passes on the repository and catches size-cap, UTF-8 byte-count, missing/orphan
+    file, bullet ID/prefix, duplicate, empty, and ID-parity defects in synthetic fixtures."""
+    problems = edge_catalogue(REPO)
+    check(not problems, f"edge catalogue passes size, structure, and ID parity -> {problems or 'holds'}")
+    with tempfile.TemporaryDirectory(prefix="harness-edge-catalogue-") as name:
+        tmp = pathlib.Path(name)
+        _edge_catalogue_size_cases(check, tmp)
+        _edge_catalogue_structure_cases(check, tmp)
 
 
 def copy_patterns(text: str) -> list[str] | None:
@@ -8674,4 +9026,5 @@ def selftest() -> tuple[int, int]:
     gap = fix_round_mutants(lambda path: "" if path.endswith("evidence.md") else (REPO / path).read_text())
     check(bool(gap), f"evidence.md without the section is a problem -> {gap}")
     loop_text_cases(check)
+    edge_catalogue_cases(check)
     return total, wrong

@@ -101,8 +101,10 @@ against it holds lines of `main`.
    apply on your copy, and run its part there. A mutant that SURVIVES shows a test that does not
    test what it claims; an `invalid` one is a spec to fix, not a verdict.
 4. **Probe adversarially, and broadly: this is the one broad search of the loop.** Probe every
-   edge of `~/.claude/skills/build-part/edges.md` for the part's kind that its section does not
-   decide, then inputs the builder did not try, in each clause's domain first, then beyond it: an
+   edge in the checklist for the part's kind under `~/.claude/skills/build-part/edges/` (indexed in
+   `~/.claude/skills/build-part/edges.md`) that its section does not decide, searching the paired
+   evidence file when needed, then inputs the builder did not try, in each clause's domain first,
+   then beyond it: an
    empty or a one-element input, a missing file, a path with a space, a non-UTF-8 byte, a
    subprocess that fails or hangs, a second run of a command that writes.
 5. **Look for a hidden failure**: a blind `except`, a swallowed error, a guard over a bad value, a

@@ -1,0 +1,70 @@
+# A part that predicts what another tool reads or does
+
+A guard, a renderer that passes source text through, or a strict parser standing in for another
+reader: each gap between copy and original is a defect. Decide the design before the build. Search
+`predicts-tool-evidence.md` by ID for full mechanisms and remedies.
+
+- [PT-01] Design choice: fail closed or canonical re-emission, never emulate another tool's parser
+- [PT-02] Accepted inputs form a closed grammar or list; refuse everything else with its line
+- [PT-03] Compare tests against the real target tool where it can run
+- [PT-04] Closed grammar narrower than real tool values (e.g. Bedrock `:` or Vertex `@` model IDs)
+- [PT-05] Probe reports CLI version instead of run record's own version (e.g. transcript `"version"`)
+- [PT-06] Config key moved onto shared entity leaks rendered output to unintended roles
+- [PT-07] Tool-output fixtures written from memory instead of recorded and stripped from real tool
+- [PT-08] Tool-name filter tested only with event lacking the guarded input
+- [PT-09] Case meant for one guard stopped by an earlier check (`sed -i`)
+- [PT-10] Case meant for one guard also caught by a later guard with same error type; assert phrase
+- [PT-11] Guard error phrase also written by library error; assert anchored whole message
+- [PT-12] Short expected substring matches random `TMPDIR` path; assert whole line or unique token
+- [PT-13] Refusal naming multiple values tested with equal values; give each a distinct number
+- [PT-14] Live probe prompt refused by model itself (e.g. reading credentials in subagent)
+- [PT-15] Narrowing a `git -C` ask rule removes Claude Code dialogs regardless of `allow`
+- [PT-16] Check reads field reshaped by host config or multiple backends (`git %G?`, `showSignature`)
+- [PT-17] Pinned `git` options overridden by env vars (`GIT_DIFF_OPTS`, `GIT_*_PATHSPECS`)
+- [PT-18] File path passed as `git` pathspec interpreted as glob (`src/[a].jl`); use `--literal-pathspecs`
+- [PT-19] Fast subprocess with `IOBuffer` stdin throws random `EPIPE`; pass `devnull`
+- [PT-20] Catch-all `catch` around load turns `InterruptException` into a skip; rethrow it
+- [PT-21] Quadratic matcher rebuilding text per start times out hook on long command line
+- [PT-22] Backslash-newline continuation with `#` comments: check union of raw and joined lines
+- [PT-23] Fail-open advice parser reused for security decision; gate with closed grammar
+- [PT-24] Shim placed on `PATH` by `.zshrc` not seen by non-interactive `zsh -c` or Bash
+- [PT-25] Shell mutant symptom reasoned from wrong shell (`$*` in zsh vs sh); test empty arg in target shell
+- [PT-26] Option table knows only `--opt=val`, missing space-separated `--opt val`
+- [PT-27] Shell command reader ignores reserved words (`then`, `do`, `!`, `{`) before program name
+- [PT-28] Installed hook copy fails target repository's own formatter/gate
+- [PT-29] Reusing raw source text keyed by parsed value conflates distinct target values (`-0` vs `0`)
+- [PT-30] Secondary certainty parser (`Decimal`) crashes on valid primary input (`json` float exponent)
+- [PT-31] Decision names nonexistent foreign function from memory (`Base.iskeyword`); probe `isdefined`
+- [PT-32] Decision adding numbered ID breaks spec checks pinning old highest number
+- [PT-33] Vector-documented callback called on matrix forces shape guesses; call per column
+- [PT-34] Per-segment path check exemption lets trailing `/` through; use one closed grammar
+- [PT-35] Loopback listener filter misses `*:<port>` wildcard; map wildcard to `127.0.0.1`
+- [PT-36] `str.isdigit` accepts non-ASCII Unicode digits (`٣`); check `isascii()` too
+- [PT-37] Sandbox file deny omitted from frontend read-tool denies (`Read(…)`, `guard-paths.json`)
+- [PT-38] Path rule tested only in canonical spelling, missing `~/s/` and `~//s` normalisation
+- [PT-39] Symlink check covers only read-only binds under one tree, missing writable binds elsewhere
+- [PT-40] Mount pins computed one-sidedly or covered by later parent bind; compute fixed point
+- [PT-41] Rule "at or below path" tested only strictly below, missing exact path equality arm
+- [PT-42] Sandbox profile checked only for Linux; macOS write path below denied read needs read allow
+- [PT-43] No-op case input already contains added item; test input lacking item and empty input
+- [PT-44] Secret in shell variable inherits caller's export flag; `unset` before assignment
+- [PT-45] `GIT_TERMINAL_PROMPT=0` leaves `GIT_ASKPASS`, `core.askPass`, `SSH_ASKPASS`, GCM active
+- [PT-46] Token wrapper strips token vars but leaves host/protocol/CA vars (`GH_REPO`, `GLAB_*`)
+- [PT-47] Percent-decoded secret containing `%0A` injects lines into git credential protocol
+- [PT-48] Name pattern tested only with bad prefix misses missing end anchor (`match` vs `fullmatch`)
+- [PT-49] Regex ending in `$` accepts trailing newline in Python; use `fullmatch` or `\Z`
+- [PT-50] Real short timeout vs sleeping stub is flaky; inject wait seam and check recorded timeout
+- [PT-51] Signal disposition tested by timing race; inspect `signal.getsignal` in stub with `SIG_IGN`
+- [PT-52] Repo git credential helper shadowed by global helper; reset list with empty `helper =` first
+- [PT-53] Socket read timeout set per `recv` instead of whole-read deadline; test with injected clock
+- [PT-54] Client `except OSError: return None` drops received reply on Linux `ConnectionResetError`
+- [PT-55] Unsandboxed `git` in sandbox-writable repo reads `commondir`/renamed `.git` config
+- [PT-56] Checked `.git` absent causes `git` to walk up or treat `cwd` as bare; pin `GIT_DIR`
+- [PT-57] TOCTOU rename of `.git` between outside check and `git` read; read owned copy or deny rename
+- [PT-58] Install-time snapshot setting drifts from live store launcher; test added/replaced entries
+- [PT-59] Shared inject host list leaks one forge's token to another forge
+- [PT-60] Masking refusal list omits launcher/sandbox vars (`PATH`, `HOME`, `GIT_CONFIG_*`, proxy/CA)
+- [PT-61] Reserved prefix `AGENTBOX_` omits bare `AGENTBOX`
+- [PT-62] File read-allow derived from user path opens directory or symlink-to-directory tree
+- [PT-63] Probe expects fixed `allowed` after grant becomes conditional on rendered config
+- [PT-64] Snapshot of printed Lean output (`#guard_msgs`) pins compiler-generated `_proof_1` names

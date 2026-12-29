@@ -1,0 +1,84 @@
+# A tool that reads files or a tree
+
+Short triggers for round-1 probing and planning. Search `reads-files-or-tree-evidence.md` by ID
+for full mechanisms and remedies.
+
+- [RF-01] Path with trailing `/` or `.`
+- [RF-02] Nested file with same name as top-level file (reached and not reached)
+- [RF-03] Missing file or missing `Project.toml`
+- [RF-04] Multi-output tool checks only first directory, writing partial output before failing
+- [RF-05] `git log -- <path>` on depth-1 CI checkout, or tree with no `.git` / no `git`
+- [RF-06] Test breaks only one of several external calls, letting silencing mutants survive
+- [RF-07] Comment or string literal that looks like code
+- [RF-08] Qualified call (`Module.f`), module-prefixed macro, or broadcast call (`f.(x)`)
+- [RF-09] Short-form definition with return type or `where` (`f(p)::Bool = …`) missed as scope
+- [RF-10] Test relies on hash-set order matching sorted order; fix hash seed and add keys
+- [RF-11] Second directory read for error message contradicts first read; compute from one read
+- [RF-12] Line number belonging to another file than the one read
+- [RF-13] One violation printing two lines, and many violations printing one
+- [RF-14] File name following alternate pattern (`<p>_tests.jl` beside `src/<p>.jl`)
+- [RF-15] Pattern misses line due to indentation or trailing comment (`function f end  # note`)
+- [RF-16] Literal `\n` pattern fails on Windows CRLF checkout
+- [RF-17] Text-mode read converts CRLF to LF before strict check sees it
+- [RF-18] Strict YAML replacement misses lone CR, NUL, C1, line-separator, or edge whitespace
+- [RF-19] Ported message formatting differs across value classes (`Any[...]`, floats); diff-test
+- [RF-20] Decided parse edge checked only on mapping values, missing list items and keys
+- [RF-21] Malformed or non-UTF-8 config raises traceback (exit 1) instead of contract exit
+- [RF-22] Wrong value type (list/table for string) raises `TypeError` before value check
+- [RF-23] Deeply nested JSON triggers `RecursionError` (not `ValueError`) in `json.loads`
+- [RF-24] Empty key list passes `all(...)` vacuously, removing filter limit
+- [RF-25] Two-input key join checked in one direction only drops unmatched records silently
+- [RF-26] Write check tests write access only, missing owner requirement for `chmod`
+- [RF-27] Env-var directory rule compared unresolved misses `/private/tmp` for `/tmp` on macOS
+- [RF-28] Changing file read mode drops implicit rejection (e.g. lone CR as line break)
+- [RF-29] Sandbox-denied path: `Path.is_file()` returns `False` on 3.12+ instead of raising; use `stat()`
+- [RF-30] Explicit file mode `0644` masked by default umask `022`; test under umask `077`
+- [RF-31] Finish quotes critic probe by home path, tripping leak gate; quote filename only
+- [RF-32] Test literal with real user home path fails gitleaks across commits; use `/Users/me`
+- [RF-33] New file read outside `hooks/guard/paths.py` fails probe; place memoised in `paths.py`
+- [RF-34] Numeric bound tested only on refusing side lets off-by-one mutant survive
+- [RF-35] Directory tree rule tested at depth 1 only misses deeper nesting (`a/b/x.md`)
+- [RF-36] Fixture `HOME` placed directly under `/tmp` alters parent-of-`HOME` rules; nest one level
+- [RF-37] System-tool stub ignores OS-specific output (e.g. 15-char Linux `ps -o comm=`)
+- [RF-38] Fixture running `git` inside git hook inherits `GIT_DIR`; strip all `GIT_*`
+- [RF-39] Git hook test linking tools from `PATH` fails when `git --exec-path` is first
+- [RF-40] Pre-parse guard misses UTF-8 BOM or `TypeError` from real reader; wrap reader directly
+- [RF-41] Command guard matches single space (`'rtk '`), missing tabs/leading space; match `\s+`
+- [RF-42] New longer value overflows fixed-width column into adjacent column
+- [RF-43] Fresh `HOME` before first install lacks expected dir; dry run exits before warnings
+- [RF-44] Commit leak check scans contents only, missing leaked filename added then renamed
+- [RF-45] Git flag (`-m` merge, `--root` root commit) lacks test case for that commit class
+- [RF-46] Base fixture edit causes mutation case to trip two rules; check expected single line
+- [RF-47] Test restates accepted values instead of running actual checker code
+- [RF-48] Directory refusal by resolved path misses case-insensitive FS and macOS firmlink; use inode
+- [RF-49] Writing to FIFO blocks or unreadable file raises `PermissionError`; check kind, map `OSError`
+- [RF-50] Shell globs `*/` and `*.ext` skip dotfiles and `..x`; list hidden entries explicitly
+- [RF-51] Case-insensitive match folds `Default.store` onto reserved exact name `default`
+- [RF-52] POSIX shell command substitution (`dash`) silently drops NUL bytes on first line
+- [RF-53] Path with embedded newline splits one-line error message; format with `!r`
+- [RF-54] Regular file at expected directory path separates `exists()` from `is_dir()`
+- [RF-55] Splitting `name path` at first whitespace fails when `HOME` contains spaces
+- [RF-56] Name derived from last path component is empty for `/` and `~/`; refuse
+- [RF-57] Last component computed two ways disagrees on `/.` and `~/.`; compute once
+- [RF-58] Check run as first pipe stage loses exit status; invoke check directly from translator
+- [RF-59] Re-splitting rendered output by `---` breaks on CRLF `---\r`; read parsed values
+- [RF-60] JSON key exemption on joined dotted string matches sibling `kaimon.x` or `a.kaimon`
+- [RF-61] Merging user JSON with `json.loads` silently drops duplicate keys; check keys on parse
+- [RF-62] Second parse of same text lacks `RecursionError` guard; guard and test every parse
+- [RF-63] Re-dumping minified foreign JSON with own separators churns bytes every install
+- [RF-64] Empty `BASE` in `git diff BASE...HEAD` diffs `HEAD...HEAD`; refuse empty, pass `--end-of-options`
+- [RF-65] Duplicate-key error locator walks text order instead of parser close order
+- [RF-66] Spec check greps stdout when `--log FILE` writes details to log file
+- [RF-67] Scan treats every plan refusal (e.g. bad JSON) as absence; catch absence only
+- [RF-68] Byte-comparing rendered files from two scratch dirs fails on embedded dir path
+- [RF-69] Backtick inside spec `check:` command splits parser; match backtick with `.` in `-E`
+- [RF-70] Spec check counts artifact presence without checking relative position (group guard)
+- [RF-71] Normalised symlink containment check allows `../../<top>/...` across move; check lexically
+- [RF-72] Adding new installed file breaks checker's hardcoded installed-file list
+- [RF-73] Second stricter parse (`JuliaSyntax.parseall`) throws on warning accepted by `Meta.parseall`
+- [RF-74] `contextlib.suppress(OSError)` hides undeletable 0500 dir, causing later "exists" error
+- [RF-75] Startup `shutil.rmtree` on stale key/PID dir deletes user work; move non-empty aside
+- [RF-76] `except` around two renames omits `OSError` of program start, stranding intermediate path
+- [RF-77] `finally` `unlink` on directory raises and masks original exception from `try`
+- [RF-78] Recovery instructions for `git worktree repair` omit `prune`/`gc` destroying admin entry
+- [RF-79] Regex passed via `awk -v` unescapes `\(` in gawk; pass via `ENVIRON["re"]`

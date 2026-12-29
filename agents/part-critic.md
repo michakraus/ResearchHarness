@@ -79,8 +79,9 @@ builder's directory. Compare two copies with `git diff --no-index <a> <b>`, and 
    not evidence. **No test ran is not a pass.**
 3. **Test the tests.** Break each mutant that *Tests catch* names, in your copy, and see its test
    fail.
-4. **Probe each clause's domain**: the decided edges, and the classes of
-   `~/.claude/skills/build-part/edges.md` for the part's kind.
+4. **Probe each clause's domain**: the decided edges, and the classes in the checklist for the
+   part's kind under `~/.claude/skills/build-part/edges/` (indexed in
+   `~/.claude/skills/build-part/edges.md`).
 5. **Look for a hidden failure**: a swallowed error, a guard over a bad value, a skipped case, a
    widened tolerance.
 6. **Check the scope.** Quote anything in the diff that the part does not name.
