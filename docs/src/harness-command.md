@@ -1540,8 +1540,10 @@ job binds it onto itself with `--bind`, before any of its write binds below it, 
 rename or remove it while it runs; a pin below the job's own write deny raises `HarnessError`.
 The pins of the two jobs are computed against each other until no new pin appears. An absolute
 path, the `$DARWIN` tokens, `~/Library`, `pty`, `network` and `unix_sockets` are macOS's and
-give no argument, so both jobs keep the network on Linux, a write deny that no read or write
-path of the job holds is left out, and an argument with a newline raises
+give no argument, so both jobs keep the network on Linux. A deny at or below a visible directory
+gets a mandatory read-only bind. A writable directory or file grant within a deny is bound
+read-only where it exists, without exposing the deny's other paths. Explicit file exceptions
+are bound writable afterward. An argument with a newline raises
 `HarnessError`. `harness setup` and the services script of the dotfiles kit check `bwrap` first,
 install `sandbox/jobbox` and `scripts/julia-update-server` into `~/.local/bin`, write each render
 into `~/.config/research-harness/sandbox/<job>.bwrap` and create each write deny, `linux_write`
