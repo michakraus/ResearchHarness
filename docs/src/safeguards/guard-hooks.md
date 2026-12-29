@@ -618,10 +618,11 @@ full when it is pushed to `main`. A merge counts with the paths that it changes 
 parent, so a merge of the default branch into a maintenance branch adds no path to the commit scan.
 The guard also compares the source tree directly with the destination's remote-tracking tree and
 denies the push if that update changes any path outside the maintenance list. The destination
-is the part of the refspec after `:`, without `refs/heads/`; without a `:`, it is the branch of
-the source's name, or the current branch for `HEAD`. With no refspec, the source is `HEAD` and the
-destination is the one of `@{push}`. A refspec with an empty source before a destination deletes
-and pushes nothing. The check denies a push whose commits it cannot tell: one with `--all`,
+after `:` must name a full branch ref, such as `refs/heads/main`. The guard refuses an explicit
+shorthand because Git can resolve it to a different ref on the remote. Without a `:`, the
+destination is the branch of the source's name, or the current branch for `HEAD`. With no
+refspec, the source is `HEAD` and the destination is the one of `@{push}`. A refspec with an
+empty source before a destination deletes and pushes nothing. The check denies a push whose commits it cannot tell: one with `--all`,
 `--mirror`, `--tags` or `--branches`; the matching refspec `:`; a source or destination with a
 glob, a brace, `$` or a backtick; a destination that is no branch, such as a tag; a destination
 with no remote-tracking ref, such as a new branch; a refspec without `:` where `push.default` is
