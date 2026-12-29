@@ -545,6 +545,42 @@ end
     @test count(l -> occursin("nested runtests.jl", l), lines) == 2
 end
 
+@testset "shared serial runners contribute their entries once" begin
+    dir = fixture(Changes(
+        "test/runtests.jl" => "include(\"base/runtests.jl\")\ninclude(\"integration/runtests.jl\")\n",
+        "test/base/runtests.jl" => "include(\"../shared/runtests.jl\")\n",
+        "test/integration/runtests.jl" => "include(\"../shared/./runtests.jl\")\n",
+        "test/shared/runtests.jl" => "include(\"../base/options.jl\")\n"))
+    Lout = L.layout(dir)
+    @test Lout.scan_error === nothing
+    @test length(Lout.nested) == 3
+    @test only(Lout.entries).path == joinpath(dir, "test", "base", "options.jl")
+    if !Sys.iswindows()
+        symlink(joinpath(dir, "test", "shared"), joinpath(dir, "test", "alias"))
+        open(io -> println(io, "include(\"alias/runtests.jl\")"), joinpath(dir, "test", "runtests.jl"), "a")
+        @test only(L.layout(dir).entries).path == only(Lout.entries).path
+    end
+end
+
+@testset "serial runner scan refuses cycles and exhausted budgets" begin
+    cyclic = fixture(Changes("test/runtests.jl" => "include(\"./runtests.jl\")\n"))
+    code, lines = check(cyclic)
+    @test code == 1
+    @test any(l -> endswith(l, "[D2] runtests.jl: cyclic runtests.jl include"), lines)
+
+    many = Changes("test/runner$i/runtests.jl" => "" for i in 1:L.MAX_RUNNER_FILES)
+    many["test/runtests.jl"] =
+        join(("include(\"runner$i/runtests.jl\")\n" for i in 1:L.MAX_RUNNER_FILES))
+    @test occursin("exceeds $(L.MAX_RUNNER_FILES) files", L.layout(fixture(many)).scan_error)
+
+    # Neither source alone is above the budget; the limit applies to their total.
+    padding = "#" * "x"^(L.MAX_RUNNER_BYTES ÷ 2) * "\n"
+    large = fixture(Changes(
+        "test/runtests.jl" => padding * "include(\"base/runtests.jl\")\n",
+        "test/base/runtests.jl" => padding))
+    @test occursin("exceeds $(L.MAX_RUNNER_BYTES) source bytes", L.layout(large).scan_error)
+end
+
 @testset "an `include` of a path that is not a literal" begin
     code,
     lines = check(fixture(rt("include(\"integration/solve.jl\")" => "include(joinpath(\"integration\", \"solve.jl\"))")))

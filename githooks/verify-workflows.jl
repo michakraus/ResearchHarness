@@ -560,7 +560,12 @@ function check_repo(
     # 6. the test groups, where the repository has test/ci-groups.toml. Only a file that passes
     # gets its required checks printed: `ci_options` gives a default beside a value not in form.
     if isfile(joinpath(dir, "test", "ci-groups.toml"))
-        runtests = Layout.layout(dir).runtests
+        layout = Layout.layout(dir)
+        if layout.scan_error !== nothing
+            fail("[D2] $(layout.scan_error)")
+            return nothing
+        end
+        runtests = layout.runtests
         violations = runtests === nothing ? nothing : Layout.groups_violations(dir, runtests)
         if violations === nothing
             fail("test/ci-groups.toml exists, and test/runtests.jl does not exist or does not parse")
