@@ -569,20 +569,38 @@ def trap_script(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
 def split_string(tokens: Tokens, index: int) -> tuple[str, int, int] | None:
     """(the string, the index of its token, the index after it) of the `-S <string>`,
     `-S<string>`, `--split-string <string>` or `--split-string=<string>` option of the `env` call
-    at `index`, which `env` splits into a command and runs; None without one. `env` splits the
+    at `index`, which `env` splits into a command and runs; None without one. A short option
+    that takes a value ends its cluster, including `S` in `-iS`. `env` splits the
     string on blanks and reads its quotes, so the check reads it as a shell script, which can only
     find more."""
     at = index + 1
     while at < len(tokens) and tokens[at][0] == "word" and tokens[at][1].startswith("-"):
         option = tokens[at][1]
-        if option in ("-S", "--split-string"):
-            follows = at + 1 < len(tokens) and tokens[at + 1][0] == "word"
-            return (tokens[at + 1][1], at + 1, at + 2) if follows else None
+        if option in ("-", "--"):
+            break
+        operand = ""
+        split = option == "--split-string"
+        valued = option in {"--unset", "--chdir", "--argv0", "--file"}
         if option.startswith("--split-string="):
             return option.removeprefix("--split-string="), at, at + 1
-        if option.startswith("-S"):
-            return option[2:], at, at + 1
-        at += 2 if option in WRAPPERS["env"].valued else 1
+        if not option.startswith("--"):
+            for offset, letter in enumerate(option[1:], 2):
+                if letter in "aCfuPS":
+                    operand = option[offset:]
+                    split, valued = letter == "S", True
+                    break
+                if letter not in "i0v":
+                    return None
+        if split:
+            if operand:
+                return operand, at, at + 1
+            follows = at + 1 < len(tokens) and tokens[at + 1][0] == "word"
+            return (tokens[at + 1][1], at + 1, at + 2) if follows else None
+        if valued and not operand:
+            at += 1
+            if at >= len(tokens) or tokens[at][0] != "word":
+                return None
+        at += 1
     return None
 
 
