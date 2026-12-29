@@ -71,7 +71,8 @@ listed nor touched. The other files:
                                  config/config.json (APP_CONFIG); the guard applies `edit`
                                  and `ask` to the tools that write; under `bash_deny` and
                                  `bash_ask` the bodies of its Bash denies and asks, which the guard
-                                 applies to each segment of a command
+                                 applies to each segment of a command; under `web_deny` the
+                                 WebFetch deny hosts, checked before desktop URL grants
   antigravity-cli/settings.json  the keys `permissions`, `toolPermission` and
                                  `enableTerminalSandbox` of the CLI's settings, set in the file
                                  as it is, every other key kept, after a backup (merge_settings);
@@ -145,6 +146,7 @@ import random
 import re
 import shlex
 import stat
+import subprocess
 import sys
 import tempfile
 import types
@@ -403,7 +405,9 @@ def extras(root, files):
     ]
 
 
-def guard_paths(profile: profile_module.Profile, root: pathlib.Path) -> str:
+def guard_paths(
+    profile: profile_module.Profile, root: pathlib.Path, *, web_deny: tuple[str, ...] = ()
+) -> str:
     """The text of guard-paths.json, rendered with `profile`: under `deny` the `deny` list of
     the shared path list, then the source token, MCP_CONFIG and LAYER at their actual paths;
     under `edit` every `Edit` deny of the settings template, and under `ask` every `Edit` ask,
@@ -413,7 +417,7 @@ def guard_paths(profile: profile_module.Profile, root: pathlib.Path) -> str:
     counterpart of ~/.claude/CLAUDE.md, config/AGENTS.md and ~/.gemini/GEMINI.md, which the install
     does not write; then the installed agents, AGENTS, and the app's settings, APP_CONFIG, whose
     grants an agent could widen; under `bash_deny` and `bash_ask` the body of every `Bash` deny and
-    ask of the template."""
+    ask of the template; under `web_deny` the rendered WebFetch deny hosts."""
     deny = json_value(profile_module.render_file(GUARD_PATHS, profile), str(GUARD_PATHS))["deny"]
     token = str(root.parent / KAIMON_TOKEN)
     if token not in deny:
@@ -456,6 +460,7 @@ def guard_paths(profile: profile_module.Profile, root: pathlib.Path) -> str:
                 "ask": [*edits["ask"], *copies["ask"]],
                 "bash_deny": bodies["Bash", "deny"],
                 "bash_ask": bodies["Bash", "ask"],
+                "web_deny": list(web_deny),
             },
             indent=2,
             ensure_ascii=False,
@@ -549,6 +554,8 @@ def render_permissions(
                 rule, reason = path_rule({"Read": "read_file", "Edit": "write_file"}[m.group(1)], m.group(2))
             elif (m := re.fullmatch(r"WebFetch\(domain:(.*)\)", entry)) and key == "allow":
                 rule = f"read_url({m.group(1)})"
+            elif key == "deny" and m:
+                reason = "the PreToolUse guard enforces the WebFetch deny with network policy matching"
             else:
                 reason = (
                     "no Antigravity rule renders it: the rules come from the Bash, Read and Edit entries, "
@@ -985,6 +992,11 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     claude = frontends.adapter("claude")
     cfg = claude.settings_template(ctx.profile, profile_module.network_path(ctx.args.profile))
     rules, _ = render_permissions(cfg, ctx.profile, root)
+    web_deny = tuple(
+        m.group(1)
+        for entry in cfg["permissions"].get("deny", [])
+        if (m := re.fullmatch(r"WebFetch\(domain:(.*)\)", entry))
+    )
     # Claude Code's sandbox keeps a command from writing these paths, and the guard lifts git out
     # of Antigravity's sandbox, where it would run a hook or an alias that a sandboxed command planted.
     denies, notes = deny_write(
@@ -1001,7 +1013,7 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
         ("config/hooks.json", render_hooks(root).encode(), None),
         *guard_package(layer.files),
         ("config/hooks/install-drift.py", *drift),
-        ("config/guard-paths.json", guard_paths(ctx.profile, root).encode(), None),
+        ("config/guard-paths.json", guard_paths(ctx.profile, root, web_deny=web_deny).encode(), None),
     ]
     # The texts name Antigravity's copies, not Claude Code's; the global file names them itself.
     home = frontends.home_form(root / "config")
@@ -1106,6 +1118,7 @@ def selftest():
         rule_cases(scratch.case)
         merge_cases(scratch)
         grants_cases(scratch)
+        web_deny_cases(scratch)
         deny_write_cases(scratch)
         model_cases(scratch)
         agent_cases(scratch)
@@ -1391,6 +1404,7 @@ def layer_cases(scratch):
                 "ask": [*edits["ask"], *copies["ask"]],
                 "bash_deny": bash["deny"],
                 "bash_ask": bash["ask"],
+                "web_deny": [],
             }
             and len(edits["deny"]) >= 54
             and len(edits["ask"]) >= 4
@@ -2433,6 +2447,65 @@ def merge_cases(scratch):
             ),
             f"a settings.json that {label} exits 2, names the file, and nothing is written: {code}, "
             f"{tail(text)!r}",
+        )
+
+
+def web_deny_cases(scratch: Any):
+    """An overlay added on reinstall takes precedence over an existing desktop URL grant."""
+    base, _, _ = scratch.fresh()
+    config = base / "home" / ".gemini" / "config"
+    config.mkdir(parents=True)
+    overlay = base / "network.toml"
+    overlay.write_text('fetch = ["previously-allowed.example"]\n')
+    app = config / "config.json"
+
+    def reply(url: str) -> tuple[int, dict[str, Any]]:
+        result = subprocess.run(
+            [sys.executable, str(config / "hooks" / "guard"), "--from", "antigravity"],
+            input=json.dumps({"toolCall": {"name": "read_url_content", "args": {"Url": url}}}),
+            capture_output=True,
+            text=True,
+            env=scratch.env(base),
+            cwd=config,
+            timeout=15,
+            check=False,
+        )
+        return result.returncode, json_value(result.stdout, "guard response")
+
+    def allowed() -> bool:
+        grants = json_value(app.read_text(), "config.json")["userSettings"]["globalPermissionGrants"]
+        return "read_url(previously-allowed.example)" in grants["allow"]
+
+    url = "https://previously-allowed.example/paper"
+    code, output = scratch.run(base, "--apply")
+    scratch.case(
+        lambda: code == 0 and allowed() and reply(url) == (0, {"decision": "ask"}),
+        f"the first install grants the fetch host and leaves its authorization to the desktop app: {code}, "
+        f"{scratch.tail(output)!r}",
+    )
+    overlay.write_text(
+        'deny = ["PREVIOUSLY-ALLOWED.example", "*.blocked.example", "port-only.example:443"]\n'
+    )
+    code, output = scratch.run(base, "--apply")
+    scratch.case(
+        lambda: code == 0 and allowed(),
+        f"reinstall preserves the previous desktop grant: {code}, {scratch.tail(output)!r}",
+    )
+    for target, decision in (
+        (url, "deny"),
+        ("https://PREVIOUSLY-ALLOWED.example.:443/paper", "deny"),
+        ("https://a.b.blocked.example/paper", "deny"),
+        ("https://blocked.example/paper", "ask"),
+        ("https://port-only.example/paper", "ask"),
+        ("https://elsewhere.example/paper", "ask"),
+    ):
+        scratch.case(
+            lambda: (
+                (result := reply(target))[0] == 0
+                and result[1]["decision"] == decision
+                and (decision != "deny" or "network policy denies" in result[1]["reason"])
+            ),
+            f"the installed URL guard answers {decision} for {target} after reinstall",
         )
 
 

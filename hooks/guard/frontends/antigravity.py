@@ -60,10 +60,12 @@ Kaimon call whose `Arguments` are neither an object nor the JSON text of one.
 """
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import TextIO
+from urllib.parse import unquote, urlsplit
 
 # The table imports its package by its absolute name `guard`: `__main__` puts the package's parent
 # directory first on `sys.path`, and the `OWN` entry of `lib/harness/strict.py` allows the name here.
@@ -147,8 +149,8 @@ AGENT_TOOLS: frozenset[str] = frozenset(
 )
 # Antigravity's web search: Claude Code's template allows `WebSearch`, and the app has no
 # "Always Allow" grant for `search_web`, so the guard answers `allow` once every check passes; the
-# web check reads the query first. `read_url_content` keeps `ask`: the app's `read_url(<host>)`
-# grants decide its hosts.
+# web check reads the query first. `read_url_content` keeps `ask` after the network deny check,
+# so the app's `read_url(<host>)` grants decide hosts that are not denied.
 SEARCH_TOOLS: frozenset[str] = frozenset(("search_web",))
 # Antigravity's built-in browser tool: it has no tool-level "Always Allow" grant in the app, where
 # Browser Actuation Rules (`execute_url`, `download_url`) govern its domains and downloads, so the
@@ -308,6 +310,36 @@ def git_kept(command: str) -> Verdict:
     return PASS
 
 
+def web_denial(args: dict[str, JsonValue]) -> Verdict:
+    """Apply rendered WebFetch host denials before Antigravity checks its saved grants."""
+    rules = path_list.listed(PATH_LIST, "web_deny")
+    if isinstance(rules, str):
+        return Verdict("deny", rules)
+    if not rules:
+        return PASS
+    url = args.get("Url")
+    try:
+        parts = urlsplit(url) if isinstance(url, str) else None
+        host = ""
+        if parts and parts.scheme in ("http", "https") and parts.hostname and "\\" not in parts.netloc:
+            # Validate the port even though WebFetch policy only matches hosts.
+            _ = parts.port
+            host = unquote(parts.hostname, errors="strict").lower().removesuffix(".")
+            if not re.fullmatch(r"[a-z0-9._-]+|[a-f0-9:.]+", host):
+                host = ""
+    except ValueError:
+        host = ""
+    if not host:
+        return Verdict("deny", "The URL has no supported HTTP(S) host to check against the network policy.")
+    # Match as the network overlay does: exact hosts, strict subdomains for *.X, or every host.
+    if any(
+        rule in ("*", host) or (rule.startswith("*.") and host.endswith(rule[1:]))
+        for rule in (entry.lower() for entry in rules)
+    ):
+        return Verdict("deny", "The network policy denies this URL's host.")
+    return PASS
+
+
 def decide(data: bytes) -> tuple[Verdict, bool, bool]:
     """The guard's verdict on the payload bytes `data`, the strongest verdict of the tool's checks,
     with the `sandbox` of `sandbox_lift` on a shell call that it does not deny, and `git_kept` on
@@ -316,6 +348,8 @@ def decide(data: bytes) -> tuple[Verdict, bool, bool]:
     name, args, workspace = read(data)
     call = call_of(name, args, workspace)
     verdict = strongest(check(call) for check in CHECKS[call.action])
+    if name == "read_url_content" and verdict.decision != "deny":
+        verdict = strongest((verdict, web_denial(args)))
     shell = call.action == "shell"
     if shell and verdict.decision != "deny":
         sandbox = sandbox_lift.check(call).sandbox
