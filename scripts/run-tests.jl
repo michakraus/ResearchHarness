@@ -118,7 +118,7 @@ function reach(file, seen = Set{String}())
     return seen
 end
 
-gitlines(pkg, args...) = filter(!isempty, split(read(`git -C $pkg $args`, String), '\n'))
+gitlines(pkg, args...) = filter(!isempty, split(read(`git -C $pkg -c core.quotePath=false $args`, String), '\n'))
 
 function changed(pkg, base)
     committed = gitlines(pkg, "diff", "--name-only", "$base...HEAD")
@@ -221,9 +221,15 @@ it in the test environment, before the first test:
     process: a second load of a package whose `__init__` failed gives no error in the same one.
 
 The workers of a `--jobs` run share the file: a worker that starts late keeps an `unloaded`.
+A project whose `Project.toml` lacks `uuid` or `name` (such as an experiment repository) still
+writes `began` and skips the package-load callback.
 """
 function state_code(pkg, state)
-    project = TOML.parsefile(joinpath(pkg, "Project.toml"))
+    project_file = joinpath(pkg, "Project.toml")
+    project = isfile(project_file) ? TOML.parsefile(project_file) : Dict{String, Any}()
+    if !(haskey(project, "uuid") && haskey(project, "name"))
+        return "isfile($(repr(state))) || write($(repr(state)), \"began\")\n"
+    end
     id = "Base.PkgId(Base.UUID($(repr(project["uuid"]))), $(repr(project["name"])))"
     return """
     let loaded = Ref(false), load = `\$(Base.julia_cmd()) --startup-file=no --project=\$(Base.active_project()) -e $(repr("Base.require($id)"))`
