@@ -437,7 +437,8 @@ def command_may_change(simple: Simple, depth: int = DEPTH) -> bool:
         if not bodies:
             return True
         for body in bodies:
-            read = cached_readings(cut_heredocs(body), nested=True)
+            cut = cut_heredocs(body)
+            read = None if cut is None else cached_readings(cut, nested=True)
             if read is None or read.limited:
                 return True
             if any(
@@ -580,7 +581,7 @@ def bodies_of(command: str, depth: int, budget: list[int]) -> list[str]:
     found = substitution_bodies(command)
     own = set(found)
     if depth > 0:
-        for text in inner_texts(command, readings(cut_heredocs(command)) or []):
+        for text in inner_texts(command, readings(cut_heredocs(command) or command) or []):
             if text in own or not mentions(text):
                 continue
             budget[0] -= len(text) + BODY_COST
@@ -599,7 +600,8 @@ def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verd
     body that `mentions` a removal costs its length and BODY_COST once for each such directory from
     `budget`, the BODY_BYTES of the call, as each script that bodies_of reads costs it once; past
     it, the check asks (TOO_MANY_BODIES)."""
-    read = cached_readings(cut_heredocs(command), nested=True)
+    cut = cut_heredocs(command)
+    read = cached_readings(command if cut is None else cut, nested=True)
     # The outer text cannot rule out a removal in a script we did not read.
     limit = Verdict("ask", SCRIPT_LIMIT) if read is not None and read.limited else PASS
     if not mentions(command):
@@ -610,6 +612,8 @@ def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verd
     over = budget[0] < 0
     reached: list[Cwd] | None = list(cwds) if bodies and not over else None
     verdicts = [decide(tokens, cwd, reached) for tokens in read.tokens for cwd in cwds]
+    if cut is None:
+        verdicts.append(Verdict("ask", UNREADABLE))
     verdicts.append(limit)
     if over:
         verdicts.append(Verdict("ask", TOO_MANY_BODIES))
