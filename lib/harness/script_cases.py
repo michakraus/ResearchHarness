@@ -1395,11 +1395,14 @@ EDGE_INDEX_ROW = re.compile(
     r"^\|\s*[^|]+\|\s*`([A-Z]{2})`\s*\|\s*`(edges/[a-z0-9-]+\.md)`\s*\|\s*"
     r"`(edges/[a-z0-9-]+-evidence\.md)`\s*\|$"
 )
+EDGE_INDEX_PROSE = re.compile(r"^[A-Za-z]")
 EDGE_TITLE = re.compile(r"^# \S")
-EDGE_PROSE = re.compile(r'^(?!```)[A-Za-z`"(]')
+EDGE_PROSE = re.compile(r"^(?!```)[A-Za-z`]")
 EDGE_CHECKLIST_BULLET = re.compile(r"^- \[([A-Z]{2})-([0-9]{2,3})\] \S")
 EDGE_EVIDENCE_BULLET = re.compile(r"^- \*\*\[([A-Z]{2})-([0-9]{2,3})\]\*\* \S")
-EDGE_EVIDENCE_CONTINUATION = re.compile(r"^  (?![-*+][ \t]|[0-9]+[.)][ \t])\S")
+EDGE_EVIDENCE_CONTINUATION = re.compile(
+    r'^  (?:["$(.A-Za-z]|\*[^ \t*]|`(?!`)|(?![0-9]+[.)](?:[ \t]|\Z))[0-9])'
+)
 EVIDENCE_RULES = "skills/build-part/evidence.md"
 WHOLE = "the file"
 HEAD = "the head"
@@ -2083,16 +2086,17 @@ def builder_text_fixture(check: Callable[[object, str], None], tmp: pathlib.Path
 
 
 def _edge_index_section(text: str) -> tuple[list[str] | None, list[str]]:
-    """Locate the `## Kinds of part` section lines, tolerating CRLF and rejecting duplicates."""
+    """Locate the exact `## Kinds of part` section lines (tolerating CRLF, rejecting trailing
+    whitespace on the primary heading and any exact or trailing-whitespace duplicate)."""
     lines = text.splitlines()
-    heading_indices = [i for i, line in enumerate(lines) if line == EDGE_KINDS_HEADING]
-    if not heading_indices:
+    exact_indices = [i for i, line in enumerate(lines) if line == EDGE_KINDS_HEADING]
+    if not exact_indices:
         return None, [f"{EDGE_CATALOGUE}: missing {EDGE_KINDS_HEADING} section"]
     problems: list[str] = []
-    if len(heading_indices) > 1:
+    if sum(1 for line in lines if line.rstrip() == EDGE_KINDS_HEADING) > 1:
         problems.append(f"{EDGE_CATALOGUE}: duplicate {EDGE_KINDS_HEADING} section")
     section_lines: list[str] = []
-    for line in lines[heading_indices[0] + 1 :]:
+    for line in lines[exact_indices[0] + 1 :]:
         if line.startswith("## "):
             break
         section_lines.append(line)
@@ -2100,7 +2104,8 @@ def _edge_index_section(text: str) -> tuple[list[str] | None, list[str]]:
 
 
 def _edge_index_table_lines(section_lines: list[str]) -> tuple[list[str], list[str]]:
-    """Extract a single contiguous column-0 table block from `section_lines`."""
+    """Extract one contiguous column-0 table block from `section_lines`, allowing only blank
+    lines and ASCII-letter prose before the table and only blank lines after it."""
     table_lines: list[str] = []
     problems: list[str] = []
     state = "before_table"
@@ -2122,6 +2127,12 @@ def _edge_index_table_lines(section_lines: list[str]) -> tuple[list[str], list[s
             else:
                 state = "in_table"
                 table_lines.append(line)
+            continue
+        if line == "":
+            continue
+        if state == "before_table" and EDGE_INDEX_PROSE.match(line) is not None:
+            continue
+        problems.append(f"{EDGE_CATALOGUE}: unexpected line in {EDGE_KINDS_HEADING}: {line[:60]!r}")
     return table_lines, problems
 
 
@@ -2375,6 +2386,7 @@ def _edge_catalogue_size_cases(check: Callable[[object, str], None], tmp: pathli
         "| kind of part | prefix | checklist | evidence |\n"
         "|:--|:--|:--|:--|\n"
         "| Sample kind | `SM` | `edges/sample.md` | `edges/sample-evidence.md` |\n\n"
+        "## Notes\n\n"
     )
     base_cl = "# Sample\n\n- [SM-01] "
     utf8_idx = _pad_to_bytes(base_idx, EDGE_LIST_LIMIT + 1, "—")
@@ -2523,6 +2535,8 @@ def _edge_catalogue_io_cases(check: Callable[[object, str], None], tmp: pathlib.
         if not os.access(cl_unreadable, os.R_OK):
             probs = edge_catalogue(r_unreadable)
             check(any("cannot read file" in p for p in probs), f"unreadable checklist fails -> {probs}")
+        else:
+            print("skip  scripts: chmod 0 checklist remains readable; unreadable-checklist case skipped")
     finally:
         cl_unreadable.chmod(0o644)
 
@@ -2538,6 +2552,8 @@ def _edge_catalogue_io_cases(check: Callable[[object, str], None], tmp: pathlib.
                 any("cannot list directory" in p for p in probs),
                 f"unreadable edges/ directory fails -> {probs}",
             )
+        else:
+            print("skip  scripts: chmod 0 directory remains readable; unreadable-edges-dir case skipped")
     finally:
         edges_unreadable.chmod(0o755)
 
@@ -2588,6 +2604,18 @@ def _edge_catalogue_grammar_cases(check: Callable[[object, str], None], tmp: pat
         ),
         ("bullet-preamble-cl", "# S\n\n* [SM-01] a\n\n- [SM-02] b\n", None, "line 3: unexpected line"),
         ("fence-preamble-cl", "# S\n\n```md\nfoo\n```\n\n- [SM-01] ok\n", None, "line 3: unexpected line"),
+        (
+            "cl-preamble-dquote",
+            '# S\n\n"quoted" preamble.\n\n- [SM-01] ok\n',
+            None,
+            "line 3: unexpected line",
+        ),
+        (
+            "cl-preamble-lparen",
+            "# S\n\n(note) preamble.\n\n- [SM-01] ok\n",
+            None,
+            "line 3: unexpected line",
+        ),
         ("tight-dash-cl", "# S\n\n- [SM-01] ok\n-[SM-02] tight\n", None, "line 4: unexpected line"),
         ("nbsp-dash-cl", "# S\n\n- [SM-01] ok\n-\u00a0[SM-02] nbsp\n", None, "line 4: unexpected line"),
         ("ordered-tab-cl", "# S\n\n- [SM-01] ok\n1.\t[SM-02] tab\n", None, "line 4: unexpected line"),
@@ -2628,9 +2656,88 @@ def _edge_catalogue_grammar_cases(check: Callable[[object, str], None], tmp: pat
             "line 4: unexpected line",
         ),
         (
+            "ev-nested-10-dot",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  10. [SM-02] nested\n",
+            "line 4: unexpected line",
+        ),
+        (
+            "ev-nested-star-tab",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  *\t[SM-02] nested\n",
+            "line 4: unexpected line",
+        ),
+        (
+            "ev-one-space-cont",
+            None,
+            "# S\n\n- **[SM-01]** ok\n one space\n",
+            "line 4: unexpected line",
+        ),
+        (
             "ev-three-space-cont",
             None,
             "# S\n\n- **[SM-01]** ok\n   three spaces\n",
+            "line 4: unexpected line",
+        ),
+        (
+            "ev-cont-blockquote",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  > - **[SM-02]** missing partner\n",
+            "line 4: unexpected line",
+        ),
+        (
+            "ev-cont-fenced-code",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  ```md\n  code line\n  ```\n",
+            "line 4: unexpected line",
+        ),
+        (
+            "ev-cont-double-backtick",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  ``code``\n",
+            "line 4: unexpected line",
+        ),
+        (
+            "ev-cont-tilde-fence",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  ~~~md\n  code line\n  ~~~\n",
+            "line 4: unexpected line",
+        ),
+        (
+            "ev-cont-table",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  | a | b |\n  |:--|:--|\n  | 1 | 2 |\n",
+            "line 4: unexpected line",
+        ),
+        ("ev-cont-heading", None, "# S\n\n- **[SM-01]** ok\n  ### Heading\n", "line 4: unexpected line"),
+        (
+            "ev-cont-html",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  <div>raw html</div>\n",
+            "line 4: unexpected line",
+        ),
+        ("ev-cont-thematic-dashes", None, "# S\n\n- **[SM-01]** ok\n  ---\n", "line 4: unexpected line"),
+        ("ev-cont-thematic-stars", None, "# S\n\n- **[SM-01]** ok\n  ***\n", "line 4: unexpected line"),
+        (
+            "ev-cont-setext",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  Heading\n  ===\n",
+            "line 5: unexpected line",
+        ),
+        (
+            "ev-cont-bare-dash",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  -\n  nested item text\n",
+            "line 4: unexpected line",
+        ),
+        ("ev-cont-bare-star", None, "# S\n\n- **[SM-01]** ok\n  *\n", "line 4: unexpected line"),
+        ("ev-cont-bare-plus", None, "# S\n\n- **[SM-01]** ok\n  +\n", "line 4: unexpected line"),
+        ("ev-cont-bare-dot", None, "# S\n\n- **[SM-01]** ok\n  1.\n", "line 4: unexpected line"),
+        ("ev-cont-bare-paren", None, "# S\n\n- **[SM-01]** ok\n  1)\n", "line 4: unexpected line"),
+        (
+            "ev-cont-bare-id",
+            None,
+            "# S\n\n- **[SM-01]** ok\n  **[SM-02]** hidden\n",
             "line 4: unexpected line",
         ),
         ("ev-bad-bullet-cont", None, "# S\n\n- plain\n  after malformed\n", "line 4: unexpected line"),
@@ -2827,7 +2934,7 @@ def _edge_catalogue_index_cases(check: Callable[[object, str], None], tmp: pathl
 
 
 def _edge_catalogue_table_block_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
-    """Contiguous table-block, subsection-heading, trailing-space, and column-count index cases."""
+    """Contiguous table-block, closed section-line, heading, and column-count index cases."""
     # Blank or prose line between header and separator breaks the table frame
     for name, sep_gap in (("blank-hdr-sep", "\n"), ("prose-hdr-sep", "Some prose.\n")):
         case_root = tmp / name
@@ -2872,11 +2979,18 @@ def _edge_catalogue_table_block_cases(check: Callable[[object, str], None], tmp:
             f"edge_catalogue {name} reports unexpected table line -> {probs}",
         )
 
-    # Subsection heading, indented table line, and trailing-space heading
+    # Headings, indented tables, trailing-space headings, and closed section-line rejections
     for name, idx_text, needle in (
         (
             "subheading-table-in-kinds",
             f"{hdr}{row_sm}\n### Notes\n\n| a | b |\n|:--|:--|\n| 1 | 2 |\n",
+            "unexpected heading",
+        ),
+        (
+            "indented-heading-in-kinds",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n  ### Notes\n\n"
+            "| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n"
+            f"{row_sm}",
             "unexpected heading",
         ),
         (
@@ -2892,6 +3006,72 @@ def _edge_catalogue_table_block_cases(check: Callable[[object, str], None], tmp:
             "| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n"
             f"{row_sm}",
             "missing ## Kinds of part",
+        ),
+        (
+            "dup-kinds-trailing-space",
+            f"{hdr}{row_sm}\n"
+            f"{EDGE_KINDS_HEADING}  \n\n"
+            "| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n"
+            "| Stray | `ZZ` | `edges/stray.md` | `edges/stray-evidence.md` |\n",
+            "duplicate ## Kinds of part",
+        ),
+        (
+            "fenced-table-in-kinds",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n```md\n"
+            "| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n"
+            f"{row_sm}```\n",
+            "unexpected line in ## Kinds of part: '```md'",
+        ),
+        (
+            "html-comment-table-in-kinds",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n<!--\n"
+            "| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n"
+            f"{row_sm}-->\n",
+            "unexpected line in ## Kinds of part: '<!--'",
+        ),
+        (
+            "blockquote-table-in-kinds",
+            f"{hdr}{row_sm}\n"
+            "> | kind | prefix | checklist | evidence |\n"
+            "> |:--|:--|:--|:--|\n"
+            "> | Stray | `ZZ` | `edges/stray.md` | `edges/stray-evidence.md` |\n",
+            "unexpected line",
+        ),
+        (
+            "bullet-in-kinds",
+            f"{hdr}{row_sm}\n- [ZZ-01] stray bullet in index\n",
+            "unexpected line",
+        ),
+        (
+            "bullet-before-table-in-kinds",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\n- [ZZ-01] stray bullet\n\n"
+            "| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n"
+            f"{row_sm}",
+            "unexpected line",
+        ),
+        (
+            "setext-in-kinds",
+            f"{hdr}{row_sm}\nNotes\n---\n",
+            "unexpected line",
+        ),
+        (
+            "setext-before-table-in-kinds",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n\nNotes\n---\n\n"
+            "| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n"
+            f"{row_sm}",
+            "unexpected line",
+        ),
+        (
+            "prose-after-table-in-kinds",
+            f"{hdr}{row_sm}\nTrailing prose.\n",
+            "unexpected line",
+        ),
+        (
+            "spaces-only-in-kinds",
+            f"# Cat\n\n{EDGE_KINDS_HEADING}\n  \n"
+            "| kind | prefix | checklist | evidence |\n|:--|:--|:--|:--|\n"
+            f"{row_sm}",
+            "unexpected line",
         ),
     ):
         case_root = tmp / name
