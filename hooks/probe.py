@@ -8661,6 +8661,297 @@ def fsmonitor_ignore_cases(report: Callable[..., None]) -> None:
     )
 
 
+def surrogate_cases(report: Callable[..., None]) -> None:
+    """Reject lone UTF-16 surrogates cleanly in Claude payloads, ANSI-C escapes and path lookups."""
+    sys.path.insert(0, HOOKS)
+    try:
+        guard_pkg: Any = importlib.import_module("guard")
+        claude: Any = importlib.import_module("guard.frontends.claude")
+        paths: Any = importlib.import_module("guard.paths")
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    raw = (
+        b'{"tool_name":"Bash","hook_event_name":"PreToolUse","cwd":"/",'
+        b'"tool_input":{"command":"echo \\ud800"}}'
+    )
+    raised = ""
+    try:
+        claude.decide(raw)
+    except guard_pkg.HarnessError:
+        raised = "HarnessError"
+    except UnicodeEncodeError as exc:
+        raised = type(exc).__name__
+    report(
+        ok=raised == "HarnessError",
+        line=f"exp HarnessError got {raised or 'none'}  [surrogate]  claude.decide on lone surrogate",
+    )
+    got, output = guard_run(raw)
+    report(
+        ok=got == "deny" and "UTF-8" in output,
+        line=f"exp deny got {got}  [surrogate]  guard CLI on lone surrogate: {output[:60]!r}",
+    )
+    for text, letter, dialect, expected in (
+        ("d800", "u", "bash", ("\\u", 0)),
+        ("dfff", "u", "bash", ("\\u", 0)),
+        ("0000d800", "U", "zsh", ("\\U", 0)),
+        ("d7ff", "u", "bash", ("\ud7ff", 4)),
+        ("e000", "u", "bash", ("\ue000", 4)),
+        ("110000", "U", "bash", ("\\U", 0)),
+    ):
+        found = shell.code_point(text, 0, letter, dialect)
+        report(
+            ok=found == expected,
+            line=f"exp {expected!r} got {found!r}  [surrogate]  code_point({text!r}, {letter!r})",
+        )
+    bad = "/\ud800"
+    for label, call_fn, expected in (
+        ("place", lambda: isinstance(paths.place(bad, "real"), paths.Place), True),
+        ("through", lambda: isinstance(paths.through(bad), paths.Place), True),
+        ("regular_text", lambda: paths.regular_text(bad), None),
+        ("regular_prefix", lambda: paths.regular_prefix(bad), ""),
+        ("startup_text", lambda: paths.startup_text(bad), None),
+        ("is_directory", lambda: paths.is_directory(bad), False),
+        ("names_file", lambda: paths.names_file(bad), False),
+        ("identity", lambda: paths.identity(bad), None),
+        ("modified", lambda: paths.modified(bad), None),
+        ("link_target", lambda: paths.link_target(bad), None),
+        ("typed_entries", lambda: paths.typed_entries(bad, 10), None),
+    ):
+        try:
+            value = call_fn()
+            ok = value == expected
+        except (OSError, ValueError) as exc:
+            value = type(exc).__name__
+            ok = False
+        report(ok=ok, line=f"exp {expected!r} got {value!r}  [surrogate]  paths.{label} on lone surrogate")
+    for label, call_fn in (
+        ("contents", lambda: paths.contents(bad)),
+        ("entries", lambda: paths.entries(bad)),
+        ("physical_path", lambda: paths.physical_path(bad)),
+        ("physical_path(allow_missing)", lambda: paths.physical_path(bad, allow_missing=True)),
+    ):
+        exc_name = ""
+        try:
+            call_fn()
+        except OSError:
+            exc_name = "OSError"
+        except ValueError as exc:
+            exc_name = type(exc).__name__
+        report(
+            ok=exc_name == "OSError",
+            line=f"exp OSError got {exc_name or 'none'}  [surrogate]  paths.{label} on lone surrogate",
+        )
+
+
+def path_list_edge_cases(report: Callable[..., None]) -> None:
+    """Bound giant brace ranges, avoid recursion on deep parentheses, and fold cross-case brackets."""
+    sys.path.insert(0, HOOKS)
+    try:
+        path_list: Any = importlib.import_module("guard.path_list")
+    finally:
+        sys.path.remove(HOOKS)
+    dot_star = path_list.DOT_STAR
+    deep = path_list.DEEP
+    for label, call_fn, expected in (
+        ("starred giant int", lambda: path_list.starred("{1.." + "9" * 4400 + "}"), [dot_star]),
+        ("starred long comma", lambda: path_list.starred("{" + ",".join(["a"] * 600) + "}"), [dot_star]),
+        ("starred long slash", lambda: path_list.starred("{" + "/".join(["a"] * 600) + ",b}"), [deep]),
+        (
+            "starred long letter slash",
+            lambda: path_list.starred("{...0}" + "a" * 1100),
+            [deep + "a" * 1100],
+        ),
+        (
+            "starred long letter plain",
+            lambda: path_list.starred("{a..z}" + "x" * 1100),
+            [dot_star + "x" * 1100],
+        ),
+        ("group_globs giant int", lambda: path_list.group_globs("1.." + "9" * 4400), [dot_star]),
+        ("group_globs wide int", lambda: path_list.group_globs("1.." + "9" * 300), [dot_star]),
+        ("group_globs neg zero", lambda: path_list.group_globs("-00..00"), ["[-0-9][-0-9][-0-9]"]),
+        ("group_globs neg zero short", lambda: path_list.group_globs("-0..0"), ["[-0-9]"]),
+        (
+            "group_globs neg range",
+            lambda: path_list.group_globs("-5..100"),
+            ["[-0-9]", "[-0-9][-0-9]", "[-0-9][-0-9][-0-9]"],
+        ),
+        ("group_globs many slashes", lambda: path_list.group_globs("/" * 300), [deep]),
+    ):
+        try:
+            got = call_fn()
+            ok = got == expected
+        except ValueError as exc:
+            got = type(exc).__name__
+            ok = False
+        report(ok=ok, line=f"exp {repr(expected)[:60]} got {repr(got)[:60]}  [path_list]  {label}")
+    seq_exc = ""
+    try:
+        path_list.sequence("1.." + "9" * 4400)
+    except path_list.TooLargeError:
+        seq_exc = "TooLargeError"
+    except ValueError as exc:
+        seq_exc = type(exc).__name__
+    report(
+        ok=seq_exc == "TooLargeError",
+        line=f"exp TooLargeError got {seq_exc or 'none'}  [path_list]  sequence giant int",
+    )
+    try:
+        deep_segs = path_list.segments("(" * 1500)
+        ok_deep = len(deep_segs) == 1500
+    except RecursionError as exc:
+        deep_segs = type(exc).__name__
+        ok_deep = False
+    report(
+        ok=ok_deep,
+        line=f"exp 1500 segments got {1500 if ok_deep else deep_segs}  [path_list]  deep parens",
+    )
+    try:
+        nested_segs = path_list.segments("(" * 1500 + "git push --force" + ")" * 1500)
+        ok_nested = "git push --force" in nested_segs
+    except RecursionError as exc:
+        nested_segs = type(exc).__name__
+        ok_nested = False
+    report(
+        ok=ok_nested,
+        line=f"exp inner segment got {ok_nested if ok_nested else nested_segs}  [path_list]  nested command",
+    )
+    mixed = path_list.segments('echo "a;b" && (c; d) && `e; f` && echo $(g; h)')
+    want_mixed = ['echo "a;b"', "c", "d", "(c; d)", "e", "f", "`e; f`", "g", "h", "echo $(g; h)"]
+    report(ok=mixed == want_mixed, line=f"exp {want_mixed!r} got {mixed!r}  [path_list]  iterative segments")
+    quoted_close = path_list.segments('echo (a ")" b)')
+    want_qc = ['a ")" b', 'echo (a ")" b)']
+    report(
+        ok=quoted_close == want_qc, line=f"exp {want_qc!r} got {quoted_close!r}  [path_list]  quoted close"
+    )
+    for path_glob, rule_glob, free, expected in (
+        ("/[Z-f]", "/a", True, True),
+        ("/[Z-f]", "/z", True, True),
+        ("/[Z-f]", "/_", True, True),
+        ("/[Z-f]", "/f", True, True),
+        ("/[Z-f]", "/A", True, True),
+        ("/[Z-f]", "/Z", True, True),
+        ("/[Z-f]", "/g", True, False),
+        ("/[Z-f]", "/y", True, False),
+        ("/[Z-f]", "/Y", True, False),
+        ("/[Z-f]env", "/aenv", False, True),
+        ("/Dir/[Z-f]X", "/dir/ax", False, True),
+        ("/[A-Z]", "/m", True, True),
+        ("/[A-Z]", "/_", True, False),
+        ("/[z-f]", "/a", True, False),
+        ("/[!Z-f]", "/a", True, False),
+        ("/[!Z-f]", "/g", True, True),
+        ("/[0-f]", "/5", True, True),
+    ):
+        got = path_list.overlaps(path_glob, rule_glob, free=free)
+        report(
+            ok=got is expected,
+            line=f"exp {expected} got {got}  [path_list]  overlaps({path_glob!r}, {rule_glob!r})",
+        )
+    steps = path_list.glob_steps("[Z-f]")
+    for sample, expected in (("a", True), ("z", True), ("_", True), ("g", False)):
+        got = path_list.stepped(steps, sample)
+        report(
+            ok=got is expected,
+            line=f"exp {expected} got {got}  [path_list]  glob_steps('[Z-f]') on {sample!r}",
+        )
+
+
+def rm_sandbox_cases(report: Callable[..., None]) -> None:
+    """Verify rm_scope deny-over-ask precedence and sandbox_semantics redirection and subcommand slicing."""
+    sys.path.insert(0, HOOKS)
+    try:
+        contract: Any = importlib.import_module("guard.contract")
+        paths: Any = importlib.import_module("guard.paths")
+        rm_scope: Any = importlib.import_module("guard.rm_scope")
+        sandbox: Any = importlib.import_module("guard.sandbox_semantics")
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    base = str(pathlib.Path.home().parent / "me")
+    target = f"{base}/secret"
+    for command, expected in (
+        (f"git rm a && rm -rf {target}", "deny"),
+        (f"git merge feat && rm -rf {target}", "deny"),
+        ("git rm a && echo ok", "ask"),
+        ("git merge feat && echo ok", "ask"),
+        ('[ -n x ] && cat <<< "rm"', "pass"),
+    ):
+        got = rm_scope.check(contract.Call("shell", command, (), base, "main")).decision
+        report(ok=got == expected, line=f"exp {expected} got {got}  [rm_scope ]  {command!r}")
+    for command, expected in (
+        ("git 2>&1 push", ([["git", "push"]], False)),
+        ("git 2>&- status", ([["git", "status"]], False)),
+        ("git > out push", ([["git", "push"]], True)),
+        ("> out git push", ([["git", "push"]], True)),
+        ("git >& out push", ([["git", "push"]], True)),
+        ("git <(cat x)", ([["git", "cat", "x"]], True)),
+    ):
+        got = sandbox.parts(shell.lex(command, "bash"))
+        report(ok=got == expected, line=f"exp {expected!r} got {got!r}  [sandbox  ]  parts({command!r})")
+    for args, expected in (
+        (["-C", "init", "-C", "/abs/path", "init", "rel"], None),
+        (["-C", "init", "init", "/abs/path"], ("git init", "/abs/path")),
+        (["init", "--bare", "/abs/path"], None),
+        (["-C", "worktree", "worktree", "add", "/abs/path"], ("git worktree add", "/abs/path")),
+    ):
+        got = sandbox.path_screened([("git", args)])
+        report(ok=got == expected, line=f"exp {expected!r} got {got!r}  [sandbox  ]  path_screened({args!r})")
+    init_parent = pathlib.Path(FIXTURE.name, "init-parent")
+    (init_parent / "init" / ".git").mkdir(parents=True, exist_ok=True)
+    cwd_place = paths.place(CWD, "real")
+    got_out = sandbox.in_work_tree([("git", ["-C", "init", "init"])], paths.place(str(init_parent), "real"))
+    report(
+        ok=got_out is None,
+        line=f"exp None got {got_out!r}  [sandbox  ]  in_work_tree slices after real init",
+    )
+    got_in = sandbox.in_work_tree([("git", ["-C", "init", "init"])], cwd_place)
+    report(
+        ok=got_in is not None and got_in[0] == "git init",
+        line=f"exp git init got {got_in!r}  [sandbox  ]  in_work_tree still denies inside worktree",
+    )
+
+
+def git_heredoc_cases(report: Callable[..., None]) -> None:
+    """Verify git_writes multi-push and --config-env parsing, and cut_heredocs here-string handling."""
+    sys.path.insert(0, HOOKS)
+    try:
+        git_writes: Any = importlib.import_module("guard.git_writes")
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    for command, want_deny in (
+        ("echo git push --force-with-lease origin feat git push --force-with-lease --all", True),
+        ("echo git push --force-with-lease origin feat git push --force-with-lease origin main", True),
+        ("echo git push --force-with-lease origin feat git push --force-with-lease origin other", False),
+    ):
+        verdict = git_writes.push_refusal(shell.lex(command, "bash"), FIXTURE.name)
+        got_deny = verdict is not None and verdict.decision == "deny"
+        report(
+            ok=got_deny is want_deny, line=f"exp deny={want_deny} got {verdict!r}  [git_write]  {command!r}"
+        )
+    for words, expected in (
+        (["git", "--config-env", "-C", "-C", "/repo", "push"], "/repo"),
+        (["git", "--config-env=a=B", "-C", "/repo", "push"], "/repo"),
+    ):
+        got = git_writes.repository_of(words, "/work")
+        report(
+            ok=got == expected, line=f"exp {expected!r} got {got!r}  [git_write]  repository_of({words!r})"
+        )
+    for command, expected in (
+        ("[ -n x ] && cat <<< hello", "[ -n x ] && cat <<< hello"),
+        ("(true) && cat <<< hello", "(true) && cat <<< hello"),
+        ("cat <<EOF\nbody\nEOF\n[ -n x ] && cat <<< hello", "cat <<EOF\n[ -n x ] && cat <<< hello"),
+        ("cat <<< hello && cat <<EOF\nbody\nEOF\ntail", "cat <<< hello && cat <<EOF\ntail"),
+        ("[ -n x ] && cat <<EOF\nbody\nEOF", None),
+        ("cat <<<<<EOF\nbody", None),
+    ):
+        got = shell.cut_heredocs(command)
+        report(
+            ok=got == expected, line=f"exp {expected!r} got {got!r}  [heredoc  ]  cut_heredocs({command!r})"
+        )
+
+
 def command_cases():
     """The guard on each record of the corpus, and on the edges that a line of it cannot hold; the
     commands of 1 MiB are the group `mib` (mib_cases)."""
@@ -8686,6 +8977,10 @@ def command_cases():
     startup_source_cases(report)
     time_wrapper_cases(report)
     fsmonitor_ignore_cases(report)
+    surrogate_cases(report)
+    path_list_edge_cases(report)
+    rm_sandbox_cases(report)
+    git_heredoc_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.

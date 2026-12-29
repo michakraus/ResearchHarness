@@ -602,11 +602,11 @@ def repository_of(words: list[str], directory: str | None) -> str | None:
     `-C <path>` and `--git-dir[=]<path>` before the subcommand, as `git` moves it."""
     index = 1
     while index < len(words) and words[index].startswith("-"):
-        option, _, attached = words[index].partition("=")
-        value = attached or (words[index + 1] if index + 1 < len(words) else "")
+        option, eq, attached = words[index].partition("=")
+        value = attached if eq else (words[index + 1] if index + 1 < len(words) else "")
         if option in REPOSITORY:
             directory = moved(directory, value) if value else None
-        index += 2 if words[index] in TAKES_VALUE else 1
+        index += 2 if words[index] in TAKES_VALUE or words[index] in CONFIGURING else 1
     return directory
 
 
@@ -817,29 +817,23 @@ def push_refusal(tokens: Tokens, cwd: str | None) -> Verdict | None:
     command = " ".join(text for _, text in tokens)
     configured_before = False
     for words, directory in located(tokens, cwd):
-        # The first lease push of the part, also after another write, as in `find -exec`; a part
+        # Every lease push of the part, also after another write, as in `find -exec`; a part
         # before it that assigns a variable of git configuration, as `export GIT_CONFIG_COUNT=1`
         # does, makes each later subcommand unknown.
-        found = next(
-            (
-                write
-                for write in writes(words, directory, configured_before=configured_before)
-                if write[0] == "push"
-            ),
-            None,
-        )
+        prior = configured_before
         configured_before = configured_before or configuring(words) < len(words)
-        if found is None:
-            continue
-        pushed = words[found[2] :]
-        repository = repository_of(words[found[1] :], directory)
-        defaults = defaults_of(cwd) | (defaults_of(repository) if repository != cwd else DEFAULTS)
-        target = default_target(pushed, defaults)
-        if target is not None:
-            return Verdict("deny", DENY_DEFAULT.format(command=command, target=target))
-        unnamed = unnamed_target(pushed)
-        if unnamed is not None:
-            return Verdict("deny", DENY_UNNAMED.format(command=command, unnamed=unnamed))
+        for kind, git_at, first_arg in writes(words, directory, configured_before=prior):
+            if kind != "push":
+                continue
+            pushed = words[first_arg:]
+            repository = repository_of(words[git_at:], directory)
+            defaults = defaults_of(cwd) | (defaults_of(repository) if repository != cwd else DEFAULTS)
+            target = default_target(pushed, defaults)
+            if target is not None:
+                return Verdict("deny", DENY_DEFAULT.format(command=command, target=target))
+            unnamed = unnamed_target(pushed)
+            if unnamed is not None:
+                return Verdict("deny", DENY_UNNAMED.format(command=command, unnamed=unnamed))
     return None
 
 
