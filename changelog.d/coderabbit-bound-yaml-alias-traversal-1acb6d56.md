@@ -1,0 +1,1 @@
+- **Bound YAML alias expansion and depth in `harness wikilint`.** Refuse cyclic YAML aliases, excessive nesting depth, and documents that exceed the expanded-node work budget before exposing frontmatter data.
