@@ -270,8 +270,18 @@ These cases stop the subcommand with exit status 2:
 The profile key `extra_domain` stops every subcommand that reads the profile: move its hosts into
 the overlay's `allow`.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:08e2d274a8ca45eccfd297ae931968b4f8de3d2afc400ddfb51c838ed314beac -->
+
 OpenCode and oh-my-pi have no network allowlist. For Antigravity, `harness install` writes each
-`allow` and `fetch` host as `read_url(<host>)`.
+`allow` and `fetch` host as `read_url(<host>)`. The Antigravity guard blocks a matching WebFetch deny
+before the desktop app consults its saved grants, including grants kept from earlier installs.
+As with WebFetch, a deny limited to a port does not apply to this tool. When host denials are
+configured, the guard requires an HTTP(S) URL with a readable host; use the ASCII Punycode form
+for internationalized hostnames.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Frontend tables
 
