@@ -638,6 +638,22 @@ def ci_plan(path: pathlib.Path, data: dict[str, object], groups: list[str]) -> t
 ONCE_ENTRY = "Julia 1 - ubuntu-latest - default"
 
 
+# GitHub Actions permits at most 256 jobs from a matrix. The separate parser budget
+# bounds local work across all jobs and extra workflows of a repository.
+MAX_MATRIX_ROWS = 256
+MAX_EXPANSION_WORK = 1_000_000
+
+
+@dataclasses.dataclass
+class ExpansionBudget:
+    remaining: int = MAX_EXPANSION_WORK
+
+    def spend(self, work: int, where: str) -> None:
+        if work > self.remaining:
+            raise HarnessError(f"{where}: workflow matrix expansion exceeds the shared work budget")
+        self.remaining -= work
+
+
 def required_checks(repo: pathlib.Path) -> list[str]:
     """The required checks of a package or an experiment: REQUIRED_CHECKS without a group file, and
     with one, the contexts of the rows of `test` and `test-other` that CI.yml's `groups` job writes
@@ -652,7 +668,8 @@ def required_checks(repo: pathlib.Path) -> list[str]:
     if plan is None:
         return REQUIRED_CHECKS
     julia = [c for c in REQUIRED_CHECKS if c.startswith("Julia ")]
-    extra = [c for w in plan.workflows for c in workflow_checks(w, merge_group=True)]
+    budget = ExpansionBudget()
+    extra = [c for w in plan.workflows for c in workflow_checks(w, merge_group=True, budget=budget)]
     rows = (
         [f"{c} - {g}" for c in julia for g in plan.groups if c == ONCE_ENTRY or g not in plan.once]
         if plan.split
@@ -691,26 +708,51 @@ def table(value: object, where: str, what: str) -> dict[str, object]:
     return {str(k): v for k, v in items}
 
 
-def matrix_rows(job: dict[str, object], where: str) -> list[dict[str, object]]:
+def matrix_size(lists: list[list[object]], where: str) -> int:
+    if not lists or not all(lists):
+        return 0
+    size = 1
+    for values in lists:
+        size *= len(values)
+        if size > MAX_MATRIX_ROWS:
+            raise HarnessError(f"{where}: the matrix exceeds {MAX_MATRIX_ROWS} rows")
+    return size
+
+
+def matrix_rows(job: dict[str, object], where: str, budget: ExpansionBudget) -> list[dict[str, object]]:
     """The combinations of a job's matrix, as GitHub forms them: the product of its lists, then
     each `include` entry added to every combination whose original values it keeps, or as a
     combination of its own where it keeps none. A job without a matrix has one empty combination.
-    A matrix that is an expression, or that has `exclude`, is refused."""
+    A matrix that is an expression, has `exclude`, or exceeds the expansion limits is refused."""
     strategy = job.get("strategy")
     matrix = None if strategy is None else table(strategy, where, "the strategy is not a table").get("matrix")
     if matrix is None:
+        budget.spend(1, where)
         return [{}]
     axes = table(matrix, where, "the matrix is not a table of lists")
     include = axes.pop("include", [])
     if "exclude" in axes or not isinstance(include, list):
         raise HarnessError(f"{where}: the matrix is not a table of lists")
-    entries = [table(e, where, "an include entry is not a table") for e in cast("list[object]", include)]
+    raw_entries = cast("list[object]", include)
     lists: list[list[object]] = []
     for value in axes.values():
         if not isinstance(value, list):
             raise HarnessError(f"{where}: the matrix is not a table of lists")
         lists.append(cast("list[object]", value))
-    if not axes:
+    size = matrix_size(lists, where)
+    if not size and len(raw_entries) > MAX_MATRIX_ROWS:
+        raise HarnessError(f"{where}: the matrix exceeds {MAX_MATRIX_ROWS} rows")
+    # Charge for both copies of the base rows, the product's input pools, and scanning
+    # and merging each include entry against every original before allocating rows.
+    work = 1 + size * 2 * len(lists)
+    if size:
+        work += sum(map(len, lists))
+    budget.spend(work, where)
+    for entry in raw_entries:
+        keys = len(cast("dict[object, object]", entry)) if isinstance(entry, dict) else 0
+        budget.spend((size + 1) * (keys + 1), where)
+    entries = [table(e, where, "an include entry is not a table") for e in raw_entries]
+    if not size:
         return entries
     originals = [dict(zip(axes, values, strict=True)) for values in itertools.product(*lists)]
     rows = [dict(o) for o in originals]
@@ -719,6 +761,8 @@ def matrix_rows(job: dict[str, object], where: str) -> list[dict[str, object]]:
         for i in fits:
             rows[i] |= entry
         if not fits:
+            if len(rows) == MAX_MATRIX_ROWS:
+                raise HarnessError(f"{where}: the matrix exceeds {MAX_MATRIX_ROWS} rows")
             rows.append(dict(entry))
     return rows
 
@@ -759,7 +803,9 @@ def warns(flag: object, row: dict[str, object], where: str) -> bool:
     return value
 
 
-def workflow_checks(path: pathlib.Path, *, merge_group: bool = False) -> list[str]:
+def workflow_checks(
+    path: pathlib.Path, *, merge_group: bool = False, budget: ExpansionBudget | None = None
+) -> list[str]:
     """The sorted contexts of the workflow at `path` that a ruleset can require: for each job and
     each combination of its matrix, the job's name, or its ID without one, with each matrix value
     filled in, unless `continue-on-error` makes the combination a warning. When `merge_group` is
@@ -767,7 +813,7 @@ def workflow_checks(path: pathlib.Path, *, merge_group: bool = False) -> list[st
     `merge_group` is true, `if: github.event_name == 'pull_request'` is refused because it does not
     run on merge groups. Any other `if:` is refused with its ID, and a file that is not YAML is
     refused with the parser's reason. It reads `jobs` only, because YAML 1.1 reads the key `on` as
-    `True`."""
+    `True`. All jobs share the supplied expansion budget or a fresh one for this workflow."""
     try:
         import yaml  # noqa: PLC0415 -- only workflow YAML checks need PyYAML
     except ImportError as e:
@@ -785,6 +831,8 @@ def workflow_checks(path: pathlib.Path, *, merge_group: bool = False) -> list[st
     if not jobs:
         raise HarnessError(f"{path}: no jobs")
     found: set[str] = set()
+    if budget is None:
+        budget = ExpansionBudget()
     for job_id, value in table(jobs, str(path), "no jobs").items():
         where = f"{path}: job {job_id}"
         job = table(value, where, "the job is not a table")
@@ -796,7 +844,7 @@ def workflow_checks(path: pathlib.Path, *, merge_group: bool = False) -> list[st
         name = job.get("name", job_id)
         if not isinstance(name, str):
             raise HarnessError(f"{where}: the name {name!r} is not text")
-        rows = matrix_rows(job, where)
+        rows = matrix_rows(job, where, budget)
         if rows != [{}] and not MATRIX_VALUE.search(name):
             raise HarnessError(f"{where}: a matrix job whose name names no matrix value")
         found |= {
@@ -1379,6 +1427,27 @@ def workflow_cases() -> tuple[int, int]:
             ["T 1 - u", "T 2 - u"],
         ),
         (
+            "a full matrix accepts an include that only updates existing rows",
+            "jobs:\n  t:\n    name: T ${{ matrix.v }}\n"
+            + matrix
+            + f"        v: {[1] * MAX_MATRIX_ROWS}\n        include: [{{v: 1}}]\n",
+            ["T 1"],
+        ),
+        (
+            "the base matrix limit applies before deduplicating check names",
+            "jobs:\n  t:\n    name: T ${{ matrix.v }}\n"
+            + matrix
+            + f"        v: {[1] * (MAX_MATRIX_ROWS + 1)}\n",
+            f"job t: the matrix exceeds {MAX_MATRIX_ROWS} rows",
+        ),
+        (
+            "an unmatched include cannot add a row to a full matrix",
+            "jobs:\n  t:\n    name: T ${{ matrix.v }}\n"
+            + matrix
+            + f"        v: {[1] * MAX_MATRIX_ROWS}\n        include: [{{v: 2}}]\n",
+            f"job t: the matrix exceeds {MAX_MATRIX_ROWS} rows",
+        ),
+        (
             "an include that matches no combination adds one, and its warn makes it a warning",
             "jobs:\n  t:\n    name: T ${{ matrix.v }}\n    continue-on-error: ${{ matrix.warn }}\n"
             + matrix
@@ -1548,6 +1617,28 @@ GROUP_TERM = "${{ matrix.group && format(' - {0}', matrix.group) || '' }}"
 
 # The checks of CI.yml that no ruleset requires: the `groups` job and the `static` job.
 UNREQUIRED = ["Static checks", "Test groups"]
+
+
+def expansion_budget_cases() -> tuple[int, int]:
+    """Each job fits alone, but their combined work (including an overlay) exceeds the budget."""
+    job = """
+    name: T ${{ matrix.v }}
+    strategy:
+      matrix:
+        v: [1, 2]
+        include: [{v: 1, extra: true}]
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = pathlib.Path(tmp) / "budget.yml"
+        path.write_text(f"jobs:\n  a:{job}  b:{job}")
+        try:
+            workflow_checks(path, budget=ExpansionBudget(31))
+        except HarnessError as e:
+            ok = str(e) == f"{path}: job b: workflow matrix expansion exceeds the shared work budget"
+        else:
+            ok = False
+    print(f"{'ok ' if ok else 'BAD'}  workflow: jobs share a budget that counts include work")
+    return 1, int(not ok)
 
 
 def template_cases() -> tuple[int, int]:
@@ -2183,6 +2274,7 @@ def selftest():
         ruleset_cases,
         target_cases,
         workflow_cases,
+        expansion_budget_cases,
         template_cases,
         token_cases,
         command_cases,
