@@ -3953,7 +3953,7 @@ def tree_refusal_cases(case: Case, tmp: pathlib.Path) -> None:
 # supply-chain review read from the registry.
 SRT_LOCKFILE_VERSION = 3
 SRT_INTEGRITY = (
-    "sha512-bjHDu87gjIR7+Oxy9jPiK3v8CvSELCzfpXa3fjqfSKdvlZET2iF51xcXILWPayTpowB3xtZeQVf2JR916nVW/w=="
+    "sha512-uwaZWMpoaZ8mqIsbCRwtsTMFi1eXcuKSZryjijvej63jb8y934KE3B9VMIAUZkpQOV2YECVjeJWNJccd5yz0Og=="
 )
 # A stub npm: it records its arguments and its working directory beside itself, then writes the
 # program that `npm ci` links from the package's `bin` entry.
@@ -3998,8 +3998,8 @@ npm error
 npm error `npm ci` can only install packages when your package.json and package-lock.json or \
 npm-shrinkwrap.json are in sync. Please update your lock file with `npm install` before continuing.
 npm error
-npm error Invalid: lock file's @anthropic-ai/sandbox-runtime@0.0.81 does not satisfy \
-@anthropic-ai/sandbox-runtime@0.0.80
+npm error Invalid: lock file's @anthropic-ai/sandbox-runtime@0.0.84 does not satisfy \
+@anthropic-ai/sandbox-runtime@0.0.83
 npm error
 npm error Clean install a project
 npm error Run "npm help ci" for more info
@@ -4028,11 +4028,11 @@ def srt_file_cases(case: Case, tmp: pathlib.Path) -> None:
     version = srt_version()
     package = jsonio.load(SRT / "package.json")
     case(
-        f"sandbox/srt/package.json is private, pins srt 0.0.81 alone and overrides node-forge to 1.4.1: "
+        f"sandbox/srt/package.json is private, pins srt 0.0.84 alone and overrides node-forge to 1.4.1: "
         f"{version} {package}",
-        ok=version == "0.0.81"
+        ok=version == "0.0.84"
         and package.get("private") is True
-        and package.get("dependencies") == {SRT_PACKAGE: "0.0.81"}
+        and package.get("dependencies") == {SRT_PACKAGE: "0.0.84"}
         and package.get("overrides") == {"node-forge": "1.4.1"},
     )
     lock = jsonio.load(SRT / "package-lock.json")
@@ -4041,11 +4041,11 @@ def srt_file_cases(case: Case, tmp: pathlib.Path) -> None:
     locked = {name.removeprefix("node_modules/"): entry for name, entry in packages.items() if name}
     srt = locked.get(SRT_PACKAGE, {})
     case(
-        f"the lockfile, version 3, holds srt 0.0.81 with the review's integrity, node-forge 1.4.1 and "
+        f"the lockfile, version 3, holds srt 0.0.84 with the review's integrity, node-forge 1.4.1 and "
         f"three more packages: {sorted(locked)}",
         ok=lock.get("lockfileVersion") == SRT_LOCKFILE_VERSION
         and set(locked) == {SRT_PACKAGE, "node-forge", "zod", "commander", "@pondwader/socks5-server"}
-        and srt.get("version") == "0.0.81"
+        and srt.get("version") == "0.0.84"
         and srt.get("integrity") == SRT_INTEGRITY
         and locked["node-forge"].get("version") == "1.4.1",
     )
@@ -4060,7 +4060,7 @@ def srt_file_cases(case: Case, tmp: pathlib.Path) -> None:
             for entry in locked.values()
         ),
     )
-    for name, value in (("a range", "^0.0.81"), ("a tag", "latest")):
+    for name, value in (("a range", "^0.0.84"), ("a tag", "latest")):
         source = tmp / f"srt-{name.replace(' ', '-')}"
         source.mkdir()
         (source / "package.json").write_text(
