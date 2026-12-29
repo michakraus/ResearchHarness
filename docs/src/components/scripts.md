@@ -460,24 +460,28 @@ runs the head from a copy through `copy-tree.jl` when it has foreign manifests o
 `Manifest.toml`, leaving `<package>` unchanged), and runs both sides in separate process groups
 with `--project=<tree>`, the harness Julia environment appended to `LOAD_PATH`, and
 `TestEnv.activate()`. `--timeout` defaults to 600 positive finite seconds per run; past the limit,
-the script sends `SIGTERM` and then `SIGKILL` to the side's process group.
+the script sends `SIGTERM` and then `SIGKILL` to the side's process group. `SIGINT`, `SIGTERM`,
+and `SIGHUP` forward termination to active child process groups and remove scratch copies;
+`SIGKILL` cannot be caught and can leave child groups or scratch copies behind.
 
 `<cases.jl>` evaluates in a fresh module with the package loaded (supporting `include` and
 `@eval`) to a vector of `NamedTuple`s. Each entry defines:
 
-- `name::AbstractString`: a unique, non-empty case name;
+- `name::AbstractString`: a unique, non-empty, single-line case name;
 - `args::Function`: `(T, s) -> Tuple`, returning positional arguments for element type `T` and
   scale `s::Float64`;
 - `call::Function`: `(args...) -> result`;
 - `range::Tuple{Real, Real}`: `(lo, hi)` with finite `0 < lo <= hi`;
 - `omit` (optional): a mapping from omitted type tags (`:Float32`, `:Float64`, `:BigFloat`,
-  `:Int`, `:Dual`) to non-empty reason strings.
+  `:Int`, `:Dual`) to non-empty, single-line reason strings.
 
 For each case, the script supplies `Float32`, `Float64`, `BigFloat`, `Int`, and
 `ForwardDiff.Dual{Nothing, Float64, 1}` whenever `ForwardDiff` is loadable in the side's test
-environment (otherwise `:Dual` is skipped with an `INFO:` line). For `range = (lo, hi)`, it runs
-`lo`, `1.0` only when `lo <= 1 <= hi`, and `hi`, deduplicated and sorted; no scale outside
-`[lo, hi]` runs.
+environment. When `ForwardDiff` is absent from the test environment, `:Dual` is skipped with an
+`INFO:` note; when `ForwardDiff` is declared in the test environment and fails to load, the load
+error is recorded in `INFO:` rather than claiming absence. For `range = (lo, hi)`, it runs `lo`,
+`1.0` only when `lo <= 1 <= hi`, and `hi`, deduplicated and sorted; no scale outside `[lo, hi]`
+runs.
 
 | line | means | exit |
 |:--|:--|:--|
@@ -486,15 +490,17 @@ environment (otherwise `:Dual` is skipped with an `INFO:` line). For `range = (l
 | `FAIL: head threw where base returned: <case> [T=<tag>, scale=<s>]: <error>` | base returned a value and head threw an error | 1 |
 | `FAIL: the head does not load: <error>` | with a `log:` line | 1 |
 | `UNKNOWN: the base does not load: <error>` | with a `log:` line | 3 |
+| `UNKNOWN: base could not load cases file: <error>` | head loaded `<cases.jl>` and base failed to evaluate it | 3 |
 | `UNKNOWN: <side> does not resolve: <error>` | `TestEnv.activate()` failed | 3 |
 | `UNKNOWN: <side> timed out after <n> s` | the side's process group was stopped at its limit | 3 |
 | `UNKNOWN: <side> ended by signal <n>` | a signal that the script did not send ended the side | 3 |
 | `UNKNOWN: <side> gave no result, exit code <n>` | the side wrote no JSON and no error file | 3 |
-| `INFO: ...` | any other base-head difference (values differing beyond `8 * eps(real(T)) * max(one(real(T)), abs(b), abs(h))`, differing concrete types, base threw while head returned, both threw, omitted types with reasons, unavailable `ForwardDiff`, or `args` errors on both sides) | — |
+| `INFO: ...` | any other base-head difference (values differing beyond `8 * eps(real(T)) * max(one(real(T)), abs(b), abs(h))`, differing concrete types, base threw while head returned, both threw, omitted types with reasons, absent or unloadable `ForwardDiff`, or `args` errors on both sides) | — |
 
 The last line is `Verdict: <PASS|FAIL|UNKNOWN> — <f> FAIL, <u> UNKNOWN, <i> INFO`. The exit
-status is 0 on `PASS`, 1 on `FAIL`, 2 on bad CLI arguments or invalid case definitions (with a
-diagnostic on `stderr`), and 3 on `UNKNOWN` with no `FAIL`.
+status is 0 on `PASS`, 1 on `FAIL`, 2 on bad CLI arguments (before running git or the package) or
+invalid case definitions (after loading the package in the side subprocesses, with a diagnostic on
+`stderr`), and 3 on `UNKNOWN` with no `FAIL`.
 
 `hostile-test.jl` checks `hostile.jl` on small git fixture packages under `tempdir()`, including
 an offline stub `ForwardDiff` package for the `:Dual` cases

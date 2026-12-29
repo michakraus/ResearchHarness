@@ -9,12 +9,12 @@
 # <package> is the package's directory: its working tree, as it is, is the head. <base> is a git
 # ref of it (not starting with `-`). <cases.jl> evaluates in a fresh module with the package loaded
 # to a vector of NamedTuples, each with:
-#   name::AbstractString          unique, non-empty case name
+#   name::AbstractString          unique, non-empty, single-line case name
 #   args::Function                (T, s) -> Tuple of positional arguments
 #   call::Function                (args...) -> result
 #   range::Tuple{Real, Real}      (lo, hi) with finite 0 < lo <= hi
 #   omit (optional)               mapping from type tag (:Float32, :Float64, :BigFloat, :Int, :Dual)
-#                                 to a non-empty reason string
+#                                 to a non-empty, single-line reason string
 #
 # The base goes with base-tree.jl into <run>/<Pkg>-base-<sha7>, under a unique run directory in
 # ~/Research/.scratch/hostile/. A compatible head Manifest.toml goes into the base tree so both
@@ -22,6 +22,8 @@
 # run-tests.jl, and a head with no Manifest.toml also runs from a copy so TestEnv does not write a
 # Manifest.toml into <package>. Each side runs in its own process group with --project=<tree>, the
 # harness Julia environment appended to LOAD_PATH, and TestEnv.activate(). --timeout defaults to 600 s.
+# SIGINT, SIGTERM, and SIGHUP forward termination to active child process groups and remove scratch
+# copies; SIGKILL cannot be caught and can leave child groups or scratch copies behind.
 #
 # Output lines:
 #   FAIL: non-finite result: <case> [T=<tag>, scale=<s>]
@@ -29,6 +31,7 @@
 #   FAIL: head threw where base returned: <case> [T=<tag>, scale=<s>]: <error>
 #   FAIL: the head does not load: <error>
 #   UNKNOWN: the base does not load: <error>
+#   UNKNOWN: base could not load cases file: <error>
 #   UNKNOWN: <side> does not resolve: <error>
 #   UNKNOWN: <side> timed out after <n> s
 #   UNKNOWN: <side> ended by signal <n>
@@ -93,6 +96,18 @@ function first_line(s::AbstractString)
     return String(l1)
 end
 
+"Build a `git -C pkg` command with caller `GIT_*` environment variables stripped."
+function git_cmd(pkg::AbstractString, args...)
+    clean_env = filter(((k, _),) -> !startswith(k, "GIT_"), ENV)
+    return setenv(`git -C $pkg $args`, clean_env)
+end
+
+"Run `f()` with all `GIT_*` environment variables temporarily unset."
+function with_clean_git_env(f)
+    unset = [k => nothing for k in keys(ENV) if startswith(k, "GIT_")]
+    return isempty(unset) ? f() : withenv(f, unset...)
+end
+
 """
 Validate `<base>` as a commit ref of `pkg`, rejecting empty strings and leading dashes before
 invoking git. Returns `nothing` when valid, or an error message string.
@@ -102,7 +117,7 @@ function validate_base(pkg::AbstractString, base::AbstractString)
     startswith(base, "-") && return "<base> must not start with '-'"
     success(
         pipeline(
-            `git -C $pkg rev-parse --quiet --verify --end-of-options $(base * "^{commit}")`;
+            git_cmd(pkg, "rev-parse", "--quiet", "--verify", "--end-of-options", base * "^{commit}");
             stdout = devnull,
             stderr = devnull,
         ),
@@ -135,12 +150,14 @@ function arguments(args)
     length(pos) == 1 && return "missing <base>"
     length(pos) == 2 && return "missing <cases.jl>"
     length(pos) > 3 && return "one <package>, one <base>, and one <cases.jl>, not $(join(pos, ", "))"
+    isempty(pos[1]) && return "<package> is empty"
+    isempty(pos[3]) && return "<cases.jl> is empty"
     raw_pkg = rstrip(normpath(abspath(expanduser(pos[1]))), '/')
     pkg = isempty(raw_pkg) ? "/" : String(raw_pkg)
     base = pos[2]
     cases = normpath(abspath(expanduser(pos[3])))
     isdir(pkg) || return "$pkg is not a directory"
-    success(pipeline(`git -C $pkg rev-parse --is-inside-work-tree`; stdout = devnull, stderr = devnull)) ||
+    success(pipeline(git_cmd(pkg, "rev-parse", "--is-inside-work-tree"); stdout = devnull, stderr = devnull)) ||
         return "$pkg is not a git repository"
     project = joinpath(pkg, "Project.toml")
     isfile(project) || return "$pkg has no Project.toml"
@@ -175,17 +192,20 @@ function validate_omit(name::AbstractString, omit)
         haskey(out, k) && return "case $name: duplicate omit type tag :$k"
         v isa AbstractString && !isempty(strip(v)) ||
             return "case $name: omit reason for :$k must be a non-empty string"
+        occursin(r"[\r\n]", v) && return "case $name: omit reason for :$k must not contain newlines"
         out[k] = String(strip(v))
     end
     return out
 end
 
-"Validate the raw result of `<cases.jl>`, returning a `Vector{Any}` of `CaseSpec` or an error string."
+"Validate the raw result of `<cases.jl>`, returning a `Vector{CaseSpec}` or an error string."
 function validate_cases(raw)
     raw isa AbstractVector || return "cases file must evaluate to a vector of NamedTuples, got $(typeof(raw))"
     seen = Set{String}()
-    specs = Any[]
-    for (idx, c) in enumerate(raw)
+    specs = CaseSpec[]
+    for (idx, i) in enumerate(eachindex(raw))
+        isassigned(raw, i) || return "case #$idx is undefined"
+        c = raw[i]
         c isa NamedTuple || return "case #$idx must be a NamedTuple, got $(typeof(c))"
         ks = keys(c)
         for req in REQUIRED_CASE_KEYS
@@ -196,6 +216,7 @@ function validate_cases(raw)
         end
         c.name isa AbstractString && !isempty(strip(c.name)) ||
             return "case #$idx: name must be a non-empty string"
+        occursin(r"[\r\n]", c.name) && return "case #$idx: name must not contain newlines"
         cname = String(c.name)
         cname in seen && return "duplicate case name $(repr(cname))"
         push!(seen, cname)
@@ -205,8 +226,20 @@ function validate_cases(raw)
         r isa Tuple && length(r) == 2 && r[1] isa Real && !(r[1] isa Bool) && r[2] isa Real && !(r[2] isa Bool) ||
             return "case $cname: range must be a Tuple{Real, Real}, got $(repr(r))"
         lo_raw, hi_raw = r[1], r[2]
-        lo, hi = Float64(lo_raw), Float64(hi_raw)
-        isfinite(lo_raw) && isfinite(hi_raw) && isfinite(lo) && isfinite(hi) && lo > 0 && lo <= hi ||
+        raw_ok = try
+            isfinite(lo_raw) && isfinite(hi_raw) && lo_raw > 0 && lo_raw <= hi_raw
+        catch e
+            unwrap_exception(e) isa InterruptException && rethrow()
+            return "case $cname: range $(repr(r)) cannot be ordered: $(first_line(sprint(showerror, e)))"
+        end
+        raw_ok || return "case $cname: range $(repr(r)) must satisfy finite 0 < lo <= hi"
+        lo, hi = try
+            Float64(lo_raw), Float64(hi_raw)
+        catch e
+            unwrap_exception(e) isa InterruptException && rethrow()
+            return "case $cname: range $(repr(r)) cannot convert to Float64: $(first_line(sprint(showerror, e)))"
+        end
+        isfinite(lo) && isfinite(hi) && lo > 0 && lo <= hi ||
             return "case $cname: range $(repr(r)) must satisfy finite 0 < lo <= hi"
         omit_dict = if :omit in ks
             od = validate_omit(cname, c.omit)
@@ -241,7 +274,11 @@ function numeric_finite(x, fd)
     elseif x isa Number
         return isfinite(x)
     elseif x isa AbstractArray
-        return all(v -> numeric_finite(v, fd), x)
+        for i in eachindex(x)
+            isassigned(x, i) || continue
+            numeric_finite(x[i], fd) || return false
+        end
+        return true
     elseif x isa Tuple
         return all(v -> numeric_finite(v, fd), x)
     elseif x isa NamedTuple
@@ -263,7 +300,6 @@ end
 
 "Whether numeric element type `E` satisfies the contract for type tag `tag`."
 function eltype_ok(E::Type, tag::Symbol, fd)
-    E === Bool && return true
     tag === :Int && return isconcretetype(E) && E <: Number
     isconcretetype(E) || return false
     R = try
@@ -294,8 +330,9 @@ function first_eltype_violation(x, tag::Symbol, fd)
         if E <: Number
             return eltype_ok(E, tag, fd) ? nothing : string(E)
         end
-        for v in x
-            bad = first_eltype_violation(v, tag, fd)
+        for i in eachindex(x)
+            isassigned(x, i) || continue
+            bad = first_eltype_violation(x[i], tag, fd)
             bad === nothing || return bad
         end
         return nothing
@@ -347,23 +384,30 @@ function encode_value(x, fd)
         return Dict{String, Any}("kind" => "int", "type" => t, "val" => string(x))
     elseif x isa Real
         f = isfinite(x)
+        if x isa BigFloat
+            s = f ? string(x) : (isnan(x) ? "NaN" : x > 0 ? "Inf" : "-Inf")
+            return Dict{String, Any}("kind" => "real", "type" => t, "val" => s, "finite" => f, "prec" => precision(x))
+        end
         s = if f
             try
                 string(BigFloat(x))
             catch
-                string(Float64(x))
+                try
+                    string(Float64(x))
+                catch
+                    return Dict{String, Any}("kind" => "other", "type" => t, "repr" => repr(x))
+                end
             end
         else
             isnan(x) ? "NaN" : x > 0 ? "Inf" : "-Inf"
         end
         return Dict{String, Any}("kind" => "real", "type" => t, "val" => s, "finite" => f)
     elseif x isa AbstractArray
-        return Dict{String, Any}(
-            "kind" => "array",
-            "type" => t,
-            "size" => collect(Int, size(x)),
-            "elems" => [encode_value(v, fd) for v in x],
-        )
+        elems = [
+            isassigned(x, i) ? encode_value(x[i], fd) :
+            Dict{String, Any}("kind" => "other", "type" => "Undef", "repr" => "#undef") for i in eachindex(x)
+        ]
+        return Dict{String, Any}("kind" => "array", "type" => t, "size" => collect(Int, size(x)), "elems" => elems)
     elseif x isa Tuple
         return Dict{String, Any}(
             "kind" => "tuple",
@@ -399,19 +443,35 @@ function values_close(b, h, eps_big::BigFloat)
         if !b["finite"] || !h["finite"]
             return b["val"] == h["val"] ? (:same, "") : (:value_diff, "base $(b["val"]), head $(h["val"])")
         end
-        bv, hv = parse(BigFloat, b["val"]), parse(BigFloat, h["val"])
-        tol = 8 * eps_big * max(one(BigFloat), abs(bv), abs(hv))
-        return abs(bv - hv) <= tol ? (:same, "") : (:value_diff, "base $(b["val"]), head $(h["val"])")
+        prec = max(precision(BigFloat), Int(get(b, "prec", 0)), Int(get(h, "prec", 0)), precision(eps_big))
+        close = setprecision(BigFloat, prec) do
+            bv, hv = parse(BigFloat, b["val"]), parse(BigFloat, h["val"])
+            tol = 8 * eps_big * max(one(BigFloat), abs(bv), abs(hv))
+            abs(bv - hv) <= tol
+        end
+        return close ? (:same, "") : (:value_diff, "base $(b["val"]), head $(h["val"])")
     elseif kind == "complex"
         bre, bim = b["re"], b["im"]
         hre, him = h["re"], h["im"]
         if bre["kind"] == "real" && bim["kind"] == "real" && hre["kind"] == "real" && him["kind"] == "real" &&
            bre["finite"] && bim["finite"] && hre["finite"] && him["finite"]
-            br, bi = parse(BigFloat, bre["val"]), parse(BigFloat, bim["val"])
-            hr, hi = parse(BigFloat, hre["val"]), parse(BigFloat, him["val"])
-            d = hypot(br - hr, bi - hi)
-            tol = 8 * eps_big * max(one(BigFloat), hypot(br, bi), hypot(hr, hi))
-            return d <= tol ? (:same, "") : (:value_diff, "base ($(bre["val"]), $(bim["val"])), head ($(hre["val"]), $(him["val"]))")
+            prec = max(
+                precision(BigFloat),
+                Int(get(bre, "prec", 0)),
+                Int(get(bim, "prec", 0)),
+                Int(get(hre, "prec", 0)),
+                Int(get(him, "prec", 0)),
+                precision(eps_big),
+            )
+            close = setprecision(BigFloat, prec) do
+                br, bi = parse(BigFloat, bre["val"]), parse(BigFloat, bim["val"])
+                hr, hi = parse(BigFloat, hre["val"]), parse(BigFloat, him["val"])
+                d = hypot(br - hr, bi - hi)
+                tol = 8 * eps_big * max(one(BigFloat), hypot(br, bi), hypot(hr, hi))
+                d <= tol
+            end
+            return close ? (:same, "") :
+                   (:value_diff, "base ($(bre["val"]), $(bim["val"])), head ($(hre["val"]), $(him["val"]))")
         end
         r_status, r_det = values_close(bre, hre, eps_big)
         r_status === :same || return (r_status, "real part: $r_det")
@@ -444,7 +504,6 @@ function values_close(b, h, eps_big::BigFloat)
         end
         return (:same, "")
     elseif kind == "namedtuple"
-        b["keys"] == h["keys"] || return (:value_diff, "keys $(b["keys"]) vs $(h["keys"])")
         for (k, bi, hi) in zip(b["keys"], b["elems"], h["elems"])
             e_status, e_det = values_close(bi, hi, eps_big)
             e_status === :same || return (e_status, "field $k: $e_det")
@@ -455,16 +514,21 @@ function values_close(b, h, eps_big::BigFloat)
     end
 end
 
-"Load `ForwardDiff` from the active test environment when available; return `nothing` otherwise."
+"""
+Load `ForwardDiff` from the active test environment when declared; returns `(mod, nothing)` on
+success, `(nothing, nothing)` when `ForwardDiff` is absent from the test environment, or
+`(nothing, error_message)` when `ForwardDiff` is declared but fails to load.
+"""
 function load_forwarddiff()
-    Base.identify_package("ForwardDiff") === nothing && return nothing
+    Base.identify_package("ForwardDiff") === nothing && return (nothing, nothing)
     try
         fd = Base.require(Main, :ForwardDiff)
-        isdefined(fd, :Dual) || return nothing
-        return fd
+        isdefined(fd, :Dual) || return (nothing, "ForwardDiff does not define Dual")
+        return (fd, nothing)
     catch e
-        unwrap_exception(e) isa InterruptException && rethrow()
-        return nothing
+        ue = unwrap_exception(e)
+        ue isa InterruptException && rethrow()
+        return (nothing, first_line(sprint(showerror, ue)))
     end
 end
 
@@ -574,7 +638,7 @@ end
 The work of one side, in its own process after `TestEnv.activate()`: load the package, evaluate and
 validate `<cases.jl>` in a fresh module, execute all cases, and write `<rundir>/<s>.json`.
 """
-function side(s, rundir, tree, name, cases_path, manifest)
+function side(s, rundir, name, cases_path, manifest)
     try
         Base.require(Main, Symbol(name))
     catch e
@@ -597,12 +661,26 @@ function side(s, rundir, tree, name, cases_path, manifest)
         write(joinpath(rundir, "$s.error"), "cases_load\n", sprint(showerror, unwrap_exception(e)))
         return 12
     end
-    cases = Base.invokelatest(validate_cases, raw)
+    cases = try
+        Base.invokelatest(validate_cases, raw)
+    catch e
+        ue = unwrap_exception(e)
+        ue isa InterruptException && rethrow()
+        write(joinpath(rundir, "$s.error"), "cases_invalid\n", first_line(sprint(showerror, ue)))
+        return 12
+    end
     if cases isa String
         write(joinpath(rundir, "$s.error"), "cases_invalid\n", cases)
         return 12
     end
-    fd = load_forwarddiff()
+    log_path = joinpath(rundir, "$s.log")
+    log_offset = isfile(log_path) ? filesize(log_path) : 0
+    fd, fd_err = load_forwarddiff()
+    if fd_err !== nothing
+        flush(stdout)
+        flush(stderr)
+        fd_err = error_line_after(log_path, log_offset, fd_err)
+    end
     run_out = Base.invokelatest(run_side_cases, cases, fd)
     d = Dict{String, Any}(
         "package" => name,
@@ -610,6 +688,8 @@ function side(s, rundir, tree, name, cases_path, manifest)
         "julia" => string(VERSION),
         "manifest" => manifest,
         "forwarddiff" => fd !== nothing,
+        "forwarddiff_error" => fd_err,
+        "bigfloat_prec" => precision(BigFloat),
         "bigfloat_eps" => string(eps(BigFloat)),
         "cases" => run_out.case_meta,
         "results" => run_out.results,
@@ -632,45 +712,123 @@ driver(s, rundir, tree, name, cases_path) = """
     module HostileRunner
     include($(repr(SCRIPT)))
     end
-    exit(HostileRunner.side($(repr(s)), $(repr(rundir)), $(repr(tree)), $(repr(name)), $(repr(cases_path)), manifest))
+    exit(HostileRunner.side($(repr(s)), $(repr(rundir)), $(repr(name)), $(repr(cases_path)), manifest))
     """
+
+const ACTIVE_GROUPS = Int[]
+const CLEANUP_DIRS = String[]
+const CLEANUP_RUNNING = Ref(false)
+const STOP_SIGNAL = Ref{Cint}(0)
 
 "Send `sig` to the process group `group`; returns 0 when the group exists."
 signal_group(group::Integer, sig::Integer) = ccall(:kill, Cint, (Cint, Cint), -Cint(group), Cint(sig))
 
-"Send SIGTERM to process group `group`, wait up to `grace` seconds, then send SIGKILL if still alive."
-function terminate_group(group::Integer; grace::Real = 2.0)
-    signal_group(group, Base.SIGTERM)
-    t0 = time_ns()
-    while signal_group(group, 0) == 0 && (time_ns() - t0) * 1e-9 < grace
-        sleep(0.05)
+"Send SIGTERM to all `groups`, wait up to `grace` seconds, then send SIGKILL to any still alive."
+function terminate_groups!(groups; grace::Real = 2.0, non_yielding::Bool = false)
+    isempty(groups) && return nothing
+    for g in groups
+        signal_group(g, Base.SIGTERM)
     end
-    signal_group(group, 0) == 0 && signal_group(group, Base.SIGKILL)
+    t0 = time_ns()
+    while any(g -> signal_group(g, 0) == 0, groups) && (time_ns() - t0) * 1e-9 < grace
+        non_yielding ? Libc.systemsleep(0.05) : sleep(0.05)
+    end
+    for g in groups
+        signal_group(g, 0) == 0 && signal_group(g, Base.SIGKILL)
+    end
+    return nothing
+end
+
+"Send SIGTERM to process group `group`, wait up to `grace` seconds, then send SIGKILL if still alive."
+terminate_group(group::Integer; grace::Real = 2.0) = terminate_groups!((group,); grace)
+
+"Stop every active child process group and remove registered scratch copies (invoked on `atexit` / `SIGTERM`)."
+function cleanup_active!()
+    CLEANUP_RUNNING[] && return nothing
+    CLEANUP_RUNNING[] = true
+    try
+        groups = copy(ACTIVE_GROUPS)
+        empty!(ACTIVE_GROUPS)
+        terminate_groups!(groups; non_yielding = true)
+        dirs = copy(CLEANUP_DIRS)
+        empty!(CLEANUP_DIRS)
+        for d in dirs
+            rm(d; recursive = true, force = true)
+        end
+    finally
+        CLEANUP_RUNNING[] = false
+    end
+    return nothing
+end
+
+function _on_stop_signal(::Ptr{Cvoid}, signum::Cint)::Cvoid
+    STOP_SIGNAL[] == 0 && (STOP_SIGNAL[] = signum)
+    return nothing
+end
+
+function _on_uv_close(handle::Ptr{Cvoid})::Cvoid
+    Libc.free(handle)
+    return nothing
+end
+
+"Install a libuv signal watcher for `SIGHUP` on Unix; returns the handle or `C_NULL`."
+function start_sighup_handler()
+    Sys.isunix() || return C_NULL
+    sz = ccall(:uv_handle_size, Csize_t, (Cint,), Cint(Base.UV_SIGNAL))
+    h = Libc.malloc(sz)
+    if ccall(:uv_signal_init, Cint, (Ptr{Cvoid}, Ptr{Cvoid}), Base.eventloop(), h) != 0
+        Libc.free(h)
+        return C_NULL
+    end
+    cb = @cfunction(_on_stop_signal, Cvoid, (Ptr{Cvoid}, Cint))
+    if ccall(:uv_signal_start, Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Cint), h, cb, Cint(Base.SIGHUP)) != 0
+        ccall(:uv_close, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}), h, @cfunction(_on_uv_close, Cvoid, (Ptr{Cvoid},)))
+        return C_NULL
+    end
+    ccall(:uv_unref, Cvoid, (Ptr{Cvoid},), h)
+    return h
+end
+
+"Stop and close the `SIGHUP` libuv signal watcher."
+function stop_sighup_handler(h::Ptr{Cvoid})
+    h == C_NULL && return nothing
+    ccall(:uv_signal_stop, Cint, (Ptr{Cvoid},), h)
+    ccall(:uv_close, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}), h, @cfunction(_on_uv_close, Cvoid, (Ptr{Cvoid},)))
     return nothing
 end
 
 "Wait for both side processes up to `timeout` seconds, terminating any group that exceeds the limit."
-function wait_sides!(ends, procs, groups, timeout)
-    t0 = time_ns()
+function wait_sides!(
+    ends,
+    procs,
+    groups,
+    timeout;
+    clock = () -> time_ns() * 1e-9,
+    poll::Real = 0.05,
+    terminate! = terminate_group,
+)
+    t0 = clock()
     while !all(s -> haskey(ends, s), keys(procs))
+        STOP_SIGNAL[] != 0 && break
         for (s, p) in procs
             haskey(ends, s) && continue
             running = process_running(p)
             if running
-                (time_ns() - t0) * 1e-9 > timeout || continue
-                terminate_group(groups[s])
+                clock() - t0 > timeout || continue
+                terminate!(groups[s])
             end
             wait(p)
             ends[s] = End(p.termsignal, p.exitcode, running)
         end
-        all(s -> haskey(ends, s), keys(procs)) || sleep(0.1)
+        all(s -> haskey(ends, s), keys(procs)) || sleep(poll)
     end
     return ends
 end
 
 """
 Run base and head side by side in separate process groups (`detach = true`), forwarding SIGTERM
-(and SIGKILL after grace) to any still-running group on timeout, interrupt, or exit.
+(and SIGKILL after grace) to any still-running group on timeout, interrupt, signal, or exit, and
+reaping every child process before returning.
 """
 function run_sides(rundir, trees, name, cases_path, timeout)
     logs = Dict(s => open(joinpath(rundir, "$s.log"), "w") for s in keys(trees))
@@ -679,28 +837,47 @@ function run_sides(rundir, trees, name, cases_path, timeout)
     ends = Dict{String, End}()
     try
         for s in ("base", "head")
+            STOP_SIGNAL[] != 0 && break
             drv = joinpath(rundir, "$s-driver.jl")
             write(drv, driver(s, rundir, trees[s], name, cases_path))
             cmd = Cmd(`$(Base.julia_cmd()) --startup-file=no --color=no --project=$(trees[s]) $drv`; detach = true)
             p = run(pipeline(ignorestatus(cmd); stdout = logs[s], stderr = logs[s]); wait = false)
-            groups[s] = getpid(p)
+            g = getpid(p)
+            groups[s] = g
             procs[s] = p
+            push!(ACTIVE_GROUPS, g)
         end
         wait_sides!(ends, procs, groups, timeout)
     finally
+        still_running = [groups[s] for (s, p) in procs if process_running(p) && haskey(groups, s)]
+        terminate_groups!(still_running)
         for (s, p) in procs
-            process_running(p) && haskey(groups, s) && terminate_group(groups[s])
+            try
+                wait(p)
+            catch
+            end
+            haskey(groups, s) && filter!(!=(groups[s]), ACTIVE_GROUPS)
         end
         foreach(close, values(logs))
     end
     return ends
 end
 
-"The first `ERROR:` line of a side's log, else the first line of `msg`."
-function error_line(log, msg)
-    m = isfile(log) ? match(r"^ERROR: (.+)$"m, read(log, String)) : nothing
-    return m === nothing ? first_line(msg) : String(m[1])
+"The first `ERROR:` line of `log` written after byte `offset`, else the first line of `msg`."
+function error_line_after(log, offset::Integer, msg)
+    if isfile(log) && filesize(log) > offset
+        txt = open(log) do io
+            seek(io, offset)
+            read(io, String)
+        end
+        m = match(r"^ERROR: (.+)$"m, txt)
+        m === nothing || return String(m[1])
+    end
+    return first_line(msg)
 end
+
+"The first `ERROR:` line of a side's log, else the first line of `msg`."
+error_line(log, msg) = error_line_after(log, 0, msg)
 
 "Tolerance unit `eps(real(T))` in `BigFloat` for type tag `tag`."
 function tag_eps(tag::Symbol, big_eps::BigFloat)
@@ -712,10 +889,22 @@ function tag_eps(tag::Symbol, big_eps::BigFloat)
     return BigFloat(eps(Float64))
 end
 
+"Minimum `BigFloat` precision matching `eps_str` and optional `hint`, at least `precision(BigFloat)`."
+function bigfloat_precision_for(eps_str::AbstractString, hint::Integer = 0)
+    base_eps = parse(BigFloat, eps_str)
+    derived = isfinite(base_eps) && base_eps > 0 ? 1 - exponent(base_eps) : precision(BigFloat)
+    return max(precision(BigFloat), Int(hint), derived)
+end
+
 "Compare base (`b`) and head (`h`) JSON records and return `FAIL:` and `INFO:` output lines."
 function compare(b, h)
     out = String[]
-    big_eps = parse(BigFloat, get(h, "bigfloat_eps", string(eps(BigFloat))))
+    eps_str = get(h, "bigfloat_eps", string(eps(BigFloat)))
+    hint = max(Int(get(b, "bigfloat_prec", 0)), Int(get(h, "bigfloat_prec", 0)))
+    big_prec = bigfloat_precision_for(eps_str, hint)
+    big_eps = setprecision(BigFloat, big_prec) do
+        parse(BigFloat, eps_str)
+    end
     for c in h["cases"]
         omit = get(c, "omit", Dict{String, Any}())
         for tag in VALID_TYPES
@@ -725,12 +914,36 @@ function compare(b, h)
     end
     b_fd = get(b, "forwarddiff", false)
     h_fd = get(h, "forwarddiff", false)
+    b_fd_err = get(b, "forwarddiff_error", nothing)
+    h_fd_err = get(h, "forwarddiff_error", nothing)
     if !b_fd && !h_fd
-        push!(out, "INFO: ForwardDiff is not available in the test environment; skipping :Dual")
+        if b_fd_err === nothing && h_fd_err === nothing
+            push!(out, "INFO: ForwardDiff is not available in the test environment; skipping :Dual")
+        elseif b_fd_err !== nothing && h_fd_err !== nothing && b_fd_err == h_fd_err
+            push!(out, "INFO: ForwardDiff failed to load in the test environment: $h_fd_err; skipping :Dual")
+        elseif b_fd_err !== nothing && h_fd_err !== nothing
+            push!(out, "INFO: ForwardDiff failed to load on base: $b_fd_err; skipping :Dual")
+            push!(out, "INFO: ForwardDiff failed to load on head: $h_fd_err; skipping :Dual")
+        elseif b_fd_err !== nothing
+            push!(
+                out,
+                "INFO: ForwardDiff failed to load on base: $b_fd_err; not available on head; skipping :Dual",
+            )
+        else
+            push!(out, "INFO: ForwardDiff failed to load on head: $h_fd_err; skipping :Dual")
+        end
     elseif !b_fd && h_fd
-        push!(out, "INFO: ForwardDiff is not available on base; running :Dual on head only")
+        if b_fd_err !== nothing
+            push!(out, "INFO: ForwardDiff failed to load on base: $b_fd_err; running :Dual on head only")
+        else
+            push!(out, "INFO: ForwardDiff is not available on base; running :Dual on head only")
+        end
     elseif b_fd && !h_fd
-        push!(out, "INFO: ForwardDiff is not available on head; skipping :Dual")
+        if h_fd_err !== nothing
+            push!(out, "INFO: ForwardDiff failed to load on head: $h_fd_err; skipping :Dual")
+        else
+            push!(out, "INFO: ForwardDiff is not available on head; skipping :Dual")
+        end
     end
 
     index_results(d) = Dict((r["case"], r["type"], Float64(r["scale"])) => r for r in d["results"])
@@ -774,10 +987,8 @@ function compare(b, h)
                         head_failed = true
                     end
                     if hr["bad_eltype"] !== nothing
-                        push!(
-                            out,
-                            "FAIL: wrong element type: $loc: got $(hr["bad_eltype"]), expected $(hr["expected_eltype"])",
-                        )
+                        got_e, exp_e = hr["bad_eltype"], hr["expected_eltype"]
+                        push!(out, "FAIL: wrong element type: $loc: got $got_e, expected $exp_e")
                         head_failed = true
                     end
                     if !head_failed && br !== nothing
@@ -884,20 +1095,24 @@ function main(args)
         return 2
     end
     (; pkg, base, cases, name, timeout) = a
-    sha = readchomp(`git -C $pkg rev-parse --short --end-of-options $(base * "^{commit}")`)
+    sha = readchomp(git_cmd(pkg, "rev-parse", "--short", "--end-of-options", base * "^{commit}"))
     stamp = Dates.format(Dates.now(), "yyyymmdd-HHMMSS")
     runs_root = mkpath(expanduser("~/Research/.scratch/hostile"))
     rundir = mktempdir(runs_root; prefix = "$name-$stamp-$(getpid())-", cleanup = false)
     println("$name: $pkg against $base at $sha, Julia $VERSION, run directory $rundir")
     basetree, headcopy = joinpath(rundir, "$name-base-$sha"), joinpath(rundir, "$name-head")
+    push!(CLEANUP_DIRS, basetree, headcopy)
     try
-        BaseTree.base_tree(pkg, base, basetree)
+        with_clean_git_env() do
+            BaseTree.base_tree(pkg, base, basetree)
+        end
+        STOP_SIGNAL[] != 0 && return 128 + Int(STOP_SIGNAL[])
         head = pkg
         foreign = RunTests.foreign_manifests(pkg)
         manifests = filter(m -> isfile(joinpath(pkg, m)), ["Manifest.toml", "test/Manifest.toml"])
         if !isempty(foreign)
             RunTests.copy_tree(pkg, headcopy, manifests)
-            foreach(m -> rm(joinpath(basetree, m); force = true), manifests)
+            foreach(m -> rm(joinpath(basetree, m); force = true), ("Manifest.toml", "test/Manifest.toml"))
             head = headcopy
             println(
                 "manifest: ",
@@ -922,7 +1137,9 @@ function main(args)
             head = headcopy
             println("manifest: the head has no Manifest.toml, so each side resolves its own in a copy")
         end
+        STOP_SIGNAL[] != 0 && return 128 + Int(STOP_SIGNAL[])
         ends = run_sides(rundir, Dict("base" => basetree, "head" => head), name, cases, timeout)
+        STOP_SIGNAL[] != 0 && return 128 + Int(STOP_SIGNAL[])
         out, status, err_msg = analyse(rundir, ends; timeout)
         if err_msg !== nothing
             println(stderr, "hostile.jl: ", err_msg)
@@ -933,11 +1150,21 @@ function main(args)
     finally
         rm(basetree; recursive = true, force = true)
         rm(headcopy; recursive = true, force = true)
+        filter!(d -> d != basetree && d != headcopy, CLEANUP_DIRS)
     end
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    # an interrupt throws, so that the sides' process groups are killed on the way out
+    # An interrupt throws, so that the sides' process groups are killed on the way out;
+    # SIGTERM runs `atexit(cleanup_active!)`, and SIGHUP sets `STOP_SIGNAL`.
     Base.exit_on_sigint(false)
-    exit(main(ARGS))
+    cleanup_active!()
+    atexit(cleanup_active!)
+    h_sighup = start_sighup_handler()
+    code = try
+        main(ARGS)
+    finally
+        stop_sighup_handler(h_sighup)
+    end
+    exit(code)
 end

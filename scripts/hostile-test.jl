@@ -26,6 +26,10 @@ const SCRIPT = joinpath(@__DIR__, "hostile.jl")
 const RUNS_DIR = expanduser("~/Research/.scratch/hostile")
 const ROOT = mktempdir()
 const MADE = String[]
+atexit() do
+    foreach(d -> rm(d; recursive = true, force = true), MADE)
+    rm(ROOT; recursive = true, force = true)
+end
 const GITENV = filter(((k, _),) -> !startswith(k, "GIT_"), ENV)
 
 git(dir, args...) =
@@ -181,6 +185,10 @@ end
 lines(out, prefix) = [String(l) for l in split(out, '\n') if startswith(l, prefix)]
 verdict(out) = only(lines(out, "Verdict: "))
 mod(name, body) = "module $name\n$body\nend\n"
+pid_alive(pid::Integer) = ccall(:kill, Cint, (Cint, Cint), Cint(pid), Cint(0)) == 0
+
+struct _NoConvReal <: Real end
+Base.isfinite(::_NoConvReal) = true
 
 @testset "invalid arguments and case definitions exit 2" begin
     repo = fixture("HArgs", ["src/HArgs.jl" => mod("HArgs", "f(x) = x")], [])
@@ -204,23 +212,25 @@ mod(name, body) = "module $name\n$body\nend\n"
     before = runs()
 
     for (args, needle) in [
-        (String[], "<package>"),
-        ([repo], "<base>"),
-        ([repo, "HEAD"], "<cases.jl>"),
-        ([repo, "HEAD", good_cases, "extra"], "not"),
+        (String[], "missing <package>"),
+        ([repo], "missing <base>"),
+        ([repo, "HEAD"], "missing <cases.jl>"),
+        ([repo, "HEAD", good_cases, "extra"], "one <package>, one <base>, and one <cases.jl>, not"),
         ([repo, "HEAD", good_cases, "--bogus"], "unknown option --bogus"),
-        ([repo, "HEAD", good_cases, "--timeout", "0"], "--timeout"),
-        ([repo, "HEAD", good_cases, "--timeout", "-5"], "--timeout"),
-        ([repo, "HEAD", good_cases, "--timeout", "NaN"], "--timeout"),
-        ([repo, "HEAD", good_cases, "--timeout", "Inf"], "--timeout"),
-        ([repo, "HEAD", good_cases, "--timeout", "-Inf"], "--timeout"),
-        ([repo, "HEAD", good_cases, "--timeout", "abc"], "--timeout"),
-        ([repo, "HEAD", good_cases, "--timeout"], "--timeout"),
-        ([repo, "-f", good_cases], "-f"),
+        ([repo, "HEAD", good_cases, "--timeout", "0"], "`--timeout` needs a positive finite number of seconds"),
+        ([repo, "HEAD", good_cases, "--timeout", "-5"], "`--timeout` needs a positive finite number of seconds"),
+        ([repo, "HEAD", good_cases, "--timeout", "NaN"], "`--timeout` needs a positive finite number of seconds"),
+        ([repo, "HEAD", good_cases, "--timeout", "Inf"], "`--timeout` needs a positive finite number of seconds"),
+        ([repo, "HEAD", good_cases, "--timeout", "-Inf"], "`--timeout` needs a positive finite number of seconds"),
+        ([repo, "HEAD", good_cases, "--timeout", "abc"], "`--timeout` needs a positive finite number of seconds"),
+        ([repo, "HEAD", good_cases, "--timeout"], "`--timeout` needs a positive finite number of seconds"),
+        ([repo, "-f", good_cases], "unknown option -f"),
+        (["", "HEAD", good_cases], "<package> is empty"),
+        ([repo, "HEAD", ""], "<cases.jl> is empty"),
         ([repo, "", good_cases], "<base> is empty"),
-        ([repo, "no-such-ref", good_cases], "no-such-ref"),
-        ([joinpath(ROOT, "missing_pkg"), "HEAD", good_cases], "not a directory"),
-        ([nogit, "HEAD", good_cases], "not a git repository"),
+        ([repo, "no-such-ref", good_cases], "<base> no-such-ref is no commit of"),
+        ([joinpath(ROOT, "missing_pkg"), "HEAD", good_cases], "is not a directory"),
+        ([nogit, "HEAD", good_cases], "is not a git repository"),
         ([noproject, "HEAD", good_cases], "has no Project.toml"),
         ([noname, "HEAD", good_cases], "Project.toml has no name"),
         ([repo, "HEAD", joinpath(ROOT, "no_such_cases.jl")], "does not exist"),
@@ -244,38 +254,74 @@ mod(name, body) = "module $name\n$body\nend\n"
     a2 = Hostile.arguments([repo, "HEAD", good_cases, "--timeout", "12.5"])
     @test a2 isa NamedTuple && a2.timeout == 12.5
 
-    # Unit checks for validate_cases
+    # Unit checks for validate_cases — each asserts its own refusing guard's phrase
     ok_args = (T, s) -> (T(s),)
     ok_call = (x,) -> x
-    @test Hostile.validate_cases(nothing) isa String
-    @test Hostile.validate_cases((name = "a", args = ok_args, call = ok_call, range = (1.0, 2.0))) isa String
-    @test Hostile.validate_cases(["not a namedtuple"]) isa String
-    @test Hostile.validate_cases([(args = ok_args, call = ok_call, range = (1.0, 2.0))]) isa String
-    @test Hostile.validate_cases([(name = "a", call = ok_call, range = (1.0, 2.0))]) isa String
-    @test Hostile.validate_cases([(name = "a", args = ok_args, range = (1.0, 2.0))]) isa String
-    @test Hostile.validate_cases([(name = "a", args = ok_args, call = ok_call)]) isa String
-    @test Hostile.validate_cases([(name = "a", args = ok_args, call = ok_call, range = (1.0, 2.0), extra = 1)]) isa String
-    @test Hostile.validate_cases([(name = "", args = ok_args, call = ok_call, range = (1.0, 2.0))]) isa String
-    @test Hostile.validate_cases([(name = "   ", args = ok_args, call = ok_call, range = (1.0, 2.0))]) isa String
-    @test Hostile.validate_cases([
-        (name = "dup", args = ok_args, call = ok_call, range = (1.0, 2.0)),
-        (name = "dup", args = ok_args, call = ok_call, range = (1.0, 2.0)),
-    ]) isa String
-    @test Hostile.validate_cases([(name = "a", args = 1, call = ok_call, range = (1.0, 2.0))]) isa String
-    @test Hostile.validate_cases([(name = "a", args = ok_args, call = 1, range = (1.0, 2.0))]) isa String
-    for bad_range in [(0.0, 1.0), (-1.0, 1.0), (10.0, 1.0), (NaN, 1.0), (1.0, Inf), (-Inf, 1.0), (true, true), (1.0,)]
-        @test Hostile.validate_cases([(name = "a", args = ok_args, call = ok_call, range = bad_range)]) isa String
+    function expect_invalid(raw, phrase)
+        res = Hostile.validate_cases(raw)
+        @test res isa String
+        @test occursin(phrase, res)
     end
-    # omit with unknown tag, empty reason, blank reason, or wrong container
-    for bad_omit in [
-        Dict(:Float16 => "not supported"),
-        Dict(:Int => ""),
-        Dict(:Int => "   \t "),
-        Dict(:Int => 42),
-        (Int = "",),
-        [:Int],
+    expect_invalid(nothing, "must evaluate to a vector of NamedTuples")
+    expect_invalid(
+        (name = "a", args = ok_args, call = ok_call, range = (1.0, 2.0)),
+        "must evaluate to a vector of NamedTuples",
+    )
+    expect_invalid(Vector{Any}(undef, 1), "case #1 is undefined")
+    expect_invalid(["not a namedtuple"], "case #1 must be a NamedTuple")
+    expect_invalid([(args = ok_args, call = ok_call, range = (1.0, 2.0))], "missing required field :name")
+    expect_invalid([(name = "a", call = ok_call, range = (1.0, 2.0))], "missing required field :args")
+    expect_invalid([(name = "a", args = ok_args, range = (1.0, 2.0))], "missing required field :call")
+    expect_invalid([(name = "a", args = ok_args, call = ok_call)], "missing required field :range")
+    expect_invalid(
+        [(name = "a", args = ok_args, call = ok_call, range = (1.0, 2.0), extra = 1)],
+        "has unknown field :extra",
+    )
+    expect_invalid([(name = "", args = ok_args, call = ok_call, range = (1.0, 2.0))], "name must be a non-empty string")
+    expect_invalid(
+        [(name = "   ", args = ok_args, call = ok_call, range = (1.0, 2.0))],
+        "name must be a non-empty string",
+    )
+    expect_invalid(
+        [(name = "a\nb", args = ok_args, call = ok_call, range = (1.0, 2.0))],
+        "name must not contain newlines",
+    )
+    expect_invalid(
+        [(name = "a\rb", args = ok_args, call = ok_call, range = (1.0, 2.0))],
+        "name must not contain newlines",
+    )
+    expect_invalid(
+        [
+            (name = "dup", args = ok_args, call = ok_call, range = (1.0, 2.0)),
+            (name = "dup", args = ok_args, call = ok_call, range = (1.0, 2.0)),
+        ],
+        "duplicate case name \"dup\"",
+    )
+    expect_invalid([(name = "a", args = 1, call = ok_call, range = (1.0, 2.0))], "args must be a Function")
+    expect_invalid([(name = "a", args = ok_args, call = 1, range = (1.0, 2.0))], "call must be a Function")
+    for (bad_range, phrase) in [
+        ((0.0, 1.0), "must satisfy finite 0 < lo <= hi"),
+        ((-1.0, 1.0), "must satisfy finite 0 < lo <= hi"),
+        ((10.0, 1.0), "must satisfy finite 0 < lo <= hi"),
+        ((NaN, 1.0), "must satisfy finite 0 < lo <= hi"),
+        ((1.0, Inf), "must satisfy finite 0 < lo <= hi"),
+        ((-Inf, 1.0), "must satisfy finite 0 < lo <= hi"),
+        ((true, true), "range must be a Tuple{Real, Real}"),
+        ((1.0,), "range must be a Tuple{Real, Real}"),
+        ((_NoConvReal(), _NoConvReal()), "cannot be ordered"),
     ]
-        @test Hostile.validate_cases([(name = "a", args = ok_args, call = ok_call, range = (1.0, 2.0), omit = bad_omit)]) isa String
+        expect_invalid([(name = "a", args = ok_args, call = ok_call, range = bad_range)], phrase)
+    end
+    for (bad_omit, phrase) in [
+        (Dict(:Float16 => "not supported"), "unknown omit type tag :Float16"),
+        (Dict(:Int => ""), "omit reason for :Int must be a non-empty string"),
+        (Dict(:Int => "   \t "), "omit reason for :Int must be a non-empty string"),
+        (Dict(:Int => "line1\nline2"), "omit reason for :Int must not contain newlines"),
+        (Dict(:Int => 42), "omit reason for :Int must be a non-empty string"),
+        ((Int = "",), "omit reason for :Int must be a non-empty string"),
+        ([:Int], "omit must map type tags to non-empty reason strings"),
+    ]
+        expect_invalid([(name = "a", args = ok_args, call = ok_call, range = (1.0, 2.0), omit = bad_omit)], phrase)
     end
 
     # End-to-end subprocess tests for malformed cases exiting 2 with stderr diagnostic
@@ -283,27 +329,27 @@ mod(name, body) = "module $name\n$body\nend\n"
         (
             "bad_range",
             "[(name = \"r\", args = (T, s) -> (T(s),), call = (x,) -> HArgs.f(x), range = (0.0, 10.0))]",
-            "range",
+            "must satisfy finite 0 < lo <= hi",
         ),
         (
             "reversed_range",
             "[(name = \"r\", args = (T, s) -> (T(s),), call = (x,) -> HArgs.f(x), range = (10.0, 1.0))]",
-            "range",
+            "must satisfy finite 0 < lo <= hi",
         ),
         (
             "blank_omit",
             "[(name = \"o\", args = (T, s) -> (T(s),), call = (x,) -> HArgs.f(x), range = (1.0, 10.0), omit = Dict(:Int => \"   \"))]",
-            "omit",
+            "omit reason for :Int must be a non-empty string",
         ),
         (
             "empty_omit",
             "[(name = \"o\", args = (T, s) -> (T(s),), call = (x,) -> HArgs.f(x), range = (1.0, 10.0), omit = Dict(:Int => \"\"))]",
-            "omit",
+            "omit reason for :Int must be a non-empty string",
         ),
         (
             "unknown_omit_tag",
             "[(name = \"o\", args = (T, s) -> (T(s),), call = (x,) -> HArgs.f(x), range = (1.0, 10.0), omit = Dict(:Float16 => \"reason\"))]",
-            "omit",
+            "unknown omit type tag :Float16",
         ),
         (
             "dup_name",
@@ -313,8 +359,9 @@ mod(name, body) = "module $name\n$body\nend\n"
                 (name = "same", args = (T, s) -> (T(s),), call = (x,) -> HArgs.f(x), range = (1.0, 10.0)),
             ]
             """,
-            "duplicate",
+            "duplicate case name \"same\"",
         ),
+        ("undef_vec", "Vector{Any}(undef, 1)", "case #1 is undefined"),
     ]
         cf = write_cases(stem, body)
         r = run_hostile(repo, "HEAD~1", cf)
@@ -435,6 +482,7 @@ end
         "HBadEltype",
         ["src/HBadEltype.jl" => mod("HBadEltype", """
             keep_f32(x) = x
+            keep_f64(x) = x
             keep_arr(x) = [x]
             keep_nt(x) = (ok = true, val = x)
             keep_dual(x) = x
@@ -442,6 +490,8 @@ end
         ["src/HBadEltype.jl" => mod("HBadEltype", """
             keep_f32(x::Float32) = Float64(x)
             keep_f32(x) = x
+            keep_f64(x::Float64) = Float32(x)
+            keep_f64(x) = x
             keep_arr(x::Float32) = Float64[Float64(x)]
             keep_arr(x) = [x]
             keep_nt(x::BigFloat) = (ok = true, val = Float64(x))
@@ -455,6 +505,7 @@ end
         """
         [
             (name = "widen_f32", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HBadEltype.keep_f32(x), range = (1.0, 2.0)),
+            (name = "narrow_f64", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HBadEltype.keep_f64(x), range = (1.0, 2.0)),
             (name = "widen_arr", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HBadEltype.keep_arr(x), range = (1.0, 2.0)),
             (name = "narrow_big", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HBadEltype.keep_nt(x), range = (1.0, 2.0)),
             (name = "drop_dual", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HBadEltype.keep_dual(x), range = (1.0, 2.0)),
@@ -467,6 +518,7 @@ end
     @test startswith(verdict(r_bad.out), "Verdict: FAIL — ")
     fails = lines(r_bad.out, "FAIL: wrong element type: ")
     @test any(l -> occursin("widen_f32 [T=Float32, scale=1.0]: got Float64, expected Float32", l), fails)
+    @test any(l -> occursin("narrow_f64 [T=Float64, scale=1.0]: got Float32, expected Float64", l), fails)
     @test any(l -> occursin("widen_arr [T=Float32, scale=1.0]: got Float64, expected Float32", l), fails)
     @test any(l -> occursin("narrow_big [T=BigFloat, scale=1.0]: got Float64, expected BigFloat", l), fails)
     @test any(l -> occursin("drop_dual [T=Dual, scale=1.0]: got Float64, expected ForwardDiff.Dual", l), fails)
@@ -509,14 +561,21 @@ end
 @testset "head throwing where base returned fails" begin
     pkg = fixture(
         "HThrowReg",
-        ["src/HThrowReg.jl" => mod("HThrowReg", "compute(x) = x + one(x)")],
-        ["src/HThrowReg.jl" => mod("HThrowReg", "compute(x) = throw(DomainError(x, \"head regression\"))")],
+        ["src/HThrowReg.jl" => mod("HThrowReg", """
+            compute(x) = x + one(x)
+            make_arg(x) = x
+            """)],
+        ["src/HThrowReg.jl" => mod("HThrowReg", """
+            compute(x) = throw(DomainError(x, "head regression"))
+            make_arg(x) = throw(ArgumentError("bad args on head"))
+            """)],
     )
     cf = write_cases(
         "throw_reg_cases",
         """
         [
             (name = "compute", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HThrowReg.compute(x), range = (1.0, 4.0)),
+            (name = "bad_args", args = (T, s) -> (HThrowReg.make_arg(T === Int ? round(Int, s) : T(s)),), call = (x,) -> x, range = (1.0, 4.0)),
         ]
         """,
     )
@@ -527,6 +586,7 @@ end
     fails = lines(r.out, "FAIL: head threw where base returned: ")
     @test any(l -> occursin("compute [T=Float64, scale=1.0]", l) && occursin("head regression", l), fails)
     @test any(l -> occursin("compute [T=Int, scale=4.0]", l), fails)
+    @test any(l -> occursin("bad_args [T=Float64, scale=1.0]: args error:", l) && occursin("bad args on head", l), fails)
 end
 
 @testset "other base-head differences are information" begin
@@ -555,7 +615,7 @@ end
         """
         [
             (name = "shifted", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HInfoDiff.shifted(x), range = (1.0, 2.0)),
-            (name = "tiny_ulp", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HInfoDiff.tiny_ulp(x), range = (1.0, 2.0)),
+            (name = "tiny_ulp", args = (T, s) -> (T === Int ? round(Int, max(1.0, s)) : T(s),), call = (x,) -> HInfoDiff.tiny_ulp(x), range = (1e-4, 2.0)),
             (name = "fixed_err", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HInfoDiff.fixed_err(x), range = (1.0, 2.0)),
             (name = "both_err", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HInfoDiff.both_err(x), range = (1.0, 2.0)),
             (name = "type_diff", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HInfoDiff.type_diff(x), range = (1.0, 2.0), omit = Dict(:BigFloat => "skip big")),
@@ -606,11 +666,17 @@ end
     @test length(dual_rows) == 2
     @test all(row -> row["status"] == "ok" && row["bad_eltype"] === nothing, dual_rows)
 
-    # A defect that triggers only on Dual must be caught
+    # A defect that triggers only on Dual (non-finite primal or non-finite partial) must be caught
     pkg_dual_bug = fixture(
         "HDualBug",
-        ["src/HDualBug.jl" => mod("HDualBug", "g(x) = x")],
-        ["src/HDualBug.jl" => mod("HDualBug", "g(x) = x isa Real && !(x isa Union{Float32, Float64, BigFloat, Int}) ? typeof(x)(NaN, 0.0) : x")];
+        ["src/HDualBug.jl" => mod("HDualBug", """
+            g(x) = x
+            g_part(x) = x
+            """)],
+        ["src/HDualBug.jl" => mod("HDualBug", """
+            g(x) = x isa Real && !(x isa Union{Float32, Float64, BigFloat, Int}) ? typeof(x)(NaN, 0.0) : x
+            g_part(x) = x isa Real && !(x isa Union{Float32, Float64, BigFloat, Int}) ? typeof(x)(1.0, NaN) : x
+            """)];
         with_forwarddiff = true,
     )
     cf_bug = write_cases(
@@ -618,12 +684,45 @@ end
         """
         [
             (name = "dual_nan", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HDualBug.g(x), range = (1.0, 2.0)),
+            (name = "dual_nan_partial", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HDualBug.g_part(x), range = (1.0, 2.0)),
         ]
         """,
     )
     r_bug = run_hostile(pkg_dual_bug, "HEAD~1", cf_bug)
     @test r_bug.code == 1
     @test any(l -> occursin("dual_nan [T=Dual, scale=1.0]", l), lines(r_bug.out, "FAIL: non-finite result: "))
+    @test any(l -> occursin("dual_nan_partial [T=Dual, scale=1.0]", l), lines(r_bug.out, "FAIL: non-finite result: "))
+
+    # Declared ForwardDiff that fails to load surfaces its load error instead of claiming absence
+    broken_fd_dir = mkpath(joinpath(ROOT, "BrokenForwardDiff"))
+    broken_fd_uuid = string(uuid5(UUID("7b4e9c1a-3d2f-4e8a-9b1c-5d6e7f8a9b0c"), "BrokenForwardDiffStub"))
+    files!(
+        broken_fd_dir,
+        [
+            "Project.toml" => "name = \"ForwardDiff\"\nuuid = \"$broken_fd_uuid\"\nversion = \"0.1.0\"\n",
+            "src/ForwardDiff.jl" => "module ForwardDiff\nerror(\"broken ForwardDiff load\")\nend\n",
+        ],
+    )
+    bp = repr(broken_fd_dir)
+    pkg_broken_fd = fixture(
+        "HBrokenFD",
+        [
+            "src/HBrokenFD.jl" => mod("HBrokenFD", "f(x) = x"),
+            "test/Project.toml" => "[deps]\nForwardDiff = \"$broken_fd_uuid\"\n\n[sources]\nForwardDiff = { path = $bp }\n",
+            "test/Manifest.toml" => "julia_version = \"$VERSION\"\nmanifest_format = \"2.0\"\n\n[[deps.ForwardDiff]]\npath = $bp\nuuid = \"$broken_fd_uuid\"\nversion = \"0.1.0\"\n",
+        ],
+        [],
+    )
+    cf_broken_fd = write_cases(
+        "broken_fd_cases",
+        "[(name = \"f\", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HBrokenFD.f(x), range = (1.0, 2.0))]",
+    )
+    r_broken_fd = run_hostile(pkg_broken_fd, "HEAD~1", cf_broken_fd)
+    @test r_broken_fd.code == 0
+    @test r_broken_fd.signal == 0
+    broken_infos = lines(r_broken_fd.out, "INFO: ")
+    @test !any(l -> occursin("ForwardDiff is not available", l), broken_infos)
+    @test any(l -> occursin("ForwardDiff failed to load", l) && occursin("broken ForwardDiff load", l), broken_infos)
 
     # Without ForwardDiff: skips :Dual with INFO and exits 0
     pkg_without = fixture(
@@ -674,18 +773,156 @@ end
     @test any(l -> occursin("broken base load", l), lines(r_bload.out, "UNKNOWN: the base does not load: "))
     @test startswith(verdict(r_bload.out), "Verdict: UNKNOWN — 0 FAIL, ")
 
-    # Timeout -> UNKNOWN, exit 3
+    # Timeout -> UNKNOWN, exit 3, and child process groups exit
+    to_pids_file = joinpath(ROOT, "timeout_pids.txt")
     pkg_to = fixture(
         "HTimeout",
-        ["src/HTimeout.jl" => mod("HTimeout", "slow(x) = (sleep(30); x)")],
+        [
+            "src/HTimeout.jl" => mod(
+                "HTimeout",
+                """
+                function slow(x)
+                    open($(repr(to_pids_file)), "a") do io
+                        println(io, getpid())
+                        flush(io)
+                    end
+                    sleep(30)
+                    return x
+                end
+                """,
+            ),
+        ],
         [],
     )
     cf_to = write_cases("timeout_cases", "[(name = \"slow\", args = (T, s) -> (T(s),), call = (x,) -> HTimeout.slow(x), range = (1.0, 2.0))]")
-    r_to = run_hostile(pkg_to, "HEAD~1", cf_to, "--timeout", "2")
+    r_to = run_hostile(pkg_to, "HEAD~1", cf_to, "--timeout", "5")
     @test r_to.code == 3
     @test !isempty(lines(r_to.out, "UNKNOWN: "))
     @test any(l -> occursin("timed out", l), lines(r_to.out, "UNKNOWN: "))
     @test startswith(verdict(r_to.out), "Verdict: UNKNOWN — 0 FAIL, ")
+    if isfile(to_pids_file)
+        to_pids = [parse(Int, l) for l in filter(!isempty, split(read(to_pids_file, String), '\n'))]
+        @test timedwait(() -> !any(pid_alive, to_pids), 5.0) === :ok
+    end
+
+    # Deterministic timeout expiry with an injected fake clock
+    fake_t = Ref(0.0)
+    killed_groups = Int[]
+    p_sleep = run(Cmd(`$(Base.julia_cmd()) --startup-file=no -e 'sleep(30)'`; detach = true); wait = false)
+    g_sleep = getpid(p_sleep)
+    try
+        ends_fake = Dict{String, Hostile.End}()
+        Hostile.wait_sides!(
+            ends_fake,
+            Dict("base" => p_sleep),
+            Dict("base" => g_sleep),
+            5.0;
+            clock = () -> (fake_t[] += 3.0),
+            poll = 0.01,
+            terminate! = g -> (push!(killed_groups, g); Hostile.terminate_group(g)),
+        )
+        @test killed_groups == [g_sleep]
+        @test ends_fake["base"].killed === true
+        @test timedwait(() -> !pid_alive(g_sleep), 5.0) === :ok
+    finally
+        pid_alive(g_sleep) && Hostile.signal_group(g_sleep, Base.SIGKILL)
+        try
+            wait(p_sleep)
+        catch
+        end
+    end
+
+    # Deterministic STOP_SIGNAL break in wait_sides! (clock never reaches timeout)
+    p_sig_unit = run(Cmd(`$(Base.julia_cmd()) --startup-file=no -e 'sleep(1)'`; detach = true); wait = false)
+    g_sig_unit = getpid(p_sig_unit)
+    try
+        Hostile.STOP_SIGNAL[] = Cint(Base.SIGHUP)
+        ends_sig_unit = Dict{String, Hostile.End}()
+        Hostile.wait_sides!(
+            ends_sig_unit,
+            Dict("base" => p_sig_unit),
+            Dict("base" => g_sig_unit),
+            60.0;
+            clock = () -> 0.0,
+            poll = 0.01,
+        )
+        @test isempty(ends_sig_unit)
+    finally
+        Hostile.STOP_SIGNAL[] = Cint(0)
+        pid_alive(g_sig_unit) && Hostile.signal_group(g_sig_unit, Base.SIGKILL)
+        try
+            wait(p_sig_unit)
+        catch
+        end
+    end
+
+    # SIGTERM and SIGHUP forward termination to detached child groups and clean scratch copies
+    for (sig_name, sig) in (Sys.isunix() ? [("SIGTERM", Base.SIGTERM), ("SIGHUP", Base.SIGHUP)] : Tuple{String, Int}[])
+        pids_file = joinpath(ROOT, "sig_$(sig_name)_pids.txt")
+        pkg_sig = fixture(
+            "HSig$sig_name",
+            [
+                "src/HSig$sig_name.jl" => mod(
+                    "HSig$sig_name",
+                    """
+                    function slow(x)
+                        open($(repr(pids_file)), "a") do io
+                            println(io, getpid())
+                            flush(io)
+                        end
+                        sleep(30)
+                        return x
+                    end
+                    """,
+                ),
+            ],
+            [],
+        )
+        cf_sig = write_cases(
+            "sig_$(sig_name)_cases",
+            "[(name = \"slow\", args = (T, s) -> (T(s),), call = (x,) -> HSig$sig_name.slow(x), range = (1.0, 2.0))]",
+        )
+        out_path = joinpath(ROOT, "sig_$(sig_name)_out.txt")
+        out_io = open(out_path, "w")
+        cmd_sig = `$(Base.julia_cmd()) --startup-file=no --color=no $SCRIPT $pkg_sig 'HEAD~1' $cf_sig --timeout 60`
+        proc_sig = run(pipeline(ignorestatus(cmd_sig); stdout = out_io, stderr = out_io); wait = false)
+        parent_pid = getpid(proc_sig)
+        child_pids = Int[]
+        sig_rundir = ""
+        try
+            deadline = time() + 60.0
+            while time() < deadline
+                if isfile(pids_file)
+                    child_pids = [parse(Int, l) for l in filter(!isempty, split(read(pids_file, String), '\n'))]
+                    length(child_pids) >= 2 && break
+                end
+                process_running(proc_sig) || break
+                sleep(0.1)
+            end
+            @test length(child_pids) >= 2
+            ccall(:kill, Cint, (Cint, Cint), Cint(parent_pid), Cint(sig))
+            wait(proc_sig)
+            close(out_io)
+            o_sig = read(out_path, String)
+            m_sig = match(r"run directory (\S+)", o_sig)
+            if m_sig !== nothing
+                sig_rundir = String(m_sig[1])
+                push!(MADE, sig_rundir)
+            end
+            @test timedwait(() -> !any(pid_alive, child_pids), 5.0) === :ok
+            if !isempty(sig_rundir) && isdir(sig_rundir)
+                @test !any(startswith("HSig$(sig_name)-base-"), readdir(sig_rundir))
+                @test !any(startswith("HSig$(sig_name)-head"), readdir(sig_rundir))
+                @test !isfile(joinpath(sig_rundir, "base.json"))
+                @test !isfile(joinpath(sig_rundir, "head.json"))
+            end
+        finally
+            isopen(out_io) && close(out_io)
+            for pid in child_pids
+                pid_alive(pid) && Hostile.signal_group(pid, Base.SIGKILL)
+            end
+        end
+    end
 end
 
 @testset "cases.jl supports include and @eval and leaves the tree clean" begin
@@ -702,12 +939,40 @@ end
         ]
         """,
     )
-    r = run_hostile(pkg, "HEAD~1", cf)
+    # Also confirm caller GIT_DIR does not hijack git -C calls
+    r = run_hostile(pkg, "HEAD~1", cf; env = ("GIT_DIR" => joinpath(ROOT, "no_such_git_dir"),))
     @test r.code == 0
     @test isempty(lines(r.out, "FAIL:"))
     @test git_read(pkg, "status", "--porcelain", "--ignored") == status_before
     @test !any(startswith("HMod-base-"), readdir(r.run))
     @test !any(startswith("HMod-head"), readdir(r.run))
+
+    # Foreign test/Manifest.toml on head removes a tracked Manifest.toml present only on base
+    pkg_fm = mkpath(joinpath(ROOT, "HForeignBaseManifest"))
+    fm_uuid = string(uuid5(UUID("8a4d2c6e-1f3b-4a5c-9d7e-0f1a2b3c4d5e"), "HForeignBaseManifest"))
+    git(pkg_fm, "init", "-q", ".")
+    files!(
+        pkg_fm,
+        [
+            "Project.toml" => "name = \"HForeignBaseManifest\"\nuuid = \"$fm_uuid\"\nversion = \"0.1.0\"\n",
+            "src/HForeignBaseManifest.jl" => mod("HForeignBaseManifest", "f(x) = x"),
+            "Manifest.toml" => "julia_version = \"1.0.0\"\nmanifest_format = \"2.0\"\n\n[deps]\n",
+            "test/Manifest.toml" => "julia_version = \"1.0.0\"\nmanifest_format = \"2.0\"\n\n[deps]\n",
+        ],
+    )
+    git(pkg_fm, "add", "--all")
+    git(pkg_fm, "commit", "-q", "-m", "base with root and test manifests")
+    git(pkg_fm, "rm", "-q", "Manifest.toml")
+    git(pkg_fm, "commit", "-q", "-m", "drop root manifest on head")
+    cf_fm = write_cases(
+        "foreign_base_manifest",
+        "[(name = \"f\", args = (T, s) -> (T === Int ? round(Int, s) : T(s),), call = (x,) -> HForeignBaseManifest.f(x), range = (1.0, 2.0))]",
+    )
+    r_fm = run_hostile(pkg_fm, "HEAD~1", cf_fm)
+    @test r_fm.code == 0
+    @test isempty(lines(r_fm.out, "FAIL:"))
+    @test occursin("test/Manifest.toml is resolved by another Julia", r_fm.out)
+    @test Hostile.JSON.parsefile(joinpath(r_fm.run, "base.json"))["manifest"] === false
 end
 
 @testset "unit checks for comparison, finiteness, eltype, and exception unwrapping" begin
@@ -716,11 +981,13 @@ end
     @test Hostile.unwrap_exception(nested) isa InterruptException
     @test Hostile.unwrap_exception(ArgumentError("x")) isa ArgumentError
 
-    # 8-ULP tolerance boundary and overflow-safe BigFloat comparison
+    # 8-ULP tolerance boundary, unit floor below 1.0, and overflow-safe BigFloat comparison
     enc(x) = Hostile.encode_value(x, nothing)
     eps64 = BigFloat(eps(Float64))
     @test Hostile.values_close(enc(1.0), enc(1.0 + 7 * eps(Float64)), eps64)[1] === :same
     @test Hostile.values_close(enc(1.0), enc(1.0 + 10 * eps(Float64)), eps64)[1] === :value_diff
+    @test Hostile.values_close(enc(1e-4), enc(1e-4 + 4 * eps(Float64)), eps64)[1] === :same
+    @test Hostile.values_close(enc(1e-4), enc(1e-4 + 10 * eps(Float64)), eps64)[1] === :value_diff
     @test Hostile.values_close(enc(1e308), enc(-1e308), eps64)[1] === :value_diff
     @test Hostile.values_close(enc(1), enc(1), eps64)[1] === :same
     @test Hostile.values_close(enc(1), enc(2), eps64)[1] === :value_diff
@@ -731,13 +998,85 @@ end
     @test Hostile.values_close(enc([1.0, 2.0]), enc([1.0, 3.0]), eps64)[1] === :value_diff
     @test Hostile.values_close(enc((a = 1.0,)), enc((a = 2.0,)), eps64)[1] === :value_diff
 
-    # Element-type checks
+    # 512-bit BigFloat precision preservation in encode_value, values_close, and compare
+    bf1, bf2, eps512 = setprecision(BigFloat, 512) do
+        (BigFloat(1), BigFloat(1) + 10 * eps(BigFloat), eps(BigFloat))
+    end
+    eb1, eb2 = enc(bf1), enc(bf2)
+    @test eb1["val"] != eb2["val"]
+    @test Hostile.values_close(eb1, eb2, eps512)[1] === :value_diff
+    # compare derives 512-bit precision from bigfloat_eps even without bigfloat_prec
+    b_bf = Dict(
+        "forwarddiff" => false,
+        "bigfloat_eps" => string(eps512),
+        "cases" => [Dict("name" => "c", "scales" => [1.0], "omit" => Dict())],
+        "results" => [
+            Dict(
+                "case" => "c",
+                "type" => "BigFloat",
+                "scale" => 1.0,
+                "status" => "ok",
+                "input_finite" => true,
+                "output_finite" => true,
+                "bad_eltype" => nothing,
+                "expected_eltype" => "BigFloat",
+                "value" => eb1,
+            ),
+        ],
+    )
+    h_bf = Dict(
+        "forwarddiff" => false,
+        "bigfloat_eps" => string(eps512),
+        "cases" => [Dict("name" => "c", "scales" => [1.0], "omit" => Dict())],
+        "results" => [
+            Dict(
+                "case" => "c",
+                "type" => "BigFloat",
+                "scale" => 1.0,
+                "status" => "ok",
+                "input_finite" => true,
+                "output_finite" => true,
+                "bad_eltype" => nothing,
+                "expected_eltype" => "BigFloat",
+                "value" => eb2,
+            ),
+        ],
+    )
+    @test any(l -> startswith(l, "INFO: value changed: c [T=BigFloat, scale=1.0]:"), Hostile.compare(b_bf, h_bf))
+
+    # Asymmetric ForwardDiff load-error reporting in compare
+    empty_side(fd, err) = Dict("forwarddiff" => fd, "forwarddiff_error" => err, "cases" => Any[], "results" => Any[])
+    @test only(Hostile.compare(empty_side(false, "base err"), empty_side(true, nothing))) ==
+          "INFO: ForwardDiff failed to load on base: base err; running :Dual on head only"
+    @test only(Hostile.compare(empty_side(true, nothing), empty_side(false, "head err"))) ==
+          "INFO: ForwardDiff failed to load on head: head err; skipping :Dual"
+    @test only(Hostile.compare(empty_side(false, "base err"), empty_side(false, nothing))) ==
+          "INFO: ForwardDiff failed to load on base: base err; not available on head; skipping :Dual"
+    @test Hostile.compare(empty_side(false, "base err"), empty_side(false, "head err")) == [
+        "INFO: ForwardDiff failed to load on base: base err; skipping :Dual",
+        "INFO: ForwardDiff failed to load on head: head err; skipping :Dual",
+    ]
+
+    # Non-convertible Real and #undef array elements do not throw
+    @test enc(_NoConvReal())["kind"] == "other"
+    undef_vec = Vector{Any}(undef, 2)
+    undef_vec[2] = 1.0
+    @test Hostile.numeric_finite(undef_vec, nothing) === true
+    @test Hostile.first_eltype_violation(undef_vec, :Float64, nothing) === nothing
+    @test Hostile.first_eltype_violation(undef_vec, :Float32, nothing) == "Float64"
+    @test enc(undef_vec)["elems"][1]["repr"] == "#undef"
+
+    # Element-type checks (including :Float64)
     @test Hostile.first_eltype_violation(true, :Float32, nothing) === nothing
     @test Hostile.first_eltype_violation(BitVector([true, false]), :Float32, nothing) === nothing
     @test Hostile.first_eltype_violation(Bool[true], :Float64, nothing) === nothing
     @test Hostile.first_eltype_violation(1.0f0, :Float32, nothing) === nothing
     @test Hostile.first_eltype_violation(ComplexF32(1, 2), :Float32, nothing) === nothing
     @test Hostile.first_eltype_violation(1.0, :Float32, nothing) == "Float64"
+    @test Hostile.first_eltype_violation(1.0, :Float64, nothing) === nothing
+    @test Hostile.first_eltype_violation(ComplexF64(1, 2), :Float64, nothing) === nothing
+    @test Hostile.first_eltype_violation(1.0f0, :Float64, nothing) == "Float32"
+    @test Hostile.first_eltype_violation(Float32[1.0f0], :Float64, nothing) == "Float32"
     @test Hostile.first_eltype_violation(Real[1.0f0], :Float32, nothing) == "Real"
     @test Hostile.first_eltype_violation(Real[1], :Int, nothing) == "Real"
     @test Hostile.first_eltype_violation(1.5, :Int, nothing) === nothing
@@ -748,6 +1087,3 @@ end
     @test Hostile.numeric_finite((1.0, [2.0, NaN]), nothing) === false
     @test Hostile.numeric_finite((a = Inf,), nothing) === false
 end
-
-foreach(d -> rm(d; recursive = true, force = true), MADE)
-rm(ROOT; recursive = true, force = true)
