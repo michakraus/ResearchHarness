@@ -62,9 +62,9 @@ sha256() {
 unchanged_in_source() {
     local written rendered
     written=$(chezmoi state get --bucket=entryState --key="$HOME/$1" |
-        sed -n 's/.*"contentsSHA256": *"\([0-9a-f]*\)".*/\1/p')
-    rendered=$(chezmoi cat "$HOME/$1" | sha256 -)
-    [ "$written" = "$rendered" ]
+        sed -n 's/.*"contentsSHA256": *"\([0-9a-f]*\)".*/\1/p') || return 1
+    rendered=$(chezmoi cat "$HOME/$1" | sha256 -) || return 1
+    [ -n "$written" ] && [ "$written" = "$rendered" ]
 }
 
 # The lists hold one target per line, relative to the home directory. Lists, not arrays: an empty

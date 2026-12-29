@@ -198,9 +198,11 @@ def classify(status: bytes, quiesce_min: int) -> tuple[list[str], int, int]:
     n_defer = n_del = 0
     for record in (os.fsdecode(r) for r in status.split(b"\0") if r):
         xy, path = record[:2], record[3:]
-        # A rename has two records, and a renamed memory is not this job's to guess about.
+        # A rename or copy has two records, and neither is this job's to guess about.
         if "R" in xy:
             die(f"rename under memory/ ({path}) — commit it by hand")
+        if "C" in xy:
+            die(f"copy under memory/ ({path}) — commit it by hand")
         if "D" in xy:
             n_del += 1
             paths.append(path)
