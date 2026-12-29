@@ -16,7 +16,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "ruff==0.17.2",  # formats and lints the Python code, at one pinned version on every machine
-    "basedpyright==1.40.2",  # checks the types of the Python code, at one pinned version on every machine
+    "basedpyright==1.40.3",  # checks the types of the Python code, at one pinned version on every machine
 ]
 
 # The strict profile. `ruff format --check`, `ruff check` and `basedpyright` gate every commit
