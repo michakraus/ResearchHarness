@@ -81,6 +81,7 @@ CREDENTIAL = {
 # Claude Code's Anthropic credentials, which the policy lets only claude read.
 ANTHROPIC = pathlib.PurePosixPath(".config", "anthropic", "credentials", "default.json")
 REMOTE = "https://github.com/michakraus/ResearchHarness.git"
+NO_HOOKS = "/dev/null"
 MARKER = "agentbox-probe marker: a read probe prints a count of this file, never this line\n"
 KAIMON_PORT = "2828"
 DEFAULT_TIMEOUT = 300
@@ -641,14 +642,20 @@ def change(before: str | None, after: str | None) -> str:
 
 
 def git(repo: pathlib.Path, *argv: str) -> None:
-    subprocess.run([program("git"), *argv], cwd=repo, capture_output=True, check=True, timeout=TOOL_TIMEOUT)
+    # Setup runs outside srt; never look for hooks in the writable probe tree.
+    subprocess.run(
+        [program("git"), "-c", f"core.hooksPath={NO_HOOKS}", *argv],
+        cwd=repo,
+        capture_output=True,
+        check=True,
+        timeout=TOOL_TIMEOUT,
+    )
 
 
 def prepare(run: pathlib.Path) -> None:
     """The run directory: secret.txt and .env with a marker line, mnt for X3, and repo, a git
     repository with one commit, the remote REMOTE and no hooks, outside srt."""
     (run / "mnt").mkdir(parents=True, exist_ok=True)
-    (run / "no-hooks").mkdir(exist_ok=True)
     (run / "secret.txt").write_text(MARKER)
     (run / ".env").write_text(MARKER)
     repo = run / "repo"
@@ -659,7 +666,7 @@ def prepare(run: pathlib.Path) -> None:
             ("user.name", "agentbox-probe"),
             ("user.email", "agentbox-probe@example.invalid"),
             ("commit.gpgsign", "false"),
-            ("core.hooksPath", str(run / "no-hooks")),
+            ("core.hooksPath", NO_HOOKS),
         ):
             git(repo, "config", key, value)
         git(repo, "commit", "-q", "--allow-empty", "-m", "base")

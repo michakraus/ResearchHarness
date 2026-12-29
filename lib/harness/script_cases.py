@@ -509,8 +509,8 @@ GH_PY_RUNS = 3
 # The status of the stub gh in the case of the status, and the wrapper's when SIGINT ends gh.
 GH_STUB_EXIT = 3
 GH_INTERRUPTED = 130
-# The stub of the real gh in the gh_token cases: it appends GH_TOKEN, GITHUB_TOKEN and
-# GH_CONFIG_DIR, each `<unset>` where unset, whether GH_CONFIG_DIR is an empty directory, then each
+# The stub of the real gh in the gh_token cases: it appends the token variables and GH_CONFIG_DIR,
+# each `<unset>` where unset, whether GH_CONFIG_DIR is an empty directory, then each
 # argument on a line of its own, then END, to $GH_STUB_LOG. With GH_STUB_INTERRUPT set, it then
 # sends SIGINT to its process group, as a Ctrl-C in a terminal does, from a Python process that
 # takes SIGINT's default action back: /bin/sh cannot, where its caller ignored SIGINT. It exits with
@@ -520,6 +520,8 @@ GH_STUB = f"""\
 {{
     printf 'GH_TOKEN=%s\\n' "${{GH_TOKEN-<unset>}}"
     printf 'GITHUB_TOKEN=%s\\n' "${{GITHUB_TOKEN-<unset>}}"
+    printf 'GH_ENTERPRISE_TOKEN=%s\\n' "${{GH_ENTERPRISE_TOKEN-<unset>}}"
+    printf 'GITHUB_ENTERPRISE_TOKEN=%s\\n' "${{GITHUB_ENTERPRISE_TOKEN-<unset>}}"
     printf 'GH_CONFIG_DIR=%s\\n' "${{GH_CONFIG_DIR-<unset>}}"
     if [ -d "${{GH_CONFIG_DIR-}}" ] && [ -z "$(ls -A "$GH_CONFIG_DIR")" ]; then
         echo GH_CONFIG_EMPTY=yes
@@ -3603,12 +3605,14 @@ def probe_words(check: Callable[[object, str], None], tmp: pathlib.Path) -> None
 
 @dataclass(frozen=True)
 class GhSeen:
-    """What the stub gh of the gh_token cases saw: GH_TOKEN, GITHUB_TOKEN and GH_CONFIG_DIR, each
+    """What the stub gh of the gh_token cases saw: the token variables and GH_CONFIG_DIR, each
     None where unset, whether GH_CONFIG_DIR was an empty directory while it ran, its arguments, and
     the number of its runs; with the wrapper's exit status and stderr."""
 
     token: str | None
     github_token: str | None
+    gh_enterprise_token: str | None
+    github_enterprise_token: str | None
     config_dir: str | None
     config_empty: bool
     args: list[str]
@@ -3722,6 +3726,8 @@ class GhHome:
         return GhSeen(
             token=value("GH_TOKEN"),
             github_token=value("GITHUB_TOKEN"),
+            gh_enterprise_token=value("GH_ENTERPRISE_TOKEN"),
+            github_enterprise_token=value("GITHUB_ENTERPRISE_TOKEN"),
             config_dir=value("GH_CONFIG_DIR"),
             config_empty=seen.get("GH_CONFIG_EMPTY") == "yes",
             args=[line[len("ARG=") :] for line in lines if line.startswith("ARG=")],
@@ -3985,7 +3991,14 @@ def gh_token_no_token_cases(check: Callable[[object, str], None], tmp: pathlib.P
         (other, ["issue", "create", "-b", "--", "--hostname", "x.ghe.com"], {}, "--hostname after --"),
         (other, ["issue", "create", "-b", "--", "--hostname=x.ghe.com"], {}, "--hostname= after --"),
     ]:
-        given = {"GITHUB_TOKEN": token, "GH_TOKEN": token, "GH_CONFIG_DIR": str(caller), **extra}
+        given = {
+            "GITHUB_TOKEN": token,
+            "GH_TOKEN": token,
+            "GH_ENTERPRISE_TOKEN": token,
+            "GITHUB_ENTERPRISE_TOKEN": token,
+            "GH_CONFIG_DIR": str(caller),
+            **extra,
+        }
         seen = at.run(*args, variables=given)
         left = list((at.root / "tmp").iterdir())
         check(
@@ -3993,13 +4006,16 @@ def gh_token_no_token_cases(check: Callable[[object, str], None], tmp: pathlib.P
             and seen.runs == 1
             and seen.token is None
             and seen.github_token is None
+            and seen.gh_enterprise_token is None
+            and seen.github_enterprise_token is None
             and seen.config_empty
             and seen.config_dir != str(caller)
             and not left
             and seen.args == args,
-            f"gh-token.py, {label}: the stub sees no GH_TOKEN, no GITHUB_TOKEN and a GH_CONFIG_DIR that is "
+            f"gh-token.py, {label}: the stub sees no token variables and a GH_CONFIG_DIR that is "
             f"an empty directory, which is gone after the run: {seen.status}, {seen.token is None}, "
-            f"{seen.github_token is None}, {seen.config_dir}, {seen.config_empty}, {left}, "
+            f"{seen.github_token is None}, {seen.gh_enterprise_token is None}, "
+            f"{seen.github_enterprise_token is None}, {seen.config_dir}, {seen.config_empty}, {left}, "
             f"{seen.stderr.strip()!r}",
         )
     seen = other.run("api", "user", variables={"GH_HOST": "GitHub.com", "GH_CONFIG_DIR": str(caller)})

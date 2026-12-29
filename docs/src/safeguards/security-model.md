@@ -111,10 +111,20 @@ each mechanism: [Sandboxes](sandbox.md), [Permissions](permissions.md),
   socket, so code under it is meant to resolve no host name, and it refuses a client that connects
   to `::ffff:127.0.0.1`. Inbound connections and binds stay open, and `julia-update` keeps the
   network and loads the depot that Kaimon writes, so code that a session plants there reaches the
-  network at the next update. The profile leaves open every write inside `~/Research` outside the
-  repository parts that it denies, such as `~/Research/.claude/hooks`, which the session sandbox
-  denies: through Kaimon's `ex`, code can write a hook that a later session runs outside every
-  sandbox. A process under Kaimon's profile can also write text into any terminal of the user.
+  network at the next update.
+
+  <!-- coderabbit-ai-generated:v1 -->
+
+  <!-- coderabbit-ai-generated-section:v1:a2181f859b9f529fd29107f1ff7b051c23ad538175e4e43cb755b347ff97c8d3 -->
+
+  The profile denies renaming or removing directories at and below `~/Research` to keep protected
+  Git metadata in place. It still allows writes to paths such as
+  `~/Research/.claude/hooks`, which the session sandbox denies: through Kaimon's `ex`, code can
+  write a hook that a later session runs outside every sandbox.
+
+  <!-- /coderabbit-ai-generated:v1 -->
+
+  A process under Kaimon's profile can also write text into any terminal of the user.
   [The daemon profiles](sandbox.md#the-daemon-profiles) give the rules in full. On Linux, `jobbox`
   starts Kaimon and `julia-update` under [`bwrap`](sandbox.md#the-daemon-profiles), with
   arguments from the same rule list, and both keep the network. For every other MCP server, no
