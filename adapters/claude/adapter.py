@@ -37,8 +37,8 @@ with three changes (`render_source`):
 A hook keeps the mode of its source. Every other file is installed with mode 0644.
 
 Refusals. The install exits with status 2, before anything is written, on a wrong `tree_agents`
-value, on a source that it cannot use, on a path that two sources hold, and on an installed path
-that it cannot write. The docstring of `plan` lists each case.
+value, on a symlink in a source path, on a source that it cannot use, on a path that two sources
+hold, and on an installed path that it cannot write. The docstring of `plan` lists each case.
 
 Extra files. An installed file with no source, below a top-level directory that the layer
 writes into, is reported as EXTRA with its removal command. skills/synced/ and the hidden names
@@ -171,7 +171,7 @@ import sys
 import tempfile
 import types
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Generator, Sequence
 from datetime import datetime, timedelta, UTC
 from typing import Any, Literal, cast
 from unittest import mock
@@ -991,10 +991,7 @@ def tree_agents(profile: render_profile.Profile) -> pathlib.Path:
     value = profile.tree_agents
     if not pathlib.Path(value).is_absolute():
         raise HarnessError(f"tree_agents: {value!r} is not an absolute path")
-    tree = pathlib.Path(value)
-    if not tree.is_dir():
-        raise HarnessError(f"tree_agents: {tree} is not a directory")
-    return tree
+    return pathlib.Path(value)
 
 
 def harness_checkout(profile: render_profile.Profile) -> pathlib.Path:
@@ -1006,7 +1003,10 @@ def harness_checkout(profile: render_profile.Profile) -> pathlib.Path:
     return pathlib.Path(value)
 
 
-def claude_sources(profile):
+type LayerSource = tuple[pathlib.Path, str, set[str], set[str]]
+
+
+def claude_sources(profile: render_profile.Profile) -> list[LayerSource]:
     """Each source of ~/.claude/: (directory, installed prefix, top-level names not installed,
     top-level directories whose files are skipped with a SKIP line)."""
     return [
@@ -1016,61 +1016,144 @@ def claude_sources(profile):
     ]
 
 
-def source_of(sources, dst):
-    """The source files of the installed path `dst` in `sources`, as claude_sources gives them."""
-    path = pathlib.PurePosixPath(dst)
-    return [
-        d / path.relative_to(prefix)
-        for d, prefix, _, _ in sources
-        if path.is_relative_to(prefix) and (d / path.relative_to(prefix)).is_file()
-    ]
+SOURCE_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
-def claude_plan(profile, sources=None, templates=None):
-    """[(installed path relative to ~/.claude, bytes, mode)] of the Claude Code layer; `templates`
-    defaults to CLAUDE_TEMPLATES. A file below a top-level name that its source does not install,
-    as the source's third element names it, is not planned; a file below a skipped top-level
-    directory of its source, as the source's fourth element names it (compared as `fold` does), is
-    printed as a SKIP line and not planned.
+@contextlib.contextmanager
+def source_root(directory: pathlib.Path, *, required: bool) -> Generator[int | None]:
+    """Open every component from the filesystem root, without following links."""
+    label = f"tree_agents: {directory}" if required else str(directory)
+    if not directory.is_absolute() or ".." in directory.parts:
+        raise HarnessError(f"{label}: expected an absolute source path without '..'")
+    with contextlib.ExitStack() as opened:
+        component = pathlib.Path(directory.anchor)
+        try:
+            fd = os.open(component, SOURCE_DIRECTORY)
+            opened.callback(os.close, fd)
+            for name in directory.parts[1:]:
+                component /= name
+                fd = os.open(name, SOURCE_DIRECTORY, dir_fd=fd)
+                opened.callback(os.close, fd)
+        except FileNotFoundError as e:
+            if required:
+                raise HarnessError(f"{label}: {component} cannot be read: {e.strerror}") from None
+            yield None
+        except OSError as e:
+            raise HarnessError(
+                f"{label}: cannot open {component} as a directory without symlinks: {e}"
+            ) from None
+        else:
+            yield fd
 
-    Exits 2, through HarnessError and before anything is written, on a source that holds the
-    Claude Code settings or a file that cannot be read, on a file of adapters/claude/ below a
-    directory that a neutral directory or hooks/ installs, and on a path that two sources hold.
-    The installed paths are checked by `install.check_files`, as every frontend's are.
+
+def source_entries(
+    directory: pathlib.Path, fd: int, rel: pathlib.Path = pathlib.Path()
+) -> Generator[tuple[pathlib.Path, int]]:
+    """Yield regular-file names and their open parent descriptors; reject other entries."""
+    try:
+        names = sorted(os.listdir(fd))
+    except OSError as e:
+        raise HarnessError(f"{directory / rel} cannot be read: {e}") from None
+    for name in names:
+        if install.hidden(name):
+            continue
+        child = rel / name
+        src = directory / child
+        try:
+            mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+        except OSError as e:
+            raise HarnessError(f"{src} cannot be read: {e}") from None
+        if stat.S_ISDIR(mode):
+            try:
+                child_fd = os.open(name, SOURCE_DIRECTORY, dir_fd=fd)
+            except OSError as e:
+                raise HarnessError(f"{src} cannot be read: {e}") from None
+            try:
+                yield from source_entries(directory, child_fd, child)
+            finally:
+                os.close(child_fd)
+        elif stat.S_ISREG(mode):
+            yield child, fd
+        else:
+            kind = "is a symlink" if stat.S_ISLNK(mode) else "is neither a file nor a directory"
+            raise HarnessError(f"{src} {kind}; a source holds files and directories only")
+
+
+def source_files(directory: pathlib.Path, *, required: bool) -> Generator[tuple[pathlib.Path, int]]:
+    with source_root(directory, required=required) as fd:
+        if fd is not None:
+            yield from source_entries(directory, fd)
+
+
+def read_source(
+    src: pathlib.Path, parent: int, profile: render_profile.Profile, *, template: bool
+) -> tuple[bytes, int]:
+    """Read and get the mode from the same opened regular file."""
+    try:
+        fd = os.open(src.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        with os.fdopen(fd, "rb") as stream:
+            mode = os.fstat(stream.fileno()).st_mode
+            if not stat.S_ISREG(mode):
+                raise HarnessError(f"{src} is not a regular file")
+            if template:
+                with io.TextIOWrapper(stream) as reader:
+                    data = render_profile.render_template(src, reader.read(), profile).encode()
+            else:
+                data = stream.read()
+        return data, stat.S_IMODE(mode)
+    except (OSError, ValueError) as e:
+        raise HarnessError(f"{src} cannot be read: {e}") from None
+
+
+def claude_plan(
+    profile: render_profile.Profile,
+    sources: Sequence[LayerSource] | None = None,
+    templates: Collection[str] | None = None,
+) -> list[tuple[str, bytes, int]]:
+    """The sorted (installed path, bytes, mode) entries of the Claude Code layer."""
+    return [(dst, data, mode) for dst, data, mode, _ in planned_sources(profile, sources, templates)]
+
+
+def planned_sources(
+    profile: render_profile.Profile,
+    sources: Sequence[LayerSource] | None = None,
+    templates: Collection[str] | None = None,
+) -> list[tuple[str, bytes, int, pathlib.Path]]:
+    """Plan the Claude Code layer with the source path retained for rendering and diagnostics.
+
+    Skip the configured top-level names and print a SKIP line for each file in a skipped
+    directory. Refuse symlinks and unreadable sources, conflicts, and Claude Code settings.
     """
     templates = CLAUDE_TEMPLATES if templates is None else templates
-    owner, plan = {}, []
+    owner: dict[str, pathlib.Path] = {}
+    plan: list[tuple[str, bytes, int, pathlib.Path]] = []
+    tree = tree_agents(profile)
     for directory, prefix, skip, skipped in claude_sources(profile) if sources is None else sources:
-        for rel in install.source_files(directory):
-            if rel.parts[0] in skip:
-                continue
-            if install.fold(rel.parts[0]) in skipped:
-                print(f"SKIP {directory / rel} — agents and hooks install from this repository only")
-                continue
-            if directory == CLAUDE_ADAPTER and install.fold(rel.parts[0]) in {*NEUTRAL, "hooks"}:
-                raise HarnessError(
-                    f"{directory / rel}: a file of ~/.claude/{install.fold(rel.parts[0])}/ has its source "
-                    f"in {install.fold(rel.parts[0])}/ of this repository, not in {directory}"
-                )
-            src, dst = directory / rel, pathlib.PurePosixPath(prefix, rel).as_posix()
-            if install.fold(dst) in CLAUDE_SETTINGS:
-                raise HarnessError(
-                    f"{src}: ~/.claude/{dst} is the Claude Code settings, which `harness install` "
-                    "merges from the settings template; no source of this install holds it"
-                )
-            if install.fold(dst) in owner:
-                raise HarnessError(f"~/.claude/{dst} has two sources, {owner[install.fold(dst)]} and {src}")
-            owner[install.fold(dst)] = src
-            try:
-                data = (
-                    render_profile.render_file(src, profile).encode()
-                    if dst in templates
-                    else src.read_bytes()
-                )
-                mode = stat.S_IMODE(src.stat().st_mode) if dst.startswith("hooks/") else 0o644
-            except (OSError, ValueError) as e:
-                raise HarnessError(f"{src} cannot be read: {e}") from None
-            plan.append((dst, data, mode))
+        with contextlib.closing(source_files(directory, required=directory == tree)) as entries:
+            for rel, parent in entries:
+                if rel.parts[0] in skip:
+                    continue
+                if install.fold(rel.parts[0]) in skipped:
+                    print(f"SKIP {directory / rel} — agents and hooks install from this repository only")
+                    continue
+                if directory == CLAUDE_ADAPTER and install.fold(rel.parts[0]) in {*NEUTRAL, "hooks"}:
+                    raise HarnessError(
+                        f"{directory / rel}: a file of ~/.claude/{install.fold(rel.parts[0])}/ has its source "
+                        f"in {install.fold(rel.parts[0])}/ of this repository, not in {directory}"
+                    )
+                src, dst = directory / rel, pathlib.PurePosixPath(prefix, rel).as_posix()
+                if install.fold(dst) in CLAUDE_SETTINGS:
+                    raise HarnessError(
+                        f"{src}: ~/.claude/{dst} is the Claude Code settings, which `harness install` "
+                        "merges from the settings template; no source of this install holds it"
+                    )
+                if install.fold(dst) in owner:
+                    raise HarnessError(
+                        f"~/.claude/{dst} has two sources, {owner[install.fold(dst)]} and {src}"
+                    )
+                owner[install.fold(dst)] = src
+                data, mode = read_source(src, parent, profile, template=dst in templates)
+                plan.append((dst, data, mode if dst.startswith("hooks/") else 0o644, src))
     return sorted(plan)
 
 
@@ -1287,11 +1370,11 @@ def copies(ctx: types.SimpleNamespace) -> types.SimpleNamespace:
     model tables (`load_models`) refuse."""
     root = pathlib.Path.home() / ".claude"
     models = load_models(ctx.models)
-    layer_sources = cast("list[tuple[pathlib.Path, str, set[str], set[str]]]", claude_sources(ctx.profile))
-    layer = cast("list[tuple[str, bytes, int]]", claude_plan(ctx.profile, layer_sources))
+    layer_sources = claude_sources(ctx.profile)
+    planned = planned_sources(ctx.profile, layer_sources)
+    layer = [(dst, data, mode) for dst, data, mode, _ in planned]
     files: list[tuple[Any, ...]] = []
-    for dst, data, mode in layer:
-        src = source_of(layer_sources, dst)[0]
+    for dst, data, mode, src in planned:
         files.append(
             (
                 root / dst,
@@ -1300,9 +1383,7 @@ def copies(ctx: types.SimpleNamespace) -> types.SimpleNamespace:
                 f"~/.claude/{dst}",
             )
         )
-    rules = [
-        (dst, source_of(layer_sources, dst)[0], data) for dst, data, _ in layer if dst.startswith("rules/")
-    ]
+    rules = [(dst, src, data) for dst, data, _, src in planned if dst.startswith("rules/")]
     rendered = {str(f[0].relative_to(root)): f[1] for f in files}
     shared = [(dst, rendered[dst], mode) for dst, _, mode in layer if frontends.shared(dst)]
     fields: dict[str, object] = {"rules": rules, "shared": shared, "sources": layer_sources, "layer": layer}
@@ -2100,6 +2181,51 @@ def layer_cases(check, tmp):
     case(
         lambda: code == 2 and str(tree) in text,
         f"a tree_agents directory that does not exist exits 2: {code}, {tail(text)}",
+    )
+    for linked_root in (True, False):
+        base, claude, tree = fresh(["rules/x.md"])
+        if linked_root:
+            original = tree.rename(base / "original")
+            tree.symlink_to(original, target_is_directory=True)
+            linked = tree
+        else:
+            linked = base / "linked"
+            linked.symlink_to(base, target_is_directory=True)
+            profile = base / "profile.toml"
+            profile.write_text(profile.read_text().replace(str(tree), str(linked / tree.name)))
+        for args in ((), ("--apply",)):
+            code, text = run(base, *args)
+            case(
+                lambda: (
+                    refused(code, text)
+                    and str(linked) in text
+                    and "symlink" in text
+                    and not (claude / "rules").exists()
+                    and not (claude / "settings.json").exists()
+                ),
+                f"tree_agents refuses a linked {'root' if linked_root else 'ancestor'} {args}: "
+                f"{code}, {tail(text)}",
+            )
+    # A directory rename after enumeration must not redirect the read to a different directory.
+    base, claude, tree = fresh(["rules/x.md"])
+    example = tree / "rules" / "x.md"
+    expected = example.read_bytes()
+    profile = render_profile.load(base / "profile.toml")
+
+    def replace_parent(
+        src: pathlib.Path, parent: int, profile: render_profile.Profile, *, template: bool
+    ) -> tuple[bytes, int]:
+        example.parent.rename(tree / "moved")
+        example.parent.mkdir()
+        example.write_bytes(b"replacement fixture\n")
+        return original_read(src, parent, profile, template=template)
+
+    original_read = read_source
+    with mock.patch.object(this, "read_source", replace_parent):
+        planned = claude_plan(profile, [(tree, "", set(), set())])
+    case(
+        lambda: planned == [("rules/x.md", expected, 0o644)],
+        "renaming an open source directory does not redirect the planned read",
     )
     # The value must name an absolute directory. The run's working directory, `base`, holds the
     # directory Agents/, so "", "." and a relative "Agents" each name an existing directory.
