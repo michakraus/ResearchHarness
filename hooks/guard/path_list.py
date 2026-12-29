@@ -247,6 +247,21 @@ LITERAL, WILD, SLASH, DOTTED = 0, 1, 2, 3
 # A character of a private use area, which no path glob names: the one that `candidates` adds for
 # the characters that neither test names.
 OUTSIDE = chr(0xE000)
+# Upper bound of ASCII code points; bracket ranges reaching above this query `non_ascii_folds()`.
+ASCII_MAX = 0x7F
+# The only two Unicode code points whose `str.lower()` is not a fixed single character:
+# U+0130 (Latin capital I with dot above -> i + U+0307) and U+03A3 (Greek capital sigma ->
+# U+03C3 or final U+03C2).
+TURKISH_I = "\u0130"
+GREEK_SIGMA = "\u03a3"
+SIGMA_LOWER = frozenset({"\u03c3", "\u03c2"})
+SPECIAL_FOLDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (TURKISH_I, ("i", "\u0307")),
+    (GREEK_SIGMA, ("\u03c2", "\u03c3")),
+)
+# Maximum aggregate characters retained across all segments of one `segments()` call; past this
+# `segments()` raises `TooLargeError` and `ruled()` fails closed.
+SEGMENT_TEXT_LIMIT = 4 * 1024 * 1024
 # The most entries that the expansion of one glob word lists (on_disk), and the most directories
 # below one another that a `**` descends: past either, the expansion gives no path (overlaps still
 # reads the word).
@@ -922,23 +937,86 @@ def literal(char: str) -> Move:
     return Test(frozenset({char}), slash=char == "/"), 0, SLASH if char == "/" else LITERAL
 
 
+def literal_moves(char: str) -> tuple[Move, ...]:
+    """The folded literal move(s) for one glob character."""
+    if char == GREEK_SIGMA:
+        return ((Test(SIGMA_LOWER), 0, LITERAL),)
+    return tuple(literal(piece) for piece in char.lower())
+
+
+@functools.cache
+def non_ascii_folds() -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Sorted non-ASCII code points whose lower-case form is a different single character,
+    paired with the folded code points."""
+    codes: list[int] = []
+    folded: list[int] = []
+    for code in range(ASCII_MAX + 1, sys.maxunicode + 1):
+        char = chr(code)
+        low = char.lower()
+        if low != char and len(low) == 1:
+            codes.append(code)
+            folded.append(ord(low))
+    return tuple(codes), tuple(folded)
+
+
+def folded_range(low: str, high: str) -> list[tuple[str, str]]:
+    """The inclusive character range `[low, high]`, expanded in original code-point order and
+    folded to lower case for fixed single-character folds; non-1-to-1 folds (`U+0130`, `U+03A3`)
+    are added by `bracket()` via `SPECIAL_FOLDS`."""
+    if low > high:
+        return []
+    lo, hi = ord(low), ord(high)
+    delta = ord("a") - ord("A")
+    out: list[tuple[str, str]] = []
+    if lo < ord("A"):
+        out.append((low, chr(min(hi, ord("A") - 1))))
+    if lo <= ord("Z") and hi >= ord("A"):
+        out.append((chr(max(lo, ord("A")) + delta), chr(min(hi, ord("Z")) + delta)))
+    if hi > ord("Z"):
+        tail_lo = max(lo, ord("Z") + 1)
+        out.append((chr(tail_lo), high))
+        if hi > ASCII_MAX:
+            codes, folded = non_ascii_folds()
+            start = bisect.bisect_left(codes, tail_lo)
+            stop = bisect.bisect_right(codes, hi)
+            if start < stop:
+                values = sorted(set(folded[start:stop]))
+                run_start = run_end = values[0]
+                for value in values[1:]:
+                    if value == run_end + 1:
+                        run_end = value
+                    else:
+                        out.append((chr(run_start), chr(run_end)))
+                        run_start = run_end = value
+                out.append((chr(run_start), chr(run_end)))
+    return out
+
+
 def bracket(body: str) -> Test:
-    """The test of the bracket expression `[body]` of a shell glob: a leading `!` or `^` negates
-    it, `a-z` is a range; one that holds a `[`, as `[[:lower:]]`, reads any character of a name."""
+    """The test of the bracket expression `[body]` of a shell glob: `a-z` is a range expanded in
+    original code-point order before case-folding; any negated bracket (leading `!` or `^`) or one
+    that holds a `[`, as `[[:lower:]]`, returns `NAME` (any character of a name)."""
     negated = body[:1] in ("!", "^")
     body = body[1:] if negated else body
-    if "[" in body:
+    if negated or "[" in body:
         return NAME
     chars: set[str] = set()
     ranges: list[tuple[str, str]] = []
     index = 0
     while index < len(body):
         if index + 2 < len(body) and body[index + 1] == "-":
-            ranges.append((body[index], body[index + 2]))
+            low, high = body[index], body[index + 2]
+            ranges.extend(folded_range(low, high))
             index += 3
         else:
-            chars.add(body[index])
+            low = high = body[index]
+            folded = low.lower()
+            if len(folded) == 1:
+                chars.add(folded)
             index += 1
+        for special, folded_chars in SPECIAL_FOLDS:
+            if low <= special <= high:
+                chars.update(folded_chars)
     return Test(frozenset(chars), tuple(ranges), negated)
 
 
@@ -968,12 +1046,12 @@ class Builder:
 
 @functools.lru_cache(maxsize=1024)
 def glob_automaton(glob: str) -> Automaton:
-    """The automaton of the shell glob `glob`, read in lower case, from the start of a name: `*` any
-    text and `?` one character of a name, `[…]` a bracket expression, each a WILD move; DOT_STAR any
-    text of a name and DEEP any text, each a DOTTED move; `\\x` the literal x, and a `[` that no `]`
-    of its name closes a literal. The first `]` and the first `/` at or after each index are found in
-    one pass from the end, so a glob of many `[` costs its length."""
-    glob = glob.lower()
+    """The automaton of the shell glob `glob`, with literals and expanded bracket ranges folded to
+    lower case, from the start of a name: `*` any text and `?` one character of a name, `[…]` a
+    bracket expression, each a WILD move; DOT_STAR any text of a name and DEEP any text, each a
+    DOTTED move; `\\x` the literal x, and a `[` that no `]` of its name closes a literal. The first
+    `]` and the first `/` at or after each index are found in one pass from the end, so a glob of
+    many `[` costs its length."""
     closes = [len(glob)] * (len(glob) + 3)
     slashes = [len(glob)] * (len(glob) + 1)
     for at in range(len(glob) - 1, -1, -1):
@@ -1004,7 +1082,9 @@ def glob_automaton(glob: str) -> Automaton:
             if char == "\\" and index + 1 < len(glob):
                 index += 1
                 char = glob[index]
-            build.move(state, literal(char), state + 1)
+            for offset, found in enumerate(literal_moves(char)):
+                cur = state if offset == 0 else build.state()
+                build.move(cur, found, cur + 1)
             if char == "/":
                 heads.add(state + 1)
         index += 1
@@ -1127,15 +1207,15 @@ def overlaps(path: str, glob: str, *, free: bool = False, dots: bool = False) ->
     match does: the full test of a glob whose expansion a listing does not settle. A DOT_STAR or a
     DEEP of `path` matches a leading dot too. The cost is the product of the two automata, once per
     rule, its states after the directory and the glob part (crossing)."""
-    path = path.lower()
     first = WILDCARD.search(path)
     if first is None:
         return False
     cut = path.rfind("/", 0, first.start()) + 1
+    prefix = path[:cut].lower()
     known = rule_prefix(glob)
-    if not (path.startswith(known, 0, cut) or known.startswith(path[:cut])):
+    if not (prefix.startswith(known) or known.startswith(prefix)):
         return False
-    states = rule_states(glob, path[:cut])
+    states = rule_states(glob, prefix)
     return bool(states) and crossing(glob, states, path[cut:], free=free, dots=dots)
 
 
@@ -1511,15 +1591,17 @@ def glob_steps(pattern: str) -> tuple[Test | None, ...]:
     `*`, and for any other token of `glob_tokens` the test of one character: `?` any character, a
     bracket expression its characters, `\\x` and any other character itself; each also a `/`."""
     steps: list[Test | None] = []
-    for piece in glob_tokens(pattern.lower()):
+    for piece in glob_tokens(pattern):
         if piece == "*":
             steps.append(None)
         elif piece == "?":
             steps.append(ANY)
         elif piece[0] == "[" and piece[-1] == "]":
             steps.append(replace(bracket(piece[1:-1]), slash=True))
+        elif piece[-1] == GREEK_SIGMA:
+            steps.append(Test(SIGMA_LOWER, slash=True))
         else:
-            steps.append(Test(frozenset({piece[-1]}), slash=True))
+            steps.extend(Test(frozenset({char}), slash=True) for char in piece[-1].lower())
     return tuple(steps)
 
 
@@ -2385,6 +2467,8 @@ def sequence(body: str) -> list[str] | None:
     found = numbers or LETTERS.fullmatch(body)
     if found is None:
         return None
+    if len(body) > LONGEST:
+        raise TooLargeError(body)
     ends = found.group(1), found.group(2)
     first, last = (int(ends[0]), int(ends[1])) if numbers else (ord(ends[0]), ord(ends[1]))
     step = abs(int(found.group(3) or "1")) or 1
@@ -2554,18 +2638,37 @@ def word_texts(
     return list(found), large
 
 
+def int_width(text: str) -> int:
+    """Decimal character width of an integer literal without leading-zero padding."""
+    return 1 if text == "-0" else len(text)
+
+
+def group_has_slash(body: str) -> bool:
+    """Whether any item of the brace group `{body}` can hold a `/`."""
+    if NUMBERS.fullmatch(body) is not None:
+        return False
+    letters = LETTERS.fullmatch(body)
+    if letters is not None:
+        low, high = sorted((ord(letters.group(1)), ord(letters.group(2))))
+        return low <= ord("/") <= high
+    return "/" in body
+
+
 def group_globs(body: str) -> list[str]:
     """The globs that stand for the brace group `{body}` in `starred`, which together match each of
     its items: for a sequence of integers, one `[-0-9]` per character, one glob for each width of
-    an item; for a sequence of characters between two letters, digits or `_`, the bracket of its
-    range; for any other group, DOT_STAR, each with a `/` and a DOT_STAR after it once for each `/`
-    that an item can hold."""
+    an item (or DOT_STAR past ITEMS widths); for a sequence of characters between two letters,
+    digits or `_`, the bracket of its range; for any other group, DOT_STAR, each with a `/` and a
+    DOT_STAR after it once for each `/` that an item can hold (or DEEP past ITEMS slashes)."""
     numbers = NUMBERS.fullmatch(body)
     if numbers is not None:
         ends = numbers.group(1), numbers.group(2)
         width = max(map(len, ends)) if any(re.match(r"-?0\d", end) for end in ends) else 0
-        widest = max(width, *(len(str(int(end))) for end in ends))
-        return ["[-0-9]" * size for size in range(max(width, 1), widest + 1)]
+        low_width = max(width, 1)
+        widest = max(width, *(int_width(end) for end in ends))
+        if widest - low_width + 1 > ITEMS:
+            return [DOT_STAR]
+        return ["[-0-9]" * size for size in range(low_width, widest + 1)]
     letters = LETTERS.fullmatch(body)
     if letters is not None:
         low, high = sorted((ord(letters.group(1)), ord(letters.group(2))))
@@ -2576,6 +2679,8 @@ def group_globs(body: str) -> list[str]:
         slashes = int(low <= ord("/") <= high)
     else:
         slashes = body.count("/")
+        if slashes >= ITEMS:
+            return [DEEP]
     return [DOT_STAR + ("/" + DOT_STAR) * count for count in range(slashes + 1)]
 
 
@@ -2603,6 +2708,7 @@ def starred(word: str) -> list[str]:
     NESTED groups inside one another. When the globs of the groups make more than ITEMS words, or
     the word is longer than LONGEST, one word, with DEEP for each group whose items can hold a `/`
     and DOT_STAR for any other."""
+    too_long = len(word) > LONGEST
     pairs = brace_pairs(word)
     texts: list[str] = []
     groups: list[list[str]] = []
@@ -2621,11 +2727,14 @@ def starred(word: str) -> list[str]:
             start += 1
             continue
         texts.append(word[end:start])
-        groups.append(group_globs(word[start + 1 : close]))
+        body = word[start + 1 : close]
+        groups.append(([DEEP] if group_has_slash(body) else [DOT_STAR]) if too_long else group_globs(body))
         start = end = close + 1
     texts.append(word[end:])
-    if len(word) > LONGEST or math.prod(map(len, groups)) > ITEMS:
-        groups = [[DEEP if any("/" in glob for glob in globs) else DOT_STAR] for globs in groups]
+    if not too_long and math.prod(map(len, groups)) > ITEMS:
+        groups = [
+            [DEEP if any("/" in glob or DEEP in glob for glob in globs) else DOT_STAR] for globs in groups
+        ]
     globs = [
         "".join(itertools.chain.from_iterable(zip(texts, (*choice, ""), strict=True)))
         for choice in itertools.product(*groups)
@@ -3122,44 +3231,56 @@ def segments(line: str) -> list[str]:
     """The segments of the command line `line`, as Claude Code checks a Bash rule on them: the line
     split at `;`, `&&`, `||`, `|`, `&` and a newline outside quotes, and the body of each `$(…)`,
     backtick and `( … )` a segment of its own, split the same way; a backslash-newline outside
-    single quotes dropped; each stripped, none empty."""
+    single quotes dropped; each stripped, none empty. Raises `TooLargeError` when aggregate
+    retained segment text exceeds `SEGMENT_TEXT_LIMIT` characters."""
     found: list[str] = []
+    total = 0
 
-    def scan(index: int, close: str | None) -> int:
-        """Scan `line` from `index` to the `close` of this level; the index after it. The text of a
-        segment collects as pieces, joined once, so that the scan is linear in the length of `line`."""
-        pieces: list[str] = []
-        quoted = False
-        while index < len(line):
-            char = line[index]
-            if char == "\\":  # a backslash-newline joins two lines, as in the shell
-                pieces.append("" if line.startswith("\n", index + 1) else line[index : index + 2])
-                index += 2
-            elif char == "'" and not quoted:
-                end = line.find("'", index + 1)
-                end = len(line) if end < 0 else end + 1
-                pieces.append(line[index:end])
-                index = end
-            elif char == close and not quoted:
-                found.append("".join(pieces))
-                return index + 1
-            elif line.startswith("$(", index) or char == "`" or (char == "(" and not quoted):
-                end = scan(index + (2 if char == "$" else 1), "`" if char == "`" else ")")
-                pieces.append(line[index:end])
-                index = end
-            elif char == '"':
-                pieces.append(char)
-                quoted, index = not quoted, index + 1
-            elif not quoted and char in ";|&\n":  # `&&` and `||` leave an empty segment, which is dropped
-                found.append("".join(pieces))
-                pieces, index = [], index + 1
-            else:
-                pieces.append(char)
-                index += 1
-        found.append("".join(pieces))
-        return index
+    def emit(pieces: list[str]) -> None:
+        nonlocal total
+        text = "".join(pieces)
+        total += len(text)
+        if total > SEGMENT_TEXT_LIMIT:
+            raise TooLargeError(f"segments exceed {SEGMENT_TEXT_LIMIT} characters")
+        found.append(text)
 
-    scan(0, None)
+    stack: list[tuple[int, str | None, list[str], bool]] = [(0, None, [], False)]
+    index, length = 0, len(line)
+    while index < length:
+        open_start, close, pieces, quoted = stack[-1]
+        char = line[index]
+        if char == "\\":  # a backslash-newline joins two lines, as in the shell
+            pieces.append("" if line.startswith("\n", index + 1) else line[index : index + 2])
+            index += 2
+        elif char == "'" and not quoted:
+            end = line.find("'", index + 1)
+            end = length if end < 0 else end + 1
+            pieces.append(line[index:end])
+            index = end
+        elif char == close and not quoted:
+            emit(pieces)
+            index += 1
+            stack.pop()
+            stack[-1][2].append(line[open_start:index])
+        elif line.startswith("$(", index) or char == "`" or (char == "(" and not quoted):
+            stack.append((index, "`" if char == "`" else ")", [], False))
+            index += 2 if char == "$" else 1
+        elif char == '"':
+            pieces.append(char)
+            stack[-1] = (open_start, close, pieces, not quoted)
+            index += 1
+        elif not quoted and char in ";|&\n":  # `&&` and `||` leave an empty segment, which is dropped
+            emit(pieces)
+            stack[-1] = (open_start, close, [], quoted)
+            index += 1
+        else:
+            pieces.append(char)
+            index += 1
+    while stack:
+        open_start, _close, pieces, _quoted = stack.pop()
+        emit(pieces)
+        if stack:
+            stack[-1][2].append(line[open_start:length])
     return [segment.strip() for segment in found if segment.strip()]
 
 
@@ -3486,13 +3607,20 @@ def ruled(command: str, location: str) -> Verdict:
     bash_ask = bash_rules(location, "bash_ask")
     if isinstance(bash_ask, str):
         return Verdict("deny", bash_ask)
-    hit = matched(bash_deny, command)
-    if hit is not None:
+    try:
+        hit = matched(bash_deny, command)
+        if hit is not None:
+            return Verdict(
+                "deny",
+                f"Refused by the settings template's rule Bash({hit}). "
+                "Do not run the command in another form.",
+            )
+        asked = matched(bash_ask, command)
+    except TooLargeError:
         return Verdict(
             "deny",
-            f"Refused by the settings template's rule Bash({hit}). Do not run the command in another form.",
+            "Refused by the path guard: nested command segments exceed the size limit.",
         )
-    asked = matched(bash_ask, command)
     if asked is not None:
         return Verdict("ask", f"The settings template's rule Bash({asked}) asks the user.")
     return PASS

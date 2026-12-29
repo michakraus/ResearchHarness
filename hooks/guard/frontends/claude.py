@@ -6,7 +6,8 @@ payload also holds `agent_id`. A payload that the table cannot read is refused: 
 UTF-8, a text that `jsonio` refuses, a top level that is no object, and no string `tool_name`. A
 tool that no entry of `TABLE` names then passes, its `tool_input` unread. For a tool that an entry
 names, a `tool_input` that is no object is refused, and so is a `Bash` call without a string
-`command` or with a command of more than `MAX_COMMAND` bytes of UTF-8.
+`command`, with one that no UTF-8 encodes (a lone surrogate), or with a command of more than
+`MAX_COMMAND` bytes of UTF-8.
 
 Before it reads the payload, the table puts every call to the launcher check (`launcher.outside`),
 and returns its refusal, so that a session outside `agentbox` gets the launcher's reason, for a tool
@@ -147,7 +148,10 @@ def call_of(tool: str, payload: dict[str, JsonValue]) -> Call:
         command = tool_input.get("command")
         if not isinstance(command, str):
             raise HarnessError("the Bash payload has no string command")
-        size = len(command.encode("utf-8"))
+        try:
+            size = len(command.encode("utf-8"))
+        except UnicodeEncodeError as error:
+            raise HarnessError(f"the command is no UTF-8 text: {error.reason} at {error.start}") from None
         if size > MAX_COMMAND:
             raise HarnessError(
                 f"the command holds {size} bytes, more than the {MAX_COMMAND} that the guard reads"

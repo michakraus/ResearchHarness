@@ -94,6 +94,11 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 RESERVED = frozenset({"!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done"})
 # The delimiter must be a whole word, so an unsupported suffix cannot change where the body ends.
 HEREDOC = re.compile(r"""<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2(?=[ \t\n;&|<>()]|$)""")
+# Match `<<<` before `<<` so here-strings are distinguished from heredoc operators.
+HEREDOC_OP = re.compile(r"<<<|<<")
+# UTF-16 surrogate code point bounds, which cannot be encoded as UTF-8.
+SURROGATE_LOW = 0xD800
+SURROGATE_HIGH = 0xDFFF
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,7 +226,9 @@ def code_point(text: str, index: int, letter: str, dialect: Decoding) -> tuple[s
         return ("\x00" if dialect == "zsh" else "\\" + letter), index
     value = int(number, 8) & 0xFF if octal else int(number, 16)
     end = digits.end() if digits else index
-    return (chr(value), end) if value <= sys.maxunicode else ("\\" + letter, index)
+    if value > sys.maxunicode or SURROGATE_LOW <= value <= SURROGATE_HIGH:
+        return "\\" + letter, index
+    return chr(value), end
 
 
 def escape(body: str, index: int, dialect: Decoding) -> tuple[str, int]:
@@ -681,9 +688,21 @@ def heredoc_quote_end(text: str, index: int) -> int | None:
     return found[1]
 
 
+def last_heredoc(command: str) -> int:
+    """The start index of the last `<<` operator in `command` that is not a `<<<` here-string,
+    or -1 when none occurs."""
+    if "<<" not in command:
+        return -1
+    last = -1
+    for match in HEREDOC_OP.finditer(command):
+        if match.group() == "<<":
+            last = match.start()
+    return last
+
+
 def cut_heredocs(command: str) -> str | None:
     """Remove only confirmed heredoc bodies. None means the boundaries could not be established."""
-    last = command.rfind("<<")
+    last = last_heredoc(command)
     kept: list[str] = []
     pending: list[re.Match[str]] = []
     start = index = 0

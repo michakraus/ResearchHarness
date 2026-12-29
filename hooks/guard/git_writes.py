@@ -602,11 +602,11 @@ def repository_of(words: list[str], directory: str | None) -> str | None:
     `-C <path>` and `--git-dir[=]<path>` before the subcommand, as `git` moves it."""
     index = 1
     while index < len(words) and words[index].startswith("-"):
-        option, _, attached = words[index].partition("=")
-        value = attached or (words[index + 1] if index + 1 < len(words) else "")
+        option, eq, attached = words[index].partition("=")
+        value = attached if eq else (words[index + 1] if index + 1 < len(words) else "")
         if option in REPOSITORY:
             directory = moved(directory, value) if value else None
-        index += 2 if words[index] in TAKES_VALUE else 1
+        index += 2 if words[index] in TAKES_VALUE or words[index] in CONFIGURING else 1
     return directory
 
 
@@ -616,11 +616,9 @@ def positional(arguments: list[str]) -> list[str]:
     return push_arguments(arguments)[1]
 
 
-def default_target(arguments: list[str], defaults: frozenset[str]) -> str | None:
-    """The first argument after a lease push's `push`, an option's value aside (`positional`),
-    that names a branch of `defaults` as its target, `<branch>`, `+<branch>` or `<src>:<branch>`,
-    each also with `refs/heads/` or with `heads/`, which `git` reads as `refs/heads/`; or None."""
-    for argument in positional(arguments):
+def default_named(named: list[str], defaults: frozenset[str]) -> str | None:
+    """The first positional argument in `named` that targets a branch in `defaults`, or None."""
+    for argument in named:
         target = argument.lstrip("+").rsplit(":", 1)[-1]
         target = (
             target.removeprefix("refs/heads/")
@@ -630,6 +628,13 @@ def default_target(arguments: list[str], defaults: frozenset[str]) -> str | None
         if target in defaults:
             return argument
     return None
+
+
+def default_target(arguments: list[str], defaults: frozenset[str]) -> str | None:
+    """The first argument after a lease push's `push`, an option's value aside (`positional`),
+    that names a branch of `defaults` as its target, `<branch>`, `+<branch>` or `<src>:<branch>`,
+    each also with `refs/heads/` or with `heads/`, which `git` reads as `refs/heads/`; or None."""
+    return default_named(positional(arguments), defaults)
 
 
 def lease_option(argument: str) -> bool:
@@ -724,10 +729,14 @@ def writes(
     last_lease = next((index for index in reversed(options) if lease_option(words[index])), -1)
     configured = -1 if configured_before else configuring(words)
     head = command_index(words)
+    covered = -1
     for index, word in enumerate(words):
         if not is_git(word):
             continue
+        if index < covered:
+            continue
         at, unknown = subcommand(words, index, directory, configured, head=head)
+        covered = at
         name = words[at] if at < len(words) else None
         if unknown:
             yield ("push" if last_lease > at else "cherry-pick"), index, at + 1
@@ -771,12 +780,8 @@ def push_arguments(arguments: list[str]) -> tuple[list[str], list[str]]:
     return options, named
 
 
-def unnamed_target(arguments: list[str]) -> str | None:
-    """The argument through which a lease push with `arguments` can reach a branch that it does not
-    name, or None: no refspec after the remote (the text "no refspec"), as with `--all` or
-    `--mirror`; or a refspec whose target is `HEAD`, `@` or empty, or that holds a glob, a brace,
-    `$` or a backtick. The value of an option, as `push_arguments` finds it, is no refspec."""
-    named = positional(arguments)
+def unnamed_named(named: list[str]) -> str | None:
+    """The positional argument in `named` that can reach an unnamed branch, or None."""
     if len(named) < len(("remote", "refspec")):
         return "no refspec"
     for refspec in named[1:]:
@@ -784,6 +789,14 @@ def unnamed_target(arguments: list[str]) -> str | None:
         if target in ("HEAD", "@", "") or set(refspec) & set("*?[{$`"):
             return refspec
     return None
+
+
+def unnamed_target(arguments: list[str]) -> str | None:
+    """The argument through which a lease push with `arguments` can reach a branch that it does not
+    name, or None: no refspec after the remote (the text "no refspec"), as with `--all` or
+    `--mirror`; or a refspec whose target is `HEAD`, `@` or empty, or that holds a glob, a brace,
+    `$` or a backtick. The value of an option, as `push_arguments` finds it, is no refspec."""
+    return unnamed_named(positional(arguments))
 
 
 def located(tokens: Tokens, cwd: str | None) -> Iterator[tuple[list[str], str | None]]:
@@ -816,30 +829,44 @@ def push_refusal(tokens: Tokens, cwd: str | None) -> Verdict | None:
     target, or that can reach one without naming it; or None."""
     command = " ".join(text for _, text in tokens)
     configured_before = False
-    for words, directory in located(tokens, cwd):
-        # The first lease push of the part, also after another write, as in `find -exec`; a part
-        # before it that assigns a variable of git configuration, as `export GIT_CONFIG_COUNT=1`
-        # does, makes each later subcommand unknown.
-        found = next(
-            (
-                write
-                for write in writes(words, directory, configured_before=configured_before)
-                if write[0] == "push"
-            ),
-            None,
-        )
-        configured_before = configured_before or configuring(words) < len(words)
-        if found is None:
-            continue
-        pushed = words[found[2] :]
-        repository = repository_of(words[found[1] :], directory)
-        defaults = defaults_of(cwd) | (defaults_of(repository) if repository != cwd else DEFAULTS)
-        target = default_target(pushed, defaults)
+    cached: dict[str | None, frozenset[str]] = {}
+
+    def repo_defaults(repo: str | None) -> frozenset[str]:
+        if repo not in cached:
+            cached[repo] = defaults_of(repo)
+        return cached[repo]
+
+    def refusal(arguments: list[str], defaults: frozenset[str]) -> Verdict | None:
+        named = positional(arguments)
+        target = default_named(named, defaults)
         if target is not None:
             return Verdict("deny", DENY_DEFAULT.format(command=command, target=target))
-        unnamed = unnamed_target(pushed)
+        unnamed = unnamed_named(named)
         if unnamed is not None:
             return Verdict("deny", DENY_UNNAMED.format(command=command, unnamed=unnamed))
+        return None
+
+    for words, directory in located(tokens, cwd):
+        # Every lease push of the part, also after another write, as in `find -exec`; a part
+        # before it that assigns a variable of git configuration, as `export GIT_CONFIG_COUNT=1`
+        # does, makes each later subcommand unknown.
+        prior = configured_before
+        configured_before = configured_before or configuring(words) < len(words)
+        pushes: list[tuple[int, int]] = []
+        for kind, git_at, first_arg in writes(words, directory, configured_before=prior):
+            if kind == "push" and (not pushes or git_at >= pushes[-1][1]):
+                pushes.append((git_at, first_arg))
+        for index, (git_at, first_arg) in enumerate(pushes):
+            end = pushes[index + 1][0] if index + 1 < len(pushes) else len(words)
+            repository = repository_of(words[git_at:first_arg], directory)
+            defaults = repo_defaults(cwd) | (repo_defaults(repository) if repository != cwd else DEFAULTS)
+            found = refusal(words[first_arg:end], defaults)
+            if found is not None:
+                return found
+            if index == 0 and end < len(words):
+                found = refusal(words[first_arg:], defaults)
+                if found is not None:
+                    return found
     return None
 
 
