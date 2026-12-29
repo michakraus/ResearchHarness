@@ -67,8 +67,9 @@ individual GPU nodes present at render time. Of the job's lists it takes only a
 `~/` path, `~` becoming `home`, and `$HARNESS` and a path below it, `$HARNESS` becoming the
 profile's `harness`: an absolute path, the root `/`, the `$DARWIN` tokens, MACOS_LIBRARY and
 every path below it are macOS's, and `pty`, `network` and `unix_sockets` give no argument, so the
-job keeps the network. A write deny that lies at or below no read path, write path or
-`linux_write` path of the job is left out, because the job cannot see it. A pin is a path from a
+job keeps the network. A write deny at or below a visible directory gets a read-only bind.
+A writable grant at or below a write deny is bound read-only at the grant itself, including
+file grants, so no additional host paths are exposed. A pin is a path from a
 write path of the job down to a bind source of the other job of JOBS, its pins included, which is
 no effective mount point of the job yet (a bind destination that no later bind covers): bound onto
 itself it is a mount point in the job's namespace, which the job cannot rename or remove while the
@@ -550,8 +551,9 @@ def linux_lists(
     rules: JobRules, home: pathlib.Path, harness: pathlib.Path
 ) -> tuple[list[pathlib.Path], list[pathlib.Path], list[pathlib.Path], list[pathlib.Path]]:
     """The Linux paths of a job, in the order of the binds: what it reads, what it writes, its
-    write denies and the files it writes back inside them. A write deny is left out when it lies
-    at or below no read path and no write path, because the job cannot see it."""
+    write denies and the files it writes back inside them. A deny within a visible directory
+    needs a mandatory bind so a missing source cannot be created through a writable parent.
+    A grant wholly inside a deny only needs an optional read-only bind of the grant itself."""
 
     def linux(*keys: tuple[str, ...]) -> list[pathlib.Path]:
         return [q for ps in keys for p in ps if (q := home_path(p, home, harness)) is not None]
@@ -559,8 +561,15 @@ def linux_lists(
     reads = linux(rules.read, rules.read_files)
     writes = linux(rules.write, rules.write_files, rules.linux_write)
     seen = linux(rules.read, rules.write, rules.linux_write)
-    denies = [d for d in linux(rules.deny_write) if any(d.is_relative_to(v) for v in seen)]
-    return reads, writes, denies, linux(rules.allow_write_files)
+    denied = linux(rules.deny_write)
+    denies = [d for d in denied if any(d.is_relative_to(v) for v in seen)]
+    writable_paths: list[pathlib.Path] = []
+    for w in writes:
+        if any(w.is_relative_to(d) for d in denied):
+            reads.append(w)
+        else:
+            writable_paths.append(w)
+    return reads, writable_paths, denies, linux(rules.allow_write_files)
 
 
 def effective(paths: Sequence[pathlib.Path]) -> set[pathlib.Path]:
@@ -1637,7 +1646,6 @@ def bwrap_edge_cases(case: Case, policy: DaemonPolicy) -> None:
         ("at a read path", {"read": ("~/x",), "deny_write": ("~/x",)}, "/h/a.b/x", True),
         ("below a read file", {"read_files": ("~/x",), "deny_write": ("~/x/y",)}, "/h/a.b/x/y", False),
         ("beside a read path", {"read": ("~/x",), "deny_write": ("~/xy",)}, "/h/a.b/xy", False),
-        ("above a write path", {"write": ("~/x/y",), "deny_write": ("~/x",)}, "/h/a.b/x", False),
         ("below a linux_write path", {"linux_write": ("~/x",), "deny_write": ("~/x/y",)}, "/h/a.b/x/y", True),
         ("below a macOS path", {"read": ("/usr",), "deny_write": ("~/usr/x",)}, "/h/a.b/usr/x", False),
         (
@@ -1652,6 +1660,39 @@ def bwrap_edge_cases(case: Case, policy: DaemonPolicy) -> None:
             f"a write deny {label} is {'kept' if kept else 'left out'}: {got[HEAD:]}",
             ok=(triple(got, "--ro-bind", deny) > 0) == kept,
         )
+    for key in ("write", "write_files", "linux_write"):
+        got = bwrap_args(
+            rules(**{key: ("~/x/grant", "~/xy/grant"), "deny_write": ("~/x",)}), "kaimon", HOME, ROOT
+        )
+        case(
+            f"a deny above {key} keeps just the protected grant read-only and leaves the sibling writable",
+            ok=triple(got, "--ro-bind-try", "/h/a.b/x/grant") > HEAD
+            and triple(got, "--bind-try", "/h/a.b/x/grant") < 0
+            and triple(got, "--bind-try", "/h/a.b/xy/grant") > HEAD
+            and all(triple(got, flag, "/h/a.b/x") < 0 for flag in ("--ro-bind", "--ro-bind-try")),
+        )
+    path = "/h/a.b/x/file"
+    file_deny = rules(write_files=("~/x/file",), deny_write=("~/x/file",))
+    got = bwrap_args(file_deny, "kaimon", HOME, ROOT)
+    case(
+        "a deny on a file-only grant keeps it read-only without provisioning a directory at that path",
+        ok=triple(got, "--ro-bind-try", path) > HEAD
+        and triple(got, "--bind-try", path) < 0
+        and not linux_dirs(file_deny, "kaimon", HOME, HOME / "Research" / "Harness"),
+    )
+    got = bwrap_args(
+        rules(write=("~/x/grant",), deny_write=("~/x",), allow_write_files=("~/x/grant/exception",)),
+        "kaimon",
+        HOME,
+        ROOT,
+    )
+    case(
+        "an explicit file exception is writable after the grant containing it becomes read-only",
+        ok=HEAD
+        < triple(got, "--ro-bind-try", "/h/a.b/x/grant")
+        < triple(got, "--bind-try", "/h/a.b/x/grant/exception")
+        and triple(got, "--bind-try", "/h/a.b/x/grant") < 0,
+    )
     plain = rules(read=("$HARNESS", "/usr", "$DARWIN_USER_TEMP_DIR"), write=("$DARWIN_USER_CACHE_DIR",))
     got = bwrap_args(plain, "kaimon", HOME, ROOT)
     case(
