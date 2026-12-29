@@ -905,10 +905,6 @@ repository of another host or owner than the one that the wrapper finds, compare
 the wrapper refuses. Such an argument whose value names no repository, as `elease` of
 `-tRelease`, counts for nothing: gh would refuse that value as the value of `-R`.
 
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:1132e047b779a967748b2be9b38d55b39f23eb67033cd500aca34fd695b2c422 -->
-
 Where `AGENTBOX_GITHUB_TOKENS` is set, as `agentbox` sets it, the wrapper reads no store file.
 `agentbox` exports the variable beside the `http.<url>.extraHeader` entries of git's
 configuration that give git the same tokens ([The forge tokens](sandbox.md#the-forge-tokens)).
@@ -939,8 +935,6 @@ that is not `<owner>=<token>` with both not empty, with a line that names the va
 value, and when the `PATH` holds no gh but the wrapper. It uses the standard library only, and
 runs on Python 3.9 or later, the `python3` of macOS. The `gh_token` cases of
 `lib/harness/script_cases.py` run it with a stub gh in scratch homes.
-
-<!-- /coderabbit-ai-generated:v1 -->
 
 ## `sealed.py`
 

@@ -1,0 +1,1 @@
+- **Restrict absolute `gh api` endpoints in `scripts/gh-token.py`.** Require HTTPS on `github.com`, `api.github.com`, or `uploads.github.com` at port 443 with no URL credentials before reading tokens or starting `gh`.
