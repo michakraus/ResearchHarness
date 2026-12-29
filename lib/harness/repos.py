@@ -39,7 +39,7 @@ is. A local change whose content already equals the upstream's is no clash: the 
 drops it and writes the same content. The dry run fetches too: a fetch changes no working tree.
 
 push. Fetches, then pushes each branch that is ahead of its upstream, one repository at a time,
-and checks each push against the remote ref (`git ls-remote`), not its exit status. It skips a
+and checks both the exit status and the remote ref (`git ls-remote`). It skips a
 branch that is also behind, and a branch that is not the default branch unless
 --include-topic-branches: a commit on a topic branch does not reach the required checks.
 
@@ -64,10 +64,12 @@ sync. pull, then push, with the same selection and options.
 import concurrent.futures
 import os
 import pathlib
+import shutil
 import subprocess
+import sys
 import tomllib
 import unicodedata
-from typing import cast
+from typing import Any, cast
 from urllib.parse import urlparse
 
 from . import HarnessError, changing, outcome
@@ -475,10 +477,28 @@ def push(args, found):
         if src and args.no_verify:
             print(f"{e.name:<{w}} NOTE   .jl files in this push, and the hooks are skipped: {src}")
         print(f"{e.name:<{w}} pushing {ahead} commit(s)...", end="", flush=True)
-        p = git(e.path, "push", *(["--no-verify"] if args.no_verify else []))
-        local = git(e.path, "rev-parse", "HEAD").stdout.strip()
-        remote = git(e.path, "ls-remote", "origin", f"refs/heads/{branch}").stdout.split("\t")[0].strip()
-        if local == remote:
+        git_program = shutil.which("git") or "git"
+        repo_path = cast("pathlib.Path", e.path)
+        no_verify = bool(cast("Any", args).no_verify)
+        p = subprocess.run(  # no timeout: pre-push suites run 10-30 minutes
+            [git_program, "-C", str(repo_path), "push", *(["--no-verify"] if no_verify else [])],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        remote_name = (
+            git(repo_path, "config", "--get", f"branch.{branch}.remote").stdout.strip()
+            or upstream.partition("/")[0]
+        )
+        remote_ref = (
+            git(repo_path, "config", "--get", f"branch.{branch}.merge").stdout.strip()
+            or f"refs/heads/{branch}"
+        )
+        head = git(repo_path, "rev-parse", "HEAD")
+        local = head.stdout.strip() if head.returncode == 0 else ""
+        ls = git(repo_path, "ls-remote", remote_name, remote_ref)
+        remote = ls.stdout.split("\t")[0].strip() if ls.returncode == 0 else ""
+        if p.returncode == 0 and local and local == remote:
             print(" done")
             pushed += 1
         else:
@@ -804,6 +824,80 @@ def selftest():
             and git(root / "Knowledge", "ls-remote", "origin", "refs/heads/main").stdout.startswith(local),
             "push --apply lands on the remote",
         )
+        # Empty rev-parse / ls-remote output must never report success even if git push exited 0.
+        commit(root / "Knowledge", "empty-output")
+        real_git = git
+        real_run = subprocess.run
+
+        def empty_git(repo: pathlib.Path, *gargs: str, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if gargs == ("rev-parse", "HEAD") or gargs[:1] == ("ls-remote",):
+                return subprocess.CompletedProcess(["git", *gargs], 0, "", "")
+            return real_git(repo, *gargs, **kw)
+
+        seen_push_timeouts: list[object] = []
+
+        def record_push_run(cmd: Any, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if isinstance(cmd, list) and "push" in cmd:
+                seen_push_timeouts.append(kw.get("timeout"))
+                return subprocess.CompletedProcess(cast("list[str]", cmd), 0, "", "")
+            return cast("subprocess.CompletedProcess[str]", real_run(cast("Any", cmd), **kw))
+
+        with (
+            mock.patch.object(sys.modules[__name__], "git", side_effect=empty_git),
+            mock.patch.object(subprocess, "run", side_effect=record_push_run),
+        ):
+            check(
+                raises(lambda: cmd_push(args(selection=["knowledge"], apply=True))),
+                "push --apply fails when local and remote refs are both empty",
+            )
+            check(
+                seen_push_timeouts == [None],
+                f"git push runs without a timeout: {seen_push_timeouts}",
+            )
+
+        # Non-zero push exit status must fail even if remote already matches local.
+        def failing_push_run(cmd: Any, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if isinstance(cmd, list) and "push" in cmd:
+                return subprocess.CompletedProcess(cast("list[str]", cmd), 1, "", "pre-push failed")
+            return cast("subprocess.CompletedProcess[str]", real_run(cast("Any", cmd), **kw))
+
+        def matching_git(repo: pathlib.Path, *gargs: str, **kw: Any) -> subprocess.CompletedProcess[str]:
+            if gargs[:1] == ("ls-remote",):
+                sha = real_git(repo, "rev-parse", "HEAD").stdout.strip()
+                return subprocess.CompletedProcess(["git", *gargs], 0, f"{sha}\trefs/heads/main\n", "")
+            return real_git(repo, *gargs, **kw)
+
+        with (
+            mock.patch.object(sys.modules[__name__], "git", side_effect=matching_git),
+            mock.patch.object(subprocess, "run", side_effect=failing_push_run),
+        ):
+            check(
+                raises(lambda: cmd_push(args(selection=["knowledge"], apply=True))),
+                "push --apply fails when git push exits non-zero even if remote matches local",
+            )
+        # Push the local commit cleanly so Knowledge stays synced for later cases.
+        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True))
+        check(code == 0, "push --apply succeeds after restoring real git")
+
+        # Non-origin upstream remote: push and ls-remote query the upstream's remote, not origin.
+        alt_url = remote("upstream")
+        run("git", "remote", "add", "upstream", alt_url, cwd=root / "Knowledge")
+        run("git", "fetch", "-q", "upstream", cwd=root / "Knowledge")
+        run("git", "checkout", "-q", "-B", "alt", "upstream/main", cwd=root / "Knowledge")
+        run("git", "push", "-q", "-u", "upstream", "alt", cwd=root / "Knowledge")
+        commit(root / "Knowledge", "alt-commit")
+        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True, include_topic_branches=True))
+        alt_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
+        alt_remote = (
+            git(root / "Knowledge", "ls-remote", "upstream", "refs/heads/alt").stdout.split("\t")[0].strip()
+        )
+        check(
+            code == 0 and alt_local == alt_remote and bool(alt_local),
+            "push --apply lands on a non-origin upstream remote",
+        )
+        run("git", "checkout", "-q", "main", cwd=root / "Knowledge")
+        run("git", "branch", "-q", "-D", "alt", cwd=root / "Knowledge")
+        run("git", "remote", "remove", "upstream", cwd=root / "Knowledge")
         alpha = root / "Packages" / "Alpha"
         run("git", "merge", "-q", "--ff-only", "@{u}", cwd=alpha)
         run("git", "switch", "-q", "-c", "topic", cwd=alpha)

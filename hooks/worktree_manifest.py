@@ -73,35 +73,84 @@ def copy_manifest(repo: Path, path: Path) -> None:
                 os.fdopen(os.open("Manifest.toml", flags, 0o600, dir_fd=tree_fd), "wb") as output,
             ):
                 _ = output.write(content)
-    except (OSError, ValueError) as err:
+    except (OSError, ValueError, TypeError, AttributeError) as err:
         print(f"worktree hook: no Manifest.toml copied: {err}", file=sys.stderr)
+
+
+def _dep_entry(
+    entries: dict[object, object], name: str, expected_uuid: object
+) -> tuple[dict[object, object] | None, str | None]:
+    """Return `(entry, None)` for dependency `name` in `entries`, or `(None, reason)` if missing,
+    malformed, or mismatched on UUID."""
+    if name not in entries:
+        return None, f"the manifest has no entry for {name}"
+    raw_records = entries[name]
+    if not isinstance(raw_records, list) or not raw_records:
+        return None, f"the manifest entry for {name} is malformed"
+    record_list = cast("list[object]", raw_records)
+    records = [cast("dict[object, object]", r) for r in record_list if isinstance(r, dict)]
+    if len(records) != len(record_list):
+        return None, f"the manifest entry for {name} is malformed"
+    if isinstance(expected_uuid, str):
+        by_uuid = [r for r in records if r.get("uuid") == expected_uuid]
+        if by_uuid:
+            return by_uuid[0], None
+        if any(isinstance(r.get("uuid"), str) for r in records):
+            return None, f"the manifest entry for {name} does not match UUID {expected_uuid}"
+    return records[0], None
+
+
+def _check_dep(entry: dict[object, object], name: str, compat: dict[object, object]) -> str | None:
+    """None when `entry`'s version fits `compat[name]`, else the reason it does not."""
+    version = entry.get("version")
+    if version is None:
+        return None
+    if not isinstance(version, str):
+        return f"the manifest version for {name} is not a string"
+    if name not in compat:
+        return None
+    spec = compat[name]
+    ranges = compat_ranges(spec) if isinstance(spec, str) else None
+    if ranges is None:
+        return f"the [compat] entry {name} = {spec!r} is not one this hook reads"
+    v = parse_version(version.split("-")[0].split("+")[0])
+    if v is None or not any(lo <= v < hi for lo, hi in ranges):
+        return f"the manifest holds {name} {version}, outside [compat] {name} = {spec!r}"
+    return None
 
 
 def manifest_fits(project: Project, manifest: Manifest) -> str | None:
     """None when `manifest` fits `project`, else the reason it does not.
 
-    It fits when it is of format 2, holds every package of the project's `[deps]`, and the
-    version of each lies inside that package's `[compat]` entry. A package with no version, a
-    standard library, has nothing to compare. The test reads the names and the versions, not
-    Pkg's `project_hash`: Pkg computes that hash with an internal function whose input changes
-    between Pkg versions, so a hash computed here would disagree with a manifest that fits.
+    It fits when it is of format 2, holds every package of the project's `[deps]` with a matching
+    UUID when both project and manifest entries carry string UUIDs, and the version of each lies
+    inside that package's `[compat]` entry. A package with no version, a standard library, has
+    nothing to compare. The test reads the names, UUIDs and versions, not Pkg's `project_hash`:
+    Pkg computes that hash with an internal function whose input changes between Pkg versions, so a
+    hash computed here would disagree with a manifest that fits.
     """
+    if not isinstance(project, dict) or not isinstance(manifest, dict):  # pyright: ignore[reportUnnecessaryIsInstance]
+        return "the project or manifest is not a TOML table"
     if not str(manifest.get("manifest_format", "")).startswith("2."):
         return "the manifest is not of format 2"
-    entries = manifest.get("deps", {})
-    compat = project.get("compat", {})
-    for name in sorted(project.get("deps", {})):
-        if name not in entries:
-            return f"the manifest has no entry for {name}"
-        version = entries[name][0].get("version") if entries[name] else None
-        if version is None or name not in compat:
-            continue
-        ranges = compat_ranges(compat[name])
-        if ranges is None:
-            return f"the [compat] entry {name} = {compat[name]!r} is not one this hook reads"
-        v = parse_version(version.split("-")[0].split("+")[0])
-        if v is None or not any(lo <= v < hi for lo, hi in ranges):
-            return f"the manifest holds {name} {version}, outside [compat] {name} = {compat[name]!r}"
+    raw_entries: object = manifest.get("deps", {})
+    raw_deps: object = project.get("deps", {})
+    raw_compat: object = project.get("compat", {})
+    if (
+        not isinstance(raw_entries, dict)
+        or not isinstance(raw_deps, dict)
+        or not isinstance(raw_compat, dict)
+    ):
+        return "the project or manifest [deps]/[compat] section is not a table"
+    entries = cast("dict[object, object]", raw_entries)
+    deps = cast("dict[object, object]", raw_deps)
+    compat = cast("dict[object, object]", raw_compat)
+    for name in sorted(k for k in deps if isinstance(k, str)):
+        entry, why = _dep_entry(entries, name, deps[name])
+        if why is None and entry is not None:
+            why = _check_dep(entry, name, compat)
+        if why is not None:
+            return why
     return None
 
 
@@ -134,8 +183,10 @@ def compat_ranges(spec: object) -> list[VersionRange] | None:
 
     Caret (the default) and tilde specifiers, `=`, `>=`/`≥`, `<`, and hyphen ranges, separated by
     commas, which make a union."""
+    if not isinstance(spec, str):
+        return None
     ranges: list[VersionRange] = []
-    for part in str(spec).split(","):
+    for part in spec.split(","):
         term = part.strip()
         if " - " in term:
             a, b = (parse_version(x) for x in term.split(" - ", 1))
@@ -157,7 +208,7 @@ def compat_ranges(spec: object) -> list[VersionRange] | None:
             depth = 1 if n == 1 else PATCH if n == PATCH and v[0] == v[1] == 0 else MINOR
             ranges.append((pad(v), bump(v, depth)))
         elif op == "=":
-            ranges.append((pad(v), bump(v, n)))
+            ranges.append((pad(v), bump(v, PATCH)))
         elif op in (">=", "≥"):
             ranges.append((pad(v), INFINITY))
         else:

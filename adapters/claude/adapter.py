@@ -1370,15 +1370,18 @@ def plan(ctx: types.SimpleNamespace):
     )
 
 
-def copies(ctx: types.SimpleNamespace) -> types.SimpleNamespace:
+def copies(ctx: types.SimpleNamespace, *, require_models: bool = True) -> types.SimpleNamespace:
     """The files of the Claude Code layer that its sources give, as `plan` installs them, without
     the settings and the stamp; it reads the sources and nothing below ~/.claude. Its `files` are
     [(destination, rendered bytes, mode, label)], and `rules` and `shared` are those of `plan`, which
     OpenCode, oh-my-pi and Antigravity copy; `sources` and `layer` are `claude_sources` and
-    `claude_plan`, for the stamp and the extras of `plan`. It exits 2 where `claude_plan` or the
-    model tables (`load_models`) refuse."""
+    `claude_plan`, for the stamp and the extras of `plan`. When `require_models` is false and
+    `models.toml` has no `[claude]` table, `[claude]` models are not loaded and neutral sources are
+    kept unrendered. It exits 2 where `claude_plan` or the model tables (`load_models`) refuse."""
     root = pathlib.Path.home() / ".claude"
-    models = load_models(ctx.models)
+    models = (
+        load_models(ctx.models) if require_models or render_profile.read_models(ctx.models).claude else None
+    )
     layer_sources = claude_sources(ctx.profile)
     planned = planned_sources(ctx.profile, layer_sources)
     layer = [(dst, data, mode) for dst, data, mode, _ in planned]
@@ -1387,7 +1390,7 @@ def copies(ctx: types.SimpleNamespace) -> types.SimpleNamespace:
         files.append(
             (
                 root / dst,
-                render_source(src, data, models) if neutral_source(src) else data,
+                render_source(src, data, models) if models is not None and neutral_source(src) else data,
                 mode,
                 f"~/.claude/{dst}",
             )

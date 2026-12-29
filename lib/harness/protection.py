@@ -560,19 +560,23 @@ def ci_workflows(repo: pathlib.Path, path: pathlib.Path, data: dict[str, object]
 
 
 def _workflow_triggers(path: pathlib.Path) -> object:
-    """The `on:` triggers of the workflow at `path`. YAML 1.1 reads the key `on` as `True`."""
+    """The `on:` triggers of the workflow at `path`. YAML 1.1 reads an unquoted `on` key as `True`
+    and a quoted `"on"` key as `"on"`."""
     import yaml  # noqa: PLC0415 -- only workflow YAML checks need PyYAML
 
     try:
         data: object = yaml.safe_load(path.read_text())
     except yaml.YAMLError as e:
         raise HarnessError(f"{path}: not valid YAML") from e
-    return cast("dict[object, object]", data).get(True) if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    mapping = cast("dict[object, object]", data)
+    return mapping[True] if True in mapping else mapping.get("on")
 
 
 def runs_on_every_pull_request(path: pathlib.Path) -> bool:
     """Whether the workflow at `path` has a `pull_request` trigger without `paths`, `paths-ignore`,
-    `branches` or `branches-ignore`. YAML 1.1 reads the key `on` as `True`. Paired with
+    `branches` or `branches-ignore` under `on` (`True` or `"on"`). Paired with
     `runs_on_every_merge_group` in `ci_workflows` so extra workflows run on both pull requests and
     merge groups."""
     triggers = _workflow_triggers(path)
@@ -589,10 +593,10 @@ def runs_on_every_pull_request(path: pathlib.Path) -> bool:
 
 
 def runs_on_every_merge_group(path: pathlib.Path) -> bool:
-    """Whether the workflow at `path` has an unconditional `merge_group` trigger under YAML 1.1
-    `on` (`True`): a list containing `"merge_group"`, or a mapping containing `"merge_group"` whose
-    value is `None`, `{}`, or `{"types": t}` where `t` is a list containing `"checks_requested"`
-    with no other keys."""
+    """Whether the workflow at `path` has an unconditional `merge_group` trigger under `on`
+    (`True` or `"on"`): a list containing `"merge_group"`, or a mapping containing `"merge_group"`
+    whose value is `None`, `{}`, or `{"types": t}` where `t` is a list containing
+    `"checks_requested"` with no other keys."""
     triggers = _workflow_triggers(path)
     if isinstance(triggers, list):
         return "merge_group" in cast("list[object]", triggers)
@@ -1171,6 +1175,11 @@ def _merge_group_workflow_cases(
             "a list trigger with pull_request and merge_group",
             "ListOk.yml",
             "on: [pull_request, merge_group]\n",
+        ),
+        (
+            "a quoted on key with pull_request and merge_group",
+            "QuotedOn.yml",
+            '"on": [pull_request, merge_group]\n',
         ),
         ("merge_group: null", "MgNull.yml", "on:\n  pull_request:\n  merge_group: null\n"),
         ("merge_group: {}", "MgEmpty.yml", "on:\n  pull_request:\n  merge_group: {}\n"),

@@ -14,8 +14,11 @@
 # - A process that finds RESEARCH_HARNESS_INTERPRETER set does no lookup and starts no uv: it runs
 #   when it runs on that interpreter, and otherwise starts itself there once. A process that such a
 #   restart started, and that still does not run on it, exits 2: the restart never loops.
-# - With a working environment, the command runs on its bin/python, and the script starts itself
-#   there with the same arguments when it runs on another interpreter.
+# - With a working environment whose stamp matches uv.lock (either dev or no-dev), the command
+#   runs on its bin/python, and the script starts itself there with the same arguments when it
+#   runs on another interpreter. Outside a session, a missing or stale stamp re-syncs through uv
+#   before starting the command (preserving a dev stamp). Inside a session, an existing working
+#   environment is used as-is without starting uv.
 # - In a session (SANDBOX_RUNTIME or CLAUDECODE set) with no working environment, the command runs
 #   on the current interpreter after one line on stderr; below NEED it exits 2 instead. A session
 #   never starts uv and never fetches: its sandbox cannot write the environment.
@@ -148,6 +151,20 @@ def synced(environment, dev):
             return f.read() == stamp_text(dev)
     except (OSError, UnicodeDecodeError):
         return False
+
+
+def stamp_dev(environment):
+    """Whether the existing stamp of `environment` names the `dev` group."""
+    try:
+        with open(os.path.join(environment, STAMP)) as f:
+            return f.read().endswith(" dev\n")
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def synced_any(environment):
+    """Whether the stamp of `environment` names this uv.lock, with or without the dev group."""
+    return synced(environment, False) or synced(environment, True)
 
 
 def platform_of():
@@ -334,9 +351,10 @@ def start(argv):
     environment = environment_path()
     python = interpreter(environment)
     if same(here, python):
-        os.environ[MARKER] = python
-        return run()
-    if starts(python):
+        if session() or synced_any(environment):
+            os.environ[MARKER] = python
+            return run()
+    elif starts(python) and (session() or synced_any(environment)):
         restart(python, argv)
     if session():
         if sys.version_info < NEED:
@@ -354,7 +372,7 @@ def start(argv):
         if system != "Linux":
             raise Refusal("no uv on the PATH: install uv %s or later" % UV_VERSION)
         uv = fetch_uv()
-    sync(uv, environment, False)
+    sync(uv, environment, stamp_dev(environment))
     sys.stderr.write("harness: made the Python environment at %s\n" % environment)
     restart(python, argv)
 

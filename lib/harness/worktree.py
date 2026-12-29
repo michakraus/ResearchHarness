@@ -6,7 +6,9 @@
 
 OpenCode and oh-my-pi have no `WorktreeCreate` event, so an agent there runs this subcommand in
 the repository instead. It runs the hook that `harness install` puts at
-`~/.claude/hooks/worktree.py`, below the home that `HOME` gives, as the hook itself reads it. For
+`~/.claude/hooks/worktree.py`, below the home that `HOME` gives, as the hook itself reads it, and
+falls back to this checkout's `hooks/worktree.py` when a non-Claude frontend layer is installed
+without `~/.claude/hooks/worktree.py`. For
 `add` and `remove` it sends the payload that Claude Code sends on stdin: `{"hook_event_name":
 "WorktreeCreate", "cwd": …, "name": …}` for `add`, `{"hook_event_name": "WorktreeRemove",
 "worktree_path": …}` for `remove`. For `sweep` it runs the hook's own `sweep`, with `--apply`
@@ -63,9 +65,30 @@ GIT_TIMEOUT = 30
 FRESH = 12 * 3600
 
 
+def installed_non_claude(home: pathlib.Path) -> bool:
+    """Whether a non-Claude frontend layer is installed below `home` (or its override directory)."""
+    opencode = pathlib.Path(os.environ.get("OPENCODE_CONFIG_DIR") or home / ".config" / "opencode")
+    omp = pathlib.Path(os.environ.get("PI_CODING_AGENT_DIR") or home / ".omp" / "agent")
+    candidates = (
+        opencode / "hooks" / "guard",
+        omp / "hooks" / "guard",
+        home / ".gemini" / "config" / "hooks" / "guard",
+        home / ".config" / "research-harness" / "sandbox",
+    )
+    return any(path.is_dir() for path in candidates)
+
+
 def hook() -> pathlib.Path:
-    """The installed worktree hook, below the home of `HOME`."""
-    return pathlib.Path.home() / ".claude" / "hooks" / "worktree.py"
+    """The installed worktree hook below the home of `HOME`, falling back to this checkout's
+    `hooks/worktree.py` when a non-Claude frontend layer is installed without `~/.claude/hooks/`."""
+    home = pathlib.Path.home()
+    installed = home / ".claude" / "hooks" / "worktree.py"
+    if installed.is_file():
+        return installed
+    checkout = REPO / "hooks" / "worktree.py"
+    if installed_non_claude(home) and checkout.is_file():
+        return checkout
+    return installed
 
 
 def here() -> pathlib.Path:
@@ -351,7 +374,14 @@ class Fixture:
         return subprocess.run(
             command,
             cwd=self.work,
-            env={**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "HOME": str(self.home)},
+            env={
+                **{
+                    k: v
+                    for k, v in os.environ.items()
+                    if not k.startswith("GIT_") and k not in ("OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR")
+                },
+                "HOME": str(self.home),
+            },
             capture_output=True,
             text=True,
             errors="replace",
@@ -450,6 +480,24 @@ def command_cases(check: Callable[[object, str], None], f: Fixture) -> None:
         and f.logged() is None,
         f"a missing hook exits 2 and names `harness install --apply`: {p.stderr!r}",
     )
+    # Non-Claude install without ~/.claude/hooks/worktree.py falls back to this checkout's hook.
+    want_add = (
+        f"would ask {REPO / 'hooks' / 'worktree.py'} to make the worktree x of the repository at {work}\n"
+    )
+    for parts, frontend in (
+        ((".config", "opencode", "hooks", "guard"), "opencode"),
+        ((".gemini", "config", "hooks", "guard"), "antigravity"),
+    ):
+        guard_dir = f.home.joinpath(*parts)
+        guard_dir.mkdir(parents=True)
+        try:
+            p = f.run("add", "x")
+            check(
+                p.returncode == DRY and p.stdout == want_add,
+                f"a non-Claude {frontend} install falls back to checkout hook: {p.returncode} {p.stdout!r}",
+            )
+        finally:
+            shutil.rmtree(f.home / parts[0])
 
 
 def argument_cases(check: Callable[[object, str], None], f: Fixture) -> None:

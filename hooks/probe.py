@@ -388,6 +388,10 @@ COMPAT_CASES = [
     ("0.0.4", "~0.0.3", False),
     ("1.2.3", "=1.2.3", True),
     ("1.2.4", "=1.2.3", False),
+    ("1.2.0", "=1.2", True),
+    ("1.2.1", "=1.2", False),
+    ("1.0.0", "=1", True),
+    ("1.0.1", "=1", False),
     ("5.0.0", ">= 1.2", True),
     ("1.1.0", "≥ 1.2", False),
     ("1.9.9", "< 2", True),
@@ -464,12 +468,13 @@ def manifest_cases():
             f.write('julia_version = "1.13.0"\nmanifest_format = "2.0"\n')
             for name, version in deps.items():
                 f.write(
-                    f'\n[[deps.{name}]]\nuuid = "{k}"\n' + (f'version = "{version}"\n' if version else "")
+                    f'\n[[deps.{name}]]\nuuid = "{k}-{name}"\n'
+                    + (f'version = "{version}"\n' if version else "")
                 )
         with open(os.path.join(wt, "Project.toml"), "w") as f:
             f.write(
                 'name = "P"\n\n[deps]\n'
-                + "".join(f'{n} = "u"\n' for n in names)
+                + "".join(f'{n} = "{k}-{n}"\n' for n in names)
                 + "\n[compat]\n"
                 + "".join(f'{n} = "{c}"\n' for n, c in compat.items())
             )
@@ -478,6 +483,87 @@ def manifest_cases():
         total, wrong = total + 1, wrong + (got != expected)
         print(
             f"{'ok ' if got == expected else 'BAD'} exp {expected} got {got}  [worktree ]  manifest {deps} for {names} {compat}"
+        )
+    # A mismatched UUID between Project.toml and Manifest.toml is refused, while a multi-entry
+    # manifest selects the entry matching the project's UUID.
+    mismatch_why = seed.manifest_fits(
+        {"deps": {"Foo": "1111"}, "compat": {"Foo": "1"}},
+        {"manifest_format": "2.0", "deps": {"Foo": [{"uuid": "2222", "version": "1.0.0"}]}},
+    )
+    ok = mismatch_why is not None and "UUID" in mismatch_why
+    total, wrong = total + 1, wrong + (not ok)
+    print(f"{'ok ' if ok else 'BAD'} [worktree ] mismatched UUID refused: {mismatch_why!r}")
+    multi_ok = seed.manifest_fits(
+        {"deps": {"Foo": "1111"}, "compat": {"Foo": "1"}},
+        {
+            "manifest_format": "2.0",
+            "deps": {"Foo": [{"uuid": "2222", "version": "9.0.0"}, {"uuid": "1111", "version": "1.2.0"}]},
+        },
+    )
+    ok = multi_ok is None
+    total, wrong = total + 1, wrong + (not ok)
+    print(f"{'ok ' if ok else 'BAD'} [worktree ] multi-entry manifest matches by UUID: {multi_ok!r}")
+    # Malformed TOML field types return a reason from manifest_fits and warn cleanly without
+    # raising out of copy_manifest.
+    for m_obj, p_obj, label in (
+        ({"manifest_format": "2.0", "deps": {"A": 123}}, {"deps": {"A": "1111"}}, "deps entry is int"),
+        (
+            {"manifest_format": "2.0", "deps": {"A": [{"uuid": "1111", "version": 123}]}},
+            {"deps": {"A": "1111"}, "compat": {"A": "1"}},
+            "manifest version is int",
+        ),
+    ):
+        why_malformed = seed.manifest_fits(p_obj, m_obj)
+        ok = isinstance(why_malformed, str) and bool(why_malformed)
+        total, wrong = total + 1, wrong + (not ok)
+        print(f"{'ok ' if ok else 'BAD'} [worktree ] manifest_fits malformed ({label}): {why_malformed!r}")
+    for idx, (m_toml, p_toml, label) in enumerate(
+        [
+            (
+                'manifest_format = "2.0"\n[deps]\nA = "not-a-list"\n',
+                '[deps]\nA = "1111"\n',
+                "manifest deps entry is string",
+            ),
+            (
+                'manifest_format = "2.0"\n[[deps.A]]\nuuid = "1111"\nversion = 123\n',
+                '[deps]\nA = "1111"\n[compat]\nA = "1"\n',
+                "manifest version is int",
+            ),
+            (
+                'manifest_format = "2.0"\ndeps = "bad"\n',
+                '[deps]\nA = "1111"\n',
+                "manifest deps section is string",
+            ),
+            (
+                'manifest_format = "2.0"\n[[deps.A]]\nuuid = "1111"\nversion = "1.0.0"\n',
+                'deps = ["A"]\n',
+                "project deps section is list",
+            ),
+            (
+                'manifest_format = "2.0"\n[[deps.A]]\nuuid = "1111"\nversion = "1.0.0"\n',
+                '[deps]\nA = "1111"\n[compat]\nA = 1\n',
+                "project compat value is int",
+            ),
+        ]
+    ):
+        m_repo = pathlib.Path(FIXTURE.name, f"manifest-malformed-{idx}", "repo")
+        m_wt = pathlib.Path(FIXTURE.name, f"manifest-malformed-{idx}", "wt")
+        m_repo.mkdir(parents=True)
+        m_wt.mkdir(parents=True)
+        (m_repo / "Manifest.toml").write_text(m_toml, encoding="utf-8")
+        (m_wt / "Project.toml").write_text(p_toml, encoding="utf-8")
+        err_buf = io.StringIO()
+        raised = None
+        try:
+            with contextlib.redirect_stderr(err_buf):
+                seed.copy_manifest(m_repo, m_wt)
+        except (TypeError, AttributeError) as exc:
+            raised = exc
+        ok = raised is None and not (m_wt / "Manifest.toml").exists() and bool(err_buf.getvalue().strip())
+        total, wrong = total + 1, wrong + (not ok)
+        print(
+            f"{'ok ' if ok else 'BAD'} [worktree ] malformed ({label}) warns and does not raise: "
+            f"raised={raised!r} stderr={err_buf.getvalue().strip()!r}"
         )
     repo = pathlib.Path(FIXTURE.name, "manifest-0", "repo")
     tree = pathlib.Path(FIXTURE.name, "manifest-0", "wt")
@@ -4999,6 +5085,40 @@ def linked_metadata_cases(report: Callable[[object, str], None]) -> None:
         finally:
             path.unlink()
             original.rename(path)
+    # Empty or whitespace-only worktree_path is refused before Path.resolve() even when cwd is a
+    # registered worktree directly under ROOT.
+    for empty in ("", "   "):
+        with (
+            contextlib.chdir(tree),
+            mock.patch.object(hook, "ROOT", tree.parent),
+            mock.patch.object(hook, "RESEARCH", tree.parent.parent),
+        ):
+            try:
+                hook.remove({"worktree_path": empty})
+                why = ""
+            except hook.Refusal as err:
+                why = str(err)
+        report(
+            "empty" in why and tree.is_dir(),
+            f"remove refuses empty worktree_path {empty!r} from inside a worktree without deleting it: {why!r}",
+        )
+    # An unreadable .git file returns None from record_of and is classified as orphan in survey.
+    unreadable = tree.parent / "Repo-unreadable"
+    unreadable.mkdir()
+    bad_git = unreadable / ".git"
+    bad_git.write_text("gitdir: /x\n", encoding="utf-8")
+    bad_git.chmod(0)  # not private: test fixture made unreadable for record_of
+    try:
+        rec = hook.record_of(unreadable)
+        found_all = hook.survey(tree.parent, time.time())
+        orphan = next((item for item in found_all if item.path == unreadable), None)
+    finally:
+        bad_git.chmod(0o644)
+        shutil.rmtree(unreadable)
+    report(
+        rec is None and orphan is not None and orphan.kind == "orphan",
+        f"an unreadable .git file returns None from record_of and is orphan in survey: {rec!r}, {orphan!r}",
+    )
 
 
 def worktree_sweep_cases() -> tuple[int, int]:
