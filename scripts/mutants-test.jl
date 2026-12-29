@@ -4,8 +4,8 @@
 #
 #   julia --startup-file=no mutants-test.jl
 #
-# A sandboxed process cannot create a `.git`, so the diff is given as text and the added lines
-# directly; the command line is not run here.
+# Most cases pass the diff as text directly; the non-ASCII path case creates a temporary git
+# repository under `mktempdir()` (outside `~/Research`).
 
 using Test
 
@@ -154,4 +154,27 @@ end
     @test all(n -> occursin("src/f.jl:", n), first.(read))
     # the literal `0` occurs twice in the file; its mutant names its position, so it is valid
     @test all(isnothing, M.invalid_all(dir, read))
+end
+
+@testset "non-ASCII paths in a git diff are not escaped" begin
+    repo = mktempdir()
+    mkpath(joinpath(repo, "src"))
+    env = Dict("GIT_CONFIG_GLOBAL" => "/dev/null", "GIT_CONFIG_NOSYSTEM" => "1",
+        "GIT_AUTHOR_NAME" => "T", "GIT_AUTHOR_EMAIL" => "t@t.invalid",
+        "GIT_COMMITTER_NAME" => "T", "GIT_COMMITTER_EMAIL" => "t@t.invalid",
+        "PATH" => ENV["PATH"])
+    g(args...) = run(pipeline(setenv(`git -C $repo $args`, env); stdout = devnull, stderr = devnull))
+    g("init", "-q", "-b", "main")
+    file = joinpath(repo, "src", "Größe.jl")
+    write(file, "f(x) = 1\n")
+    g("add", "src/Größe.jl")
+    g("commit", "-q", "-m", "base")
+    write(file, "f(x) = 1\ng(x) = x < 1\n")
+    out = joinpath(mktempdir(), "mutants.toml")
+    code = redirect_stdout(() -> G.main([repo, out, "HEAD"]), devnull)
+    @test code == 0
+    list = M.read_list(out)
+    @test list isa Vector && !isempty(list)
+    @test all(m -> all(e -> e[1] == "src/Größe.jl", m[2]), list)
+    @test any(m -> occursin("comparison", m[1]), list)
 end

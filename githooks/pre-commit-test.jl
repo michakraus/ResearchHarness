@@ -1,7 +1,7 @@
 #!/usr/bin/env julia
 #
-# Checks for the shared pre-commit and pre-push hooks, on the system they run on. Run after any
-# change to either launcher or either program:
+# Checks for the shared pre-commit and pre-push hooks and githooks scripts, on the system they run
+# on. Run after any change to a launcher or program:
 #
 #   julia --startup-file=no githooks/pre-commit-test.jl
 #
@@ -905,6 +905,32 @@ end
         @test occursin("    src/moved.jl:2: debug-probe: ", out * err)
     end
 
+    # A merge brings in a rename src/a.jl -> src/b.jl (with an old hit) from topic while the
+    # merge commit also creates a new src/a.jl; hunks of src/a.jl must not make the old hit in
+    # src/b.jl blocking.
+    @testset "a merge with a renamed file beside a new file at its old path passes" begin
+        repo, env = fixture(CLEAN; sgconfig = SGCONFIG,
+                            extra = ["src/a.jl" => "function probe(x)\n    @show x\n    return x\nend\n"])
+        git(args) = run(setenv(`git -C $repo $args`, env))
+        git(`commit -q -m base`)
+        git(`switch -q -c topic`)
+        git(`mv src/a.jl src/b.jl`)
+        git(`commit -q -m rename`)
+        git(`switch -q main`)
+        write(joinpath(repo, "src", "other.jl"), "other(x) = x\n")
+        git(`add src/other.jl`)
+        git(`commit -q -m other`)
+        git(`merge -q --no-ff --no-commit topic`)
+        write(joinpath(repo, "src", "a.jl"),
+              "function fresh(x)\n    y = x + 1\n    z = y + 2\n    return z\nend\n")
+        git(`add src/a.jl`)
+        code, out, err = capture(`bash $HOOK`, repo, env)
+        @test code == 0
+        @test occursin("ast-grep: 1 hit(s) on lines this commit does not add — advisory", out * err)
+        @test occursin("    src/b.jl:2: debug-probe: ", out * err)
+        @test !occursin("ast-grep: FAILED", out * err)
+    end
+
     # The wrapper comes before Sys.BINDIR and starts the real julia by its absolute path, so it
     # counts the starts by the name `julia` and not itself. A child that the program starts with
     # Base.julia_cmd(), and its precompile workers, start by an absolute path and are not counted.
@@ -1459,6 +1485,112 @@ end
         @test lines == [4:4, 8:8]
     end
 
+    @testset "added_lines separates hunks of a renamed file from a new file at its old path" begin
+        # Rename src/a.jl -> src/b.jl on topic, then merge into main and create a new src/a.jl:
+        # against MERGE_HEAD src/b.jl is unchanged while src/a.jl has added lines 1:5.
+        repo, env = fixture(CLEAN;
+                            extra = ["src/a.jl" => "function probe(x)\n    @show x\n    return x\nend\n"])
+        git(args) = run(setenv(`git -C $repo $args`, env))
+        git(`commit -q -m base`)
+        git(`switch -q -c topic`)
+        git(`mv src/a.jl src/b.jl`)
+        git(`commit -q -m rename`)
+        git(`switch -q main`)
+        write(joinpath(repo, "src", "other.jl"), "other(x) = x\n")
+        git(`add src/other.jl`)
+        git(`commit -q -m other`)
+        git(`merge -q --no-ff --no-commit topic`)
+        write(joinpath(repo, "src", "a.jl"),
+              "const A = 1\nconst B = 2\nconst C = 3\nconst D = 4\nconst E = 5\n")
+        git(`add src/a.jl`)
+        b_lines = withenv(env...) do
+            cd(() -> Base.invokelatest(hook.added_lines, "src/b.jl", "src/a.jl"), repo)
+        end
+        a_lines = withenv(env...) do
+            cd(() -> Base.invokelatest(hook.added_lines, "src/a.jl", nothing), repo)
+        end
+        @test isempty(b_lines)
+        @test a_lines == [1:5]
+        # Adding a line to the renamed file reports only its own hunk, not src/a.jl's.
+        write(joinpath(repo, "src", "b.jl"),
+              "function probe(x)\n    @show x\n    return x\nend\nextra(x) = x\n")
+        git(`add src/b.jl`)
+        b_edited = withenv(env...) do
+            cd(() -> Base.invokelatest(hook.added_lines, "src/b.jl", "src/a.jl"), repo)
+        end
+        @test b_edited == [5:5]
+        # Even in a single non-merge commit that moves src/a.jl -> src/b.jl and creates a new
+        # src/a.jl with a distinct line count (1:6 vs 1:4), src/a.jl's hunk is never included.
+        repo2, env2 = fixture(CLEAN;
+                              extra = ["src/a.jl" => "function probe(x)\n    @show x\n    return x\nend\n"])
+        run(setenv(`git -C $repo2 commit -q -m base`, env2))
+        run(setenv(`git -C $repo2 mv src/a.jl src/b.jl`, env2))
+        write(joinpath(repo2, "src", "a.jl"),
+              "const A = 1\nconst B = 2\nconst C = 3\nconst D = 4\nconst E = 5\nconst F = 6\n")
+        run(setenv(`git -C $repo2 add src/a.jl`, env2))
+        b_single = withenv(env2...) do
+            cd(() -> Base.invokelatest(hook.added_lines, "src/b.jl", "src/a.jl"), repo2)
+        end
+        @test !(1:6 in b_single)
+        @test b_single == [1:4]
+    end
+
+    @testset "added_lines ignores +++ b/ lines inside a hunk body" begin
+        base_a = "const S = \"\"\"\nline1\nline2\nline3\nline4\nline5\n\"\"\"\n"
+        repo, env = fixture(CLEAN; extra = ["src/a.jl" => base_a, "src/b.jl" => "b(x) = x\n"])
+        run(setenv(`git -C $repo commit -q -m base`, env))
+        # Hunk 1 in src/a.jl adds `++ b/src/b.jl`, which renders as `+++ b/src/b.jl` inside the
+        # hunk body; hunk 2 adds a line below. Neither hunk belongs to src/b.jl.
+        write(joinpath(repo, "src", "a.jl"),
+              "const S = \"\"\"\n++ b/src/b.jl\nline1\nline2\nline3\nline4\nline5\nadded\n\"\"\"\n")
+        run(setenv(`git -C $repo add src/a.jl`, env))
+        b_lines = withenv(env...) do
+            cd(() -> Base.invokelatest(hook.added_lines, "src/b.jl", "src/a.jl"), repo)
+        end
+        @test isempty(b_lines)
+    end
+
+    @testset "added_lines ignores diff.noprefix, diff.mnemonicPrefix, diff.srcPrefix/dstPrefix and handles non-ASCII, space and C-quoted paths" begin
+        repo, env = two_hunks()
+        for (key, val) in (("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"),
+                           ("diff.dstPrefix", "X/"), ("diff.srcPrefix", "Y/"))
+            run(setenv(`git -C $repo config $key $val`, env))
+            lines = withenv(env...) do
+                cd(() -> Base.invokelatest(hook.added_lines, "src/Fixture.jl", nothing), repo)
+            end
+            @test lines == [4:4, 8:8]
+            run(setenv(`git -C $repo config --unset $key`, env))
+        end
+        special_paths = [
+            "src/Größe.jl",
+            "src/my file.jl",
+            "src/a\"b.jl",
+            "src/a\tb.jl",
+            "src/a\\b.jl",
+            "src/a \"b.jl",
+            "src/Größe \"1\".jl",
+            "src/a\x01b.jl",
+        ]
+        repo2, env2 = fixture(CLEAN; extra = [p => "a = 1\n" for p in special_paths])
+        for path in special_paths
+            lines = withenv(env2...) do
+                cd(() -> Base.invokelatest(hook.added_lines, path, nothing), repo2)
+            end
+            @test lines == [1:1]
+        end
+        # Unit checks for unquote_git_path: every C escape, octal bytes and malformed inputs.
+        unquote(s) = Base.invokelatest(hook.unquote_git_path, s)
+        @test unquote("\"b/a\\a\\b\\t\\n\\v\\f\\r\\\"\\\\\"") == "b/a\a\b\t\n\v\f\r\"\\"
+        @test unquote("\"b/\\001\\177\\303\\266\"") == "b/\x01\x7fö"
+        @test unquote("\"\"") == ""
+        @test unquote("unquoted") === nothing
+        @test unquote("\"") === nothing
+        @test unquote("\"abc\\\"") === nothing
+        @test unquote("\"\\x\"") === nothing
+        @test unquote("\"\\400\"") === nothing
+        @test unquote("\"\\01\"") === nothing
+    end
+
     @testset "unstaged ignores GIT_GLOB_PATHSPECS" begin
         repo, env = fixture(FORMATTED)
         write(joinpath(repo, "src", "Fixture.jl"), MISFORMATTED)
@@ -1856,5 +1988,111 @@ end
     end
     @test headline(parse_error) == "ParseError: — # Error @ a.jl:1:2 — extra tokens after end of expression"
     headline_cases(headline)
+end
+
+@testset "githooks scripts" verbose = true begin
+    @testset "explicit-imports.jl truncates multi-byte UTF-8 errors safely" begin
+        root = mktempdir()
+        uuid = "7d51a73a-1435-4ff3-83d9-f097790105c7"
+        pkg = joinpath(root, "ExplicitImports")
+        mkpath(joinpath(pkg, "src"))
+        write(joinpath(pkg, "Project.toml"),
+              "name = \"ExplicitImports\"\nuuid = \"$uuid\"\nversion = \"1.15.0\"\n")
+        # Byte 300 of `"é"^200` and byte 1200 of `"é"^700` both land on the second byte of a
+        # two-byte UTF-8 character (`showerror` prints `ErrorException.msg` verbatim).
+        write(joinpath(pkg, "src", "ExplicitImports.jl"), """
+            module ExplicitImports
+            export print_explicit_imports, check_no_stale_explicit_imports,
+                   check_all_explicit_imports_via_owners, check_no_self_qualified_accesses,
+                   check_all_qualified_accesses_via_owners
+            print_explicit_imports(m; report_non_public = true) = throw(ErrorException("é"^200))
+            check_no_stale_explicit_imports(m) = throw(ErrorException("é"^700))
+            check_all_explicit_imports_via_owners(m) = nothing
+            check_no_self_qualified_accesses(m) = nothing
+            check_all_qualified_accesses_via_owners(m) = nothing
+            end
+            """)
+        env_dir = joinpath(root, "env")
+        mkpath(env_dir)
+        write(joinpath(env_dir, "Project.toml"), "[deps]\nExplicitImports = \"$uuid\"\n")
+        write(joinpath(env_dir, "Manifest.toml"),
+              "manifest_format = \"2.0\"\n\n[[deps.ExplicitImports]]\npath = \"$pkg\"\n" *
+              "uuid = \"$uuid\"\nversion = \"1.15.0\"\n")
+        repo, env = fixture(FORMATTED)
+        env["RESEARCH_HARNESS_JULIA"] = env_dir
+        env["JULIA_LOAD_PATH"] = "@:@stdlib"
+        script_path = joinpath(@__DIR__, "explicit-imports.jl")
+        code, out, err = capture(`$(Base.julia_cmd()) --startup-file=no --project=$repo $script_path Fixture`,
+                                 repo, env)
+        @test code == 0
+        @test !occursin("StringIndexError", out * err)
+        @test occursin("ERROR: ééé", out)
+        @test occursin("FAIL    stale explicit imports", out)
+        @test occursin("ok      all explicit imports via owner", out)
+    end
+
+    @testset "format-tree.jl truncates UTF-8 errors, formats once in report-only mode and handles non-ASCII paths" begin
+        root = realpath(mktempdir())
+        home = joinpath(root, "home")
+        mkpath(home)
+        calls_log = joinpath(root, "calls.txt")
+        uuid = "98e50ef6-434e-11e9-1051-2b60c6c9e899"
+        pkg = joinpath(root, "JuliaFormatter")
+        mkpath(joinpath(pkg, "src"))
+        write(joinpath(pkg, "Project.toml"),
+              "name = \"JuliaFormatter\"\nuuid = \"$uuid\"\nversion = \"2.14.0\"\n")
+        write(joinpath(pkg, "src", "JuliaFormatter.jl"), """
+            module JuliaFormatter
+            export format
+            function format(f; overwrite = true)
+                open($(repr(calls_log)), "a") do io
+                    println(io, f, "\\t", overwrite)
+                end
+                endswith(f, "err.jl") && throw(ErrorException("é"^100))
+                return false
+            end
+            end
+            """)
+        env_dir = joinpath(root, "env")
+        mkpath(env_dir)
+        write(joinpath(env_dir, "Project.toml"), "[deps]\nJuliaFormatter = \"$uuid\"\n")
+        write(joinpath(env_dir, "Manifest.toml"),
+              "manifest_format = \"2.0\"\n\n[[deps.JuliaFormatter]]\npath = \"$pkg\"\n" *
+              "uuid = \"$uuid\"\nversion = \"2.14.0\"\n")
+        research = joinpath(root, "Research")
+        repo = joinpath(research, "Packages", "Demo")
+        mkpath(joinpath(repo, "src"))
+        env = environment(home)
+        run(setenv(`git init -q -b main $repo`, env))
+        write(joinpath(repo, ".JuliaFormatter.toml"), "style = \"sciml\"\n")
+        write(joinpath(repo, "src", "Größe.jl"), "a = 1\n")
+        write(joinpath(repo, "src", "err.jl"), "b = 2\n")
+        run(setenv(`git -C $repo add .JuliaFormatter.toml src/Größe.jl src/err.jl`, env))
+        env["RESEARCH_ROOT"] = research
+        env["RESEARCH_HARNESS_JULIA"] = env_dir
+        env["JULIA_LOAD_PATH"] = "@:@stdlib"
+        script_path = joinpath(@__DIR__, "format-tree.jl")
+        code, out, err = capture(`$(Base.julia_cmd()) --startup-file=no $script_path`, root, env)
+        @test code == 0
+        @test !occursin("StringIndexError", out * err)
+        @test occursin("src/Größe.jl would change", out)
+        @test occursin("src/err.jl ERROR ééé", out)
+        @test occursin("would reformat: 1 of 2 tracked files", out)
+        @test occursin("skipped or errored files: 1", out)
+        @test sort(readlines(calls_log)) == ["src/Größe.jl\tfalse", "src/err.jl\tfalse"]
+    end
+
+    @testset "nfc.jl finds and normalises tracked files with non-ASCII names" begin
+        repo, env = fixture(FORMATTED; extra = ["src/Größe.jl" => "# caf$('e' * Char(0x301))\n"])
+        script_path = joinpath(@__DIR__, "nfc.jl")
+        code, out, err = capture(`$(Base.julia_cmd()) --startup-file=no $script_path`, repo, env)
+        @test code == 1
+        @test occursin("src/Größe.jl", err)
+        code2, _, err2 = capture(`$(Base.julia_cmd()) --startup-file=no $script_path --apply`, repo, env)
+        @test code2 == 0
+        @test occursin("src/Größe.jl", err2)
+        code3, _, _ = capture(`$(Base.julia_cmd()) --startup-file=no $script_path`, repo, env)
+        @test code3 == 0
+    end
 end
 end

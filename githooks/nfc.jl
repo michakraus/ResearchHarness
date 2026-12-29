@@ -47,7 +47,7 @@ const PATHS = filter(a -> !startswith(a, "--"), ARGS)
 
 function targets()
     isempty(PATHS) || return PATHS
-    out = readchomp(`git ls-files`)
+    out = readchomp(`git -c core.quotePath=false ls-files`)
     isempty(out) ? String[] : split(out, '\n')
 end
 

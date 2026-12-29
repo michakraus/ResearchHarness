@@ -193,7 +193,7 @@ function main(args)
     length(args) in (2, 3) || (println(stderr, "usage: mutants.jl <package> <out.toml> [<base>]"); return 2)
     pkg, out = abspath(expanduser(args[1])), abspath(expanduser(args[2]))
     base = length(args) == 3 ? args[3] : "origin/main"
-    diff = read(`git -C $pkg diff -U0 $base -- src`, String)
+    diff = read(`git -C $pkg -c core.quotePath=false diff -U0 $base -- src`, String)
     lines = filter(kv -> endswith(first(kv), ".jl"), added_lines(diff))
     src = joinpath(pkg, "src")
     enums = reduce(vcat, (enum_members(read(joinpath(d, f), String))
