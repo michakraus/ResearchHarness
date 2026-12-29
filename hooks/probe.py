@@ -8677,7 +8677,8 @@ def surrogate_cases(report: Callable[..., None]) -> None:
     )
     raised = ""
     try:
-        claude.decide(raw)
+        with mock.patch.object(claude.launcher, "outside", return_value=claude.PASS):
+            claude.decide(raw)
     except guard_pkg.HarnessError:
         raised = "HarnessError"
     except UnicodeEncodeError as exc:
@@ -8742,6 +8743,44 @@ def surrogate_cases(report: Callable[..., None]) -> None:
             ok=exc_name == "OSError",
             line=f"exp OSError got {exc_name or 'none'}  [surrogate]  paths.{label} on lone surrogate",
         )
+
+
+def segment_budget_cases(path_list: Any, report: Callable[..., None]) -> None:
+    """Verify segments() enforces SEGMENT_TEXT_LIMIT and ruled() fails closed past it."""
+    seg_limit = path_list.SEGMENT_TEXT_LIMIT
+    at_limit_text = "'" + "a" * (seg_limit - 2) + "'"
+    over_limit_text = "'" + "a" * (seg_limit - 1) + "'"
+    try:
+        at_limit_ok = path_list.segments(at_limit_text) == [at_limit_text]
+    except path_list.TooLargeError:
+        at_limit_ok = False
+    report(ok=at_limit_ok, line=f"exp True got {at_limit_ok}  [path_list]  segments exact budget boundary")
+    for label, text in (
+        ("segments 4000-deep budget", "(" * 4000 + "true" + ")" * 4000),
+        ("segments over budget by 1", over_limit_text),
+    ):
+        exc_name = ""
+        try:
+            path_list.segments(text)
+        except path_list.TooLargeError:
+            exc_name = "TooLargeError"
+        report(
+            ok=exc_name == "TooLargeError",
+            line=f"exp TooLargeError got {exc_name or 'none'}  [path_list]  {label}",
+        )
+    rules_path = pathlib.Path(FIXTURE.name, "segment-budget-rules.json")
+    rules_path.write_text(
+        json.dumps({"deny": [], "edit": [], "ask": [], "bash_deny": ["rm *"], "bash_ask": []}),
+        encoding="utf-8",
+    )
+    try:
+        ruled_deep = path_list.ruled("(" * 4000 + "true" + ")" * 4000, str(rules_path)).decision
+    except path_list.TooLargeError:
+        ruled_deep = "TooLargeError"
+    report(
+        ok=ruled_deep == "deny",
+        line=f"exp deny got {ruled_deep}  [path_list]  ruled fails closed past segment budget",
+    )
 
 
 def path_list_edge_cases(report: Callable[..., None]) -> None:
@@ -8833,6 +8872,7 @@ def path_list_edge_cases(report: Callable[..., None]) -> None:
     report(
         ok=quoted_close == want_qc, line=f"exp {want_qc!r} got {quoted_close!r}  [path_list]  quoted close"
     )
+    segment_budget_cases(path_list, report)
     for path_glob, rule_glob, free, expected in (
         ("/[Z-f]", "/a", True, True),
         ("/[Z-f]", "/z", True, True),
@@ -8851,6 +8891,24 @@ def path_list_edge_cases(report: Callable[..., None]) -> None:
         ("/[!Z-f]", "/a", True, False),
         ("/[!Z-f]", "/g", True, True),
         ("/[0-f]", "/5", True, True),
+        ("/[\u00c0-\u00d6]", "/\u00e0", True, True),
+        ("/[\u0391-\u03a9]", "/\u03c9", True, True),
+        ("/[\u0391-\u03a9]", "/\u03b1", True, True),
+        ("/[\x80-\u03a9]", "/\u03c9", True, True),
+        ("/[\x80-\u03a9]", "/\u03b1", True, True),
+        ("/[\x00-\u0391]", "/\u03b1", True, True),
+        ("/[A-\u0391]", "/\u03b1", True, True),
+        ("/[\u00c0-\u0391]", "/\u03b1", True, True),
+        ("/[A-\u0386]", "/\u03ac", True, True),
+        ("/[\u0340-\u0556]", "/\u0561", True, True),
+        ("/[\\^@-\u0400]", "/\u0400", True, True),
+        ("/[\u03b1-\u03c9]", "/\u03b1", True, True),
+        ("/[\u0391-\u0391]", "/\u03b1", True, True),
+        ("/[\u0391-\u0393]", "/\u03b4", True, False),
+        ("/[\u0386-\u038c]", "/\u03b1", True, False),
+        ("/[\u0100-\u0105]", "/\u0101", True, True),
+        ("/[\u0100-\u0105]", "/\u0103", True, True),
+        ("/[\u0100-\u0105]", "/\u0106", True, False),
     ):
         got = path_list.overlaps(path_glob, rule_glob, free=free)
         report(
@@ -8863,6 +8921,16 @@ def path_list_edge_cases(report: Callable[..., None]) -> None:
         report(
             ok=got is expected,
             line=f"exp {expected} got {got}  [path_list]  glob_steps('[Z-f]') on {sample!r}",
+        )
+    for pattern, sample, expected in (
+        ("\u0130", "i\u0307", True),
+        ("\u0130*", "i\u0307x", True),
+        ("\u0130", "i", False),
+    ):
+        got = path_list.stepped(path_list.glob_steps(pattern), sample)
+        report(
+            ok=got is expected,
+            line=f"exp {expected} got {got}  [path_list]  glob_steps({pattern!r}) on {sample!r}",
         )
 
 
@@ -8895,6 +8963,7 @@ def rm_sandbox_cases(report: Callable[..., None]) -> None:
         ("> out git push", ([["git", "push"]], True)),
         ("git >& out push", ([["git", "push"]], True)),
         ("git <(cat x)", ([["git", "cat", "x"]], True)),
+        ("git > && gh pr view", ([["git"], ["gh", "pr", "view"]], True)),
     ):
         got = sandbox.parts(shell.lex(command, "bash"))
         report(ok=got == expected, line=f"exp {expected!r} got {got!r}  [sandbox  ]  parts({command!r})")
@@ -8931,17 +9000,70 @@ def git_heredoc_cases(report: Callable[..., None]) -> None:
         sys.path.remove(HOOKS)
     for command, want_deny in (
         ("echo git push --force-with-lease origin feat git push --force-with-lease --all", True),
+        ("echo git push --force-with-lease --all git push --force-with-lease origin feat", True),
         ("echo git push --force-with-lease origin feat git push --force-with-lease origin main", True),
         ("echo git push --force-with-lease origin feat git push --force-with-lease origin other", False),
+        ("echo git status --force-with-lease --all GIT_CONFIG_COUNT=1", False),
+        ("export GIT_CONFIG_COUNT=1 && git status --force-with-lease --all", True),
     ):
         verdict = git_writes.push_refusal(shell.lex(command, "bash"), FIXTURE.name)
         got_deny = verdict is not None and verdict.decision == "deny"
         report(
             ok=got_deny is want_deny, line=f"exp deny={want_deny} got {verdict!r}  [git_write]  {command!r}"
         )
+
+    def repo_branch_defaults(repo: str | None) -> frozenset[str]:
+        return git_writes.DEFAULTS | (frozenset({"develop"}) if repo == "/repo1" else frozenset())
+
+    with mock.patch.object(git_writes, "defaults_of", side_effect=repo_branch_defaults):
+        for command, want_deny in (
+            (
+                "git -C /repo1 push --force-with-lease origin feat "
+                "git -C /repo2 push --force-with-lease origin develop",
+                True,
+            ),
+            (
+                "echo git -C /repo1 push --force-with-lease origin feat "
+                "git -C /repo2 push --force-with-lease origin develop",
+                False,
+            ),
+        ):
+            verdict = git_writes.push_refusal(shell.lex(command, "bash"), "/work")
+            got_deny = verdict is not None and verdict.decision == "deny"
+            report(
+                ok=got_deny is want_deny,
+                line=f"exp deny={want_deny} got {verdict!r}  [git_write]  {command!r}",
+            )
+    many_pushes = "echo " + "git push --force-with-lease origin feat " * 1000
+    many_tokens = shell.lex(many_pushes, "bash")
+    counts = [0, 0]
+    orig_push_args = git_writes.push_arguments
+
+    def counted_defaults(_repo: str | None) -> frozenset[str]:
+        counts[0] += 1
+        return git_writes.DEFAULTS
+
+    def counted_push_args(arguments: list[str]) -> tuple[list[str], list[str]]:
+        counts[1] += len(arguments)
+        return orig_push_args(arguments)
+
+    with (
+        mock.patch.object(git_writes, "defaults_of", side_effect=counted_defaults),
+        mock.patch.object(git_writes, "push_arguments", side_effect=counted_push_args),
+    ):
+        many_verdict = git_writes.push_refusal(many_tokens, FIXTURE.name)
+    report(
+        ok=many_verdict is None and counts[0] == 1 and counts[1] <= 10_000,
+        line=(
+            f"exp None/1/<=10000 got {many_verdict!r}/{counts[0]}/{counts[1]}  "
+            "[git_write]  1000 pushes cached and linear"
+        ),
+    )
     for words, expected in (
         (["git", "--config-env", "-C", "-C", "/repo", "push"], "/repo"),
         (["git", "--config-env=a=B", "-C", "/repo", "push"], "/repo"),
+        (["git", "--git-dir=", "push"], None),
+        (["git", "--git-dir=", "-C", "/repo", "push"], "/repo"),
     ):
         got = git_writes.repository_of(words, "/work")
         report(

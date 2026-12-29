@@ -247,9 +247,11 @@ LITERAL, WILD, SLASH, DOTTED = 0, 1, 2, 3
 # A character of a private use area, which no path glob names: the one that `candidates` adds for
 # the characters that neither test names.
 OUTSIDE = chr(0xE000)
-# Bounds for expanding non-ASCII bracket ranges during case folding.
+# Upper bound of ASCII code points; bracket ranges reaching above this query `non_ascii_folds()`.
 ASCII_MAX = 0x7F
-FOLD_RANGE_LIMIT = 512
+# Maximum aggregate characters retained across all segments of one `segments()` call; past this
+# `segments()` raises `TooLargeError` and `ruled()` fails closed.
+SEGMENT_TEXT_LIMIT = 4 * 1024 * 1024
 # The most entries that the expansion of one glob word lists (on_disk), and the most directories
 # below one another that a `**` descends: past either, the expansion gives no path (overlaps still
 # reads the word).
@@ -925,6 +927,21 @@ def literal(char: str) -> Move:
     return Test(frozenset({char}), slash=char == "/"), 0, SLASH if char == "/" else LITERAL
 
 
+@functools.cache
+def non_ascii_folds() -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Sorted non-ASCII code points whose lower-case form is a different single character,
+    paired with the folded code points."""
+    codes: list[int] = []
+    folded: list[int] = []
+    for code in range(ASCII_MAX + 1, sys.maxunicode + 1):
+        char = chr(code)
+        low = char.lower()
+        if low != char and len(low) == 1:
+            codes.append(code)
+            folded.append(ord(low))
+    return tuple(codes), tuple(folded)
+
+
 def folded_range(low: str, high: str) -> list[tuple[str, str]]:
     """The inclusive character range `[low, high]`, expanded in original code-point order and
     folded to lower case."""
@@ -940,11 +957,20 @@ def folded_range(low: str, high: str) -> list[tuple[str, str]]:
     if hi > ord("Z"):
         tail_lo = max(lo, ord("Z") + 1)
         out.append((chr(tail_lo), high))
-        if hi > ASCII_MAX and hi - tail_lo <= FOLD_RANGE_LIMIT:
-            for code in range(tail_lo, hi + 1):
-                folded = chr(code).lower()
-                if len(folded) == 1 and folded != chr(code):
-                    out.append((folded, folded))
+        if hi > ASCII_MAX:
+            codes, folded = non_ascii_folds()
+            start = bisect.bisect_left(codes, tail_lo)
+            stop = bisect.bisect_right(codes, hi)
+            if start < stop:
+                values = sorted(set(folded[start:stop]))
+                run_start = run_end = values[0]
+                for value in values[1:]:
+                    if value == run_end + 1:
+                        run_end = value
+                    else:
+                        out.append((chr(run_start), chr(run_end)))
+                        run_start = run_end = value
+                out.append((chr(run_start), chr(run_end)))
     return out
 
 
@@ -1550,8 +1576,7 @@ def glob_steps(pattern: str) -> tuple[Test | None, ...]:
         elif piece[0] == "[" and piece[-1] == "]":
             steps.append(replace(bracket(piece[1:-1]), slash=True))
         else:
-            folded = piece[-1].lower()
-            steps.append(Test(frozenset({folded if len(folded) == 1 else piece[-1]}), slash=True))
+            steps.extend(Test(frozenset({char}), slash=True) for char in piece[-1].lower())
     return tuple(steps)
 
 
@@ -2589,9 +2614,8 @@ def word_texts(
 
 
 def int_width(text: str) -> int:
-    """Decimal character width of an integer literal after stripping leading zeros."""
-    digits = text.lstrip("-").lstrip("0") or "0"
-    return len(digits) + (text.startswith("-") and digits != "0")
+    """Decimal character width of an integer literal without leading-zero padding."""
+    return 1 if text == "-0" else len(text)
 
 
 def group_has_slash(body: str) -> bool:
@@ -3182,8 +3206,19 @@ def segments(line: str) -> list[str]:
     """The segments of the command line `line`, as Claude Code checks a Bash rule on them: the line
     split at `;`, `&&`, `||`, `|`, `&` and a newline outside quotes, and the body of each `$(…)`,
     backtick and `( … )` a segment of its own, split the same way; a backslash-newline outside
-    single quotes dropped; each stripped, none empty."""
+    single quotes dropped; each stripped, none empty. Raises `TooLargeError` when aggregate
+    retained segment text exceeds `SEGMENT_TEXT_LIMIT` characters."""
     found: list[str] = []
+    total = 0
+
+    def emit(pieces: list[str]) -> None:
+        nonlocal total
+        text = "".join(pieces)
+        total += len(text)
+        if total > SEGMENT_TEXT_LIMIT:
+            raise TooLargeError(f"segments exceed {SEGMENT_TEXT_LIMIT} characters")
+        found.append(text)
+
     stack: list[tuple[int, str | None, list[str], bool]] = [(0, None, [], False)]
     index, length = 0, len(line)
     while index < length:
@@ -3198,7 +3233,7 @@ def segments(line: str) -> list[str]:
             pieces.append(line[index:end])
             index = end
         elif char == close and not quoted:
-            found.append("".join(pieces))
+            emit(pieces)
             index += 1
             stack.pop()
             stack[-1][2].append(line[open_start:index])
@@ -3210,7 +3245,7 @@ def segments(line: str) -> list[str]:
             stack[-1] = (open_start, close, pieces, not quoted)
             index += 1
         elif not quoted and char in ";|&\n":  # `&&` and `||` leave an empty segment, which is dropped
-            found.append("".join(pieces))
+            emit(pieces)
             stack[-1] = (open_start, close, [], quoted)
             index += 1
         else:
@@ -3218,7 +3253,7 @@ def segments(line: str) -> list[str]:
             index += 1
     while stack:
         open_start, _close, pieces, _quoted = stack.pop()
-        found.append("".join(pieces))
+        emit(pieces)
         if stack:
             stack[-1][2].append(line[open_start:length])
     return [segment.strip() for segment in found if segment.strip()]
@@ -3547,13 +3582,20 @@ def ruled(command: str, location: str) -> Verdict:
     bash_ask = bash_rules(location, "bash_ask")
     if isinstance(bash_ask, str):
         return Verdict("deny", bash_ask)
-    hit = matched(bash_deny, command)
-    if hit is not None:
+    try:
+        hit = matched(bash_deny, command)
+        if hit is not None:
+            return Verdict(
+                "deny",
+                f"Refused by the settings template's rule Bash({hit}). "
+                "Do not run the command in another form.",
+            )
+        asked = matched(bash_ask, command)
+    except TooLargeError:
         return Verdict(
             "deny",
-            f"Refused by the settings template's rule Bash({hit}). Do not run the command in another form.",
+            "Refused by the path guard: nested command segments exceed the size limit.",
         )
-    asked = matched(bash_ask, command)
     if asked is not None:
         return Verdict("ask", f"The settings template's rule Bash({asked}) asks the user.")
     return PASS

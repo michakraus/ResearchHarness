@@ -816,24 +816,47 @@ def push_refusal(tokens: Tokens, cwd: str | None) -> Verdict | None:
     target, or that can reach one without naming it; or None."""
     command = " ".join(text for _, text in tokens)
     configured_before = False
+    cached: dict[str | None, frozenset[str]] = {}
+
+    def repo_defaults(repo: str | None) -> frozenset[str]:
+        if repo not in cached:
+            cached[repo] = defaults_of(repo)
+        return cached[repo]
+
+    def refusal(arguments: list[str], defaults: frozenset[str]) -> Verdict | None:
+        target = default_target(arguments, defaults)
+        if target is not None:
+            return Verdict("deny", DENY_DEFAULT.format(command=command, target=target))
+        unnamed = unnamed_target(arguments)
+        if unnamed is not None:
+            return Verdict("deny", DENY_UNNAMED.format(command=command, unnamed=unnamed))
+        return None
+
     for words, directory in located(tokens, cwd):
         # Every lease push of the part, also after another write, as in `find -exec`; a part
         # before it that assigns a variable of git configuration, as `export GIT_CONFIG_COUNT=1`
         # does, makes each later subcommand unknown.
         prior = configured_before
         configured_before = configured_before or configuring(words) < len(words)
-        for kind, git_at, first_arg in writes(words, directory, configured_before=prior):
-            if kind != "push":
-                continue
-            pushed = words[first_arg:]
-            repository = repository_of(words[git_at:], directory)
-            defaults = defaults_of(cwd) | (defaults_of(repository) if repository != cwd else DEFAULTS)
-            target = default_target(pushed, defaults)
-            if target is not None:
-                return Verdict("deny", DENY_DEFAULT.format(command=command, target=target))
-            unnamed = unnamed_target(pushed)
-            if unnamed is not None:
-                return Verdict("deny", DENY_UNNAMED.format(command=command, unnamed=unnamed))
+        pushes = [
+            (git_at, first_arg)
+            for kind, git_at, first_arg in writes(words, directory, configured_before=prior)
+            if kind == "push"
+        ]
+        if not pushes:
+            continue
+        head = command_index(words) if len(pushes) > 1 else -1
+        for index, (git_at, first_arg) in enumerate(pushes):
+            end = pushes[index + 1][0] if index + 1 < len(pushes) else len(words)
+            repository = repository_of(words[git_at:first_arg], directory)
+            defaults = repo_defaults(cwd) | (repo_defaults(repository) if repository != cwd else DEFAULTS)
+            found = refusal(words[first_arg:end], defaults)
+            if found is not None:
+                return found
+            if index == 0 and end < len(words) and git_at == head:
+                found = refusal(words[first_arg:], defaults)
+                if found is not None:
+                    return found
     return None
 
 
