@@ -1,7 +1,7 @@
 ---
 description: "Build one part, and return for a critic."
 mode: subagent
-model: provider-b/medium-model
+model: "provider-b/medium-model"
 permission:
   webfetch: deny
   websearch: deny

@@ -1,8 +1,8 @@
 ---
 description: "Judge one change against its benchmark and return PASS or FAIL. Use when: judge this, \"is it done\", review PR #NN."
 mode: subagent
-model: provider-a/large-model
-variant: medium
+model: "provider-a/large-model"
+variant: "medium"
 permission:
   task: deny
   webfetch: deny
