@@ -10,7 +10,7 @@ name = "research-harness"
 version = "0"
 requires-python = ">=3.14"
 dependencies = [
-    "pyyaml>=6.0.2",  # reads the YAML frontmatter of the prose trees in `harness wiki-lint`
+    "pyyaml>=6.0.5",  # reads the YAML frontmatter of the prose trees in `harness wiki-lint`
 ]
 
 [dependency-groups]
