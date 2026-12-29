@@ -27,8 +27,8 @@ asks (TOO_MANY_BODIES).
     otherwise ask.
   * **`git merge`**: pass when git's directory lies in a worktree or on a non-default branch of an
     own-organisation checkout. Elsewhere, or aimed at another repository by `--git-dir` or
-    `--work-tree`, ask, except for a plain `--ff-only`, `--no-edit` or `--abort` merge with none of
-    `--no-ff`, `--squash`, `--no-commit` and `-m`.
+    `--work-tree`, ask, except for `--abort` alone or a merge whose every option before `--` is in
+    `SAFE_MERGE_FLAGS` and includes `--ff-only` or `--no-edit`.
 
 Git's directory is the working directory, moved by each `-C <dir>` of the command as a `cd` moves
 it (`git_directory`), so `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`.
@@ -54,6 +54,7 @@ from .paths import Place, place
 from .path_list import READ_ONLY, SUBSTITUTION, inner_texts, substitution_bodies
 from .shell import (
     DEPTH,
+    Quoted,
     Simple,
     Tokens,
     builtin_commands,
@@ -100,7 +101,23 @@ GITHUB_ORIGIN = re.compile(
     r"([A-Za-z0-9-]+)/[A-Za-z0-9._-]+?(?:\.git)?/?$"
 )
 DEFAULT_BRANCHES = frozenset({"main", "master"})
-NON_FF_OPTIONS = ("--no-ff", "--squash", "--no-commit", "--message")
+SAFE_MERGE_FLAGS = frozenset(
+    {
+        "--ff-only",
+        "--no-edit",
+        "-q",
+        "--quiet",
+        "-v",
+        "--verbose",
+        "--stat",
+        "--no-stat",
+        "--summary",
+        "--progress",
+        "--no-progress",
+        "--log",
+        "--no-log",
+    }
+)
 
 MESSAGE = """Refused: {segment}
 
@@ -264,13 +281,23 @@ def git_subcommand(words: list[str]) -> tuple[str | None, list[str], bool, list[
     return words[index], words[index + 1 :], elsewhere, directories
 
 
+def quoted_tilde(value: str) -> bool:
+    """True when a leading `~` or its `/` is quoted, so the shell passes a literal `~`."""
+    if not value.startswith("~") or not isinstance(value, Quoted):
+        return False
+    slash = value.find("/")
+    return value.quote_at <= (len(value) if slash < 0 else slash)
+
+
 def git_directory(cwd: Cwd, directories: list[str]) -> Cwd:
     """The directory where `git` runs from `cwd` after its `-C` options `directories`, each read
-    from the one before, as git reads them: None when one cannot be known, an empty one, a variable
-    other than `$HOME` or a glob."""
+    from the one before, as git reads them: None when one cannot be known, an empty one, a quoted
+    tilde, a variable other than `$HOME` or a glob."""
     for word in directories:
+        if not word or quoted_tilde(word):
+            return None
         path = expand(word)
-        if not word or path is None or GLOB & set(path):
+        if path is None or GLOB & set(path):
             return None
         if PurePosixPath(path).is_absolute():
             cwd = place(path, "real")
@@ -294,16 +321,18 @@ def git_rm_forced(arguments: list[str]) -> bool:
     )
 
 
+def plain_merge(arguments: list[str]) -> bool:
+    """True when `arguments` is `--abort` alone, or every option token before `--` is in
+    `SAFE_MERGE_FLAGS` and at least one of `--ff-only` or `--no-edit` is present."""
+    if arguments == ["--abort"]:
+        return True
+    flags = [word for word in options(arguments) if word.startswith("-")]
+    return all(word in SAFE_MERGE_FLAGS for word in flags) and ("--ff-only" in flags or "--no-edit" in flags)
+
+
 def git_merge_asks(arguments: list[str]) -> bool:
-    """True when a `git merge` outside a worktree and off a non-default own branch asks: anything
-    but a plain `--ff-only`, `--no-edit` or `--abort` merge."""
-    words = options(arguments)
-    named = any(
-        (len(word) > len("--") and any(option.startswith(word.split("=", 1)[0]) for option in NON_FF_OPTIONS))
-        or (word.startswith("-") and not word.startswith("--") and "m" in word)
-        for word in words
-    )
-    return named or not any(word in ("--ff-only", "--no-edit", "--abort") for word in words)
+    """True when a `git merge` outside a worktree and off a non-default own branch asks."""
+    return not plain_merge(arguments)
 
 
 def git_read(directory: str, *arguments: str) -> str | None:
@@ -323,24 +352,47 @@ def git_read(directory: str, *arguments: str) -> str | None:
     return fsdecode(result.stdout) if result.returncode == 0 else None
 
 
-def own_non_default_branch(directory: str) -> bool:
-    """True when `directory` has an own-organisation GitHub `origin` and a known current branch
-    outside `main`, `master`, and `origin/HEAD`."""
+def own_origin(directory: str) -> bool:
+    """True when `origin` has push URLs and each is a GitHub repository of an own organisation."""
     urls = git_read(directory, "remote", "get-url", "--push", "--all", "origin")
     if not urls or not urls.split():
         return False
     owners = [GITHUB_ORIGIN.match(url) for url in urls.split()]
-    if not all(found is not None and found.group(1).lower() in own_organisations() for found in owners):
+    return all(found is not None and found.group(1).lower() in own_organisations() for found in owners)
+
+
+def current_branch(directory: str) -> str | None:
+    """The current branch name of `directory`, or None on detached HEAD or git failure."""
+    found = git_read(directory, "symbolic-ref", "--quiet", "HEAD")
+    if found is None:
+        return None
+    ref = found.strip()
+    if not ref.startswith("refs/heads/"):
+        return None
+    return ref.removeprefix("refs/heads/") or None
+
+
+def defaults_of(cwd: str | None) -> frozenset[str]:
+    """`main`, `master` and the branch that `refs/remotes/origin/HEAD` of `cwd` names."""
+    if cwd is None:
+        return DEFAULT_BRANCHES
+    found = git_read(cwd, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+    if found is None:
+        return DEFAULT_BRANCHES
+    ref = found.strip()
+    if not ref.startswith("refs/remotes/origin/"):
+        return DEFAULT_BRANCHES
+    branch = ref.removeprefix("refs/remotes/origin/")
+    return DEFAULT_BRANCHES | ({branch} if branch else frozenset[str]())
+
+
+def own_non_default_branch(directory: str) -> bool:
+    """True when `directory` has an own-organisation GitHub `origin` and a known current branch
+    outside `main`, `master`, and `origin/HEAD`."""
+    if not own_origin(directory):
         return False
-    head = git_read(directory, "symbolic-ref", "--quiet", "--short", "HEAD")
-    branch = head.strip() if head is not None else ""
-    if not branch:
-        return False
-    origin_head = git_read(directory, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
-    defaults = DEFAULT_BRANCHES | (
-        {origin_head.strip().removeprefix("origin/")} if origin_head else frozenset[str]()
-    )
-    return branch not in defaults
+    branch = current_branch(directory)
+    return branch is not None and branch not in defaults_of(directory)
 
 
 def git_verdict(words: list[str], cwds: list[Cwd]) -> Verdict | None:

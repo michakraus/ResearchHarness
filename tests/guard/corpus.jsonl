@@ -2819,24 +2819,36 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/.worktrees/Own-pushed cherry-pick abc123"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/Packages/Own cherry-pick abc123"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/.worktrees/Own-pushed apply patch.diff"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/Packages/Own apply --3way patch.diff"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/.worktrees/Own-pushed am 0001.patch"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/Packages/Own am --3way 0001.patch"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/Packages/Own apply --cached patch.diff"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "allow"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/Packages/Own apply --3way patch.diff"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/.worktrees/Own-pushed am 0001.patch"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git -C @@R@@/Packages/Own am --3way 0001.patch"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply patch.diff"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git am 0001.patch"}, "cwd": "@@R@@/Packages/Foreign"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply --index patch.diff"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply -3 patch.diff"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply --directory=sub patch.diff"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply --unsafe-paths patch.diff"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply --exclude -- --unsafe-paths patch.diff"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply --directory=../outside patch.diff"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply --directory=/tmp patch.diff"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git apply --build-fake-ancestor=x patch.diff"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git am --unsafe-paths 0001.patch"}, "cwd": "@@R@@/.worktrees/Own-pushed"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --ff-only --ff topic"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "git merge --no-edit -s ours topic"}, "cwd": "@@R@@/Packages/Own"}, "decision": "ask"}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/OwnFeature merge --no-ff origin/main"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/Own merge --no-ff topic"}, "decision": "force_ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/Own merge --ff-only origin/main"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/Own merge --ff-only --ff topic"}, "decision": "force_ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/Foreign merge --no-ff topic"}, "decision": "force_ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic cherry-pick abc123"}, "decision": "ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/Foreign cherry-pick abc123"}, "decision": "force_ask", "bypass": true}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic apply --3way patch.diff"}, "decision": "ask", "bypass": true}
-{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic am --3way 0001.patch"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic apply --cached patch.diff"}, "decision": "ask", "bypass": true}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic apply --3way patch.diff"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic apply --index patch.diff"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic apply --directory=sub patch.diff"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic am 0001.patch"}, "decision": "deny", "bypass": null}
+{"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic am --3way 0001.patch"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@R@@/Packages/Foreign apply patch.diff"}, "decision": "force_ask", "bypass": true}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic apply --unsafe-paths patch.diff"}, "decision": "deny", "bypass": null}
 {"frontend": "antigravity", "tool": "run_command", "args": {"CommandLine": "git -C @@AGYHOME@@/Research/.worktrees/Repo-topic apply --directory=../out patch.diff"}, "decision": "deny", "bypass": null}
@@ -2844,11 +2856,15 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git merge --no-ff topic"}, "directory": "@@R@@/Packages/Own", "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git merge --no-ff topic"}, "directory": "@@R@@/Packages/Foreign", "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git -C @@R@@/Packages/Own apply patch.diff"}, "directory": "@@R@@/Packages/Own", "decision": "pass"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "git apply --index patch.diff"}, "directory": "@@R@@/Packages/Own", "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git apply --unsafe-paths patch.diff"}, "directory": "@@R@@/Packages/Own", "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "git -C @@R@@/Packages/Own am 0001.patch"}, "directory": "@@R@@/Packages/Own", "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "git -C @@R@@/Packages/Foreign am 0001.patch"}, "directory": "@@R@@/Packages/Own", "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git -C @@R@@/Packages/OwnFeature merge --no-ff origin/main"}, "cwd": "@@R@@/Packages/OwnFeature", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git merge --no-ff topic"}, "cwd": "@@R@@/Packages/Own", "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git merge --no-ff topic"}, "cwd": "@@R@@/Packages/Foreign", "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git -C @@R@@/Packages/Own apply patch.diff"}, "cwd": "@@R@@/Packages/Own", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git apply --index patch.diff"}, "cwd": "@@R@@/Packages/Own", "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git apply --unsafe-paths patch.diff"}, "cwd": "@@R@@/Packages/Own", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "git -C @@R@@/Packages/Own am 0001.patch"}, "cwd": "@@R@@/Packages/Own", "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git -C @@R@@/Packages/Foreign am 0001.patch"}, "cwd": "@@R@@/Packages/Own", "decision": "ask"}

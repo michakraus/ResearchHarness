@@ -1415,7 +1415,7 @@ def layer_cases(scratch):
             and len(edits["deny"]) >= 54
             and len(edits["ask"]) >= 4
             and len(bash["deny"]) >= 186
-            and len(bash["ask"]) >= 89
+            and len(bash["ask"]) >= 88
         ),
         f"guard-paths.json keeps the shared deny list and protects the actual token, MCP config and layer files; `edit` is "
         f"every Edit deny of the template and `ask` every Edit ask, each then with Antigravity's copies; "

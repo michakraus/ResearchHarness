@@ -7593,7 +7593,7 @@ def git_write_repositories(git: str, git_env: dict[str, str]) -> None:
 
 
 def extra_write_repositories(git: str, git_env: dict[str, str]) -> None:
-    """Additional checkouts for own-org non-default, custom default, detached HEAD, and foreign branches."""
+    """Extra checkouts for own-org feature, custom/tagged default, detached HEAD, and foreign branches."""
 
     def run(directory: str, *arguments: str) -> None:
         subprocess.run(
@@ -7601,12 +7601,14 @@ def extra_write_repositories(git: str, git_env: dict[str, str]) -> None:
         )
 
     specs = (
-        (R + "/Packages/OwnFeature", "own-org", "main", "feature"),
-        (R + "/Packages/OwnTrunk", "own-org", "trunk", "trunk"),
-        (R + "/Packages/OwnDetached", "own-org", "main", None),
-        (R + "/Packages/ForeignFeature", "other-org", "main", "feature"),
+        (R + "/Packages/OwnFeature", "own-org", "main", "feature", ()),
+        (R + "/Packages/OwnTrunk", "own-org", "trunk", "trunk", ()),
+        (R + "/Packages/OwnDetached", "own-org", "main", None, ()),
+        (R + "/Packages/OwnTagMain", "own-org", "main", "main", ("main",)),
+        (R + "/Packages/OwnTagTrunk", "own-org", "trunk", "trunk", ("origin/trunk",)),
+        (R + "/Packages/ForeignFeature", "other-org", "main", "feature", ()),
     )
-    for repository, owner, default_branch, checkout in specs:
+    for repository, owner, default_branch, checkout, tags in specs:
         repo_path = pathlib.Path(repository)
         repo_path.mkdir(parents=True)
         (repo_path / "README.md").write_text("a\n", encoding="utf-8")
@@ -7622,6 +7624,8 @@ def extra_write_repositories(git: str, git_env: dict[str, str]) -> None:
         )
         run(repository, "update-ref", f"refs/remotes/origin/{default_branch}", "HEAD")
         run(repository, "symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{default_branch}")
+        for tag in tags:
+            run(repository, "tag", tag)
         if checkout is None:
             run(repository, "checkout", "-q", "--detach", "HEAD")
         elif checkout != default_branch:
@@ -9390,33 +9394,32 @@ def git_heredoc_cases(report: Callable[..., None]) -> None:
 
 
 def sandbox_lift_apply_cases(lift: Any, contract: Any, report: Callable[..., None]) -> None:
-    """Verify sandbox_lift lifts safe git apply/am calls and keeps unsafe flags inside the sandbox."""
+    """Verify sandbox_lift lifts plain git apply calls and keeps am/index/3way/directory/unsafe inside."""
     cases_list = (
         ("git apply patch.diff", "lift"),
-        ("git apply --3way -p1 --check --directory=sub/dir patch.diff", "lift"),
-        ("git apply --directory sub/dir patch.diff", "lift"),
+        ("git apply --cached -p1 --check patch.diff", "lift"),
+        ("git apply --stat --numstat --summary patch.diff", "lift"),
+        ("git apply --intent-to-add --reject --no-3way patch.diff", "lift"),
+        ("git apply -C1 -p3 patch.diff", "lift"),
+        ("git apply -C 1 patch.diff", "lift"),
         ("git -C /tmp/repo apply --reverse patch.diff", "lift"),
-        ("git am 0001.patch", "lift"),
-        ("git -C /tmp/repo am --3way --signoff --directory=sub 0001.patch", "lift"),
-        ("git am --abort", "lift"),
-        ("git am --continue", "lift"),
+        ("git -C /tmp/repo apply --cached --exclude=foo patch.diff", "lift"),
+        ("git am 0001.patch", "keep"),
+        ("git -C /tmp/repo am --3way --signoff 0001.patch", "keep"),
+        ("git am --abort", "keep"),
+        ("git am --continue", "keep"),
+        ("git apply --index patch.diff", "keep"),
+        ("git apply -3 patch.diff", "keep"),
+        ("git apply -R3 patch.diff", "keep"),
+        ("git apply --3way patch.diff", "keep"),
+        ("git apply --directory=sub/dir patch.diff", "keep"),
+        ("git apply --directory sub/dir patch.diff", "keep"),
+        ("git apply --directory=../out patch.diff", "keep"),
+        ("git apply --directory=/tmp patch.diff", "keep"),
         ("git apply --unsafe-paths patch.diff", "keep"),
         ("git apply --build-fake-ancestor=x patch.diff", "keep"),
         ("git apply --build-fake-ancestor x patch.diff", "keep"),
         ("git apply --exec=sh patch.diff", "keep"),
-        ("git apply --directory=../out patch.diff", "keep"),
-        ("git apply --directory ../out patch.diff", "keep"),
-        ("git apply --directory=/tmp patch.diff", "keep"),
-        ("git apply --directory /tmp patch.diff", "keep"),
-        ("git apply --directory=~/out patch.diff", "keep"),
-        ("git apply --directory= patch.diff", "keep"),
-        ("git apply --directory=sub/../out patch.diff", "keep"),
-        ("git am --unsafe-paths 0001.patch", "keep"),
-        ("git am --directory=../out 0001.patch", "keep"),
-        ("git am --directory=/tmp 0001.patch", "keep"),
-        ("git am --exec=sh 0001.patch", "keep"),
-        ("git am --no-verify 0001.patch", "keep"),
-        ("git am -n 0001.patch", "keep"),
         ("patch -p1 < patch.diff", "keep"),
     )
     for command, expected in cases_list:
@@ -9433,6 +9436,8 @@ def git_writes_merge_apply_cases(
     own_feat = R + "/Packages/OwnFeature"
     own_trunk = R + "/Packages/OwnTrunk"
     own_detach = R + "/Packages/OwnDetached"
+    own_tag_main = R + "/Packages/OwnTagMain"
+    own_tag_trunk = R + "/Packages/OwnTagTrunk"
     foreign = R + "/Packages/Foreign"
     foreign_feat = R + "/Packages/ForeignFeature"
     checks: tuple[tuple[str, str | None, str], ...] = (
@@ -9458,45 +9463,71 @@ def git_writes_merge_apply_cases(
         ("git merge --no-edit -qm 'msg' topic", own_main, "ask"),
         ("git merge --no-edit --no-ff topic", own_main, "ask"),
         ("git merge --abort --no-ff", own_main, "ask"),
+        ("git merge --ff-only --ff topic", own_main, "ask"),
+        ("git merge -F --no-edit topic", own_main, "ask"),
+        ("git merge --file --no-edit topic", own_main, "ask"),
+        ("git merge --strategy --ff-only", own_main, "ask"),
+        ("git merge --no-edit -F msg.txt topic", own_main, "ask"),
+        ("git merge --no-edit --file=msg.txt topic", own_main, "ask"),
+        ("git merge --no-edit -s ours topic", own_main, "ask"),
+        ("git merge --no-edit --no-verify topic", own_main, "ask"),
+        ("git merge --no-edit --edit topic", own_main, "ask"),
+        ("git merge --no-edit -e topic", own_main, "ask"),
+        ("git merge --no-edit --abort", own_main, "ask"),
+        ("git merge --ff-only --abort", own_main, "ask"),
+        ("git merge --abort -- topic", own_main, "ask"),
+        ("git merge --ff-o origin/main", own_main, "ask"),
+        ("git merge -qv --ff-only origin/main", own_main, "ask"),
+        ("git merge --no-edit --log=5 topic", own_main, "ask"),
+        ("git merge -q origin/main", own_main, "ask"),
         ("git merge --ff-only origin/main", own_main, "allow"),
         ("git merge --no-edit origin/main", own_main, "allow"),
+        ("git merge --ff-only -q --stat origin/main", own_main, "allow"),
+        ("git merge --no-edit --no-stat --no-log origin/main", own_main, "allow"),
         ("git merge --abort", own_main, "allow"),
         ("git merge --ff-only -- --no-ff", own_main, "allow"),
         ("git merge --no-ff topic", own_trunk, "ask"),
         ("git merge --no-ff topic", own_detach, "ask"),
+        ("git merge --no-ff topic", own_tag_main, "ask"),
+        ("git merge --no-ff topic", own_tag_trunk, "ask"),
         ("git merge --ff-only origin/main", own_detach, "allow"),
         ("git merge --no-ff topic", foreign, "ask"),
         ("git merge --no-ff topic", foreign_feat, "ask"),
         ("git merge --ff-only origin/main", foreign, "ask"),
         ("git merge --abort", foreign, "ask"),
         (f"git -C {wt} apply patch.diff", wt, "allow"),
-        (f"git -C {wt} apply --directory=sub/dir patch.diff", None, "allow"),
+        (f"git -C {wt} apply --cached -p3 -C3 -Rp3 patch.diff", None, "allow"),
+        (f"git -C {wt} apply --no-3way --exclude=foo patch.diff", wt, "allow"),
         (f"git -C {own_main} apply patch.diff", None, "allow"),
-        (f"git -C {wt} am --3way 0001.patch", None, "allow"),
-        (f"git -C {own_main} am 0001.patch", None, "allow"),
+        (f"git -C {own_main} apply --cached patch.diff", None, "allow"),
+        (f"git -C {wt} am 0001.patch", None, "ask"),
+        (f"git -C {wt} am --abort", wt, "ask"),
+        (f"git -C {own_main} am 0001.patch", None, "ask"),
         (f"git -C {foreign} apply patch.diff", wt, "ask"),
         (f"git -C {foreign} am 0001.patch", wt, "ask"),
+        (f"git -C {wt} apply --index patch.diff", wt, "ask"),
+        (f"git -C {wt} apply --ind patch.diff", wt, "ask"),
+        (f"git -C {wt} apply -3 patch.diff", wt, "ask"),
+        (f"git -C {wt} apply -R3 patch.diff", wt, "ask"),
+        (f"git -C {wt} apply -3p1 patch.diff", wt, "ask"),
+        (f"git -C {wt} apply --3way patch.diff", wt, "ask"),
+        (f"git -C {wt} apply --3w patch.diff", wt, "ask"),
+        (f"git -C {wt} apply --directory=sub/dir patch.diff", None, "ask"),
+        (f"git -C {wt} apply --directory sub/dir patch.diff", wt, "ask"),
+        (f"git -C {wt} apply --dir=sub patch.diff", wt, "ask"),
+        (f"git -C {wt} apply --directory=../out patch.diff", wt, "ask"),
+        (f"git -C {wt} apply --directory=/tmp patch.diff", wt, "ask"),
         (f"git -C {wt} apply --unsafe-paths patch.diff", wt, "ask"),
         (f"git -C {wt} apply --unsafe patch.diff", wt, "ask"),
         (f"git -C {wt} apply --build-fake-ancestor=x patch.diff", wt, "ask"),
         (f"git -C {wt} apply --build-fake=x patch.diff", wt, "ask"),
         (f"git -C {wt} apply --exec=sh patch.diff", wt, "ask"),
-        (f"git -C {wt} apply --directory=../out patch.diff", wt, "ask"),
-        (f"git -C {wt} apply --directory ../out patch.diff", wt, "ask"),
-        (f"git -C {wt} apply --directory=/tmp patch.diff", wt, "ask"),
-        (f"git -C {wt} apply --directory=~/tmp patch.diff", wt, "ask"),
-        (f"git -C {wt} apply --dir=../out patch.diff", wt, "ask"),
-        (f"git -C {wt} apply --directory= patch.diff", wt, "ask"),
-        (f"git -C {wt} apply --directory", wt, "ask"),
-        (f"git -C {wt} am --unsafe-paths 0001.patch", wt, "ask"),
-        (f"git -C {wt} am --directory=../out 0001.patch", wt, "ask"),
-        (f"git -C {wt} am --exec=sh 0001.patch", wt, "ask"),
-        (f"git -C {wt} am --no-verify 0001.patch", wt, "ask"),
-        (f"git -C {wt} am --no-veri 0001.patch", wt, "ask"),
-        (f"git -C {wt} am -n 0001.patch", wt, "ask"),
-        (f"git -C {wt} am -3n 0001.patch", wt, "ask"),
-        (f"git -C {wt} am -- --no-verify", wt, "allow"),
-        (f"git -C {wt} apply -- --unsafe-paths", wt, "allow"),
+        (f"git -C {wt} apply --exec-cmd=sh patch.diff", wt, "ask"),
+        (f"git -C {wt} apply --exclude -- --unsafe-paths patch.diff", wt, "ask"),
+        (f"git -C {wt} apply -- --unsafe-paths", wt, "ask"),
+        (f"git -C {wt} apply -- --index patch.diff", wt, "ask"),
+        (f"git -C {wt} apply -- -3 patch.diff", wt, "ask"),
+        (f"git -C {wt} apply -- --directory=sub patch.diff", wt, "ask"),
         (f"git -c core.pager=cat -C {wt} cherry-pick abc123", wt, "ask"),
         (f"git --git-dir={wt}/.git merge --no-ff topic", wt, "ask"),
         (f"git --work-tree={wt} apply patch.diff", wt, "ask"),
@@ -9541,6 +9572,8 @@ def rm_scope_merge_cases(rm_scope: Any, contract: Any, report: Callable[..., Non
     own_feat = R + "/Packages/OwnFeature"
     own_trunk = R + "/Packages/OwnTrunk"
     own_detach = R + "/Packages/OwnDetached"
+    own_tag_main = R + "/Packages/OwnTagMain"
+    own_tag_trunk = R + "/Packages/OwnTagTrunk"
     foreign_feat = R + "/Packages/ForeignFeature"
     checks: tuple[tuple[str, str | None, str], ...] = (
         (f"git -C {wt} merge --no-ff origin/main", wt, "pass"),
@@ -9551,8 +9584,25 @@ def rm_scope_merge_cases(rm_scope: Any, contract: Any, report: Callable[..., Non
         ("git merge --no-ff topic", own_main, "ask"),
         ("git merge --no-ff topic", own_trunk, "ask"),
         ("git merge --no-ff topic", own_detach, "ask"),
+        ("git merge --no-ff topic", own_tag_main, "ask"),
+        ("git merge --no-ff topic", own_tag_trunk, "ask"),
         ("git merge --no-ff topic", foreign_feat, "ask"),
+        ("git merge --ff-only --ff topic", own_main, "ask"),
+        ("git merge -F --no-edit topic", own_main, "ask"),
+        ("git merge --file --no-edit topic", own_main, "ask"),
+        ("git merge --strategy --ff-only", own_main, "ask"),
+        ("git merge --no-edit -F msg.txt topic", own_main, "ask"),
+        ("git merge --no-edit --file=msg.txt topic", own_main, "ask"),
+        ("git merge --no-edit -s ours topic", own_main, "ask"),
+        ("git merge --no-edit --no-verify topic", own_main, "ask"),
+        ("git merge --no-edit --edit topic", own_main, "ask"),
+        ("git merge --no-edit -e topic", own_main, "ask"),
+        ("git merge --no-edit --abort", own_main, "ask"),
+        ("git merge --ff-only --abort", own_main, "ask"),
+        ('git -C "~/Research/.worktrees/Own-pushed" merge --no-ff topic', foreign_feat, "ask"),
+        ("git -C ~/Research/.worktrees/Own-pushed merge --no-ff topic", foreign_feat, "pass"),
         ("git merge --ff-only origin/main", own_main, "pass"),
+        ("git merge --ff-only -q --stat origin/main", own_main, "pass"),
         ("git merge --abort", own_main, "pass"),
         ("git merge --no-ff topic", None, "deny"),
     )
@@ -9566,6 +9616,7 @@ def rm_scope_merge_cases(rm_scope: Any, contract: Any, report: Callable[..., Non
     with (
         mock.patch.dict(os.environ, env),
         mock.patch.object(rm_scope, "WORKTREES", worktrees),
+        mock.patch.object(rm_scope, "HOME", HOME),
     ):
         for command, cwd, expected in checks:
             got = rm_scope.check(contract.Call("shell", command, (), cwd, "main")).decision

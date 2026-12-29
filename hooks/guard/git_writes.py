@@ -2,7 +2,7 @@
 
 The check allows only a command that is one `git` call and nothing else: no operator, no
 redirection, no second part, and no global option before the subcommand except plain `-C <dir>`
-options on `cherry-pick`, `merge`, `apply` and `am`. Its text must also be plain
+options on `cherry-pick`, `merge` and `apply`. Its text must also be plain
 (`sandbox_lift.PLAIN`): no `$`, backslash, backtick, `#` or `!` outside a single quote, so that
 bash and zsh run the words that the check read; any other text that it would allow asks. It
 reads the state of the repository with `git` in the resolved target directory.
@@ -19,12 +19,14 @@ reads the state of the repository with `git` in the resolved target directory.
     of an own organisation. Otherwise ask.
   * **`git [-C <dir>] merge`**: allow when the target repository lies in a worktree, or when its
     `origin` is a GitHub repository of an own organisation and either its current branch is known
-    and not in `defaults_of(repo)`, or the merge is a plain `--ff-only`, `--no-edit` or `--abort`
-    merge with none of `--no-ff`, `--squash`, `--no-commit`, `-m` or `--message`. Otherwise ask.
-  * **`git [-C <dir>] apply` and `git [-C <dir>] am`**: allow when the target repository lies in a
-    worktree or has an own-organisation `origin`, and no dangerous flag is passed (`--unsafe-paths`
-    or any `--unsafe*` prefix, `--build-fake-ancestor*`, `--exec*`, `--directory` pointing outside
-    the repository, or `--no-verify` / `-n` on `am`). Otherwise ask.
+    and not in `defaults_of(repo)`, or the merge is `--abort` alone or uses only options in
+    `SAFE_MERGE_FLAGS` before `--` with at least one of `--ff-only` or `--no-edit`. Otherwise ask.
+  * **`git [-C <dir>] apply`**: allow when the target repository lies in a worktree or has an
+    own-organisation `origin`, and no unsafe option appears anywhere in the arguments (including
+    after `--`): `-3` (alone or in a short cluster before valued `-p`/`-C`), `--3way`, `--index`,
+    `--directory`, `--unsafe-paths`, `--build-fake-ancestor`, `--exec`, or any abbreviation or
+    `=`-attached form of them. Otherwise ask.
+  * **`git am`**: always ask, even inside a worktree.
   * **`git push --force-with-lease[=<ref>[:<expect>]] origin <branch>`**, or with the refspec
     `HEAD:refs/heads/<branch>`: allow when every push URL of `origin` is a GitHub repository
     of an own organisation and the lease names no ref, or names `<branch>` (`<branch>` or
@@ -87,42 +89,33 @@ rule for these forms and the check answers both ways.
 """
 
 import re
-import shutil
-import subprocess
 import sys
 from collections.abc import Iterator
-from os import fsdecode
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, strongest
-from .gh_api_writes import own_organisations
 from .paths import Place, is_directory, physical_path, place
 from .rm_scope import (
+    DEFAULT_BRANCHES as DEFAULTS,
     GLOB,
     MISSING,
-    NON_FF_OPTIONS,
     TAKES_VALUE,
     WORKTREES,
     Cwd,
     below,
+    current_branch,
+    defaults_of,
     expand,
     git_directory,
-    options as rm_options,
+    git_read as git,
+    own_origin,
+    plain_merge,
 )
 from .sandbox_lift import PLAIN
-from .shell import Quoted, Tokens, command_word, joined, parts, program, readings, unredirected
+from .shell import Tokens, command_word, joined, parts, program, readings, unredirected
 
-# Seconds for each `git` the check runs.
-TIMEOUT = 5
-
-# A GitHub URL, with the owner as group 1.
-GITHUB = re.compile(
-    r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
-    r"([A-Za-z0-9-]+)/[A-Za-z0-9._-]+?(?:\.git)?/?$"
-)
 # A branch name the check reads; anything else asks.
 BRANCH = re.compile(r"^(?!-)(?!HEAD$)[A-Za-z0-9._/-]+$")
-DEFAULTS = frozenset({"main", "master"})
 # The long options of `git push` that take the next word as their value; `git` also takes a unique
 # prefix of each.
 VALUED = ("--push-option", "--repo", "--receive-pack", "--exec", "--recurse-submodules")
@@ -144,8 +137,15 @@ GIT_WORD = re.compile(r"git(?![\w.-])", re.IGNORECASE)
 # A keyword of the check as a word of its own: one inside a longer word, such as Julia's `push!`
 # or the path `.worktrees/`, is none (`unread_write`).
 KEYWORD_WORD = re.compile(r"(?<![\w./-])(?:push|worktree|cherry-pick|merge|apply|am)(?![\w./!-])")
-LEADING_C_WRITES = frozenset({"cherry-pick", "merge", "apply", "am"})
-UNSAFE_PATCH_OPTIONS = ("--unsafe-paths", "--build-fake-ancestor", "--exec")
+LEADING_C_WRITES = frozenset({"cherry-pick", "merge", "apply"})
+UNSAFE_APPLY_OPTIONS = (
+    "--unsafe-paths",
+    "--build-fake-ancestor",
+    "--exec",
+    "--index",
+    "--3way",
+    "--directory",
+)
 # A `$` before a quote or a backslash, which opens an ANSI-C quote, also one that the script of
 # `eval` or `sh -c` forms, as `\$\'` does (`unread_write`).
 ANSI_C_OPENER = re.compile(r"\$[\\'\"]")
@@ -380,24 +380,6 @@ ALONE_C = (
 )
 
 
-def git(directory: str, *arguments: str) -> str | None:
-    """The stdout of `git -C <directory> <arguments>`, or None when git is missing, times out or
-    exits with an error."""
-    executable = shutil.which("git")
-    if executable is None:
-        return None
-    try:
-        result = subprocess.run(
-            [executable, "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", directory, *arguments],
-            capture_output=True,
-            timeout=TIMEOUT,
-            check=False,
-        )
-    except OSError, subprocess.TimeoutExpired:
-        return None
-    return fsdecode(result.stdout) if result.returncode == 0 else None
-
-
 ALIASES: dict[tuple[str, str], bool] = {}
 
 
@@ -443,15 +425,6 @@ def alias_writes(directory: str, name: str) -> bool:
 def in_worktree(path: Place) -> bool:
     """True when `path` lies below `~/Research/.worktrees/`: a worktree, or a directory in one."""
     return below(path, WORKTREES)
-
-
-def own_origin(directory: str) -> bool:
-    """True when `origin` has push URLs and each is a GitHub repository of an own organisation."""
-    urls = git(directory, "remote", "get-url", "--push", "--all", "origin")
-    if not urls or not urls.split():
-        return False
-    owners = [GITHUB.match(url) for url in urls.split()]
-    return all(found is not None and found.group(1).lower() in own_organisations() for found in owners)
 
 
 def registered_removal(cwd: str, operand: str, path: str) -> bool:
@@ -572,25 +545,6 @@ def cherry_pick(target: Place) -> Verdict:
     )
 
 
-def current_branch(directory: str) -> str | None:
-    """The current branch name of `directory`, or None on detached HEAD or git failure."""
-    found = git(directory, "symbolic-ref", "--quiet", "--short", "HEAD")
-    branch = found.strip() if found is not None else ""
-    return branch or None
-
-
-def plain_merge(arguments: list[str]) -> bool:
-    """True when `arguments` is a plain `--ff-only`, `--no-edit` or `--abort` merge with none of
-    `--no-ff`, `--squash`, `--no-commit`, `-m` or `--message`."""
-    words = rm_options(arguments)
-    non_ff = any(
-        (len(word) > len("--") and any(option.startswith(word.split("=", 1)[0]) for option in NON_FF_OPTIONS))
-        or (word.startswith("-") and not word.startswith("--") and "m" in word)
-        for word in words
-    )
-    return not non_ff and any(word in ("--ff-only", "--no-edit", "--abort") for word in words)
-
-
 def merge(arguments: list[str], target: Place) -> Verdict:
     """The verdict on `git merge <arguments>` in the repository `target`."""
     if in_worktree(target):
@@ -606,71 +560,41 @@ def merge(arguments: list[str], target: Place) -> Verdict:
     return Verdict("ask", "`git merge` on a default branch or detached HEAD outside a worktree.")
 
 
-def safe_apply_directory(value: str) -> bool:
-    """True when a `--directory` value for `git apply`/`am` stays inside the repository."""
-    if not value or value.startswith(("/", "~", "-")):
+def short_three_way(word: str) -> bool:
+    """True when a short-option word sets `-3` (`--3way`), stopping at valued `-p` or `-C`."""
+    if not word.startswith("-") or word.startswith("--") or word == "-":
         return False
-    if not (GLOB | EXPANSIONS).isdisjoint(value) or "\\" in value:
-        return False
-    return ".." not in PurePosixPath(value).parts
+    for char in word[1:]:
+        if char in ("p", "C"):
+            return False
+        if char == "3":
+            return True
+    return False
 
 
-def unsafe_am_no_verify(word: str) -> bool:
-    """True when `word` skips hooks on `git am` (`-n` or a `--no-verify` abbreviation)."""
-    if word.startswith("--"):
-        option = word.split("=", 1)[0]
-        return option.startswith("--no-v") and "--no-verify".startswith(option)
-    return word.startswith("-") and "n" in word
-
-
-def unsafe_patch_option(sub: str, arguments: list[str]) -> str | None:
-    """The first dangerous option of `git apply` or `git am` before `--`, or None."""
-    index = 0
-    while index < len(arguments):
-        word = arguments[index]
-        index += 1
-        if word == "--":
-            break
-        if sub == "am" and unsafe_am_no_verify(word):
+def unsafe_patch_option(arguments: list[str]) -> str | None:
+    """The first unsafe option of `git apply` anywhere in `arguments` (including past `--`), or None."""
+    for word in arguments:
+        if short_three_way(word):
             return word
         if not word.startswith("--"):
             continue
-        option, equals, attached = word.partition("=")
+        option = word.partition("=")[0]
         if len(option) <= len("--"):
             continue
-        if option.startswith("--unsafe") or any(
-            option.startswith(bad) or bad.startswith(option) for bad in UNSAFE_PATCH_OPTIONS
-        ):
+        if any(option.startswith(bad) or bad.startswith(option) for bad in UNSAFE_APPLY_OPTIONS):
             return word
-        if "--directory".startswith(option):
-            if equals:
-                value = attached
-            elif index < len(arguments):
-                value = arguments[index]
-                index += 1
-            else:
-                return word
-            if not safe_apply_directory(value):
-                return word if equals else f"{word} {value}"
     return None
 
 
-def apply_patch(sub: str, arguments: list[str], target: Place) -> Verdict:
-    """The verdict on `git apply` or `git am` in the repository `target`."""
-    unsafe = unsafe_patch_option(sub, arguments)
+def apply_patch(arguments: list[str], target: Place) -> Verdict:
+    """The verdict on `git apply` in the repository `target`."""
+    unsafe = unsafe_patch_option(arguments)
     if unsafe is not None:
-        return Verdict("ask", f"`git {sub}` uses the unsafe option `{unsafe}`.")
+        return Verdict("ask", f"`git apply` uses the unsafe option `{unsafe}`.")
     if in_worktree(target) or own_origin(target.text()):
-        return Verdict("allow", f"`git {sub}` in a worktree or in a checkout of an own organisation.")
-    return Verdict("ask", f"`git {sub}` outside a worktree and outside a checkout of an own organisation.")
-
-
-def quoted_tilde(value: str) -> bool:
-    """True when a leading `~` or its `/` is quoted, so the shell passes a literal `~`."""
-    if not value.startswith("~") or not isinstance(value, Quoted):
-        return False
-    slash = value.find("/")
-    return value.quote_at <= (len(value) if slash < 0 else slash)
+        return Verdict("allow", "`git apply` in a worktree or in a checkout of an own organisation.")
+    return Verdict("ask", "`git apply` outside a worktree and outside a checkout of an own organisation.")
 
 
 def leading_c_target(words: list[str], sub_index: int, cwd: str | None) -> Place | None:
@@ -682,7 +606,7 @@ def leading_c_target(words: list[str], sub_index: int, cwd: str | None) -> Place
     directories: list[str] = []
     for pos in range(1, sub_index, 2):
         flag, value = words[pos], words[pos + 1]
-        if flag != "-C" or not value or quoted_tilde(value) or not (GLOB | EXPANSIONS).isdisjoint(value):
+        if flag != "-C" or not EXPANSIONS.isdisjoint(value):
             return None
         directories.append(value)
     start: Cwd = MISSING if cwd is None else place(cwd, "real")
@@ -724,14 +648,6 @@ def lease_push(arguments: list[str], cwd: str) -> Verdict:
     if not own_origin(cwd):
         return Verdict("ask", "`origin` is not a GitHub repository of an own organisation.")
     return Verdict("allow", "A lease push of a branch other than the default one, to an own organisation.")
-
-
-def defaults_of(cwd: str | None) -> frozenset[str]:
-    """`main`, `master` and the branch that `refs/remotes/origin/HEAD` of `cwd` names."""
-    default = (
-        None if cwd is None else git(cwd, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
-    )
-    return DEFAULTS | ({default.strip().removeprefix("origin/")} if default else frozenset[str]())
 
 
 def moved(directory: str | None, path: str) -> str | None:
@@ -888,7 +804,7 @@ def writes(
         name = words[at] if at < len(words) else None
         if unknown:
             yield ("push" if last_lease > at else "cherry-pick"), index, at + 1
-        elif name in LEADING_C_WRITES:
+        elif name in LEADING_C_WRITES or name == "am":
             yield name, index, at + 1
         elif name == "worktree" and words[at + 1 : at + 2] == ["remove"] and last_option > at + 1:
             yield "worktree remove", index, at + 2
@@ -1054,7 +970,7 @@ def decide_leading_c(
         return cherry_pick(target)
     if write == "merge":
         return merge(arguments, target)
-    return apply_patch(write, arguments, target)
+    return apply_patch(arguments, target)
 
 
 def decide(tokens: Tokens, cwd: str | None) -> Verdict:
@@ -1071,8 +987,8 @@ def decide(tokens: Tokens, cwd: str | None) -> Verdict:
     if refusal is not None:
         return refusal
     sub_at, unknown = subcommand(words, index, cwd, head=command_index(words))
-    if unknown:
-        return Verdict("ask", UNKNOWN)
+    if unknown or write == "am":
+        return Verdict("ask", UNKNOWN if unknown else "`git am` always requires approval.")
     single = len(words) == len(tokens) and index == 0 and words[0] == "git"
     if write in LEADING_C_WRITES:
         return decide_leading_c(write, words, sub_at, cwd, single=single)

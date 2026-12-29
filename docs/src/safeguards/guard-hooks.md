@@ -487,8 +487,10 @@ a variable or a glob, is outside every worktree. A `git rm` gets an `ask` decisi
 worktree, with `-f` or `--force`, or with `--git-dir` or `--work-tree`. A `git merge` in a
 worktree or on a non-default branch of an own-organisation checkout passes: the merge is local,
 and `git reset --hard ORIG_HEAD` undoes it. Elsewhere, or
-with `--git-dir` or `--work-tree`, it gets `ask`, except a `--ff-only`, `--no-edit` or `--abort`
-merge with none of `--no-ff`, `--squash`, `--no-commit` and `-m`. The git write check then
+with `--git-dir` or `--work-tree`, it gets `ask`, except `--abort` alone or a merge whose every
+option before `--` is in `SAFE_MERGE_FLAGS` (`--ff-only`, `--no-edit`, `-q`, `--quiet`, `-v`,
+`--verbose`, `--stat`, `--no-stat`, `--summary`, `--progress`, `--no-progress`, `--log`,
+`--no-log`) and includes `--ff-only` or `--no-edit`. The git write check then
 decides whether the repository lies in a worktree or an own organisation. A command that holds
 `rm` or `merge` and that it cannot read gets `ask`.
 
@@ -528,15 +530,20 @@ rules for these forms, and the check answers both ways.
   organisation. Otherwise ask.
 - `git [-C <dir>] merge`: allow when the target repository lies in a worktree, or when its `origin`
   is a GitHub repository of an own organisation and either its current branch is known and not a
-  default branch (`main`, `master` or the target of `origin/HEAD`), or the merge is a plain
-  `--ff-only`, `--no-edit` or `--abort` merge with none of `--no-ff`, `--squash`, `--no-commit`,
-  `-m` or `--message`. Otherwise ask.
-- `git [-C <dir>] apply` and `git [-C <dir>] am`: allow when the target repository lies in a
-  worktree or has an own-organisation `origin`, and no dangerous option is passed (`--unsafe-paths`
-  or any `--unsafe*` prefix, `--build-fake-ancestor*`, `--exec*`, `--directory` pointing outside
-  the repository, or `--no-verify` / `-n` on `am`). Otherwise ask. Antigravity's lift check
-  (`sandbox_lift.py`) lifts safe `git [-C <dir>] apply` and `git [-C <dir>] am` calls out of the
-  sandbox while keeping those unsafe options and out-of-tree `--directory` values inside.
+  default branch (`main`, `master` or the target of `origin/HEAD`), or the merge is `--abort` alone
+  or uses only options in `SAFE_MERGE_FLAGS` before `--` with at least one of `--ff-only` or
+  `--no-edit`. Otherwise ask.
+- `git [-C <dir>] apply`: allow when the target repository lies in a worktree or has an
+  own-organisation `origin`, and no unsafe option appears anywhere in the arguments (including
+  after `--`): `-3` (alone or in a short cluster before valued `-p`/`-C`), `--3way`, `--index`,
+  `--directory`, `--unsafe-paths`, `--build-fake-ancestor`, `--exec`, or any abbreviation or
+  `=`-attached form of them. Otherwise ask. Antigravity's lift check (`sandbox_lift.py`) lifts
+  plain `git [-C <dir>] apply` with safe flags (including `--cached`, `--check`, `--stat`,
+  `--numstat`, `--summary`, `--intent-to-add`, `--reject`, `-R`, and safe whitespace/display flags)
+  out of the sandbox while keeping `--index`, `-3`, `--3way`, `--directory`, `--unsafe-paths`,
+  `--build-fake-ancestor`, `--exec`, and all `git am` calls inside (which Antigravity's `git_kept`
+  screen denies).
+- `git am`: always ask, even inside a worktree.
 - `git push --force-with-lease origin <branch>`, or with `HEAD:refs/heads/<branch>`: allow when
   `origin` is in an own organisation and the lease names no ref or the pushed branch. Otherwise
   ask. In the `<branch>` form, the branch must be a local branch, and `origin` must have no
@@ -556,7 +563,7 @@ rules for these forms, and the check answers both ways.
   `-o`, `-vo` or `--recurse-submodules` is no refspec.
 
 The check allows only a command that is one `git` call, with no operator, no `cd` and no option
-before the subcommand except plain `-C <dir>` options on `cherry-pick`, `merge`, `apply` and `am`.
+before the subcommand except plain `-C <dir>` options on `cherry-pick`, `merge` and `apply`.
 It finds the subcommand after the global options of `git`. It reads a
 program whose last name is `git` in any case as `git`, since macOS runs git for `GIT`. The target
 of a redirection is no word of the call, so `git 2>&1 push` is a push. When the shell expands the
