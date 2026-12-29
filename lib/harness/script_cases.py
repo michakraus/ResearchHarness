@@ -96,6 +96,18 @@ runs them.
   token streams, truncates reported passages to 300 characters, exits 0 without modifying any PDF
   or `metadata.json`, refuses non-localhost Ollama URLs before any network request, and produces
   cold-process `measurement.md` reports with a one-line D1/D2 verdict.
+- adapters/claude/statusline-command.sh: preserves empty rate-limit fields without shifting
+  `seven_day` into `five_hour` under `LC_ALL=C`, and formats numeric values under `LC_ALL=C` even
+  when invoked under an available comma-decimal locale (starting with `de_DE.UTF-8`; skipped when
+  none is installed).
+- scripts/audit/crosscheck.sh: exits 0 under `/bin/bash` when `$HOME/.claude/projects` holds no
+  failing transcripts, and prints each unparsable file when present.
+- scripts/parts-table.awk: parses `## Parts` and `### File collisions` rows both with and without
+  a trailing `|`, skipping separator rows and preserving the last column and pipes inside code spans.
+- scripts/session-tokens.py: exits 0 on an empty `$HOME/.claude/projects`, a 0-byte `.jsonl`, and
+  zero calls/cost/carried totals (printing `0.0%` share when `total_carried == 0`), and detects
+  subagents by `"subagents"` in path components relative to `$HOME/.claude/projects` rather than
+  substring matching.
 """
 
 import importlib.util
@@ -132,6 +144,11 @@ PROBE = REPO / "scripts" / "probe-agentbox.py"
 GH_TOKEN = REPO / "scripts" / "gh-token.py"
 MIGRATE_KNOWN_ISSUES = REPO / "scripts" / "migrate-known-issues.py"
 SCREEN_PDF = REPO / "scripts" / "screen-pdf.py"
+STATUSLINE = REPO / "adapters" / "claude" / "statusline-command.sh"
+CROSSCHECK = REPO / "scripts" / "audit" / "crosscheck.sh"
+PARTS_TABLE = REPO / "scripts" / "parts-table.awk"
+SESSION_TOKENS = REPO / "scripts" / "session-tokens.py"
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 # A minimal test-only PyMuPDF stub that parses uncompressed PDF 1.4 content streams
 # (`Tf`, `rg`, `g`, `Tj`) from real PDF files on disk into `page.get_text("dict")` span dicts.
 SCREEN_FITZ_STUB = r"""
@@ -8236,6 +8253,381 @@ def screen_pdf_cases(check: Callable[[object, str], None]) -> None:
         screen_pdf_measure_edge_cases(check, tmp, stub_dir)
 
 
+COMMA_DECIMAL_LOCALES = (
+    "de_DE.UTF-8",
+    "fr_FR.UTF-8",
+    "es_ES.UTF-8",
+    "it_IT.UTF-8",
+    "nl_NL.UTF-8",
+    "pt_BR.UTF-8",
+)
+
+
+def _comma_decimal_locale(sh: str) -> str | None:
+    """Return an installed comma-decimal UTF-8 locale accepted silently by `sh`, or None."""
+    locale_cmd = shutil.which("locale")
+    if locale_cmd is None:
+        return None
+    run = subprocess.run(
+        [locale_cmd, "-a"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=30,
+        check=False,
+    )
+    if run.returncode != 0:
+        return None
+    by_norm = {name.lower().replace("-", ""): name for name in run.stdout.split()}
+    for candidate in COMMA_DECIMAL_LOCALES:
+        found = by_norm.get(candidate.lower().replace("-", ""))
+        if found is None:
+            continue
+        probe = subprocess.run(
+            [sh, "-c", ":"],
+            env={**os.environ, "LC_ALL": found},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if probe.returncode == 0 and probe.stderr == "":
+            return found
+    return None
+
+
+def statusline_cases(check: Callable[[object, str], None]) -> None:
+    """adapters/claude/statusline-command.sh preserves empty fields under LC_ALL=C and formats
+    numbers under LC_ALL=C when invoked under an available comma-decimal locale."""
+    sh = shutil.which("sh") or "/bin/sh"
+    if shutil.which("jq") is None:
+        print("skip  scripts: no jq on the PATH; statusline-command.sh cases skipped")
+        return
+
+    def run_status(payload: str, *, locale: str = "C") -> tuple[int, str, str]:
+        p = subprocess.run(
+            [sh, str(STATUSLINE)],
+            input=payload + "\n",
+            env={**os.environ, "LC_ALL": locale},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        return p.returncode, ANSI_ESCAPE.sub("", p.stdout), p.stderr
+
+    # Missing five_hour must not shift seven_day into 5h.
+    payload = (
+        '{"model":{"display_name":"M"},"effort":{"level":"high"},'
+        '"context_window":{"total_input_tokens":1500,"total_output_tokens":5},'
+        '"rate_limits":{"seven_day":{"used_percentage":42.5}}}'
+    )
+    rc, out, err = run_status(payload)
+    check(
+        rc == 0
+        and err == ""
+        and "1.5k" in out
+        and "5h -" in out
+        and re.search(r"week (42|43)%", out) is not None,
+        f"statusline keeps empty five_hour without shifting seven_day -> rc={rc}, {out!r}, {err!r}",
+    )
+
+    # Empty resets_at must not shift seven_day into reset.
+    payload_no_reset = (
+        '{"model":{"display_name":"M"},"effort":{"level":"low"},'
+        '"context_window":{"total_input_tokens":1500000,"total_output_tokens":12},'
+        '"rate_limits":{"five_hour":{"used_percentage":55.4},"seven_day":{"used_percentage":85.2}}}'
+    )
+    rc, out, err = run_status(payload_no_reset)
+    check(
+        rc == 0
+        and err == ""
+        and "1.5M" in out
+        and re.search(r"5h 55%", out) is not None
+        and "week 85%" in out,
+        f"statusline handles missing resets_at and M-scale tokens -> rc={rc}, {out!r}, {err!r}",
+    )
+
+    # Both rate limits absent: both print "-"; embedded newline in model name does not shift fields.
+    payload_empty = '{"model":{"display_name":"Claudé\\nPro"},"effort":{"level":"medium"}}'
+    rc, out, err = run_status(payload_empty)
+    check(
+        rc == 0
+        and err == ""
+        and "Claudé Pro" in out
+        and "medium" in out
+        and "5h -" in out
+        and "week -" in out,
+        f"statusline handles UTF-8, newline in model, and absent rate limits -> rc={rc}, {out!r}, {err!r}",
+    )
+
+    # Non-C comma-decimal locale formatting: pin LC_ALL=C inside the script so floats never use commas.
+    comma_locale = _comma_decimal_locale(sh)
+    if comma_locale is None:
+        print(
+            "skip  scripts: no comma-decimal locale accepted by sh; "
+            "statusline-command.sh non-C formatting case skipped"
+        )
+        return
+    rc, out, err = run_status(payload, locale=comma_locale)
+    check(
+        rc == 0
+        and err == ""
+        and "1.5k" in out
+        and "1,5k" not in out
+        and "5h -" in out
+        and re.search(r"week (42|43)%", out) is not None,
+        f"statusline formats floats under LC_ALL={comma_locale} -> rc={rc}, {out!r}, {err!r}",
+    )
+
+
+def crosscheck_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """scripts/audit/crosscheck.sh under /bin/bash on empty and malformed transcript trees."""
+    if shutil.which("jq") is None:
+        print("skip  scripts: no jq on the PATH; crosscheck.sh cases skipped")
+        return
+    bash = "/bin/bash"
+    empty_home = tmp / "crosscheck-empty"
+    (empty_home / ".claude" / "projects").mkdir(parents=True)
+    p = subprocess.run(
+        [bash, str(CROSSCHECK), "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"],
+        env={**os.environ, "HOME": str(empty_home)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    check(
+        p.returncode == 0
+        and "context tokens, all Claude Code runs: 0" in p.stdout
+        and "cache reads, julia-builder runs: 0" in p.stdout
+        and "files jq could not parse: 0" in p.stdout,
+        f"crosscheck exits 0 under /bin/bash when failed is empty -> "
+        f"rc={p.returncode}, {p.stdout!r}, {p.stderr!r}",
+    )
+
+    bad_home = tmp / "crosscheck-bad"
+    bad_file = bad_home / ".claude" / "projects" / "proj" / "broken.jsonl"
+    bad_file.parent.mkdir(parents=True)
+    bad_file.write_text("{not-json\n", encoding="utf-8")
+    p_bad = subprocess.run(
+        [bash, str(CROSSCHECK), "2020-01-01T00:00:00Z", "2099-01-01T00:00:00Z"],
+        env={**os.environ, "HOME": str(bad_home)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    check(
+        p_bad.returncode == 0
+        and "files jq could not parse: 1" in p_bad.stdout
+        and f"  {bad_file}" in p_bad.stdout.splitlines(),
+        f"crosscheck prints unparsable files when failed is non-empty -> "
+        f"rc={p_bad.returncode}, {p_bad.stdout!r}",
+    )
+
+
+def parts_table_cases(check: Callable[[object, str], None]) -> None:
+    """scripts/parts-table.awk parses tables both with and without trailing pipes."""
+    awk = shutil.which("awk") or "/usr/bin/awk"
+
+    def run_awk(text: str) -> tuple[int, str, str]:
+        p = subprocess.run(
+            [awk, "-f", str(PARTS_TABLE)],
+            input=text,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        return p.returncode, p.stdout, p.stderr
+
+    no_pipe_parts = (
+        "## Parts\n\n"
+        "| part | repository | sections | what it is | tier | state\n"
+        "|:--|:--|:--|:--|:--|:--\n"
+        "| **A** | Repo | §1 | x | build | open\n"
+    )
+    rc, out, err = run_awk(no_pipe_parts)
+    check(
+        rc == 0 and out == "PART\tA\tRepo\t§1\tbuild\topen\n",
+        f"parts-table.awk parses ## Parts without trailing '|' -> rc={rc}, {out!r}, {err!r}",
+    )
+
+    no_pipe_collisions = (
+        "## Parts\n\n"
+        "### File collisions\n\n"
+        "| repository | file | parts\n"
+        "|:--|:--|:--\n"
+        "| Harness | `a.py` | A, B\n"
+    )
+    rc, out, err = run_awk(no_pipe_collisions)
+    check(
+        rc == 0 and out == "COLLISION\tHarness\ta.py\tA, B\n",
+        f"parts-table.awk parses ### File collisions without trailing '|' -> rc={rc}, {out!r}, {err!r}",
+    )
+
+    with_pipes_and_code = (
+        "## Parts\n\n"
+        "| part | repository | sections | what it is | tier | state |\n"
+        "|:--|:--|:--|:--|:--|:--|\n"
+        "| **B** | Repo | `§2` | `max|r|` | reviewed | `foo|`\n"
+    )
+    rc, out, err = run_awk(with_pipes_and_code)
+    check(
+        rc == 0 and out == "PART\tB\tRepo\t§2\treviewed\tfoo|\n",
+        f"parts-table.awk preserves code-span '|' and trailing-pipe tables -> rc={rc}, {out!r}, {err!r}",
+    )
+
+
+def _run_session_tokens(home: pathlib.Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SESSION_TOKENS)],
+        env={**os.environ, "HOME": str(home)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+def session_tokens_carried_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """scripts/session-tokens.py carried-share calculation for zero and positive totals."""
+    # When total_carried == 0 and a "Bash: " group has non-zero carried cost, its share must be
+    # 0.0% rather than tool_carried / 1.0.
+    bash_zero_home = tmp / "tokens-bash-only-carried0"
+    bz_jsonl = bash_zero_home / ".claude" / "projects" / "proj" / "bash_only.jsonl"
+    bz_jsonl.parent.mkdir(parents=True)
+    bz_jsonl.write_text(
+        '{"type":"assistant","requestId":"r1","message":{"model":"claude-opus-4","usage":'
+        '{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},'
+        '"content":[{"type":"tool_use","id":"t1","name":"Bash: ls","input":{}}]}}\n'
+        '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1",'
+        '"content":"non-empty bash output"}]}}\n',
+        encoding="utf-8",
+    )
+    p_bz = _run_session_tokens(bash_zero_home)
+    bash_lines = [line for line in p_bz.stdout.splitlines() if line.startswith("Bash: ls")]
+    check(
+        p_bz.returncode == 0 and len(bash_lines) == 1 and bash_lines[0].endswith(" 0.0%"),
+        f"session-tokens prints 0.0% share when total_carried == 0 -> rc={p_bz.returncode}, {bash_lines!r}",
+    )
+
+    # When total_carried > 0, tool and Bash-by-program tables report actual shares.
+    nonzero_home = tmp / "tokens-nonzero-carried"
+    nz_jsonl = nonzero_home / ".claude" / "projects" / "proj" / "nz.jsonl"
+    nz_jsonl.parent.mkdir(parents=True)
+    nz_jsonl.write_text(
+        '{"type":"assistant","requestId":"r1","message":{"model":"claude-opus-4","usage":'
+        '{"input_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},'
+        '"content":['
+        '{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.py"}},'
+        '{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"ls"}}'
+        "]}}\n"
+        '{"type":"user","message":{"content":['
+        '{"type":"tool_result","tool_use_id":"t1","content":"1234567"},'
+        '{"type":"tool_result","tool_use_id":"t2","content":"123456789012345678901"}'
+        "]}}\n",
+        encoding="utf-8",
+    )
+    p_nz = _run_session_tokens(nonzero_home)
+    read_lines = [line for line in p_nz.stdout.splitlines() if line.startswith("Read ")]
+    bash_prog_lines = [line for line in p_nz.stdout.splitlines() if line.startswith("Bash: ls ")]
+    check(
+        p_nz.returncode == 0
+        and len(read_lines) == 1
+        and read_lines[0].endswith(" 25.0%")
+        and len(bash_prog_lines) == 1
+        and bash_prog_lines[0].endswith(" 75.0%"),
+        f"session-tokens computes positive carried shares -> rc={p_nz.returncode}, "
+        f"{read_lines!r}, {bash_prog_lines!r}",
+    )
+
+
+def session_tokens_cases(check: Callable[[object, str], None], tmp: pathlib.Path) -> None:
+    """scripts/session-tokens.py on empty trees, zero totals, and subagents path-part detection."""
+    empty_home = tmp / "tokens-empty"
+    (empty_home / ".claude" / "projects").mkdir(parents=True)
+    p = _run_session_tokens(empty_home)
+    check(
+        p.returncode == 0 and "0 transcripts" in p.stdout,
+        f"session-tokens exits 0 on empty projects dir -> rc={p.returncode}, {p.stderr.strip()!r}",
+    )
+
+    zero_byte_home = tmp / "tokens-zero-byte"
+    empty_jsonl = zero_byte_home / ".claude" / "projects" / "empty.jsonl"
+    empty_jsonl.parent.mkdir(parents=True)
+    empty_jsonl.write_text("", encoding="utf-8")
+    p = _run_session_tokens(zero_byte_home)
+    check(
+        p.returncode == 0 and "1 transcripts" in p.stdout,
+        f"session-tokens exits 0 on 0-byte jsonl -> rc={p.returncode}, {p.stderr.strip()!r}",
+    )
+
+    # Zero cost + zero carried tool result (exercises total_cost == 0 and total_carried == 0).
+    zero_cost_home = tmp / "tokens-zero-cost"
+    zc_jsonl = zero_cost_home / ".claude" / "projects" / "proj" / "zero.jsonl"
+    zc_jsonl.parent.mkdir(parents=True)
+    zc_jsonl.write_text(
+        '{"type":"assistant","requestId":"r1","message":{"model":"claude-opus-4","usage":'
+        '{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},'
+        '"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a.py"}}]}}\n'
+        '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":""}]}}\n',
+        encoding="utf-8",
+    )
+    p = _run_session_tokens(zero_cost_home)
+    check(
+        p.returncode == 0 and "1 transcripts" in p.stdout and "Read" in p.stdout,
+        f"session-tokens exits 0 with zero cost and zero carried tokens -> rc={p.returncode}, "
+        f"{p.stderr.strip()!r}",
+    )
+
+    # Substring "subagents" in a project folder name must stay main sessions, not subagents.
+    sub_home = tmp / "tokens-subagents-name"
+    main_file = sub_home / ".claude" / "projects" / "my-subagents-project" / "main.jsonl"
+    main_file.parent.mkdir(parents=True)
+    record = (
+        '{"type":"assistant","requestId":"r1","message":{"model":"claude-opus-4","usage":'
+        '{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":1000},"content":[]}}\n'
+    )
+    main_file.write_text(record, encoding="utf-8")
+    p_main = _run_session_tokens(sub_home)
+    check(
+        p_main.returncode == 0
+        and "main sessions 100.0%" in p_main.stdout
+        and "subagents" not in p_main.stdout,
+        f"session-tokens classifies my-subagents-project as main sessions -> rc={p_main.returncode}, "
+        f"{p_main.stdout!r}",
+    )
+
+    # Actual "subagents" path segment classifies as subagents.
+    agent_home = tmp / "tokens-subagents-part"
+    agent_file = agent_home / ".claude" / "projects" / "proj" / "subagents" / "a.jsonl"
+    agent_file.parent.mkdir(parents=True)
+    agent_file.write_text(record, encoding="utf-8")
+    p_agent = _run_session_tokens(agent_home)
+    check(
+        p_agent.returncode == 0 and "subagents 100.0%" in p_agent.stdout,
+        f"session-tokens classifies .../subagents/... as subagents -> rc={p_agent.returncode}, "
+        f"{p_agent.stdout!r}",
+    )
+
+    # An ancestor directory named "subagents" above $HOME/.claude/projects must stay main sessions.
+    ancestor_home = tmp / "subagents" / "home"
+    ancestor_main = ancestor_home / ".claude" / "projects" / "proj" / "main.jsonl"
+    ancestor_main.parent.mkdir(parents=True)
+    ancestor_main.write_text(record, encoding="utf-8")
+    p_ancestor = _run_session_tokens(ancestor_home)
+    check(
+        p_ancestor.returncode == 0
+        and "main sessions 100.0%" in p_ancestor.stdout
+        and "subagents" not in p_ancestor.stdout,
+        f"session-tokens ignores ancestor 'subagents' above projects root -> rc={p_ancestor.returncode}, "
+        f"{p_ancestor.stdout!r}",
+    )
+    session_tokens_carried_cases(check, tmp)
+
+
 def selftest() -> tuple[int, int]:
     """The copies leave out each name that the sandbox denies to read, and the spec gate refuses a
     part that spans repositories: (number of cases, number wrong)."""
@@ -8265,6 +8657,11 @@ def selftest() -> tuple[int, int]:
     sealed_cases(check)
     migrate_known_issues_cases(check)
     screen_pdf_cases(check)
+    statusline_cases(check)
+    parts_table_cases(check)
+    with tempfile.TemporaryDirectory(prefix="harness-script-b2-") as tmp:
+        crosscheck_cases(check, pathlib.Path(tmp))
+        session_tokens_cases(check, pathlib.Path(tmp))
     with tempfile.TemporaryDirectory(prefix="harness-script-timeouts-") as tmp:
         timeout_cases(check, pathlib.Path(tmp))
     with tempfile.TemporaryDirectory(prefix="harness-script-include-") as tmp:

@@ -57,4 +57,6 @@ done < <(find "$root" -name '*.jsonl' -newermt "${from:0:10}" -print0)
 echo "context tokens, all Claude Code runs: $total"
 echo "cache reads, julia-builder runs: $builder_read"
 echo "files jq could not parse: ${#failed[@]}"
-printf '  %s\n' "${failed[@]}"
+if [ "${#failed[@]}" -gt 0 ]; then
+  printf '  %s\n' "${failed[@]}"
+fi

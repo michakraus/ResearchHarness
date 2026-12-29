@@ -2,11 +2,22 @@
 # The Claude Code status line: model, effort, tokens in and out, and the five-hour and weekly
 # rate limits, coloured by use. POSIX sh, jq, and `date +%s` only, so it runs on macOS and Linux.
 
-IFS='	' read -r model effort tin tout five reset week <<EOF
+LC_ALL=C
+export LC_ALL
+
+{
+    IFS= read -r model
+    IFS= read -r effort
+    IFS= read -r tin
+    IFS= read -r tout
+    IFS= read -r five
+    IFS= read -r reset
+    IFS= read -r week
+} <<EOF
 $(jq -r '[.model.display_name // "?", .effort.level // "-",
           .context_window.total_input_tokens // 0, .context_window.total_output_tokens // 0,
           .rate_limits.five_hour.used_percentage // "", .rate_limits.five_hour.resets_at // "",
-          .rate_limits.seven_day.used_percentage // ""] | map(tostring) | join("\t")')
+          .rate_limits.seven_day.used_percentage // ""] | map(tostring | gsub("[\r\n]+"; " ")) | .[]')
 EOF
 
 esc=$(printf '\033')
