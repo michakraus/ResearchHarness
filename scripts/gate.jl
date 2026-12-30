@@ -312,9 +312,10 @@ function calling_names(texts, names)
 end
 
 """
-The registered test files of `entries` (under `test`) that mirror `f` (`src/<stem>.jl`): the exact
-mirror `<stem>.jl`, any split sibling `<dir>/<stem>_*.jl` that does not mirror another file of
-`src/`, and any verification mirror `verification/<stem>.jl` or `verification/<stem>_*.jl`.
+The registered test files of `entries` (under `test`) that mirror `f` (`src/<path>.jl`, with
+directory `<dir>` and basename `<stem>`): the exact mirror `<path>.jl`, any split sibling
+`<dir>/<stem>_*.jl` that does not mirror another file of `src/`, and any verification mirror
+`verification/<stem>.jl` or `verification/<stem>_*.jl`.
 """
 function mirror_units(pkg, entries, test, f)
     m = match(r"^src/(.+)\.jl$", f)
