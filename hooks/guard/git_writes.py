@@ -14,18 +14,24 @@ reads the state of the repository with `git` in the resolved target directory.
     can hide tracked changes require approval. Untracked and ignored files may go. A ref that
     contains HEAD holds every commit of HEAD; `origin/main` is one, so a HEAD that `origin/main`
     contains needs no test of its own.
-  * **`git [-C <dir>] cherry-pick`**, with any arguments: allow when the target repository lies
-    below `~/Research/.worktrees/<name>/`, or in a checkout whose `origin` is a GitHub repository
-    of an own organisation. Otherwise ask.
-  * **`git [-C <dir>] merge`**: allow when the target repository lies in a worktree, or when its
-    `origin` is a GitHub repository of an own organisation and either its current branch is known
-    and not in `defaults_of(repo)`, or the merge is `--abort` alone or uses only options in
-    `SAFE_MERGE_FLAGS` before `--` with at least one of `--ff-only` or `--no-edit`. Otherwise ask.
-  * **`git [-C <dir>] apply`**: allow when the target repository lies in a worktree or has an
-    own-organisation `origin`, and no unsafe option appears anywhere in the arguments (including
-    after `--`): `-3` (alone or in a short cluster before valued `-p`/`-C`), `--3way`, `--index`,
-    `--directory`, `--unsafe-paths`, `--build-fake-ancestor`, `--exec`, or any abbreviation or
-    `=`-attached form of them. Otherwise ask.
+  * **`git [-C <dir>] cherry-pick`**, with any arguments: allow when no `GIT_DIR`, `GIT_WORK_TREE`
+    or `GIT_COMMON_DIR` is inherited in the environment and the target repository lies below
+    `~/Research/.worktrees/<name>/`, or in a checkout whose `origin` is a GitHub repository of an
+    own organisation. Otherwise ask.
+  * **`git [-C <dir>] merge`**: allow when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
+    inherited and the target repository lies in a worktree, or when its `origin` is a GitHub
+    repository of an own organisation and either its current branch is known and not in
+    `known_defaults(repo)` (requiring a readable `refs/remotes/origin/HEAD`), or the merge is
+    `--abort` alone or uses only options in `SAFE_MERGE_FLAGS` before `--` with at least one of
+    `--ff-only` or `--no-edit`. Otherwise ask.
+  * **`git [-C <dir>] apply`**: allow when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
+    inherited, the target repository lies in a worktree or has an own-organisation `origin`, and no
+    unsafe option appears anywhere in the arguments (including after `--`): `-3` (alone or in a
+    short cluster before valued `-p`/`-C`), `--3way`, `--index`, `--directory`, `--unsafe-paths`,
+    `--build-fake-ancestor`, `--exec`, or any abbreviation or `=`-attached form of them. Otherwise
+    ask. Option-shaped arguments after a literal `--` (such as `git apply -- --index`, which Git
+    reads as a patch filename) are lifted by `sandbox_lift.py` and asked here, so Antigravity
+    prompts rather than denies through `git_kept`.
   * **`git am`**: always ask, even inside a worktree.
   * **`git push --force-with-lease[=<ref>[:<expect>]] origin <branch>`**, or with the refspec
     `HEAD:refs/heads/<branch>`: allow when every push URL of `origin` is a GitHub repository
@@ -98,6 +104,7 @@ from .paths import Place, is_directory, physical_path, place
 from .rm_scope import (
     DEFAULT_BRANCHES as DEFAULTS,
     GLOB,
+    INHERITED_SELECTOR,
     MISSING,
     TAKES_VALUE,
     WORKTREES,
@@ -108,6 +115,8 @@ from .rm_scope import (
     expand,
     git_directory,
     git_read as git,
+    has_git_selector,
+    known_defaults,
     own_origin,
     plain_merge,
 )
@@ -555,9 +564,12 @@ def merge(arguments: list[str], target: Place) -> Verdict:
     if plain_merge(arguments):
         return Verdict("allow", "A plain fast-forward, no-edit or abort merge in an own organisation.")
     branch = current_branch(directory)
-    if branch is not None and branch not in defaults_of(directory):
+    defaults = known_defaults(directory)
+    if branch is not None and defaults is not None and branch not in defaults:
         return Verdict("allow", f"A merge on the non-default branch `{branch}` of an own organisation.")
-    return Verdict("ask", "`git merge` on a default branch or detached HEAD outside a worktree.")
+    return Verdict(
+        "ask", "`git merge` on a default branch, detached HEAD or unknown `origin/HEAD` outside a worktree."
+    )
 
 
 def short_three_way(word: str) -> bool:
@@ -959,6 +971,8 @@ def decide_leading_c(
     """The verdict for a write that admits leading `-C <dir>` options (`LEADING_C_WRITES`)."""
     if not single or sub_at >= len(words) or words[sub_at] != write:
         return Verdict("ask", ALONE_C.format(write=write))
+    if has_git_selector():
+        return Verdict("ask", INHERITED_SELECTOR)
     target = leading_c_target(words, sub_at, cwd)
     if target is None:
         return Verdict(

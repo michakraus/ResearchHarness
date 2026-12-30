@@ -484,13 +484,15 @@ directory: the working directory, moved by each `-C <dir>` as a `cd` moves it, s
 `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`. In a directory other than
 the call's, Antigravity lifts git out of its sandbox only in the `-C` form. A `-C` whose directory the check cannot know, such as one with
 a variable or a glob, is outside every worktree. A `git rm` gets an `ask` decision outside a
-worktree, with `-f` or `--force`, or with `--git-dir` or `--work-tree`. A `git merge` in a
-worktree or on a non-default branch of an own-organisation checkout passes: the merge is local,
-and `git reset --hard ORIG_HEAD` undoes it. Elsewhere, or
-with `--git-dir` or `--work-tree`, it gets `ask`, except `--abort` alone or a merge whose every
-option before `--` is in `SAFE_MERGE_FLAGS` (`--ff-only`, `--no-edit`, `-q`, `--quiet`, `-v`,
-`--verbose`, `--stat`, `--no-stat`, `--summary`, `--progress`, `--no-progress`, `--log`,
-`--no-log`) and includes `--ff-only` or `--no-edit`. The git write check then
+worktree, with `-f` or `--force`, or with `--git-dir` or `--work-tree`. A `git merge` gets `ask`
+whenever `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the environment (after
+checking for a missing `cwd` on a relative merge, which denies). Otherwise, a `git merge` in a
+worktree or on a non-default branch of an own-organisation checkout with a readable
+`refs/remotes/origin/HEAD` passes: the merge is local, and `git reset --hard ORIG_HEAD` undoes it.
+Elsewhere, or with `--git-dir` or `--work-tree`, it gets `ask`, except `--abort` alone or a merge
+whose every option before `--` is in `SAFE_MERGE_FLAGS` (`--ff-only`, `--no-edit`, `-q`,
+`--quiet`, `-v`, `--verbose`, `--stat`, `--no-stat`, `--summary`, `--progress`, `--no-progress`,
+`--log`, `--no-log`) and includes `--ff-only` or `--no-edit`. The git write check then
 decides whether the repository lies in a worktree or an own organisation. A command that holds
 `rm` or `merge` and that it cannot read gets `ask`.
 
@@ -525,24 +527,28 @@ rules for these forms, and the check answers both ways.
   `~/Research/.worktrees/`, a remote-tracking ref contains the worktree's HEAD, and no tracked file
   is modified or staged. Untracked and ignored files can go. Otherwise ask, with a reason that
   names the commit or the files that the removal loses.
-- `git [-C <dir>] cherry-pick`: allow when the target repository lies in a worktree below
-  `~/Research/.worktrees/`, or in a checkout whose `origin` is a GitHub repository of an own
-  organisation. Otherwise ask.
-- `git [-C <dir>] merge`: allow when the target repository lies in a worktree, or when its `origin`
-  is a GitHub repository of an own organisation and either its current branch is known and not a
-  default branch (`main`, `master` or the target of `origin/HEAD`), or the merge is `--abort` alone
-  or uses only options in `SAFE_MERGE_FLAGS` before `--` with at least one of `--ff-only` or
-  `--no-edit`. Otherwise ask.
-- `git [-C <dir>] apply`: allow when the target repository lies in a worktree or has an
-  own-organisation `origin`, and no unsafe option appears anywhere in the arguments (including
-  after `--`): `-3` (alone or in a short cluster before valued `-p`/`-C`), `--3way`, `--index`,
-  `--directory`, `--unsafe-paths`, `--build-fake-ancestor`, `--exec`, or any abbreviation or
-  `=`-attached form of them. Otherwise ask. Antigravity's lift check (`sandbox_lift.py`) lifts
-  plain `git [-C <dir>] apply` with safe flags (including `--cached`, `--check`, `--stat`,
-  `--numstat`, `--summary`, `--intent-to-add`, `--reject`, `-R`, and safe whitespace/display flags)
-  out of the sandbox while keeping `--index`, `-3`, `--3way`, `--directory`, `--unsafe-paths`,
-  `--build-fake-ancestor`, `--exec`, and all `git am` calls inside (which Antigravity's `git_kept`
-  screen denies).
+- `git [-C <dir>] cherry-pick`: allow when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
+  inherited and the target repository lies in a worktree below `~/Research/.worktrees/`, or in a
+  checkout whose `origin` is a GitHub repository of an own organisation. Otherwise ask.
+- `git [-C <dir>] merge`: allow when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
+  inherited and the target repository lies in a worktree, or when its `origin` is a GitHub
+  repository of an own organisation and either its current branch is known and not a default
+  branch (`main`, `master` or the target of a readable `refs/remotes/origin/HEAD`; an unreadable
+  `origin/HEAD` asks), or the merge is `--abort` alone or uses only options in `SAFE_MERGE_FLAGS`
+  before `--` with at least one of `--ff-only` or `--no-edit`. Otherwise ask.
+- `git [-C <dir>] apply`: allow when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
+  inherited, the target repository lies in a worktree or has an own-organisation `origin`, and no
+  unsafe option appears anywhere in the arguments (including after `--`): `-3` (alone or in a
+  short cluster before valued `-p`/`-C`), `--3way`, `--index`, `--directory`, `--unsafe-paths`,
+  `--build-fake-ancestor`, `--exec`, or any abbreviation or `=`-attached form of them. Otherwise
+  ask. Antigravity's lift check (`sandbox_lift.py`) lifts plain `git [-C <dir>] apply` with safe
+  flags before `--` (including `--cached`, `--check`, `--stat`, `--numstat`, `--summary`,
+  `--intent-to-add`, `--reject`, `-R`, and safe whitespace/display flags) out of the sandbox while
+  keeping `--index`, `-3`, `--3way`, `--directory`, `--unsafe-paths`, `--build-fake-ancestor`,
+  `--exec` before `--`, and all `git am` calls inside (which Antigravity's `git_kept` screen
+  denies). An option-shaped argument after a literal `--` (such as `git apply -- --index`, where
+  Git reads `--index` as a patch filename) is lifted by `sandbox_lift.py` and asked by
+  `git_writes.py`, so Antigravity prompts rather than denies through `git_kept`.
 - `git am`: always ask, even inside a worktree.
 - `git push --force-with-lease origin <branch>`, or with `HEAD:refs/heads/<branch>`: allow when
   `origin` is in an own organisation and the lease names no ref or the pushed branch. Otherwise

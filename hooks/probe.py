@@ -7593,7 +7593,7 @@ def git_write_repositories(git: str, git_env: dict[str, str]) -> None:
 
 
 def extra_write_repositories(git: str, git_env: dict[str, str]) -> None:
-    """Extra checkouts for own-org feature, custom/tagged default, detached HEAD, and foreign branches."""
+    """Extra checkouts for own-org feature, custom/tagged/missing default, detached HEAD, and foreign."""
 
     def run(directory: str, *arguments: str) -> None:
         subprocess.run(
@@ -7601,14 +7601,15 @@ def extra_write_repositories(git: str, git_env: dict[str, str]) -> None:
         )
 
     specs = (
-        (R + "/Packages/OwnFeature", "own-org", "main", "feature", ()),
-        (R + "/Packages/OwnTrunk", "own-org", "trunk", "trunk", ()),
-        (R + "/Packages/OwnDetached", "own-org", "main", None, ()),
-        (R + "/Packages/OwnTagMain", "own-org", "main", "main", ("main",)),
-        (R + "/Packages/OwnTagTrunk", "own-org", "trunk", "trunk", ("origin/trunk",)),
-        (R + "/Packages/ForeignFeature", "other-org", "main", "feature", ()),
+        (R + "/Packages/OwnFeature", "own-org", "main", "feature", (), True),
+        (R + "/Packages/OwnTrunk", "own-org", "trunk", "trunk", (), True),
+        (R + "/Packages/OwnTrunkNoHead", "own-org", "trunk", "trunk", (), False),
+        (R + "/Packages/OwnDetached", "own-org", "main", None, (), True),
+        (R + "/Packages/OwnTagMain", "own-org", "main", "main", ("main",), True),
+        (R + "/Packages/OwnTagTrunk", "own-org", "trunk", "trunk", ("origin/trunk",), True),
+        (R + "/Packages/ForeignFeature", "other-org", "main", "feature", (), True),
     )
-    for repository, owner, default_branch, checkout, tags in specs:
+    for repository, owner, default_branch, checkout, tags, set_origin_head in specs:
         repo_path = pathlib.Path(repository)
         repo_path.mkdir(parents=True)
         (repo_path / "README.md").write_text("a\n", encoding="utf-8")
@@ -7623,7 +7624,13 @@ def extra_write_repositories(git: str, git_env: dict[str, str]) -> None:
             f"https://github.com/{owner}/{repo_path.name}.jl.git",
         )
         run(repository, "update-ref", f"refs/remotes/origin/{default_branch}", "HEAD")
-        run(repository, "symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{default_branch}")
+        if set_origin_head:
+            run(
+                repository,
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                f"refs/remotes/origin/{default_branch}",
+            )
         for tag in tags:
             run(repository, "tag", tag)
         if checkout is None:
@@ -9427,6 +9434,63 @@ def sandbox_lift_apply_cases(lift: Any, contract: Any, report: Callable[..., Non
         report(ok=got == expected, line=f"exp {expected} got {got}  [lift-app ]  {command!r}")
 
 
+def git_writes_selector_cases(
+    git_writes: Any,
+    rm_scope: Any,
+    contract: Any,
+    base_env: dict[str, str],
+    report: Callable[..., None],
+) -> None:
+    """Verify inherited GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR ask on leading-C writes without masking am/push."""
+    wt = R + "/.worktrees/Own-pushed"
+    foreign = R + "/Packages/Foreign"
+    expected_reason = getattr(rm_scope, "INHERITED_SELECTOR", None)
+    selectors = (
+        ("GIT_DIR", foreign + "/.git"),
+        ("GIT_WORK_TREE", foreign),
+        ("GIT_COMMON_DIR", foreign + "/.git"),
+    )
+    selector_commands = (
+        (f"git -C {wt} cherry-pick abc123", wt),
+        (f"git -C {wt} merge --no-ff HEAD", wt),
+        (f"git -C {wt} merge --ff-only origin/main", wt),
+        (f"git -C {wt} apply --cached patch.diff", wt),
+    )
+    for var, value in selectors:
+        with mock.patch.dict(os.environ, {**base_env, var: value}, clear=True):
+            for command, cwd in selector_commands:
+                verdict = git_writes.check(contract.Call("shell", command, (), cwd, "main"))
+                ok = (
+                    expected_reason is not None
+                    and verdict.decision == "ask"
+                    and verdict.reason == expected_reason
+                )
+                report(
+                    ok=ok,
+                    line=(
+                        f"exp ask/{expected_reason!r} got {verdict.decision}/{verdict.reason!r}  "
+                        f"[gw-env   ]  {var} {command!r}"
+                    ),
+                )
+    with mock.patch.dict(os.environ, {**base_env, "GIT_DIR": foreign + "/.git"}, clear=True):
+        am_verdict = git_writes.check(contract.Call("shell", f"git -C {wt} am 0001.patch", (), wt, "main"))
+        am_reason = "`git am` always requires approval."
+        report(
+            ok=am_verdict.decision == "ask" and am_verdict.reason == am_reason,
+            line=(
+                f"exp ask/{am_reason!r} got {am_verdict.decision}/{am_verdict.reason!r}  "
+                f"[gw-env   ]  GIT_DIR git am"
+            ),
+        )
+        push_verdict = git_writes.check(
+            contract.Call("shell", f"git -C {wt} push --force-with-lease origin main", (), wt, "main")
+        )
+        report(
+            ok=push_verdict.decision == "deny",
+            line=f"exp deny got {push_verdict.decision}  [gw-env   ]  GIT_DIR lease push to main",
+        )
+
+
 def git_writes_merge_apply_cases(
     git_writes: Any, rm_scope: Any, contract: Any, report: Callable[..., None]
 ) -> None:
@@ -9435,6 +9499,7 @@ def git_writes_merge_apply_cases(
     own_main = R + "/Packages/Own"
     own_feat = R + "/Packages/OwnFeature"
     own_trunk = R + "/Packages/OwnTrunk"
+    own_trunk_no_head = R + "/Packages/OwnTrunkNoHead"
     own_detach = R + "/Packages/OwnDetached"
     own_tag_main = R + "/Packages/OwnTagMain"
     own_tag_trunk = R + "/Packages/OwnTagTrunk"
@@ -9487,6 +9552,11 @@ def git_writes_merge_apply_cases(
         ("git merge --abort", own_main, "allow"),
         ("git merge --ff-only -- --no-ff", own_main, "allow"),
         ("git merge --no-ff topic", own_trunk, "ask"),
+        ("git merge --no-ff topic", own_trunk_no_head, "ask"),
+        ("git merge --ff-only origin/trunk", own_trunk_no_head, "allow"),
+        ("git merge --abort", own_trunk_no_head, "allow"),
+        ("git push --force-with-lease origin main", own_trunk_no_head, "deny"),
+        (f"git -C {own_trunk_no_head} push --force-with-lease origin main", foreign, "deny"),
         ("git merge --no-ff topic", own_detach, "ask"),
         ("git merge --no-ff topic", own_tag_main, "ask"),
         ("git merge --no-ff topic", own_tag_trunk, "ask"),
@@ -9501,6 +9571,7 @@ def git_writes_merge_apply_cases(
         (f"git -C {own_main} apply patch.diff", None, "allow"),
         (f"git -C {own_main} apply --cached patch.diff", None, "allow"),
         (f"git -C {wt} am 0001.patch", None, "ask"),
+        ("git am --force-with-lease origin feature", own_feat, "ask"),
         (f"git -C {wt} am --abort", wt, "ask"),
         (f"git -C {own_main} am 0001.patch", None, "ask"),
         (f"git -C {foreign} apply patch.diff", wt, "ask"),
@@ -9548,7 +9619,8 @@ def git_writes_merge_apply_cases(
         ("cat <<'EOF'\nit's\nEOF\ngit am 0001.patch", own_main, "ask"),
         ("cat <<'EOF'\nit's\nEOF\ngit merge --no-ff topic", own_main, "ask"),
     )
-    env = {
+    base_env = {
+        **CLEAN,
         "HOME": HOME,
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_CONFIG_NOSYSTEM": "1",
@@ -9556,13 +9628,75 @@ def git_writes_merge_apply_cases(
     }
     worktrees = pathlib.Path(R, ".worktrees").resolve().parts
     with (
-        mock.patch.dict(os.environ, env),
+        mock.patch.dict(os.environ, base_env, clear=True),
         mock.patch.object(git_writes, "WORKTREES", worktrees),
         mock.patch.object(rm_scope, "HOME", HOME),
     ):
         for command, cwd, expected in checks:
             got = git_writes.check(contract.Call("shell", command, (), cwd, "main")).decision
             report(ok=got == expected, line=f"exp {expected} got {got}  [git_write]  {command!r} ({cwd})")
+        am_reason = "`git am` always requires approval."
+        for command, cwd in (
+            (f"git -C {wt} am 0001.patch", None),
+            ("git am --force-with-lease origin feature", own_feat),
+        ):
+            verdict = git_writes.check(contract.Call("shell", command, (), cwd, "main"))
+            report(
+                ok=verdict.decision == "ask" and verdict.reason == am_reason,
+                line=(
+                    f"exp ask/{am_reason!r} got {verdict.decision}/{verdict.reason!r}  "
+                    f"[git_write]  {command!r}"
+                ),
+            )
+        fallback = rm_scope.defaults_of(own_trunk_no_head)
+        report(
+            ok=fallback == rm_scope.DEFAULT_BRANCHES,
+            line=f"exp {rm_scope.DEFAULT_BRANCHES!r} got {fallback!r}  [git_write]  defaults_of(OwnTrunkNoHead)",
+        )
+        git_writes_selector_cases(git_writes, rm_scope, contract, base_env, report)
+
+
+def rm_scope_selector_cases(
+    rm_scope: Any, contract: Any, base_env: dict[str, str], report: Callable[..., None]
+) -> None:
+    """Verify inherited GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR ask on git merge while preserving cwd=None deny."""
+    wt = R + "/.worktrees/Own-pushed"
+    own_main = R + "/Packages/Own"
+    own_feat = R + "/Packages/OwnFeature"
+    foreign = R + "/Packages/Foreign"
+    expected_reason = getattr(rm_scope, "INHERITED_SELECTOR", None)
+    selectors = (
+        ("GIT_DIR", foreign + "/.git"),
+        ("GIT_WORK_TREE", foreign),
+        ("GIT_COMMON_DIR", foreign + "/.git"),
+    )
+    selector_commands = (
+        (f"git -C {wt} merge --no-ff origin/main", wt),
+        ("git merge --no-ff origin/main", own_feat),
+        ("git merge --ff-only origin/main", own_main),
+    )
+    for var, value in selectors:
+        with mock.patch.dict(os.environ, {**base_env, var: value}, clear=True):
+            for command, cwd in selector_commands:
+                verdict = rm_scope.check(contract.Call("shell", command, (), cwd, "main"))
+                ok = (
+                    expected_reason is not None
+                    and verdict.decision == "ask"
+                    and verdict.reason == expected_reason
+                )
+                report(
+                    ok=ok,
+                    line=(
+                        f"exp ask/{expected_reason!r} got {verdict.decision}/{verdict.reason!r}  "
+                        f"[rm-env   ]  {var} {command!r}"
+                    ),
+                )
+    with mock.patch.dict(os.environ, {**base_env, "GIT_DIR": foreign + "/.git"}, clear=True):
+        verdict = rm_scope.check(contract.Call("shell", "git merge --no-ff topic", (), None, "main"))
+        report(
+            ok=verdict.decision == "deny",
+            line=f"exp deny got {verdict.decision}  [rm-env   ]  GIT_DIR git merge cwd=None",
+        )
 
 
 def rm_scope_merge_cases(rm_scope: Any, contract: Any, report: Callable[..., None]) -> None:
@@ -9571,6 +9705,7 @@ def rm_scope_merge_cases(rm_scope: Any, contract: Any, report: Callable[..., Non
     own_main = R + "/Packages/Own"
     own_feat = R + "/Packages/OwnFeature"
     own_trunk = R + "/Packages/OwnTrunk"
+    own_trunk_no_head = R + "/Packages/OwnTrunkNoHead"
     own_detach = R + "/Packages/OwnDetached"
     own_tag_main = R + "/Packages/OwnTagMain"
     own_tag_trunk = R + "/Packages/OwnTagTrunk"
@@ -9583,6 +9718,9 @@ def rm_scope_merge_cases(rm_scope: Any, contract: Any, report: Callable[..., Non
         (f"git --git-dir={own_feat}/.git merge --no-ff topic", own_feat, "ask"),
         ("git merge --no-ff topic", own_main, "ask"),
         ("git merge --no-ff topic", own_trunk, "ask"),
+        ("git merge --no-ff topic", own_trunk_no_head, "ask"),
+        ("git merge --ff-only origin/trunk", own_trunk_no_head, "pass"),
+        ("git merge --abort", own_trunk_no_head, "pass"),
         ("git merge --no-ff topic", own_detach, "ask"),
         ("git merge --no-ff topic", own_tag_main, "ask"),
         ("git merge --no-ff topic", own_tag_trunk, "ask"),
@@ -9606,7 +9744,8 @@ def rm_scope_merge_cases(rm_scope: Any, contract: Any, report: Callable[..., Non
         ("git merge --abort", own_main, "pass"),
         ("git merge --no-ff topic", None, "deny"),
     )
-    env = {
+    base_env = {
+        **CLEAN,
         "HOME": HOME,
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_CONFIG_NOSYSTEM": "1",
@@ -9614,13 +9753,14 @@ def rm_scope_merge_cases(rm_scope: Any, contract: Any, report: Callable[..., Non
     }
     worktrees = pathlib.Path(R, ".worktrees").resolve().parts
     with (
-        mock.patch.dict(os.environ, env),
+        mock.patch.dict(os.environ, base_env, clear=True),
         mock.patch.object(rm_scope, "WORKTREES", worktrees),
         mock.patch.object(rm_scope, "HOME", HOME),
     ):
         for command, cwd, expected in checks:
             got = rm_scope.check(contract.Call("shell", command, (), cwd, "main")).decision
             report(ok=got == expected, line=f"exp {expected} got {got}  [rm_scope ]  {command!r} ({cwd})")
+        rm_scope_selector_cases(rm_scope, contract, base_env, report)
 
 
 def git_merge_apply_cases(report: Callable[..., None]) -> None:

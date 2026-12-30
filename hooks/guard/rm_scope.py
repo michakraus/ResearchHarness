@@ -26,9 +26,11 @@ asks (TOO_MANY_BODIES).
   * **`git rm`**: pass when git's directory lies in a worktree and no `-f`/`--force` is given;
     otherwise ask.
   * **`git merge`**: pass when git's directory lies in a worktree or on a non-default branch of an
-    own-organisation checkout. Elsewhere, or aimed at another repository by `--git-dir` or
-    `--work-tree`, ask, except for `--abort` alone or a merge whose every option before `--` is in
-    `SAFE_MERGE_FLAGS` and includes `--ff-only` or `--no-edit`.
+    own-organisation checkout with a readable `refs/remotes/origin/HEAD` (`known_defaults`). When
+    `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the environment, always ask
+    (after checking for a missing `cwd` on a relative merge). Elsewhere, or aimed at another
+    repository by `--git-dir` or `--work-tree`, ask, except for `--abort` alone or a merge whose
+    every option before `--` is in `SAFE_MERGE_FLAGS` and includes `--ff-only` or `--no-edit`.
 
 Git's directory is the working directory, moved by each `-C <dir>` of the command as a `cd` moves
 it (`git_directory`), so `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`.
@@ -42,10 +44,10 @@ unread at the script depth limit. An operand or a `git rm` or
 """
 
 import functools
+import os
 import re
 import shutil
 import subprocess
-from os import fsdecode
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
@@ -95,6 +97,10 @@ BODY_COST = 256
 TAKES_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"})
 # Global options that point `git` at another repository than that of git's directory.
 ELSEWHERE = frozenset({"--git-dir", "--work-tree"})
+ENV_REPO_SELECTORS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
+INHERITED_SELECTOR = (
+    "Inherited `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` prevents verifying the target repository."
+)
 GIT_TIMEOUT = 5
 GITHUB_ORIGIN = re.compile(
     r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
@@ -349,7 +355,12 @@ def git_read(directory: str, *arguments: str) -> str | None:
         )
     except OSError, subprocess.TimeoutExpired:
         return None
-    return fsdecode(result.stdout) if result.returncode == 0 else None
+    return os.fsdecode(result.stdout) if result.returncode == 0 else None
+
+
+def has_git_selector() -> bool:
+    """True when an inherited environment variable can redirect `git` to another repository."""
+    return any(name in os.environ for name in ENV_REPO_SELECTORS)
 
 
 def own_origin(directory: str) -> bool:
@@ -372,27 +383,32 @@ def current_branch(directory: str) -> str | None:
     return ref.removeprefix("refs/heads/") or None
 
 
-def defaults_of(cwd: str | None) -> frozenset[str]:
-    """`main`, `master` and the branch that `refs/remotes/origin/HEAD` of `cwd` names."""
-    if cwd is None:
-        return DEFAULT_BRANCHES
-    found = git_read(cwd, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+def known_defaults(directory: str) -> frozenset[str] | None:
+    """`main`, `master` and the branch that `refs/remotes/origin/HEAD` of `directory` names, or
+    None when `origin/HEAD` cannot be read."""
+    found = git_read(directory, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
     if found is None:
-        return DEFAULT_BRANCHES
+        return None
     ref = found.strip()
     if not ref.startswith("refs/remotes/origin/"):
-        return DEFAULT_BRANCHES
+        return None
     branch = ref.removeprefix("refs/remotes/origin/")
-    return DEFAULT_BRANCHES | ({branch} if branch else frozenset[str]())
+    return DEFAULT_BRANCHES | {branch} if branch else None
+
+
+def defaults_of(cwd: str | None) -> frozenset[str]:
+    """`main`, `master` and the branch that `refs/remotes/origin/HEAD` of `cwd` names."""
+    return DEFAULT_BRANCHES if cwd is None else (known_defaults(cwd) or DEFAULT_BRANCHES)
 
 
 def own_non_default_branch(directory: str) -> bool:
-    """True when `directory` has an own-organisation GitHub `origin` and a known current branch
-    outside `main`, `master`, and `origin/HEAD`."""
+    """True when `directory` has an own-organisation GitHub `origin`, a readable `origin/HEAD`,
+    and a known current branch outside `main`, `master`, and `origin/HEAD`."""
     if not own_origin(directory):
         return False
     branch = current_branch(directory)
-    return branch is not None and branch not in defaults_of(directory)
+    defaults = known_defaults(directory)
+    return branch is not None and defaults is not None and branch not in defaults
 
 
 def git_verdict(words: list[str], cwds: list[Cwd]) -> Verdict | None:
@@ -404,6 +420,8 @@ def git_verdict(words: list[str], cwds: list[Cwd]) -> Verdict | None:
     local = not elsewhere and all(in_worktree(target) for target in targets)
     if subcommand == "rm" and (not local or git_rm_forced(arguments)):
         return Verdict("ask", "`git rm` outside a worktree, with --force, or aimed at another repository.")
+    if subcommand == "merge" and has_git_selector():
+        return Verdict("ask", INHERITED_SELECTOR)
     if subcommand == "merge" and not local and git_merge_asks(arguments):
         permitted = not elsewhere and all(
             isinstance(target, Place) and (in_worktree(target) or own_non_default_branch(target.text()))
