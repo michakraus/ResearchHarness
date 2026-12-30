@@ -8,8 +8,8 @@
   Unicode-normalisation mismatches on macOS.
 - **Parse oh-my-pi fallback chains with `yaml.safe_load`.** `config_chains` in the oh-my-pi adapter
   replaces its hand-rolled indentation parser with `yaml.safe_load`, reading inline empty chains
-  such as `[]` and returning an empty mapping safely on malformed YAML, non-mapping documents or
-  tables, non-string keys, and non-list or non-string chain entries.
+  such as `[]`, returning an empty mapping on malformed YAML or non-mapping documents and tables,
+  and ignoring non-string keys, non-list chain values, and non-string chain entries.
 - **Deduplicate version comparisons between `doctor` and `setup`.** `lib/harness/setup.py` reuses
   `numbers` and `meets` from `lib/harness/doctor.py`, whose `meets` now accepts both dotted version
   strings and integer tuples and returns `True` on an empty minimum list. `harness test --changed`
