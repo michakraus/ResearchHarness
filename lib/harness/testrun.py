@@ -1225,8 +1225,8 @@ def lazy_cli_cases(check: _Case) -> None:
 
     mods_list = cast("Sequence[types.ModuleType]", cli.modules())
     check(
-        f"cli.modules() returns 35 modules with install then claude adapter: {len(mods_list)}",
-        ok=len(mods_list) == 35
+        f"cli.modules() returns 34 modules with install then claude adapter: {len(mods_list)}",
+        ok=len(mods_list) == 34
         and mods_list[0].__name__ == "harness.install"
         and mods_list[1].__name__ == "harness_adapter_claude",
     )

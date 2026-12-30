@@ -60,9 +60,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from typing import cast
 
-# `githooks_cases` imports this module too, and reads its names only when a case runs, so the
-# cycle resolves at import.
-from . import REPO, HarnessError, changing, githooks_cases, outcome
+from . import REPO, HarnessError, changing, outcome
 from . import profile as profile_module
 from .fmt import Subcommands
 
@@ -487,19 +485,6 @@ def cmd_dependents(args: argparse.Namespace) -> int:
     if args.apply and changes:
         print(f"Review the diff, then commit {DEPENDENTS_TOML} by name in each base.")
     return outcome(args, changes)
-
-
-def selftest() -> tuple[int, int]:
-    """The cases of `githooks_cases`: (number of cases, number wrong)."""
-    total = wrong = 0
-
-    def check(ok: object, label: str) -> None:
-        nonlocal total, wrong
-        total, wrong = total + 1, wrong + (not ok)
-        print(f"{'ok ' if ok else 'BAD'}  githooks: {label}")
-
-    githooks_cases.cases(check)
-    return total, wrong
 
 
 def register(sub: Subcommands) -> None:

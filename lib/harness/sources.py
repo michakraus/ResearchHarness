@@ -2,7 +2,7 @@
 
 agents/, skills/, rules/, instructions/ and commands/ hold the instruction layer. Each adapter
 reads them from here: one installs them, the others render their agents and rules from them.
-`frontmatter.selftest` parses the agents and the curated skills that `listing` names.
+`tests/harness/frontmatter.py` parses the agents and the curated skills that `listing` names.
 """
 
 import os

@@ -1133,7 +1133,7 @@ subcommands live in the adapters: `settings` and `trust` in `adapters/claude/ada
 | `wiki-lint` | `wikilint.py` |
 | `test` | `testrun.py` |
 
-`frontmatter.py`, `docs.py`, `units.py`, `script_cases.py`, `network.py`, `providers.py`,
+`frontmatter.py`, `docs.py`, `units.py`, `network.py`, `providers.py`,
 `sources.py`, `strict.py`, `sweep.py` and `environment.py` have no subcommand. Their cases run
 only in `harness test`. `install_cases.py` holds helpers for the cases of other modules, and
 `githooks_cases.py` the cases of `githooks.py`. The
@@ -1403,15 +1403,15 @@ dependents (`census`).
 
 A session cannot write `.git/config`. So a run that cannot set `core.hooksPath` prints the command
 for each repository, and exits with status 2. The module also gives `research_root`,
-`repositories` and `git` to other modules. Its `selftest` runs the cases of `githooks_cases.py`.
-The sweep runs the dry runs and the `--apply` of its subcommands.
+`repositories` and `git` to other modules. Its cases in `tests/harness/githooks.py` run
+`githooks_cases.py`. The sweep runs the dry runs and the `--apply` of its subcommands.
 [Git hooks and workflows](components/githooks.md) describes the copied files.
 
 ### `githooks_cases.py`
 
-The test cases of the dependents workflow and of `harness workflows`, which the `selftest` of
-`githooks.py` runs. It has no subcommand and no `selftest` of its own. The cases of the two
-subcommands and of `verify-workflows.jl` build fixture research roots below a temporary
+The test cases of the dependents workflow and of `harness workflows`, which
+`tests/harness/githooks.py` runs. It has no subcommand and no `selftest` of its own. The cases of
+the two subcommands and of `verify-workflows.jl` build fixture research roots below a temporary
 directory. Each root has git repositories under `Packages/` and `Experiments/`, and the case
 writes its own profile.
 
@@ -1631,11 +1631,11 @@ code file's path that is not a regular file or a link, such as a directory or a 
 [The `dotfiles` command](dotfiles-command.md) describes the kit and the scripts that it
 installs.
 
-The `selftest` runs it on a scratch kit with its own `kit.toml`: the dry run's list, `--apply` and
-the dry run after it, a seed file that exists, each refusal of `DEST`, each directory that links
-out of `DEST`, and each malformed `kit.toml`. Then it runs the command on an empty directory and
-checks that the list holds every file of the harness's `kit.toml`. The sweep runs the dry run on
-an empty fixture directory.
+Its cases in `tests/harness/dotfiles_kit.py` run it on a scratch kit with its own `kit.toml`: the
+dry run's list, `--apply` and the dry run after it, a seed file that exists, each refusal of
+`DEST`, each directory that links out of `DEST`, and each malformed `kit.toml`. Then they run the
+command on an empty directory and check that the list holds every file of the harness's `kit.toml`.
+The sweep runs the dry run on an empty fixture directory.
 
 ### `protection.py`
 
@@ -1943,31 +1943,6 @@ cannot make.
 [Jobs and configuration](components/other.md#claude-autocommit-and-claude-autocommit-plist) describes the
 script.
 
-### `script_cases.py`
-
-The cases of scripts in `scripts/` that need no Julia. The module has no subcommand. It checks
-that `skills/build-part/evidence.md` gives the critic's copy as a run of `scripts/copy-tree.jl`,
-reads the patterns of `LEFT_OUT` from `scripts/copy-tree.jl`, and checks that they keep exactly
-the kept files of a fixture tree. They leave out a `.env`, a `.env.ts`, a `test/.env.local`, a
-`.git`, a `.claude`, and a file of each name that the sandbox denies to read: a `.pem` below
-`docs/.CondaPkg/`, an upper-case `X.PEM`, a `server.key`, an `id_rsa`, an `id_ed25519.pub` and a
-file below `secrets/`. They keep each `env.ts`, a `src/keys.jl` and a `docs/pem.md`, whose names
-hold `env`, `key` or `pem` and match no denied name. With no pattern, the `.env.ts` is kept. A
-second case reads each `Read(**/…)` entry of `permissions.deny` in
-`settings/settings.proposal.json`, maps `**/X` and `**/X/**` to the name `X`, and checks a path
-whose name `X` matches, in lower and in upper case. Each such path that the patterns keep is
-wrong, and so is each entry below `**/` of another form. `scripts/run-tests-test.jl` runs the
-copy itself. Then it runs `scripts/spec-gate.py` on a fixture task file and checks the verdict
-of each part: a part whose *Files* lie in two repositories is `SPANS`, unless its part tier is
-`direct`. It runs `scripts/spec-validate.py` on a fixture spec in the spec-delta format, with a
-control for each of a missing domain, a failing premise, a mutant with no row, a failing check on a
-head and a check that writes into the head; and it checks that `spec-gate.py` and `spec-bundle.py`
-take a part whose cell names `spec`. On a fixture Lake repository with a stub `lake`, it checks
-that `spec-validate.py --repo` links the checkout's packages into the exported base and builds it
-before the premise, that a failed build is a rule-9 error, that a package or a toolchain that
-does not match the base runs no premise and no `lake` and is `UNMEASURED`, and that a build past
-its time limit is `UNMEASURED` and leaves no child of `lake` running.
-
 ### `network.py`
 
 The network rules of the Claude Code settings. The module has no subcommand. It reads
@@ -2158,16 +2133,17 @@ It does not run `format`, `ci-protection`, `skill-triggers`, `doctor`, `test` or
 
 ### `environment.py`
 
-The cases of the Python environment of the harness. The module has no subcommand. Its cases run
-`bin/harness` as a child process under a scratch `HOME`, with a fake `uv` that logs its arguments
-and makes the environment with `python -m venv`: a session with no environment, the marker, the
-first sync and a second run, the Python that uv is asked for, the restart with its arguments onto
-a working environment, in a session too, each refusal of the start, a failed sync that removes
-the environment that it made and keeps a directory that was there, and a restart that lands on
-another interpreter, which exits with status 2 instead of a loop. In the process of the cases,
-they check the marker that a start exports to its children. They also run the script, under a
-scratch `HOME`, on an interpreter that reports 3.13, and check that the script uses only a closed
-set of forms, each of which Python 3.0 reads.
+The Python 3.0 syntax subset checker (`outside_syntax`) for `bin/harness` and
+`githooks/pre-commit-wiki`. The module has no subcommand; its cases live in
+`tests/harness/environment.py`. They run `bin/harness` as a child process under a scratch `HOME`,
+with a fake `uv` that logs its arguments and makes the environment with `python -m venv`: a session
+with no environment, the marker, the first sync and a second run, the Python that uv is asked for,
+the restart with its arguments onto a working environment, in a session too, each refusal of the
+start, a failed sync that removes the environment that it made and keeps a directory that was
+there, and a restart that lands on another interpreter, which exits with status 2 instead of a loop.
+In the process of the cases, they check the marker that a start exports to its children. They also
+run the script, under a scratch `HOME`, on an interpreter that reports 3.13, and check that the
+script uses only a closed set of forms, each of which Python 3.0 reads.
 
 The cases of the Linux download set the platform and the release URL through
 `RESEARCH_HARNESS_TEST_PLATFORM` and `RESEARCH_HARNESS_TEST_UV_URL`, which only they set, and
