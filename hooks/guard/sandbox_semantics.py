@@ -289,7 +289,8 @@ def path_screened(heads: list[Head]) -> tuple[str, str] | None:
 
 def moved(cwds: list[Place | None], target: str, *, either: bool, mode: Mode = "real") -> list[Place | None]:
     """The directories after a `cd` or `pushd` to `target` from each of `cwds`; with `either`,
-    also `cwds` themselves (`distinct`)."""
+    also `cwds` themselves (`distinct`). A `-L` (`plain`) move that lands on a symlink fails closed
+    as None rather than collapsing to the physical path."""
     dest = expanded(target)
     found: list[Place | None] = []
     for cwd in cwds:
@@ -297,7 +298,11 @@ def moved(cwds: list[Place | None], target: str, *, either: bool, mode: Mode = "
             found.append(None)
         else:
             landed = cwd.go(dest, mode)
-            found.append(place(landed.text(), "real") if mode == "plain" else landed)
+            if mode == "plain":
+                real = place(landed.text(), "real")
+                found.append(real if landed.same(real) else None)
+            else:
+                found.append(landed)
     return distinct([*found, *cwds] if either else found)
 
 

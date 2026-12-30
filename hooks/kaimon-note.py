@@ -121,8 +121,9 @@ NOTE = (
 
 
 def without_heredocs(text: str) -> str:
-    """`text` without the body and the closing line of each here-document."""
-    return extract_heredocs(text)[0]
+    """`text` without the body and the closing line of each confirmed here-document."""
+    extracted = extract_heredocs(text)
+    return text if extracted is None else extracted[0]
 
 
 @dataclass

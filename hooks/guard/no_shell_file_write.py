@@ -34,10 +34,19 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from .contract import PASS, Call, Verdict, needs_cwd
+from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .dir_track import cd_move
 from .paths import Mode, Place, place, work_tree
-from .shell import SEGMENT, Tokens, command_word, extract_heredocs, joined, lex, program
+from .shell import (
+    SEGMENT,
+    Tokens,
+    command_word,
+    extract_heredocs,
+    extract_heredocs_fallback,
+    joined,
+    lex,
+    program,
+)
 
 # The redirection at the end of an operator run; what comes before it is a separator: `)>` closes
 # a subshell and redirects it. `<` forms read, and are kept only to find the heredoc placeholder
@@ -154,8 +163,10 @@ type Segment = tuple[list[str], list[str], list[int]]
 
 
 def cut_heredocs(command: str) -> tuple[str, list[str]]:
-    """The command with each heredoc body removed, and the bodies in order."""
-    return extract_heredocs(command, placeholder=PLACEHOLDER)
+    """The command with confirmed heredoc bodies removed, and the bodies in order. Returns
+    `(command, [])` when heredoc boundaries cannot be established safely."""
+    extracted = extract_heredocs(command, placeholder=PLACEHOLDER)
+    return (command, []) if extracted is None else extracted
 
 
 def split(tokens: Tokens, placeholders: dict[str, int]) -> list[Segment]:
@@ -373,10 +384,10 @@ def home() -> Place:
 
 def change_directory(words: list[str], cwd: Cwd, variables: dict[str, str | None]) -> Cwd:
     """The directory after `cd`: None when it cannot be known, MISSING when it is relative to the
-    call's missing working directory. A rejected `cd` inside a git working tree keeps `cwd`."""
+    call's missing working directory."""
     raw, move_mode = cd_move(words)
     if raw is None:
-        return cwd if isinstance(cwd, Place) and not scratch(cwd) and work_tree(cwd, "plain") else None
+        return None
     mode: Mode = move_mode or "plain"
     if raw == "~":
         return home() if mode == "plain" else place(HOME, mode)
@@ -596,6 +607,20 @@ def segments_of(text: str, placeholders: dict[str, int]) -> list[Segment]:
     return found
 
 
+def _check_reading(command: str, text: str, bodies: list[str], cwd: Cwd) -> Verdict:
+    """Run the shell-write scan for one `(text, bodies)` heredoc reading."""
+    segments = segments_of(text, {PLACEHOLDER.format(i): i for i in range(len(bodies))})
+    ignores = Ignores()
+    try:
+        verdict = scan(segments, bodies, cwd, ignores)
+        if ignores.pending:
+            ignores.ask()
+            verdict = scan(segments, bodies, cwd, ignores)
+    except NeedsCwdError:
+        return needs_cwd("shell-write", command)
+    return verdict
+
+
 def check(call: Call) -> Verdict:
     """Deny a shell write to a file in a git working tree."""
     command = call.command
@@ -610,17 +635,13 @@ def check(call: Call) -> Verdict:
     ):
         return PASS
     cwd: Cwd = MISSING if call.cwd is None else place(call.cwd, "plain")
-    text, bodies = cut_heredocs(command)
-    segments = segments_of(text, {PLACEHOLDER.format(i): i for i in range(len(bodies))})
-    ignores = Ignores()
-    try:
-        verdict = scan(segments, bodies, cwd, ignores)
-        if ignores.pending:
-            ignores.ask()
-            verdict = scan(segments, bodies, cwd, ignores)
-    except NeedsCwdError:
-        return needs_cwd("shell-write", command)
-    return verdict
+    extracted = extract_heredocs(command, placeholder=PLACEHOLDER)
+    if extracted is not None:
+        return _check_reading(command, extracted[0], extracted[1], cwd)
+    return strongest(
+        _check_reading(command, text, bodies, cwd)
+        for text, bodies in ((command, []), extract_heredocs_fallback(command, placeholder=PLACEHOLDER))
+    )
 
 
 def scan(segments: list[Segment], bodies: list[str], cwd: Cwd, ignores: Ignores) -> Verdict:

@@ -52,8 +52,8 @@ def cd_target(words: list[str]) -> str | None:
 
 def parse_pushd(arguments: list[str]) -> tuple[PushdAction, str | None]:
     """Classify the arguments after `pushd` as `("swap", None)`, `("push", target)`, or
-    `("unknown", None)` for options such as `-n`, indexed rotations (`+N`/`-N`), or multiple
-    operands."""
+    `("unknown", None)` for options such as `-n`, indexed rotations (`+N`/`-N`, conservatively
+    treated as unknown even after `--`), or multiple operands."""
     operands = arguments[1:] if arguments[:1] == ["--"] else arguments
     if not operands:
         return "swap", None

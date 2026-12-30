@@ -438,21 +438,26 @@ def home() -> Place:
 
 
 def step_directory(raw: str | None, cwd: Cwd, *, mode: Mode = "real") -> Cwd:
-    """Resolve one `cd` or `pushd` target `raw` from `cwd` in `mode` (`plain` for `-L`, `real` for `-P`)."""
+    """Resolve one `cd` or `pushd` target `raw` from `cwd` in `mode` (`plain` for `-L`, `real` for `-P`).
+    A `-L` (`plain`) move that lands on a symlink fails closed as None rather than collapsing."""
     if raw is None or quoted_tilde(raw):
         return None
     if raw == "~":
-        return home()
-    target = expand(raw)
-    if target is None or GLOB.intersection(target):
-        return None
-    if PurePosixPath(target).is_absolute():
-        dest = place(target, mode)
-    elif cwd is None or isinstance(cwd, Missing):
-        return cwd
+        dest = home() if mode == "real" else place(HOME, mode)
     else:
-        dest = cwd.go(target, mode)
-    return place(dest.text(), "real") if mode == "plain" else dest
+        target = expand(raw)
+        if target is None or GLOB.intersection(target):
+            return None
+        if PurePosixPath(target).is_absolute():
+            dest = place(target, mode)
+        elif cwd is None or isinstance(cwd, Missing):
+            return cwd
+        else:
+            dest = cwd.go(target, mode)
+    if mode == "plain":
+        real = place(dest.text(), "real")
+        return real if dest.same(real) else None
+    return dest
 
 
 def change_directory(words: list[str], cwd: Cwd) -> Cwd:

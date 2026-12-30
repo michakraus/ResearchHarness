@@ -94,11 +94,13 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 RESERVED = frozenset({"!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done"})
 # The delimiter must be a whole word, so an unsupported suffix cannot change where the body ends.
 HEREDOC = re.compile(r"""<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2(?=[ \t\n;&|<>()]|$)""")
-# Delimiter forms accepted by `extract_heredocs`: single- or double-quoted (including spaces,
-# digits, or empty delimiters) or bare/backslash-escaped `[A-Za-z0-9_.-]+`.
+# Delimiter forms accepted by `extract_heredocs`: single-quoted, escape/expansion-free
+# double-quoted, or bare/single-backslash `[A-Za-z0-9_.-]+`.
 HEREDOC_EXTENDED = re.compile(
-    r"""<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([A-Za-z0-9_.-]+))(?=[ \t\n;&|<>()]|\Z)"""
+    r"""(?<!<)<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n\\$`]*)"|(\\?)([A-Za-z0-9_.-]+))(?=[ \t\n;&|<>()]|\Z)"""
 )
+# Strict ASCII braced variable expansion `${NAME}` accepted by `extract_heredocs`.
+SIMPLE_BRACE_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 # Match `<<<` before `<<` so here-strings are distinguished from heredoc operators.
 HEREDOC_OP = re.compile(r"<<<|<<")
 # UTF-16 surrogate code point bounds, which cannot be encoded as UTF-8.
@@ -757,74 +759,9 @@ def cut_heredocs(command: str) -> str | None:
     return "".join(kept)
 
 
-def _skip_heredoc_lines(command: str, index: int, pending: list[tuple[bool, str]]) -> int | None:
-    """Skip closed heredoc bodies starting at `index` inside `$(...)`, or None if any is unclosed."""
-    length = len(command)
-    for tabs, delimiter in pending:
-        closed = False
-        while index < length:
-            end = command.find("\n", index)
-            line = command[index:] if end < 0 else command[index:end]
-            index = length if end < 0 else end + 1
-            if (line.lstrip("\t") if tabs else line) == delimiter:
-                closed = True
-                break
-        if not closed:
-            return None
-    return index
-
-
-def _cmdsub_heredoc(command: str, index: int, pending: list[tuple[bool, str]]) -> tuple[int, bool]:
-    """Advance past `<<` at `index` inside `$(...)`, recording any matched heredoc in `pending`."""
-    found = _match_heredoc(command, index)
-    if found is None:
-        return _skip_less(command, index), False
-    pending.append((found[0], found[1]))
-    return found[2], True
-
-
-def _skip_cmdsub(command: str, index: int, *, depth: int) -> int | None:
-    """Index after the closing `)` of a `$(...)` command substitution starting after `$(`."""
-    length = len(command)
-    parens = 1
-    pending: list[tuple[bool, str]] = []
-    in_word = False
-    while index < length:
-        char = command[index]
-        if char == "\n" and pending:
-            after = _skip_heredoc_lines(command, index + 1, pending)
-            if after is None:
-                return None
-            pending.clear()
-            index, in_word = after, False
-        elif char == "#" and not in_word:
-            end = command.find("\n", index)
-            index = length if end < 0 else end
-        elif char in "'\"" or command.startswith(("$'", '$"'), index):
-            after = _skip_quote(command, index, depth=depth)
-            if after is None:
-                return None
-            index, in_word = after, True
-        elif char == "\\":
-            in_word = in_word or command[index + 1 : index + 2] != "\n"
-            index += 2
-        elif char == "`":
-            return None
-        elif command.startswith("<<", index):
-            index, in_word = _cmdsub_heredoc(command, index, pending)
-        elif char in "()":
-            parens += 1 if char == "(" else -1
-            if parens == 0:
-                return None if pending else index + 1
-            index, in_word = index + 1, False
-        else:
-            index += 1
-            in_word = char not in OPERATOR and char not in " \t\r"
-    return None
-
-
-def _skip_double_quote(command: str, index: int, *, depth: int) -> int | None:
-    """Index after the double quote starting at `index`, tracking `$(...)` and simple `${VAR}`."""
+def _skip_double_quote_strict(command: str, index: int) -> int | None:
+    """Index after the double quote starting at `index`, returning None on unclosed quotes,
+    line continuations, command/arithmetic substitutions, backticks, or non-simple `${...}`."""
     length = len(command)
     index += 1
     while index < length:
@@ -832,123 +769,174 @@ def _skip_double_quote(command: str, index: int, *, depth: int) -> int | None:
         if char == '"':
             return index + 1
         if char == "\\":
+            if index + 1 >= length or command[index + 1] == "\n":
+                return None
             index += 2
-        elif command.startswith("$(", index):
-            if depth >= DEPTH or command.startswith("$((", index):
-                return None
-            after = _skip_cmdsub(command, index + 2, depth=depth + 1)
-            if after is None:
-                return None
-            index = after
-        elif command.startswith("${", index):
-            close = command.find("}", index + 2)
-            if close < 0 or not command[index + 2 : close].isidentifier():
-                return None
-            index = close + 1
-        elif char == "`":
+        elif command.startswith(("$(", "$["), index) or char == "`":
             return None
+        elif command.startswith("${", index):
+            var_match = SIMPLE_BRACE_VAR.match(command, index)
+            if var_match is None:
+                return None
+            index = var_match.end()
         else:
             index += 1
     return None
 
 
-def _skip_quote(command: str, index: int, *, depth: int = 0) -> int | None:
-    """Index after the single, double, ANSI-C, or locale quote starting at `index`, or None."""
-    if command.startswith("$'", index):
-        found = ansi_c(command, index + 1, "bash")
-        return None if found is None else found[1]
-    start = index + (command[index] == "$")
-    if command[start] == "'":
-        end = command.find("'", start + 1)
-        return None if end < 0 else end + 1
-    return _skip_double_quote(command, start, depth=depth)
-
-
 def _consume_heredoc_bodies(
-    command: str, index: int, pending: list[tuple[bool, str, int]], bodies: list[list[str]]
-) -> int:
-    """Consume each pending heredoc body starting at `index`, appending body lines to `bodies`."""
+    command: str, index: int, pending: list[tuple[bool, str, bool, int]], bodies: list[list[str]]
+) -> int | None:
+    """Consume each pending heredoc body starting at `index`, appending body lines to `bodies`.
+    Return None when a body is unclosed or an expanded body line ends with a backslash."""
     length = len(command)
-    for tabs, delimiter, body_index in pending:
+    for tabs, delimiter, expands, body_index in pending:
+        closed = False
         while index < length:
             end = command.find("\n", index)
             line = command[index:] if end < 0 else command[index:end]
+            if expands and line.endswith("\\"):
+                return None
             index = length if end < 0 else end + 1
             if (line.lstrip("\t") if tabs else line) == delimiter:
+                closed = True
                 break
             bodies[body_index].append(line)
+        if not closed:
+            return None
     return index
 
 
-def _skip_less(command: str, index: int) -> int:
-    """Index after the run of `<` characters starting at `index`."""
-    while index < len(command) and command[index] == "<":
-        index += 1
-    return index
-
-
-def _match_heredoc(command: str, index: int) -> tuple[bool, str, int] | None:
-    """Match an unquoted `<<` heredoc operator at `index`, returning `(strip_tabs, delimiter, end)`
-    or None (a `<<<` here-string has `<` after `<<`, so it never matches)."""
+def _match_heredoc(command: str, index: int) -> tuple[bool, str, bool, int] | None:
+    """Match an unquoted `<<` heredoc operator at `index`, returning
+    `(strip_tabs, delimiter, expands, end)` or None."""
     match = HEREDOC_EXTENDED.match(command, index)
     if match is None:
         return None
-    delimiter = next(g for g in match.groups()[1:] if g is not None)
-    return match.group(1) == "-", delimiter, match.end()
+    if match.group(2) is not None:
+        return match.group(1) == "-", match.group(2), False, match.end()
+    if match.group(3) is not None:
+        return match.group(1) == "-", match.group(3), False, match.end()
+    return match.group(1) == "-", match.group(5), not match.group(4), match.end()
 
 
-def extract_heredocs(command: str, *, placeholder: str | None = None) -> tuple[str, list[str]]:
-    """Strip unquoted heredoc bodies from `command` while skipping comments, quotes, escaped `<<`,
-    and `<<<` here-strings, returning `(cleaned, bodies)`. When `placeholder` is set (a format
-    string such as `"__heredoc_{}__"`), each matched `<<...` redirection is replaced with
+def _skip_extract_quote(command: str, index: int, *, has_pending: bool) -> int | None:
+    """Index after a single, double, ANSI-C, or locale quote for `extract_heredocs`, or None."""
+    is_double = command[index] == '"' or command.startswith('$"', index)
+    after = (
+        _skip_double_quote_strict(command, index + (command[index] == "$"))
+        if is_double
+        else heredoc_quote_end(command, index)
+    )
+    if after is None or (has_pending and "\n" in command[index:after]):
+        return None
+    return after
+
+
+def _advance_extract(
+    command: str, index: int, *, in_word: bool, has_pending: bool
+) -> tuple[int, bool] | None:
+    """Advance past one non-heredoc shell atom in `extract_heredocs`, or return None on an
+    unsupported construct."""
+    char = command[index]
+    result: tuple[int, bool] | None
+    if command.startswith("\\\n", index) or char in "`([":
+        result = None
+    elif command.startswith("${", index):
+        var_match = SIMPLE_BRACE_VAR.match(command, index)
+        result = None if var_match is None else (var_match.end(), True)
+    elif char == "#" and not in_word:
+        end = command.find("\n", index)
+        result = (len(command) if end < 0 else end), False
+    elif char in "'\"" or command.startswith(("$'", '$"'), index):
+        after = _skip_extract_quote(command, index, has_pending=has_pending)
+        result = None if after is None else (after, True)
+    elif char == "\\":
+        result = index + 2, True
+    elif command.startswith("<<<", index):
+        result = index + 3, False
+    else:
+        result = index + 1, char not in OPERATOR and char not in " \t\r"
+    return result
+
+
+def extract_heredocs(command: str, *, placeholder: str | None = None) -> tuple[str, list[str]] | None:
+    """Strip confirmed unquoted heredoc bodies from `command`, returning `(cleaned, bodies)` or
+    None when boundaries cannot be established safely. When `placeholder` is set (a format string
+    such as `"__heredoc_{}__"`), each matched `<<...` redirection is replaced with
     `<< <placeholder>`."""
-    if "<<" not in command:
+    last = last_heredoc(command)
+    if last < 0:
         return command, []
     length = len(command)
     kept: list[str] = []
     bodies: list[list[str]] = []
-    pending: list[tuple[bool, str, int]] = []
+    pending: list[tuple[bool, str, bool, int]] = []
     start = index = 0
     in_word = False
-    while index < length:
-        char = command[index]
-        if char == "\n" and pending:
+    while (index <= last or pending) and index < length:
+        if command[index] == "\n" and pending:
             kept.append(command[start:index])
-            index = _consume_heredoc_bodies(command, index + 1, pending, bodies)
+            after_bodies = _consume_heredoc_bodies(command, index + 1, pending, bodies)
+            if after_bodies is None:
+                return None
+            index = after_bodies
             kept.append("\n" if index < length else "")
             pending.clear()
             start, in_word = index, False
-        elif char == "#" and not in_word:
-            end = command.find("\n", index)
-            index = length if end < 0 else end
-        elif char in "'\"" or command.startswith(("$'", '$"'), index):
-            after = _skip_quote(command, index)
-            if after is None:
-                break
-            index, in_word = after, True
-        elif char == "\\":
-            in_word = in_word or command[index + 1 : index + 2] != "\n"
-            index += 2
-        elif char == "`":
-            break
-        elif command.startswith("<<", index):
+        elif command.startswith("<<", index) and not command.startswith("<<<", index):
             found = _match_heredoc(command, index)
             if found is None:
-                index, in_word = _skip_less(command, index), False
-                continue
-            tabs, delimiter, end = found
+                return None
+            tabs, delimiter, expands, end = found
             body_index = len(bodies)
             bodies.append([])
-            pending.append((tabs, delimiter, body_index))
+            pending.append((tabs, delimiter, expands, body_index))
             if placeholder is not None:
                 kept.extend((command[start:index], "<< " + placeholder.format(body_index)))
                 start = end
             index, in_word = end, True
         else:
-            index += 1
-            in_word = char not in OPERATOR and char not in " \t\r"
+            step = _advance_extract(command, index, in_word=in_word, has_pending=bool(pending))
+            if step is None:
+                return None
+            index, in_word = step
+    if pending:
+        return None
     kept.append(command[start:])
     return "".join(kept), ["\n".join(body) for body in bodies]
+
+
+def extract_heredocs_fallback(command: str, *, placeholder: str | None = None) -> tuple[str, list[str]]:
+    """Conservative line-regex heredoc pass using `HEREDOC_EXTENDED` for callers that union it
+    with raw text when `extract_heredocs` returns None."""
+    out: list[str] = []
+    bodies: list[list[str]] = []
+    pending: list[tuple[bool, str, int]] = []
+    for line in command.splitlines():
+        if pending:
+            tabs, delimiter, body_index = pending[0]
+            if (line.lstrip("\t") if tabs else line) == delimiter:
+                pending.pop(0)
+            else:
+                bodies[body_index].append(line)
+            continue
+
+        def collect(match: re.Match[str]) -> str:
+            body_index = len(bodies)
+            bodies.append([])
+            delimiter = (
+                match.group(2)
+                if match.group(2) is not None
+                else match.group(3)
+                if match.group(3) is not None
+                else match.group(5)
+            )
+            pending.append((match.group(1) == "-", delimiter, body_index))
+            return match.group(0) if placeholder is None else "<< " + placeholder.format(body_index)
+
+        out.append(HEREDOC_EXTENDED.sub(collect, line))
+    return "\n".join(out), ["\n".join(body) for body in bodies]
 
 
 def readings(text: str, *, nested: bool = False) -> list[Tokens] | None:
