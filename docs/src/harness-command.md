@@ -1466,7 +1466,8 @@ and exits 1 when there is one. `--apply` needs a terminal: it shows the whole di
 merges `--ff-only` and runs `harness install --apply` in a process of its own, from the merged
 checkout with `RESEARCH_HARNESS_INTERPRETER` cleared so `bin/harness` checks `uv.lock`. It stops
 at a detached HEAD, a pinned checkout, at changes to tracked files, and at
-commits that `origin/main` lacks. The `selftest` runs it on a scratch remote and its clone.
+commits that `origin/main` lacks. Its cases in `tests/harness/update.py` run it on a scratch remote
+and its clone.
 
 ### `setup.py`
 
@@ -1693,8 +1694,9 @@ into a skip list and runs the script again, at most 40 times. At the end it prin
 JuliaFormatter cannot handle. The marker, the skip list and the log use a private directory
 for each run under `$FMT_OUT`, or under the system temporary directory if it is not set.
 
-The dry run counts the files that the script would format, from its summary line. The module's
-`selftest` uses a disposable formatter process. The sweep does not run Julia over the tree.
+The dry run counts the files that the script would format, from its summary line. Its cases in
+`tests/harness/fmt.py` use a disposable formatter process. The sweep does not run Julia over the
+tree.
 
 ### `worktree.py`
 
