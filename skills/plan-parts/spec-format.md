@@ -81,8 +81,9 @@ A requirement and its scenarios:
   domain where the reference's property holds: the parameters, the defaults, the range. A sign
   taken from a reference without the reference's parameter range fails at the parameters the
   script uses.
-- **Each decided edge is a scenario** of the delta, from the list for the part's kind in
-  `~/.claude/skills/build-part/edges.md`. An edge you cannot decide is a question to the user now.
+- **Each decided edge is a scenario** of the delta, from the checklist for the part's kind under
+  `~/.claude/skills/build-part/edges/` (indexed in `~/.claude/skills/build-part/edges.md`). An edge
+  you cannot decide is a question to the user now.
 - **A named mutant is killed by a kept test**, never by a one-time command. A scenario whose check
   is its own evidence, such as a run's output, says `catches: none —` with the reason.
 - **A MODIFIED requirement keeps every scenario of its living requirement**, with the new THEN.

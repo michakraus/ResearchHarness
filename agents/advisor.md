@@ -51,8 +51,10 @@ copies with `git diff --no-index <a> <b>`.
 **You decide:** what the code does at an edge the part reaches; what an ambiguous clause means; a
 test strategy; whether a finding is in the part's scope; a small stale premise, where the plan's
 intent is clear; and, for a `build` part whose section has none, its **Decided at the edges** —
-one line per edge of `~/.claude/skills/build-part/edges.md` that the part reaches, with the answer
-— and its **Tests catch** — for each clause a test covers, the mutant that test must catch.
+applying the universal rules in `~/.claude/skills/build-part/edges.md` alongside the checklist for
+the part's kind under `~/.claude/skills/build-part/edges/`, one line per edge that the part
+reaches, with the answer — and its **Tests catch** — for each clause a test covers, the mutant that
+test must catch.
 
 **A decision that makes the code take a branch names the test that catches its removal**: the
 input, the assertion, and the mutant that deletes the branch or merges it into another. Write it
