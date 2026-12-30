@@ -3032,9 +3032,9 @@ def shell_finds(name: str, env: dict[str, str], cwd: pathlib.Path) -> str:
 
 
 def lib_sh_cases(check: Check, root: pathlib.Path) -> None:
-    """Installed-copy fallback and missing-lib.sh refusal for both sandbox/agentbox and
-    sandbox/claudex, plus env preservation when sourcing sandbox/lib.sh from
-    ~/.config/research-harness/sandbox/lib.sh."""
+    """Installed-copy fallback, missing-lib.sh refusal, slashless invocation, and unrelated CWD
+    `./lib.sh` rejection for both sandbox/agentbox and sandbox/claudex, plus env preservation when
+    sourcing sandbox/lib.sh."""
     lib_source = REPO / "sandbox" / "lib.sh"
     extra_caller = {"msg": "caller", "arg": "caller", "host": "caller", "owner": "caller"}
 
@@ -3156,6 +3156,298 @@ def lib_sh_cases(check: Check, root: pathlib.Path) -> None:
         },
         f"installed claudex with lib.sh in sandbox dir runs claude and preserves CLAUDEX_CALLER env: "
         f"{p.returncode}, {p.stderr!r}",
+    )
+
+    lib_sh_slashless_cases(check, root / "slashless", extra_caller)
+    lib_sh_unrelated_cwd_cases(check, root / "unrelated-cwd", extra_caller)
+    lib_sh_guard_cases(check, root / "guard-cwd", extra_caller)
+
+
+def lib_sh_slashless_cases(check: Check, root: pathlib.Path, extra_caller: Mapping[str, str]) -> None:
+    """Slashless invocation (`sh agentbox ...` and `sh claudex ...` from `sandbox/`) finds the
+    sibling `./lib.sh` without an installed `$HOME/.config/research-harness/sandbox/lib.sh` and
+    preserves caller variables."""
+    sandbox_dir = REPO / "sandbox"
+
+    box_help = Box.fresh(root / "agentbox", "slashless-help")
+    p = subprocess.run(
+        ["/bin/sh", "agentbox", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box_help.env(**extra_caller),
+        cwd=sandbox_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and "usage: agentbox " in p.stdout
+        and box_help.argv() is None
+        and not box_help.made(),
+        f"slashless `sh agentbox --help` from sandbox/ sources ./lib.sh without installed lib.sh: "
+        f"{p.returncode}, {p.stdout!r}, {p.stderr!r}",
+    )
+
+    box_run = Box.fresh(root / "agentbox", "slashless-run")
+    p = subprocess.run(
+        ["/bin/sh", "agentbox", "claude", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box_run.env(**extra_caller),
+        cwd=sandbox_dir,
+        timeout=60,
+        check=False,
+    )
+    seen = box_run.environment() if box_run.argv() is not None else {}
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and seen
+        == {
+            **box_run.env(**extra_caller),
+            "AGENTBOX": "1",
+            **box_run.caches(),
+            **box_run.forge(),
+            **box_run.broker(),
+        },
+        f"slashless `sh agentbox claude --help` from sandbox/ preserves CALLER env: "
+        f"{p.returncode}, {p.stderr!r}",
+    )
+
+    cx_run = Claudex.fresh(root / "claudex", "slashless-run")
+    p = subprocess.run(
+        ["/bin/sh", "claudex", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=cx_run.env(**extra_caller),
+        cwd=sandbox_dir,
+        timeout=60,
+        check=False,
+    )
+    seen = cx_run.environment() if cx_run.argv() is not None else {}
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and cx_run.argv() == ["--help"]
+        and seen
+        == {
+            **cx_run.env(**extra_caller),
+            "CLAUDE_CONFIG_DIR": f"{cx_run.home}/.config/claudex",
+        },
+        f"slashless `sh claudex --help` from sandbox/ sources ./lib.sh and preserves CLAUDEX_CALLER: "
+        f"{p.returncode}, {p.stderr!r}",
+    )
+
+
+def lib_sh_unrelated_cwd_cases(check: Check, root: pathlib.Path, extra_caller: Mapping[str, str]) -> None:
+    """When `$0` is slashless (or empty) and `./$0` does not exist in CWD, an unrelated `./lib.sh`
+    in CWD is never sourced: both launchers fall back to installed `lib.sh` or exit 2."""
+    lib_source = REPO / "sandbox" / "lib.sh"
+    agentbox_text = (REPO / "sandbox" / "agentbox").read_text()
+    claudex_text = CLAUDEX.read_text()
+
+    cwd_dir = root / "cwd"
+    cwd_dir.mkdir(parents=True)
+    poison_marker = cwd_dir / "poison-sourced"
+    (cwd_dir / "lib.sh").write_text(
+        "#!/bin/sh\n"
+        "printf 'sourced\\n' > ./poison-sourced\n"
+        'refuse_as() { printf \'%s: %s\\n\' "$1" "$2" >&2; exit 2; }\n'
+        "resolve() { printf '/bin/true\\n'; }\n"
+        "absolute() { :; }\n"
+        "reject_settings() { :; }\n"
+    )
+
+    for arg0 in ("agentbox", ""):
+        box = Box.fresh(root / "agentbox", f"no-installed-{arg0 or 'empty'}")
+        p = subprocess.run(
+            ["/bin/sh", "-c", agentbox_text, arg0, "--help"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=box.env(**extra_caller),
+            cwd=cwd_dir,
+            timeout=60,
+            check=False,
+        )
+        check(
+            p.returncode == REFUSED
+            and p.stdout == ""
+            and p.stderr.startswith("agentbox: ")
+            and p.stderr.count("\n") == 1
+            and "lib.sh" in p.stderr
+            and not poison_marker.exists(),
+            f"agentbox with slashless $0={arg0!r} and no ./$0 refuses instead of sourcing CWD ./lib.sh: "
+            f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+        )
+
+    box_fallback = Box.fresh(root / "agentbox", "fallback")
+    if lib_source.is_file():
+        (box_fallback.home / DIRECTORY / "lib.sh").write_bytes(lib_source.read_bytes())
+    p = subprocess.run(
+        ["/bin/sh", "-c", agentbox_text, "sh", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box_fallback.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and "usage: agentbox " in p.stdout
+        and not poison_marker.exists(),
+        f"agentbox with slashless $0='sh' and no ./sh falls back to installed lib.sh, not CWD ./lib.sh: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
+
+    cx_missing = Claudex.fresh(root / "claudex", "no-installed")
+    p = subprocess.run(
+        ["/bin/sh", "-c", claudex_text, "claudex", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=cx_missing.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == REFUSED
+        and cx_missing.argv() is None
+        and p.stdout == ""
+        and p.stderr.startswith("claudex: ")
+        and p.stderr.count("\n") == 1
+        and "lib.sh" in p.stderr
+        and not poison_marker.exists(),
+        f"claudex with slashless $0='claudex' and no ./claudex refuses instead of sourcing CWD ./lib.sh: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
+
+    cx_fallback = Claudex.fresh(root / "claudex", "fallback")
+    (cx_fallback.home / DIRECTORY).mkdir(parents=True)
+    if lib_source.is_file():
+        (cx_fallback.home / DIRECTORY / "lib.sh").write_bytes(lib_source.read_bytes())
+    p = subprocess.run(
+        ["/bin/sh", "-c", claudex_text, "claudex", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=cx_fallback.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and cx_fallback.argv() == ["--help"]
+        and not poison_marker.exists(),
+        f"claudex with slashless $0='claudex' and no ./claudex falls back to installed lib.sh: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
+
+
+def lib_sh_guard_cases(check: Check, root: pathlib.Path, extra_caller: Mapping[str, str]) -> None:
+    """Relative `$0` containing `/` (`sub/agentbox`, `sub/claudex`) does not fall through to CWD
+    `./lib.sh`, and a directory `./$0/lib.sh` is never sourced on slashless `$0`."""
+    poison = (
+        "#!/bin/sh\n"
+        "printf 'sourced\\n' > ./poison-sourced\n"
+        'refuse_as() { printf \'%s: %s\\n\' "$1" "$2" >&2; exit 2; }\n'
+        "resolve() { printf '/bin/true\\n'; }\n"
+        "absolute() { :; }\n"
+        "reject_settings() { :; }\n"
+    )
+    cwd_dir = root / "cwd"
+    sub_dir = cwd_dir / "sub"
+    sub_dir.mkdir(parents=True)
+    poison_marker = cwd_dir / "poison-sourced"
+    (cwd_dir / "lib.sh").write_text(poison)
+    (sub_dir / "agentbox").write_bytes((REPO / "sandbox" / "agentbox").read_bytes())
+    (sub_dir / "claudex").write_bytes(CLAUDEX.read_bytes())
+    for name in ("agentbox", "claudex"):
+        (cwd_dir / name).mkdir()
+        (cwd_dir / name / "lib.sh").write_text(poison)
+
+    box_sub = Box.fresh(root / "agentbox", "relative-sub")
+    p = subprocess.run(
+        ["/bin/sh", "sub/agentbox", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box_sub.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == REFUSED and "lib.sh" in p.stderr and not poison_marker.exists(),
+        f"relative `sh sub/agentbox --help` does not source CWD ./lib.sh: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
+
+    cx_sub = Claudex.fresh(root / "claudex", "relative-sub")
+    p = subprocess.run(
+        ["/bin/sh", "sub/claudex", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=cx_sub.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == REFUSED
+        and cx_sub.argv() is None
+        and "lib.sh" in p.stderr
+        and not poison_marker.exists(),
+        f"relative `sh sub/claudex --help` does not source CWD ./lib.sh: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
+
+    box_dir = Box.fresh(root / "agentbox", "dir-named-arg0")
+    p = subprocess.run(
+        ["/bin/sh", "-c", (REPO / "sandbox" / "agentbox").read_text(), "agentbox", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box_dir.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == REFUSED and "lib.sh" in p.stderr and not poison_marker.exists(),
+        f"slashless $0='agentbox' does not source ./agentbox/lib.sh directory: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
+
+    cx_dir = Claudex.fresh(root / "claudex", "dir-named-arg0")
+    p = subprocess.run(
+        ["/bin/sh", "-c", CLAUDEX.read_text(), "claudex", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=cx_dir.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == REFUSED
+        and cx_dir.argv() is None
+        and "lib.sh" in p.stderr
+        and not poison_marker.exists(),
+        f"slashless $0='claudex' does not source ./claudex/lib.sh directory: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
     )
 
 

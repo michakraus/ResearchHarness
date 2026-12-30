@@ -1,9 +1,10 @@
 - **Extract shared launcher shell helpers into `sandbox/lib.sh`.** `sandbox/agentbox` and
   `sandbox/claudex` now share `refuse_as`, `resolve`, `absolute`, and `reject_settings` from
-  `sandbox/lib.sh` instead of duplicating `resolve()` and option/path checks, sourcing
-  `${0%/*}/lib.sh` first with fallback to `~/.config/research-harness/sandbox/lib.sh` and exiting 2
-  with a diagnostic on stderr when neither exists, without assigning any top-level shell variable
-  outside subshells. `lib/harness/sandbox.py` `plan_files()` installs `sandbox/lib.sh` at
+  `sandbox/lib.sh` instead of duplicating `resolve()` and option/path checks, sourcing the sibling
+  `lib.sh` first (`${0%/*}/lib.sh`, or `./lib.sh` on slashless invocation when `./$0` exists) with
+  fallback to `~/.config/research-harness/sandbox/lib.sh` and exiting 2 with a diagnostic on stderr
+  when neither exists, without assigning any top-level shell variable outside subshells.
+  `lib/harness/sandbox.py` `plan_files()` installs `sandbox/lib.sh` at
   `~/.config/research-harness/sandbox/lib.sh` whenever any frontend is chosen.
 - **Unify hostname, port, owner, and store-line validation across `network`, `forge`, and
   `agentbox`.** `lib/harness/network.py` defines `LOWER_LABEL` and `LOWER_HOST` (forbidding

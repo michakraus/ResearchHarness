@@ -156,9 +156,12 @@
 # keeps only the last --settings, so the caller's would turn its own sandbox on again. A refused
 # run makes no directory. Otherwise srt's exit status is the script's.
 
-if [ -f "${0%/*}/lib.sh" ] && [ -r "${0%/*}/lib.sh" ]; then
+if [ "${0%/*}" != "$0" ] && [ -f "${0%/*}/lib.sh" ] && [ -r "${0%/*}/lib.sh" ]; then
     # shellcheck source=sandbox/lib.sh
     . "${0%/*}/lib.sh"
+elif [ "${0%/*}" = "$0" ] && [ -f "./$0" ] && [ -f ./lib.sh ] && [ -r ./lib.sh ]; then
+    # shellcheck source=sandbox/lib.sh
+    . ./lib.sh
 elif [ -f "$HOME/.config/research-harness/sandbox/lib.sh" ] &&
     [ -r "$HOME/.config/research-harness/sandbox/lib.sh" ]; then
     # shellcheck source=sandbox/lib.sh
