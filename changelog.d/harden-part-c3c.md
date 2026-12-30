@@ -11,10 +11,11 @@
   `cast("Any", ...)`. `lib/harness/install_cases.py`'s `setup_guard_cases()` now loads
   `layer_cases`, `install_cases`, and `omp_cases` from `tests/adapters/{claude,opencode,omp}.py` via
   `importlib.util.spec_from_file_location` cached under `harness_test_adapters_<name>`,
-  `tests/harness/testrun.py` updates `_scratch_overlap_cases` and adapter-location scratch cases to
-  use a synthetic inline adapter instead of assuming `adapters/opencode/adapter.py` defines inline
-  `selftest()`, and `docs/src/components/adapters.md` reflects that all four adapters keep their
-  test cases in `tests/adapters/<frontend>.py`. `pyproject.toml` narrows
+  `tests/harness/testrun.py` updates `_scratch_overlap_cases` to use a synthetic inline adapter
+  and updates `_scratch_adapter_location_cases` and `_scratch_adapter_edge_cases` to match
+  `adapters/opencode/adapter.py` no longer defining inline `selftest()`, and
+  `docs/src/components/adapters.md` and `docs/src/harness-command.md` reflect that adapters keep
+  their test cases in `tests/adapters/<frontend>.py`. `pyproject.toml` narrows
   `"adapters/*/adapter.py"` in `[tool.ruff.lint.per-file-ignores]` to
   `"adapters/{antigravity,omp,opencode}/adapter.py" = ["PLR2004"]` and shrinks
   `extend-per-file-ignores` for `adapters/claude/adapter.py` (20 -> 9),
