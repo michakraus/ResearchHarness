@@ -1107,9 +1107,10 @@ modules have only test cases.
 The entry point is `bin/harness`. The code is the Python package `lib/harness/`, which uses the
 standard library and one package of the environment, PyYAML, with which `harness wiki-lint` reads
 a frontmatter. Each module that owns a subcommand has a function `register`, which adds its
-subcommand to the argument parser. Most modules also have a function `selftest`, which runs
-their own test cases. `harness test` runs every `selftest`, the groups of the hook probe
-`hooks/probe.py` and the contract sweep, each as a part in a process of its own. Three
+subcommand to the argument parser. Each tested module has a function `selftest`, either inline or
+in `tests/harness/<name>.py`, which runs its test cases. `harness test` runs every `selftest`,
+the groups of the hook probe `hooks/probe.py` and the contract sweep, each as a part in a process
+of its own. Three
 subcommands live in the adapters: `settings` and `trust` in `adapters/claude/adapter.py`, and
 `permissions` in `adapters/opencode/adapter.py`.
 [The adapters](components/adapters.md) describes them.
