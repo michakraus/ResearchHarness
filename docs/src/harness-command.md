@@ -1404,15 +1404,14 @@ dependents (`census`).
 A session cannot write `.git/config`. So a run that cannot set `core.hooksPath` prints the command
 for each repository, and exits with status 2. The module also gives `research_root`,
 `repositories` and `git` to other modules. Its cases in `tests/harness/githooks.py` run
-`githooks_cases.py`.
-The sweep runs the dry runs and the `--apply` of its subcommands.
+`githooks_cases.py`. The sweep runs the dry runs and the `--apply` of its subcommands.
 [Git hooks and workflows](components/githooks.md) describes the copied files.
 
 ### `githooks_cases.py`
 
-The test cases of the dependents workflow and of `harness workflows`, which `tests/harness/githooks.py`
-runs. It has no subcommand and no `selftest` of its own. The cases of the two
-subcommands and of `verify-workflows.jl` build fixture research roots below a temporary
+The test cases of the dependents workflow and of `harness workflows`, which
+`tests/harness/githooks.py` runs. It has no subcommand and no `selftest` of its own. The cases of
+the two subcommands and of `verify-workflows.jl` build fixture research roots below a temporary
 directory. Each root has git repositories under `Packages/` and `Experiments/`, and the case
 writes its own profile.
 
@@ -1633,11 +1632,10 @@ code file's path that is not a regular file or a link, such as a directory or a 
 installs.
 
 Its cases in `tests/harness/dotfiles_kit.py` run it on a scratch kit with its own `kit.toml`: the
-dry run's list, `--apply` and
-the dry run after it, a seed file that exists, each refusal of `DEST`, each directory that links
-out of `DEST`, and each malformed `kit.toml`. Then it runs the command on an empty directory and
-checks that the list holds every file of the harness's `kit.toml`. The sweep runs the dry run on
-an empty fixture directory.
+dry run's list, `--apply` and the dry run after it, a seed file that exists, each refusal of
+`DEST`, each directory that links out of `DEST`, and each malformed `kit.toml`. Then they run the
+command on an empty directory and check that the list holds every file of the harness's `kit.toml`.
+The sweep runs the dry run on an empty fixture directory.
 
 ### `protection.py`
 
@@ -2137,16 +2135,15 @@ It does not run `format`, `ci-protection`, `skill-triggers`, `doctor`, `test` or
 
 The Python 3.0 syntax subset checker (`outside_syntax`) for `bin/harness` and
 `githooks/pre-commit-wiki`. The module has no subcommand; its cases live in
-`tests/harness/environment.py`. Its cases run
-`bin/harness` as a child process under a scratch `HOME`, with a fake `uv` that logs its arguments
-and makes the environment with `python -m venv`: a session with no environment, the marker, the
-first sync and a second run, the Python that uv is asked for, the restart with its arguments onto
-a working environment, in a session too, each refusal of the start, a failed sync that removes
-the environment that it made and keeps a directory that was there, and a restart that lands on
-another interpreter, which exits with status 2 instead of a loop. In the process of the cases,
-they check the marker that a start exports to its children. They also run the script, under a
-scratch `HOME`, on an interpreter that reports 3.13, and check that the script uses only a closed
-set of forms, each of which Python 3.0 reads.
+`tests/harness/environment.py`. They run `bin/harness` as a child process under a scratch `HOME`,
+with a fake `uv` that logs its arguments and makes the environment with `python -m venv`: a session
+with no environment, the marker, the first sync and a second run, the Python that uv is asked for,
+the restart with its arguments onto a working environment, in a session too, each refusal of the
+start, a failed sync that removes the environment that it made and keeps a directory that was
+there, and a restart that lands on another interpreter, which exits with status 2 instead of a loop.
+In the process of the cases, they check the marker that a start exports to its children. They also
+run the script, under a scratch `HOME`, on an interpreter that reports 3.13, and check that the
+script uses only a closed set of forms, each of which Python 3.0 reads.
 
 The cases of the Linux download set the platform and the release URL through
 `RESEARCH_HARNESS_TEST_PLATFORM` and `RESEARCH_HARNESS_TEST_UV_URL`, which only they set, and
