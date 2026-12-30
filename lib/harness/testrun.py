@@ -166,13 +166,13 @@ class _Subparsers(Protocol):
 
 
 def _validated_doctor_tests(module: types.ModuleType, path: pathlib.Path) -> types.ModuleType:
-    """Validate that `module`, loaded from `path`, exposes non-empty `GROUPS` and callable `selftest`."""
+    """Validate that `module`, loaded from `path`, exposes callable `GROUPS` entries and `selftest`."""
     raw_groups: object = getattr(module, "GROUPS", None)
     if not isinstance(raw_groups, Mapping):
-        raise HarnessError(f"{path}: defines no non-empty GROUPS mapping")
+        raise HarnessError(f"{path}: defines no non-empty GROUPS mapping of callables")
     groups = cast("Mapping[object, object]", raw_groups)
-    if not groups or not all(isinstance(k, str) and k for k in groups):
-        raise HarnessError(f"{path}: defines no non-empty GROUPS mapping")
+    if not groups or not all(isinstance(k, str) and k and callable(v) for k, v in groups.items()):
+        raise HarnessError(f"{path}: defines no non-empty GROUPS mapping of callables")
     fn: object = getattr(module, "selftest", None)
     if not callable(fn):
         raise HarnessError(f"{path}: defines no callable selftest")
@@ -1594,7 +1594,8 @@ def _scratch_doctor_external_cases(check: _Case, root: pathlib.Path) -> None:
     except KeyError:
         unknown_group_ok = True
     check(
-        "doctor:sample resolves and runs from scratch tests/harness/doctor.py and unknown group raises KeyError",
+        "doctor:sample resolves and runs from scratch tests/harness/doctor.py and unknown group "
+        "raises KeyError",
         ok="doctor:sample" in parts([], root=root)
         and selftest_of("doctor:sample", [], root=root)() == (8, 0)
         and _part_selftest("doctor:sample", cli.modules, root=root)() == (8, 0)
@@ -1604,6 +1605,29 @@ def _scratch_doctor_external_cases(check: _Case, root: pathlib.Path) -> None:
     for label, body, needle in (
         ("missing GROUPS", "def selftest(groups):\n    return 1, 0\n", "GROUPS"),
         ("empty GROUPS", "GROUPS = {}\ndef selftest(groups):\n    return 1, 0\n", "GROUPS"),
+        (
+            "non-mapping GROUPS",
+            "GROUPS = [('a', lambda check, root: None)]\ndef selftest(groups):\n    return 1, 0\n",
+            "GROUPS",
+        ),
+        (
+            "empty group key",
+            "GROUPS = {'a': lambda check, root: None, '': lambda check, root: None}\n"
+            "def selftest(groups):\n    return 1, 0\n",
+            "GROUPS",
+        ),
+        (
+            "non-string group key",
+            "GROUPS = {'a': lambda check, root: None, 1: lambda check, root: None}\n"
+            "def selftest(groups):\n    return 1, 0\n",
+            "GROUPS",
+        ),
+        (
+            "non-callable group",
+            "GROUPS = {'a': lambda check, root: None, 'b': 'not-callable'}\n"
+            "def selftest(groups):\n    return 1, 0\n",
+            "GROUPS",
+        ),
         ("missing selftest", "GROUPS = {'a': lambda check, root: None}\n", "selftest"),
     ):
         bad_root = root / f"doctor-{label.replace(' ', '-')}"
