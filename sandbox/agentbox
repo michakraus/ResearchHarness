@@ -87,20 +87,22 @@
 # The forges: the script exports GIT_TERMINAL_PROMPT=0, so that git fails at once where no
 # credential helper answers, and removes the caller's GITLAB_ACCESS_TOKEN and OAUTH_TOKEN, which
 # glab would read as a token. When the token store ~/.config/research-harness/forge holds exactly
-# one host directory other than github.com, holding exactly one store file, whose first line is
-# https://<user>:<token>@<host>, <host> the directory's name and <user> and <token> not empty and
-# free of % and white space, it exports GITLAB_HOST as <host> and GITLAB_TOKEN as <token>; glab
-# sends that token only to that host.
+# one host directory other than github.com, whose name is a host name in lower case, holding
+# exactly one store file whose name before .store is an owner's name and whose first line holds no
+# NUL byte and is https://<user>:<token>@<host>, <host> the directory's name, <user> not empty and
+# free of :, /, @, % and white space, and <token> not empty and of letters, digits, _, . and -
+# only, it exports GITLAB_HOST as <host> and GITLAB_TOKEN as <token>; glab sends that token only
+# to that host.
 # Otherwise it removes the caller's GITLAB_TOKEN, writes one line on stderr that names the store,
 # and starts the program all the same.
 #
 # The git headers: the script removes the caller's GIT_CONFIG_COUNT and AGENTBOX_GITHUB_TOKENS,
 # always. It reads these entries of the token store, and no others: (a) each entry at the top of
 # the store, hidden ones included, that is a directory or a link to one; one whose name is a host
-# name in lower case (labels of a-z, 0-9 and -, each starting with a letter or a digit, joined by
-# dots) is a host directory, and a directory whose name is no host name in lower case gets one
-# line on stderr that names it; (b) in each host directory, each entry whose name ends in .store,
-# hidden ones included: the store files. A file, a FIFO or a dangling link at the top of the
+# name in lower case (labels of a-z, 0-9 and -, each starting and ending with a letter or a digit,
+# joined by dots) is a host directory, and a directory whose name is no host name in lower case
+# gets one line on stderr that names it; (b) in each host directory, each entry whose name ends in
+# .store, hidden ones included: the store files. A file, a FIFO or a dangling link at the top of the
 # store, an entry of a host directory whose name does not end in .store, and the entries of a
 # directory in a host directory are not read and get no line. It reads the host directories in
 # name order, and in each the store files other than default.store in name order, then
@@ -145,14 +147,30 @@
 # AGENTBOX_SETTINGS, GIT_TERMINAL_PROMPT, GITLAB_HOST, GITLAB_TOKEN, GIT_CONFIG_COUNT,
 # GIT_CONFIG_KEY_<i>, GIT_CONFIG_VALUE_<i>, AGENTBOX_GITHUB_TOKENS and the variables of the key
 # list, AGENTBOX_KEY_<NAME>, except for the OpenCode directory check above. GITLAB_ACCESS_TOKEN
-# and OAUTH_TOKEN are removed. It exits 2 with one line on stderr, and
-# starts nothing, when no frontend or an unknown one is named, when AGENTBOX is set, when srt or a
-# settings file is missing, when the program is not on the PATH without the cmux shims, when what
-# `command -v` gives does not start with / (a function that /bin/sh imports, or, where /bin/sh is
-# dash, a program in a relative PATH entry), when mktemp cannot make the run directory, and when
-# claude gets a --settings of the caller's: Claude Code keeps only the last --settings, so the
-# caller's would turn its own sandbox on again. A refused run makes no directory. Otherwise srt's
-# exit status is the script's.
+# and OAUTH_TOKEN are removed. It exits 2 with one line on stderr, and starts nothing, when the
+# shared helper library lib.sh is missing, when no frontend or an unknown one is named, when
+# AGENTBOX is set, when srt or a settings file is missing, when the program is not on the PATH
+# without the cmux shims, when what `command -v` gives does not start with / (a function that
+# /bin/sh imports, or, where /bin/sh is dash, a program in a relative PATH entry), when mktemp
+# cannot make the run directory, and when claude gets a --settings of the caller's: Claude Code
+# keeps only the last --settings, so the caller's would turn its own sandbox on again. A refused
+# run makes no directory. Otherwise srt's exit status is the script's.
+
+if [ "${0%/*}" != "$0" ] && [ -f "${0%/*}/lib.sh" ] && [ -r "${0%/*}/lib.sh" ]; then
+    # shellcheck source=sandbox/lib.sh
+    . "${0%/*}/lib.sh"
+elif [ "${0%/*}" = "$0" ] && [ -f "./$0" ] && [ -f ./lib.sh ] && [ -r ./lib.sh ]; then
+    # shellcheck source=sandbox/lib.sh
+    . ./lib.sh
+elif [ -f "$HOME/.config/research-harness/sandbox/lib.sh" ] &&
+    [ -r "$HOME/.config/research-harness/sandbox/lib.sh" ]; then
+    # shellcheck source=sandbox/lib.sh
+    . "$HOME/.config/research-harness/sandbox/lib.sh"
+else
+    printf 'agentbox: %s is not a readable file; run harness install --apply\n' \
+        "$HOME/.config/research-harness/sandbox/lib.sh" >&2
+    exit 2
+fi
 
 usage() {
     cat <<'EOF'
@@ -165,37 +183,7 @@ omp and agy. The arguments after <frontend> go to the frontend.
 EOF
 }
 
-refuse() {
-    printf 'agentbox: %s\n' "$1" >&2
-    exit 2
-}
-
-# resolve <program>: print what `command -v <program>` gives on the caller's PATH without the
-# entries that match */cmux-cli-shims/* or */cmux-cli-shims. Run it in a command substitution: it
-# assigns PATH and its own variables, which then stay in the subshell.
-resolve() {
-    found=
-    rest=$PATH:
-    while [ -n "$rest" ]; do
-        entry=${rest%%:*}
-        rest=${rest#*:}
-        case $entry in
-        */cmux-cli-shims/* | */cmux-cli-shims) ;;
-        *) found=$found:$entry ;;
-        esac
-    done
-    PATH=${found#:}
-    command -v "$1"
-}
-
-# absolute <program> <path>: refuse unless <path>, what resolve gives for <program>, is absolute.
-absolute() {
-    case $2 in
-    /*) ;;
-    "") refuse "no program $1 on the PATH without the cmux-cli-shims entries" ;;
-    *) refuse "$1 is $2 on the PATH, not an absolute path: a function, an alias or a relative PATH entry" ;;
-    esac
-}
+refuse() { refuse_as agentbox "$1"; }
 
 # check <policy name> <program> <args...>: refuse what agentbox cannot run safely.
 check() {
@@ -214,14 +202,9 @@ check() {
     absolute "$2" "$(resolve "$2")"
     if [ "$2" = claude ]; then
         shift 2
-        while [ "$#" -gt 0 ]; do
-            case $1 in
-            --settings | --settings=*)
-                refuse "claude takes no --settings here: Claude Code keeps only the last one, and agentbox passes its own, which turns Claude Code's sandbox off"
-                ;;
-            esac
-            shift
-        done
+        reject_settings \
+            "claude takes no --settings here: Claude Code keeps only the last one, and agentbox passes its own, which turns Claude Code's sandbox off" \
+            "$@"
     fi
 }
 
@@ -323,14 +306,68 @@ broker() {
     export AGENTBOX_BROKER AGENTBOX_BROKER_TOKEN AGENTBOX_SETTINGS
 }
 
+# valid_host <name>: succeed when <name> is a host name in lower case (labels of a-z, 0-9 and -,
+# each starting and ending with a letter or a digit, joined by dots). Caller sets LC_ALL=C.
+valid_host() {
+    case $1 in
+    "" | *[!a-z0-9.-]* | [.-]* | *[-.] | *..* | *.-* | *-.*) return 1 ;;
+    *) return 0 ;;
+    esac
+}
+
+# valid_owner <name>: succeed when <name> is an owner name (letters, digits and -, starting with a
+# letter or a digit). Caller sets LC_ALL=C.
+valid_owner() {
+    case $1 in
+    "" | *[!A-Za-z0-9-]* | -*) return 1 ;;
+    *) return 0 ;;
+    esac
+}
+
+# store_line <file> <host>: read the first line of regular file <file> and, where it holds no NUL
+# byte and is https://<user>:<token>@<host> with <user> non-empty and free of :, /, @, % and white
+# space and <token> non-empty and of [A-Za-z0-9_.-] only, leave user and token set and return 0;
+# otherwise unset them and return 1. Unsets its variables first so none of them stays exported from
+# the caller to sed, tr, wc or base64. Caller sets LC_ALL=C and runs inside a subshell.
+store_line() {
+    unset line rest user token
+    case $(sed -n 1p "$1" 2>/dev/null | tr -cd '\000' | wc -c) in
+    *[1-9]*) return 1 ;;
+    esac
+    line=$(sed -n 1p "$1" 2>/dev/null)
+    rest=${line#https://}
+    user=${rest%%:*}
+    token=${rest#*:}
+    token=${token%%@*}
+    case $user in
+    "" | *[:/@%]* | *[[:space:]]*)
+        unset line rest user token
+        return 1
+        ;;
+    esac
+    case $token in
+    "" | *[!A-Za-z0-9_.-]*)
+        unset line rest user token
+        return 1
+        ;;
+    esac
+    if [ "$line" != "https://$user:$token@$2" ]; then
+        unset line rest user token
+        return 1
+    fi
+    return 0
+}
+
 # gitlab: print "<host> <token>" of the one store file in the token store's one host directory
-# other than github.com, or nothing where there is no such directory, more than one, such a
-# directory holds no store file or more than one, or the file's first line is not
-# https://<user>:<token>@<host> with <host> the directory's name and <user> and <token> not empty
-# and free of % and white space: git would decode a %, and glab would not. sed's own error on a
-# file that it cannot read goes nowhere, so that stderr holds the one line of forge. Run it in a
+# other than github.com, or nothing where there is no such directory, more than one, the directory
+# name is no lower-case host name, such a directory holds no store file or more than one, the file
+# name before .store is no owner name, or the file's first line holds a NUL byte or is not
+# https://<user>:<token>@<host> with <host> the directory's name, <user> not empty and free of
+# :, /, @, % and white space, and <token> not empty and of [A-Za-z0-9_.-] only. sed's own error on
+# a file that it cannot read goes nowhere, so that stderr holds the one line of forge. Run it in a
 # command substitution: it assigns its own variables, which then stay in the subshell.
 gitlab() {
+    LC_ALL=C
     found=
     for dir in "$HOME/.config/research-harness/forge"/*/; do
         case $dir in
@@ -341,6 +378,9 @@ gitlab() {
         found=$dir
     done
     [ -n "$found" ] || return 0
+    host=${found%/}
+    host=${host##*/}
+    valid_host "$host" || return 0
     file=
     for entry in "$found"*.store; do
         [ -f "$entry" ] || continue
@@ -348,12 +388,11 @@ gitlab() {
         file=$entry
     done
     [ -n "$file" ] || return 0
-    host=${found%/}
-    host=${host##*/}
-    line=$(sed -n '1s|^https://[^:/@%[:space:]][^:/@%[:space:]]*:\([^:/@%[:space:]][^:/@%[:space:]]*\)@\([^/@[:space:]]*\)$|\2 \1|p' "$file" 2>/dev/null)
-    case $line in
-    "$host "?*) printf '%s\n' "$line" ;;
-    esac
+    owner=${file##*/}
+    owner=${owner%.store}
+    valid_owner "$owner" || return 0
+    store_line "$file" "$host" || return 0
+    printf '%s %s\n' "$host" "$token"
 }
 
 # take <file> <host>: print the words of headers for the store file <file> of the host directory
@@ -363,12 +402,12 @@ gitlab() {
 # entry. The header comment of this script, under "The git headers", lists the whole domain of
 # entries that the script reads. A <file> that does not exist and is no symbolic link, an
 # unmatched glob or a missing default.store, gets no line; a directory, a FIFO or a dangling link
-# gets its line and is not read. A first line with a NUL byte counts as empty, since a command
-# substitution drops the byte. sed's own error on a file that it cannot read goes nowhere. It
-# unsets its variables first, so that none of them is exported from the caller to its programs.
-# Call it from headers only: its variables then stay in that subshell.
+# gets its line and is not read. A first line with a NUL byte is refused before it is read, since
+# a command substitution drops the byte. sed's own error on a file that it cannot read goes
+# nowhere. It unsets its variables first, so that none of them is exported from the caller to its
+# programs. Call it from headers only: its variables then stay in that subshell.
 take() {
-    unset name line rest user token key github b
+    unset name key github b
     if [ ! -f "$1" ]; then
         if [ -e "$1" ] || [ -L "$1" ]; then
             printf 'agentbox: git gets no header from %s: it is no regular file\n' "$1" >&2
@@ -377,27 +416,11 @@ take() {
     fi
     name=${1##*/}
     name=${name%.store}
-    case $(sed -n 1p "$1" 2>/dev/null | tr -cd '\000' | wc -c) in
-    *[1-9]*) line= ;;
-    *) line=$(sed -n 1p "$1" 2>/dev/null) ;;
-    esac
-    rest=${line#https://}
-    user=${rest%%:*}
-    token=${rest#*:}
-    token=${token%%@*}
-    case $name in
-    "" | *[!A-Za-z0-9-]* | -*)
+    if ! valid_owner "$name"; then
         printf 'agentbox: git gets no header from %s: its name is no owner name before .store\n' "$1" >&2
         return 0
-        ;;
-    esac
-    case $user in
-    "" | *[:/@%]* | *[[:space:]]*) user= ;;
-    esac
-    case $token in
-    "" | *[!A-Za-z0-9_.-]*) token= ;;
-    esac
-    if [ "$line" != "https://$user:$token@$2" ] || [ -z "$user" ] || [ -z "$token" ]; then
+    fi
+    if ! store_line "$1" "$2"; then
         printf 'agentbox: git gets no header from %s: its first line is not https://<user>:<token>@%s with a token of letters, digits, _, . and -\n' \
             "$1" "$2" >&2
         return 0
@@ -445,12 +468,10 @@ headers() {
         [ -d "$dir" ] || continue
         host=${dir%/}
         host=${host##*/}
-        case $host in
-        "" | *[!a-z0-9.-]* | [.-]* | *. | *..* | *.-*)
+        if ! valid_host "$host"; then
             printf 'agentbox: git gets no header from %s: its name is no host name in lower case\n' "${dir%/}" >&2
             continue
-            ;;
-        esac
+        fi
         for file in "$dir".store "$dir".*.store "$dir"*.store; do
             [ "$file" = "${dir}default.store" ] || take "$file" "$host"
         done

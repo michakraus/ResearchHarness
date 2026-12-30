@@ -57,7 +57,7 @@ ignore = ["S603", "TRY003"]
 [tool.ruff.lint.per-file-ignores]
 "bin/harness" = ["UP"]
 "githooks/pre-commit-wiki" = ["UP", "RUF005"]
-"lib/harness/{docs,doctor,install_cases,network,profile,repos,skill_triggers,sweep}.py" = [
+"lib/harness/{docs,doctor,install_cases,profile,repos,skill_triggers,sweep}.py" = [
     "B023",
     "PLR2004",
 ]

@@ -30,6 +30,8 @@ from harness.sandbox import (
     DIRECTORY,
     FORGE_VARIABLES,
     INNER_OFF_NAME,
+    LAUNCHER_LIB,
+    LAUNCHER_LIB_NAME,
     LAUNCHER_MODE,
     LAUNCHER_PATH,
     OPENCODE_DIR_NAME,
@@ -267,6 +269,7 @@ def selftest() -> tuple[int, int]:
         plan_network_cases(check, root / "plan")
         omp_policy_cases(check, root)
         plan_wrapper_cases(check, root / "wrapper")
+        plan_lib_cases(check, root / "plan-lib")
         forge_mask_cases(check, root / "mask")
         mask_cover_cases(check, root / "mask-cover")
         provider_key_cases(check, root / "provider-keys")
@@ -999,6 +1002,38 @@ def plan_wrapper_cases(check: Check, root: pathlib.Path) -> None:
         f"as the last files: {shown(planned)}",
     )
     check(none == [], f"on darwin, with no frontend chosen, plan_files plans nothing: {shown(none)}")
+
+
+def plan_lib_cases(check: Check, root: pathlib.Path) -> None:
+    """`plan_files` plans sandbox/lib.sh at ~/.config/research-harness/sandbox/lib.sh, mode None,
+    whenever any frontend is chosen, on Linux and on macOS, and never when no frontend is chosen;
+    and sandbox/lib.sh begins with `#!/bin/sh`."""
+    check(
+        LAUNCHER_LIB.is_file() and LAUNCHER_LIB.read_bytes().startswith(b"#!/bin/sh\n"),
+        f"sandbox/lib.sh exists and starts with #!/bin/sh: {LAUNCHER_LIB.is_file()}",
+    )
+    profile = profile_module.load(profile_module.DUMMY)
+    home = pathlib.Path("/h")
+    root.mkdir()
+    overlay = root / "network.toml"
+    expected_bytes = LAUNCHER_LIB.read_bytes() if LAUNCHER_LIB.is_file() else None
+    want = (home / DIRECTORY / LAUNCHER_LIB_NAME, expected_bytes, None, f"~/{DIRECTORY}/{LAUNCHER_LIB_NAME}")
+    for platform in ("linux", "darwin"):
+        with mock.patch("sys.platform", platform):
+            for frontend in frontends.FRONTENDS:
+                planned = plan_files(profile, overlay, (frontend,), home, None)
+                found = [entry for entry in planned if entry[0] == home / DIRECTORY / LAUNCHER_LIB_NAME]
+                check(
+                    expected_bytes is not None and found == [want],
+                    f"on {platform}, with ({frontend!r},) chosen, plan_files plans sandbox/lib.sh at "
+                    f"~/{DIRECTORY}/{LAUNCHER_LIB_NAME} with mode None: "
+                    f"{[(str(d), m, lbl) for d, _, m, lbl in found]}",
+                )
+            none = plan_files(profile, overlay, (), home, None)
+            check(
+                not [entry for entry in none if entry[0].name == LAUNCHER_LIB_NAME],
+                f"on {platform}, with no frontend chosen, plan_files plans no lib.sh: {none}",
+            )
 
 
 def omp_policy_cases(check: Check, root: pathlib.Path) -> None:
@@ -2257,7 +2292,16 @@ DEFAULT_STORE = forge_module.DEFAULT + forge_module.SUFFIX
 # letter first; no two are one name in another case, which a file system without case would merge.
 ORDER_NAMES = ("c", "B", "a", "D", "Z-1", "0")
 # Host directories whose names are no host name in lower case.
-BAD_HOSTS = ("GitHub.com", "-gh.example", "a..example", "example.", "a.-example", "a_b.example")
+BAD_HOSTS = (
+    "GitHub.com",
+    "-gh.example",
+    "a..example",
+    "example.",
+    "a.-example",
+    "a_b.example",
+    "foo-.example",
+    "example-",
+)
 # Hidden host directories, which a glob of * does not list: two with a store file, one empty.
 HIDDEN_HOSTS = (".hidden.example", "..odd", ".-x")
 # The length in bytes of the <user>:<token> of the long credential of `limit_cases`: its base64 is
@@ -2917,6 +2961,7 @@ def agentbox_cases(check: Check, root: pathlib.Path) -> None:
         )
 
     resolution_cases(check, root / "resolution")
+    lib_sh_cases(check, root / "lib-sh")
     cache_cases(check, root / "caches")
     forge_cases(check, root / "forge")
     relay_cases(check, root / "relay")
@@ -2984,6 +3029,426 @@ def shell_finds(name: str, env: dict[str, str], cwd: pathlib.Path) -> str:
         timeout=60,
         check=False,
     ).stdout.strip()
+
+
+def lib_sh_cases(check: Check, root: pathlib.Path) -> None:
+    """Installed-copy fallback, missing-lib.sh refusal, slashless invocation, and unrelated CWD
+    `./lib.sh` rejection for both sandbox/agentbox and sandbox/claudex, plus env preservation when
+    sourcing sandbox/lib.sh."""
+    lib_source = REPO / "sandbox" / "lib.sh"
+    extra_caller = {"msg": "caller", "arg": "caller", "host": "caller", "owner": "caller"}
+
+    # Installed copy of agentbox without lib.sh anywhere -> exit 2 on stderr, no srt, no tmpdir.
+    box_missing = Box.fresh(root / "agentbox", "missing-lib")
+    installed_agentbox = box_missing.home / ".local" / "bin" / "agentbox"
+    installed_agentbox.write_bytes((REPO / "sandbox" / "agentbox").read_bytes())
+    installed_agentbox.chmod(0o755)
+    p = subprocess.run(
+        [str(installed_agentbox), "omp"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box_missing.env(**extra_caller),
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == REFUSED
+        and box_missing.argv() is None
+        and not box_missing.made()
+        and p.stdout == ""
+        and p.stderr.startswith("agentbox: ")
+        and p.stderr.count("\n") == 1
+        and "lib.sh" in p.stderr,
+        f"installed agentbox without lib.sh exits 2 with agentbox: prefix naming lib.sh: "
+        f"{p.returncode}, {box_missing.argv()}, {p.stderr!r}",
+    )
+
+    # Installed copy of agentbox with lib.sh in ~/.config/research-harness/sandbox/lib.sh -> works.
+    # Run `claude --help` so `reject_settings` executes outside any subshell and we verify msg/arg
+    # stay untouched in the launched environment.
+    box_installed = Box.fresh(root / "agentbox", "installed-lib")
+    installed_agentbox2 = box_installed.home / ".local" / "bin" / "agentbox"
+    installed_agentbox2.write_bytes((REPO / "sandbox" / "agentbox").read_bytes())
+    installed_agentbox2.chmod(0o755)
+    if lib_source.is_file():
+        (box_installed.home / DIRECTORY / "lib.sh").write_bytes(lib_source.read_bytes())
+    p = subprocess.run(
+        [str(installed_agentbox2), "claude", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box_installed.env(**extra_caller),
+        timeout=60,
+        check=False,
+    )
+    seen = box_installed.environment() if box_installed.argv() is not None else {}
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and seen
+        == {
+            **box_installed.env(**extra_caller),
+            "AGENTBOX": "1",
+            **box_installed.caches(),
+            **box_installed.forge(),
+            **box_installed.broker(),
+        },
+        f"installed agentbox with lib.sh in sandbox dir runs claude --help and preserves CALLER env: "
+        f"{p.returncode}, {p.stderr!r}",
+    )
+
+    # Installed copy of claudex without lib.sh anywhere -> exit 2 on stderr, no claude, no links.
+    cx_missing = Claudex.fresh(root / "claudex", "missing-lib")
+    (cx_missing.home / ".local" / "bin").mkdir(parents=True)
+    installed_claudex = cx_missing.home / ".local" / "bin" / "claudex"
+    installed_claudex.write_bytes(CLAUDEX.read_bytes())
+    installed_claudex.chmod(0o755)
+    before = cx_missing.state()
+    p = subprocess.run(
+        [str(installed_claudex)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=cx_missing.env(**extra_caller),
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == REFUSED
+        and cx_missing.argv() is None
+        and cx_missing.state() == before
+        and p.stdout == ""
+        and p.stderr.startswith("claudex: ")
+        and p.stderr.count("\n") == 1
+        and "lib.sh" in p.stderr,
+        f"installed claudex without lib.sh exits 2 with claudex: prefix naming lib.sh: "
+        f"{p.returncode}, {cx_missing.argv()}, {p.stderr!r}",
+    )
+
+    # Installed copy of claudex with lib.sh in ~/.config/research-harness/sandbox/lib.sh -> works.
+    cx_installed = Claudex.fresh(root / "claudex", "installed-lib")
+    (cx_installed.home / ".local" / "bin").mkdir(parents=True)
+    (cx_installed.home / DIRECTORY).mkdir(parents=True)
+    installed_claudex2 = cx_installed.home / ".local" / "bin" / "claudex"
+    installed_claudex2.write_bytes(CLAUDEX.read_bytes())
+    installed_claudex2.chmod(0o755)
+    if lib_source.is_file():
+        (cx_installed.home / DIRECTORY / "lib.sh").write_bytes(lib_source.read_bytes())
+    p = subprocess.run(
+        [str(installed_claudex2), "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=cx_installed.env(**extra_caller),
+        timeout=60,
+        check=False,
+    )
+    seen = cx_installed.environment() if cx_installed.argv() is not None else {}
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and cx_installed.argv() == ["--help"]
+        and seen
+        == {
+            **cx_installed.env(**extra_caller),
+            "CLAUDE_CONFIG_DIR": f"{cx_installed.home}/.config/claudex",
+        },
+        f"installed claudex with lib.sh in sandbox dir runs claude and preserves CLAUDEX_CALLER env: "
+        f"{p.returncode}, {p.stderr!r}",
+    )
+
+    lib_sh_slashless_cases(check, root / "slashless", extra_caller)
+    lib_sh_unrelated_cwd_cases(check, root / "unrelated-cwd", extra_caller)
+    lib_sh_guard_cases(check, root / "guard-cwd", extra_caller)
+
+
+def lib_sh_slashless_cases(check: Check, root: pathlib.Path, extra_caller: Mapping[str, str]) -> None:
+    """Slashless invocation (`sh agentbox ...` and `sh claudex ...` from `sandbox/`) finds the
+    sibling `./lib.sh` without an installed `$HOME/.config/research-harness/sandbox/lib.sh` and
+    preserves caller variables."""
+    sandbox_dir = REPO / "sandbox"
+
+    box_help = Box.fresh(root / "agentbox", "slashless-help")
+    p = subprocess.run(
+        ["/bin/sh", "agentbox", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box_help.env(**extra_caller),
+        cwd=sandbox_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and "usage: agentbox " in p.stdout
+        and box_help.argv() is None
+        and not box_help.made(),
+        f"slashless `sh agentbox --help` from sandbox/ sources ./lib.sh without installed lib.sh: "
+        f"{p.returncode}, {p.stdout!r}, {p.stderr!r}",
+    )
+
+    box_run = Box.fresh(root / "agentbox", "slashless-run")
+    p = subprocess.run(
+        ["/bin/sh", "agentbox", "claude", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box_run.env(**extra_caller),
+        cwd=sandbox_dir,
+        timeout=60,
+        check=False,
+    )
+    seen = box_run.environment() if box_run.argv() is not None else {}
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and seen
+        == {
+            **box_run.env(**extra_caller),
+            "AGENTBOX": "1",
+            **box_run.caches(),
+            **box_run.forge(),
+            **box_run.broker(),
+        },
+        f"slashless `sh agentbox claude --help` from sandbox/ preserves CALLER env: "
+        f"{p.returncode}, {p.stderr!r}",
+    )
+
+    cx_run = Claudex.fresh(root / "claudex", "slashless-run")
+    p = subprocess.run(
+        ["/bin/sh", "claudex", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=cx_run.env(**extra_caller),
+        cwd=sandbox_dir,
+        timeout=60,
+        check=False,
+    )
+    seen = cx_run.environment() if cx_run.argv() is not None else {}
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and cx_run.argv() == ["--help"]
+        and seen
+        == {
+            **cx_run.env(**extra_caller),
+            "CLAUDE_CONFIG_DIR": f"{cx_run.home}/.config/claudex",
+        },
+        f"slashless `sh claudex --help` from sandbox/ sources ./lib.sh and preserves CLAUDEX_CALLER: "
+        f"{p.returncode}, {p.stderr!r}",
+    )
+
+
+def lib_sh_unrelated_cwd_cases(check: Check, root: pathlib.Path, extra_caller: Mapping[str, str]) -> None:
+    """When `$0` is slashless (or empty) and `./$0` does not exist in CWD, an unrelated `./lib.sh`
+    in CWD is never sourced: both launchers fall back to installed `lib.sh` or exit 2."""
+    lib_source = REPO / "sandbox" / "lib.sh"
+    agentbox_text = (REPO / "sandbox" / "agentbox").read_text()
+    claudex_text = CLAUDEX.read_text()
+
+    cwd_dir = root / "cwd"
+    cwd_dir.mkdir(parents=True)
+    poison_marker = cwd_dir / "poison-sourced"
+    (cwd_dir / "lib.sh").write_text(
+        "#!/bin/sh\n"
+        "printf 'sourced\\n' > ./poison-sourced\n"
+        'refuse_as() { printf \'%s: %s\\n\' "$1" "$2" >&2; exit 2; }\n'
+        "resolve() { printf '/bin/true\\n'; }\n"
+        "absolute() { :; }\n"
+        "reject_settings() { :; }\n"
+    )
+
+    for arg0 in ("agentbox", ""):
+        box = Box.fresh(root / "agentbox", f"no-installed-{arg0 or 'empty'}")
+        p = subprocess.run(
+            ["/bin/sh", "-c", agentbox_text, arg0, "--help"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=box.env(**extra_caller),
+            cwd=cwd_dir,
+            timeout=60,
+            check=False,
+        )
+        check(
+            p.returncode == REFUSED
+            and p.stdout == ""
+            and p.stderr.startswith("agentbox: ")
+            and p.stderr.count("\n") == 1
+            and "lib.sh" in p.stderr
+            and not poison_marker.exists(),
+            f"agentbox with slashless $0={arg0!r} and no ./$0 refuses instead of sourcing CWD ./lib.sh: "
+            f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+        )
+
+    box_fallback = Box.fresh(root / "agentbox", "fallback")
+    if lib_source.is_file():
+        (box_fallback.home / DIRECTORY / "lib.sh").write_bytes(lib_source.read_bytes())
+    p = subprocess.run(
+        ["/bin/sh", "-c", agentbox_text, "sh", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box_fallback.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and "usage: agentbox " in p.stdout
+        and not poison_marker.exists(),
+        f"agentbox with slashless $0='sh' and no ./sh falls back to installed lib.sh, not CWD ./lib.sh: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
+
+    cx_missing = Claudex.fresh(root / "claudex", "no-installed")
+    p = subprocess.run(
+        ["/bin/sh", "-c", claudex_text, "claudex", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=cx_missing.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == REFUSED
+        and cx_missing.argv() is None
+        and p.stdout == ""
+        and p.stderr.startswith("claudex: ")
+        and p.stderr.count("\n") == 1
+        and "lib.sh" in p.stderr
+        and not poison_marker.exists(),
+        f"claudex with slashless $0='claudex' and no ./claudex refuses instead of sourcing CWD ./lib.sh: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
+
+    cx_fallback = Claudex.fresh(root / "claudex", "fallback")
+    (cx_fallback.home / DIRECTORY).mkdir(parents=True)
+    if lib_source.is_file():
+        (cx_fallback.home / DIRECTORY / "lib.sh").write_bytes(lib_source.read_bytes())
+    p = subprocess.run(
+        ["/bin/sh", "-c", claudex_text, "claudex", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=cx_fallback.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == 0
+        and p.stderr == ""
+        and cx_fallback.argv() == ["--help"]
+        and not poison_marker.exists(),
+        f"claudex with slashless $0='claudex' and no ./claudex falls back to installed lib.sh: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
+
+
+def lib_sh_guard_cases(check: Check, root: pathlib.Path, extra_caller: Mapping[str, str]) -> None:
+    """Relative `$0` containing `/` (`sub/agentbox`, `sub/claudex`) does not fall through to CWD
+    `./lib.sh`, and a directory `./$0/lib.sh` is never sourced on slashless `$0`."""
+    poison = (
+        "#!/bin/sh\n"
+        "printf 'sourced\\n' > ./poison-sourced\n"
+        'refuse_as() { printf \'%s: %s\\n\' "$1" "$2" >&2; exit 2; }\n'
+        "resolve() { printf '/bin/true\\n'; }\n"
+        "absolute() { :; }\n"
+        "reject_settings() { :; }\n"
+    )
+    cwd_dir = root / "cwd"
+    sub_dir = cwd_dir / "sub"
+    sub_dir.mkdir(parents=True)
+    poison_marker = cwd_dir / "poison-sourced"
+    (cwd_dir / "lib.sh").write_text(poison)
+    (sub_dir / "agentbox").write_bytes((REPO / "sandbox" / "agentbox").read_bytes())
+    (sub_dir / "claudex").write_bytes(CLAUDEX.read_bytes())
+    for name in ("agentbox", "claudex"):
+        (cwd_dir / name).mkdir()
+        (cwd_dir / name / "lib.sh").write_text(poison)
+
+    box_sub = Box.fresh(root / "agentbox", "relative-sub")
+    p = subprocess.run(
+        ["/bin/sh", "sub/agentbox", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box_sub.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == REFUSED and "lib.sh" in p.stderr and not poison_marker.exists(),
+        f"relative `sh sub/agentbox --help` does not source CWD ./lib.sh: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
+
+    cx_sub = Claudex.fresh(root / "claudex", "relative-sub")
+    p = subprocess.run(
+        ["/bin/sh", "sub/claudex", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=cx_sub.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == REFUSED
+        and cx_sub.argv() is None
+        and "lib.sh" in p.stderr
+        and not poison_marker.exists(),
+        f"relative `sh sub/claudex --help` does not source CWD ./lib.sh: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
+
+    box_dir = Box.fresh(root / "agentbox", "dir-named-arg0")
+    p = subprocess.run(
+        ["/bin/sh", "-c", (REPO / "sandbox" / "agentbox").read_text(), "agentbox", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=box_dir.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == REFUSED and "lib.sh" in p.stderr and not poison_marker.exists(),
+        f"slashless $0='agentbox' does not source ./agentbox/lib.sh directory: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
+
+    cx_dir = Claudex.fresh(root / "claudex", "dir-named-arg0")
+    p = subprocess.run(
+        ["/bin/sh", "-c", CLAUDEX.read_text(), "claudex", "--help"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=cx_dir.env(**extra_caller),
+        cwd=cwd_dir,
+        timeout=60,
+        check=False,
+    )
+    check(
+        p.returncode == REFUSED
+        and cx_dir.argv() is None
+        and "lib.sh" in p.stderr
+        and not poison_marker.exists(),
+        f"slashless $0='claudex' does not source ./claudex/lib.sh directory: "
+        f"{p.returncode}, {p.stderr!r}, marker={poison_marker.exists()}",
+    )
 
 
 def resolution_cases(check: Check, root: pathlib.Path) -> None:
@@ -3544,6 +4009,26 @@ def forge_cases(check: Check, root: pathlib.Path) -> None:
     def unreadable(h: pathlib.Path) -> None:
         (h / store / BOX_GITLAB / "group-a.store").chmod(0)
 
+    def bad_gitlab_host(host: str) -> Callable[[pathlib.Path], None]:
+        def change(h: pathlib.Path) -> None:
+            shutil.rmtree(h / store / BOX_GITLAB)
+            (h / store / host).mkdir()
+            fsutil.write_private(
+                h / store / host / "group-a.store", f"https://oauth2:{BOX_TOKEN}@{host}\n".encode()
+            )
+
+        return change
+
+    def bad_gitlab_owner(owner_name: str) -> Callable[[pathlib.Path], None]:
+        def change(h: pathlib.Path) -> None:
+            (h / store / BOX_GITLAB / "group-a.store").unlink()
+            fsutil.write_private(
+                h / store / BOX_GITLAB / f"{owner_name}.store",
+                f"https://oauth2:{BOX_TOKEN}@{BOX_GITLAB}\n".encode(),
+            )
+
+        return change
+
     changes: list[tuple[str, Callable[[pathlib.Path], None]]] = [
         ("two GitLab directories", second_host),
         ("a GitLab directory with two store files", second_file),
@@ -3551,11 +4036,26 @@ def forge_cases(check: Check, root: pathlib.Path) -> None:
         ("a GitLab directory with no store file", no_file),
         ("a GitLab store file whose line holds no token", no_token),
         ("no token store", no_store),
+        ("a GitLab directory with a trailing hyphen in a label", bad_gitlab_host("foo-.example")),
+        ("a GitLab directory ending in a hyphen", bad_gitlab_host("example-")),
+        ("a GitLab directory with a capital letter", bad_gitlab_host("GitLab.example.org")),
+        ("a GitLab store file whose owner starts with a hyphen", bad_gitlab_owner("-x")),
+        ("a GitLab store file whose owner holds an underscore", bad_gitlab_owner("a_b")),
         (
             "a GitLab store file whose line names another host",
             line(f"https://oauth2:{BOX_TOKEN}@gitlab.x.org\n"),
         ),
         ("a GitLab store file whose token holds a %", line(f"https://oauth2:{BOX_TOKEN}%41@{BOX_GITLAB}\n")),
+        ("a GitLab store file whose token holds a +", line(f"https://oauth2:{BOX_TOKEN}+x@{BOX_GITLAB}\n")),
+        ("a GitLab store file whose token holds an =", line(f"https://oauth2:{BOX_TOKEN}=x@{BOX_GITLAB}\n")),
+        (
+            "a GitLab store file whose token holds a NUL byte",
+            line(f"https://oauth2:{BOX_TOKEN}\0x@{BOX_GITLAB}\n"),
+        ),
+        (
+            "a GitLab store file whose user holds a NUL byte",
+            line(f"https://o\0auth2:{BOX_TOKEN}@{BOX_GITLAB}\n"),
+        ),
         ("a GitLab store file whose line has no user", line(f"https://:{BOX_TOKEN}@{BOX_GITLAB}\n")),
         (
             "a GitLab store file whose token holds a tab",
@@ -4577,6 +5077,7 @@ def install_file_cases(check: Check, root: pathlib.Path) -> None:
         *(f"~/{DIRECTORY}/{name}.json" for name in ("claude", "opencode", "claude-inner-off")),
         *(f"~/{DIRECTORY}/{name}" for name in lists),
         f"~/{DIRECTORY}/{OPENCODE_DIR_NAME}",
+        f"~/{DIRECTORY}/{LAUNCHER_LIB_NAME}",
         "~/.local/bin/agentbox",
         "~/.local/bin/claudex",
         "~/.local/bin/gh",
@@ -4584,11 +5085,21 @@ def install_file_cases(check: Check, root: pathlib.Path) -> None:
     check(
         codes[:2] == [1, 0]
         and names
-        == sorted(["claude-inner-off.json", "claude.json", "opencode.json", OPENCODE_DIR_NAME, *lists])
+        == sorted(
+            [
+                "claude-inner-off.json",
+                "claude.json",
+                LAUNCHER_LIB_NAME,
+                "opencode.json",
+                OPENCODE_DIR_NAME,
+                *lists,
+            ]
+        )
         and all((directory / name).read_bytes() == b"" for name in lists)
-        and (directory / OPENCODE_DIR_NAME).read_text() == f"{(base / 'opencode').resolve()}\n",
-        f"two chosen frontends with claude get two files and Claude Code's override, and on Linux an empty "
-        f"key list each: {codes}, {names}, {last_line(outs[1])!r}",
+        and (directory / OPENCODE_DIR_NAME).read_text() == f"{(base / 'opencode').resolve()}\n"
+        and (directory / LAUNCHER_LIB_NAME).read_bytes() == LAUNCHER_LIB.read_bytes(),
+        f"two chosen frontends with claude get two files, Claude Code's override and lib.sh, and on Linux an "
+        f"empty key list each: {codes}, {names}, {last_line(outs[1])!r}",
     )
     check(
         names

@@ -23,7 +23,8 @@ list, a host directory whose name is no host name in lower case, a `<name>` outs
 `[A-Za-z0-9-]+` or starting with `-`, a store file, after symbolic links, that is no regular file
 or that the group or others can read (the line names its mode), a store file that it cannot read,
 and a store file whose bytes are not the one line `https://<user>:<token>@<host>` with `<host>`
-its directory's name, a CR before the line feed included. It names no token.
+its directory's name (a CR before the line feed included), `<user>` free of `:`, `/`, `@`, `%`,
+white space and NUL, and `<token>` of `[A-Za-z0-9_.-]` only. It names no token.
 
 `plan_files(home)` plans the rendered file at `~/.config/research-harness/forge.gitconfig`, mode
 600, beside the store and not inside it: git exits fatal on an `include` that it cannot read, and
@@ -42,7 +43,7 @@ import shutil
 import stat
 import subprocess
 
-from . import HarnessError
+from . import HarnessError, network
 
 # The token store and the rendered file, relative to the home directory.
 STORE = pathlib.PurePosixPath(".config", "research-harness", "forge")
@@ -56,10 +57,12 @@ GIST = "gist.github.com"
 # An owner's name: letters, digits and `-`, not starting with `-`.
 OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 # A host name in lower case, as the gh wrapper and sandbox/agentbox look it up: labels of
-# letters, digits and `-`, joined by dots.
-HOST = re.compile(r"[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*")
-# The one line of a store file; the host is compared with the directory's name.
-LINE = re.compile(r"https://[^:/@\s]+:[^:/@\s]+@([^/@\s]+)\n?")
+# letters, digits and `-`, each starting and ending with a letter or a digit, joined by dots.
+HOST = network.LOWER_HOST
+# The one line of a store file, aligned with sandbox/agentbox: <user> free of :, /, @, %, white
+# space and NUL, <token> of letters, digits, _, . and -, and the host compared with the directory's
+# name.
+LINE = re.compile(r"https://[^:/@%\s\0]+:[A-Za-z0-9_.-]+@([^/@\s]+)\n?")
 # The bits of a store file's mode that let the group or others read it.
 READABLE = stat.S_IRGRP | stat.S_IROTH
 GIT = shutil.which("git") or "git"
