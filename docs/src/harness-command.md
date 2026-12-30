@@ -1340,7 +1340,8 @@ set. `Scratch.run` runs `harness install` in a process of its own, with `HOME`,
 
 `restart_cases` checks the restart lines of `harness install`. Each case changes the files of one
 frontend, or of no frontend, and checks that only the restart lines of the frontends that changed
-follow the count line. `install.py` calls it, and the adapters use `Scratch` in their own cases.
+follow the count line. `tests/harness/install.py` calls it, and the adapters use `Scratch` in their
+own cases.
 
 ### `profile.py`
 
@@ -1991,8 +1992,8 @@ hosts of `plan_files` with overlays (`plan_network_cases`), the wrapper and the 
 `sealed.py` in the plan on Linux and macOS (`plan_wrapper_cases`), the dotfiles token in every
 list that denies it (`dotfiles_guard_cases`), the sealed secrets in the same lists
 (`sealed_guard_cases`), and the launcher on scratch homes with a stub `srt` (`agentbox_cases`,
-with the variables of the forges in `forge_cases`). Their `install_file_cases`, which the cases of
-`install.py` run, check the install on scratch homes. [The srt settings](components/sandbox.md)
+with the variables of the forges in `forge_cases`). Their `install_file_cases`, which
+`tests/harness/install.py` runs, check the install on scratch homes. [The srt settings](components/sandbox.md)
 describes the files.
 
 ### `forge.py`
