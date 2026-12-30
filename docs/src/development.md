@@ -90,7 +90,7 @@ json` with the table removed, and the baseline with `basedpyright --writebaselin
 `basedpyright` with fewer errors than the baseline writes it too.
 
 The hooks and the guards import only the standard library: a case of `harness test`
-(`lib/harness/strict.py`) parses each `.py` file below `hooks/` and the hook of the prose
+(`tests/harness/strict.py`) parses each `.py` file below `hooks/` and the hook of the prose
 repositories, `githooks/pre-commit-wiki`, and fails on an import of a module outside
 `sys.stdlib_module_names`. `hooks/probe.py` may also import the harness's own package `harness`,
 and the four tables in `hooks/guard/frontends/` the guard package `guard`.
@@ -122,7 +122,7 @@ that enforces it, and loads on every `.py` file. This section gives the reason f
   harness, such as `git`, `gh` or `node`, can wait on a prompt or the network, and a `timeout=`
   turns that wait into a failure that names it. So every call names a `timeout=`, or carries
   `# no timeout: <reason>` on its first line for a run that is long by design, such as a Julia
-  process, and a case of `lib/harness/strict.py` reads every file that ruff reads for a call with
+  process, and a case of `tests/harness/strict.py` reads every file that ruff reads for a call with
   neither. The `harness` command turns a `subprocess.TimeoutExpired` into one line and exit 2.
 - **`HarnessError` for a reported failure.** The `harness` command catches it, prints its one line
   and exits 2, the status that the sweep checks for a missing precondition. A traceback tells the
@@ -140,7 +140,7 @@ that enforces it, and loads on every `.py` file. This section gives the reason f
   functions. `shlex` splits as POSIX `sh` does, so a guard that decides on its tokens can allow a
   command that the real shell runs differently. A secret file that is written and then given mode
   `0600` is readable by others in between, so `write_private` of `fsutil.py` writes it, and a case
-  of `lib/harness/strict.py` refuses a `chmod` to a private mode after a file write in one
+  of `tests/harness/strict.py` refuses a `chmod` to a private mode after a file write in one
   function, but one that carries `# not private: <reason>`.
 - **Standard-library-only hooks.** Claude Code and Antigravity run a hook on the interpreter of
   the harness's Python environment, and oh-my-pi and OpenCode run the guard on the `python` that
@@ -163,7 +163,7 @@ names each staged file that it would change, and the hook changes no file; run `
 yourself, then stage again.
 An environment without `ruff` or `basedpyright` refuses the commit with one line: set
 `develop = true` in `[setup]` of the profile, then run `harness install --apply`. The cases of
-`lib/harness/strict.py` run the hook in scratch repositories with stub tools, and, where the
+`tests/harness/strict.py` run the hook in scratch repositories with stub tools, and, where the
 environment holds `basedpyright` and `pyyaml`, with its real tools on a fixed baselined error;
 elsewhere one `skip` line stands for the cases with the real tools.
 

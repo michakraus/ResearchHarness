@@ -163,7 +163,7 @@ Each idiom names the tool that enforces it, or "review" where the critic checks 
 does: one layout from `ruff format`, the rule families of `ruff check`, and strict typing from
 `basedpyright`, with the lines of a change clean of the generated records. Then a dataclass at
 every input boundary, `pathlib`, the form of `subprocess.run` (`check=`, `text=True`, and a
-`timeout=` that the `untimed_runs` case of `lib/harness/strict.py` checks), `HarnessError` for a
+`timeout=` that the `untimed_runs` case of `tests/harness/strict.py` checks), `HarnessError` for a
 failure that exits 2, no blind `except`, the banned APIs `os.system`, `os.popen`, `json.load` and
 `json.loads` (`ruff check`, `TID251`), JSON read only through `jsonio`, no guard decision on
 `shlex`, one helper for a secret file (the `chmods_after_writes` case of `strict.py`), and hooks

@@ -53,7 +53,7 @@ removes it on exit and on a SIGTERM. A SIGTERM goes on to the running git, which
 also gets a SIGTERM, and the run exits 1 with one `ERROR:` line. On macOS the lock is `~/Library/Logs/claude-autocommit/lock`,
 beside the job's log. On Linux it is `$XDG_STATE_HOME/claude-autocommit/lock`, or
 `~/.local/state/claude-autocommit/lock` when `XDG_STATE_HOME` is unset or empty. The cases of
-`lib/harness/autocommit.py` in `harness test` run the script on fixture repositories with a bare
+`tests/harness/autocommit.py` in `harness test` run the script on fixture repositories with a bare
 remote, on the system that runs them, and check the commit, the branch that receives the push, the
 lock and the refusals.
 

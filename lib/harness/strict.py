@@ -1,6 +1,6 @@
 """The strict profile checkers of the Python code: stdlib-only imports in hooks and guards
 (`guarded_files`, `third_party_imports`), timed `subprocess.run` (`untimed_runs`), and private
-file writes (`chmods_after_writes`), plus the hook command constants shared with
+file writes (`chmods_after_writes`), plus the pre-commit hook constants and tool stub used by
 `tests/harness/strict.py` and `tests/harness/wikilint.py`.
 """
 
