@@ -4,7 +4,7 @@
     harness get KEY            # print a profile value, one line per item
     harness leaks              # the repository and its renders hold no private string
     harness leaks --commits F  # nor does a line that a commit of F adds or its message, one SHA per line
-    harness test               # the render's own cases, with every other module's
+    harness test profile       # the cases in tests/harness/profile.py
 
 The profile is a TOML file of every value that names a person, an institution or a machine:
 `harness --profile F`, else $RESEARCH_HARNESS_PROFILE, else ~/.config/research-harness/profile.toml.
