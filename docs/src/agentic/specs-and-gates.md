@@ -124,7 +124,9 @@ its report to `gate.md`. The cheap steps come first, and `--quick` runs only the
 5. **`tests`**: the test files that the diff reaches, with `run-tests.jl affected`, and the quality
    tests.
 6. **`named`**: the named mutants, with `mutate.jl --warm`, on the test files that mirror the
-   source files they edit. For a file with no mirror, the test files that name a function that
+   source files they edit (exact mirrors, split `<stem>_*.jl` siblings without a source file of
+   their own, and `verification/<stem>[_*].jl` files). For a file with no mirror, the test files
+   that name a function that
    the mutants change, or else a function that calls one, or else what the file alone defines,
    or else those that `affected` selects for that file. A mutant that survives fails the step.
 7. **`generated`**: a sweep of operator mutants over the diff. It reports, and never fails.
