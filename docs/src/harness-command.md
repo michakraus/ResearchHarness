@@ -1238,7 +1238,7 @@ the timeout (`dispatch`).
 The subcommand `harness test`. `parts` gives the table of the parts, by name: each module and
 adapter with a `selftest` (inline or in `tests/harness/<name>.py` and
 `tests/adapters/<name>.py`), each guard test module in `tests/guard/test_<name>.py` as
-`guard:<name>`, the groups of `doctor.py` (its `GROUPS`) and of `hooks/probe.py` (`PROBE_GROUPS`,
+`guard:<name>`, the groups of `tests/harness/doctor.py` (its `GROUPS`) and of `hooks/probe.py` (`PROBE_GROUPS`,
 which a case checks against the probe's `GROUPS`), and the sweep. A part runs in a child process:
 a probe group as `hooks/probe.py <group>`, every other part as `harness test --part <name>`, an
 option that `--help` does not show and that resolves a single part without importing unrelated
@@ -1890,12 +1890,13 @@ the `origin` of `~/.claude`. A session's sandbox refuses some of the commands, s
 `launchctl`, and denies the read of the token file. There, these checks are `SKIP` with the
 reason, so run the subcommand in a plain terminal for its real verdict.
 
-Its cases run each status of each check on a fixture: a scratch `HOME` and stub commands on the
-`PATH` that print what each tool prints on Linux and on macOS. They also check the exit status,
-the minimums against the page, that each section of `FIX` is a level-2 heading of its setup page,
-that no token reaches the output, and one run of the subcommand on the fixture of the contract
-sweep, which changes no file. `GROUPS` splits them into five groups, `minimum`, `linux`, `darwin`,
-`exit` and `process`, and `harness test` runs each as the part `doctor:<group>`.
+Its cases live in `tests/harness/doctor.py` and run each status of each check on a fixture: a
+scratch `HOME` and stub commands on the `PATH` that print what each tool prints on Linux and on
+macOS. They also check the exit status, the minimums against the page, that each section of `FIX`
+is a level-2 heading of its setup page, that no token reaches the output, and one run of the
+subcommand on the fixture of the contract sweep, which changes no file. `GROUPS` splits them into
+five groups, `minimum`, `linux`, `darwin`, `exit` and `process`, and `harness test` runs each as
+the part `doctor:<group>`.
 
 ### `units.py`
 
