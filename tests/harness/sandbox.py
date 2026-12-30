@@ -159,9 +159,28 @@ SHIPPED_AGY = "/h/.gemini/jetski-standalone-oauth-token"
 # an entry equal to a state path.
 STATE_DENY_WRITE = ["~/d", "~/d/", "~//d", "~/dx", "~/d/*", "~/e", "~", "~/s"]
 SHIPPED_KEYS = "/h/.config/api-keys"
+# The providers of the key cases: one with an {env:} key, first, so that the keys' order is not
+# the file's; two that share one key file, one of oh-my-pi alone, one over plain HTTP, and one
+# without a key.
+PROVIDERS_KEYED = (
+    '[d]\napi = "openai-compatible"\nurl = "https://keys.example.org/v1"\nkey = "{env:MY_KEY}"\n'
+    '[a]\napi = "openai-compatible"\nurl = "https://keys.example.org/v1"\nkey = "{file:~/k/a-key}"\n'
+    '[a2]\napi = "openai-compatible"\nurl = "https://keys.example.org/x/v1"\nkey = "{file:~/k/a-key}"\n'
+    '[b]\napi = "openai-compatible"\nurl = "https://other.example.net/v1"\nkey = "{file:~/k/b.key}"\n'
+    'frontends = ["omp"]\n'
+    '[c]\napi = "openai-compatible"\nurl = "http://127.0.0.1:8080/v1"\nkey = "{file:~/k/c}"\n'
+    '[l]\napi = "openai-compatible"\nurl = "http://127.0.0.1:8081/v1"\n'
+)
+
+
+def keyed_provider(name: str, key: str, url: str = "https://h.example.org/v1", extra: str = "") -> str:
+    """The table of an openai-compatible provider `name` with `key`, `url` and the lines `extra`."""
+    return f'[{name}]\napi = "openai-compatible"\nurl = "{url}"\nkey = "{key}"\n{extra}'
+
+
 # The providers of the shipped-policy cases: one key file of both frontends, and one of oh-my-pi
 # alone; and the key files that opencode and omp read on macOS, with the home directory /h.
-SHIPPED_PROVIDERS = providers.keyed("g", "{file:~/.config/api-keys/gwdg-token}") + providers.keyed(
+SHIPPED_PROVIDERS = keyed_provider("g", "{file:~/.config/api-keys/gwdg-token}") + keyed_provider(
     "a", "{file:~/.config/api-keys/anthropic-token}", extra='frontends = ["omp"]\n'
 )
 SHIPPED_KEY_FILES = {
@@ -1456,8 +1475,8 @@ def key_entry(name: str, hosts: list[str]) -> dict[str, object]:
 def provider_key_cases(check: Check, root: pathlib.Path) -> None:
     """The provider keys in `credentials.envVars`: `srt_settings` of each frontend for linux,
     darwin and freebsd14 on the template whose overlay allows KEY_HOST, with the shipped policy and
-    the keys of `providers.KEYED`, against the same without keys."""
-    overlay = key_overlay(root, providers.KEYED)
+    the keys of `PROVIDERS_KEYED`, against the same without keys."""
+    overlay = key_overlay(root, PROVIDERS_KEYED)
     claude: Any = frontends.adapter("claude")
     template = cast(
         "dict[str, Any]",
@@ -1556,7 +1575,7 @@ def provider_key_cases(check: Check, root: pathlib.Path) -> None:
 
 def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
     """The key lists of `plan_files` with all four frontends chosen, the home directory /h, and the
-    providers of `providers.KEYED` beside an overlay that allows KEY_HOST: on Linux, on macOS, on
+    providers of `PROVIDERS_KEYED` beside an overlay that allows KEY_HOST: on Linux, on macOS, on
     Linux without providers.toml; and each refusal of a key, on Linux."""
     profile = profile_module.load(profile_module.DUMMY)
     home = pathlib.Path("/h")
@@ -1571,7 +1590,7 @@ def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
         with mock.patch("sys.platform", platform):
             return plan_files(profile, overlay, frontends.FRONTENDS, home_dir, None)
 
-    linux = planned(providers.KEYED, "linux")
+    linux = planned(PROVIDERS_KEYED, "linux")
     labels = [label for _, _, _, label in linux]
     want = [
         *(f"~/{DIRECTORY}/{name}.json" for name in frontends.FRONTENDS),
@@ -1626,7 +1645,7 @@ def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
         and names["claude.json"] == names["antigravity.json"] == [],
         f"linux: plan_files gives srt_settings each frontend's keys: {names}",
     )
-    custom = planned(providers.KEYED.replace("~/k/", "~/.config/custom/"), "linux")
+    custom = planned(PROVIDERS_KEYED.replace("~/k/", "~/.config/custom/"), "linux")
     for dest, data, _, _ in custom:
         if dest.name in srt:
             settings = cast("dict[str, Any]", jsonio.loads(data.decode(), where=dest.name))
@@ -1638,7 +1657,7 @@ def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
                 ],
                 f"linux, {dest.name}: key files are denied under the readable .config directory",
             )
-    darwin, unkeyed = planned(providers.KEYED, "darwin"), planned(None, "darwin")
+    darwin, unkeyed = planned(PROVIDERS_KEYED, "darwin"), planned(None, "darwin")
 
     def reads(files: list[tuple[pathlib.Path, bytes, int | None, str]], name: str) -> list[str]:
         data = next(data for dest, data, _, _ in files if dest.name == f"{name}.json")
@@ -1657,26 +1676,26 @@ def plan_keys_cases(check: Check, root: pathlib.Path) -> None:
         bare == {f"{name}.keys": b"" for name in frontends.FRONTENDS},
         f"linux, no providers.toml: the four key lists are empty: {bare}",
     )
-    message = refused(lambda: planned(providers.KEYED, "linux", pathlib.Path("/h[1]")))
+    message = refused(lambda: planned(PROVIDERS_KEYED, "linux", pathlib.Path("/h[1]")))
     check(
         message is not None and "/h[1]/k/a-key" in message and "without glob characters" in message,
         f"linux: the expanded home must not turn a key path into a pattern: {message!r}",
     )
     for label, text, words in [
-        ("a relative path", providers.keyed("p", "{file:k/a}"), ["[p]"]),
-        ("a .. segment after ~/", providers.keyed("p", "{file:~/../a}"), ["[p]"]),
-        ("a .. segment after /", providers.keyed("p", "{file:/x/../a}"), ["[p]"]),
+        ("a relative path", keyed_provider("p", "{file:k/a}"), ["[p]"]),
+        ("a .. segment after ~/", keyed_provider("p", "{file:~/../a}"), ["[p]"]),
+        ("a .. segment after /", keyed_provider("p", "{file:/x/../a}"), ["[p]"]),
         (
             "two paths on one variable",
-            providers.keyed("p", "{file:~/k/a-key}") + providers.keyed("q", "{file:~/j/a.key}"),
+            keyed_provider("p", "{file:~/k/a-key}") + keyed_provider("q", "{file:~/j/a.key}"),
             ["[p]", "[q]"],
         ),
-        ("{env:AGENTBOX_GITHUB_TOKENS}", providers.keyed("p", "{env:AGENTBOX_GITHUB_TOKENS}"), ["[p]"]),
-        ("{env:GIT_CONFIG_VALUE_3}", providers.keyed("p", "{env:GIT_CONFIG_VALUE_3}"), ["[p]"]),
-        ("{env:GITLAB_TOKEN}", providers.keyed("p", "{env:GITLAB_TOKEN}"), ["[p]"]),
+        ("{env:AGENTBOX_GITHUB_TOKENS}", keyed_provider("p", "{env:AGENTBOX_GITHUB_TOKENS}"), ["[p]"]),
+        ("{env:GIT_CONFIG_VALUE_3}", keyed_provider("p", "{env:GIT_CONFIG_VALUE_3}"), ["[p]"]),
+        ("{env:GITLAB_TOKEN}", keyed_provider("p", "{env:GITLAB_TOKEN}"), ["[p]"]),
         (
             "{env:AGENTBOX_KEY_X} beside {file:~/k/x}",
-            providers.keyed("p", "{env:AGENTBOX_KEY_X}") + providers.keyed("q", "{file:~/k/x}"),
+            keyed_provider("p", "{env:AGENTBOX_KEY_X}") + keyed_provider("q", "{file:~/k/x}"),
             ["[p]", "[q]"],
         ),
     ]:
@@ -1693,7 +1712,7 @@ def plan_directory_key_cases(check: Check, root: pathlib.Path) -> None:
     directory, a regular file, and missing."""
     profile = profile_module.load(profile_module.DUMMY)
     overlay = key_overlay(
-        root / "overlay", providers.keyed("p", "{file:~/k/d}", extra='frontends = ["opencode"]\n')
+        root / "overlay", keyed_provider("p", "{file:~/k/d}", extra='frontends = ["opencode"]\n')
     )
     for platform in ("linux", "darwin"):
         for kind in ("a directory", "a link to a directory", "a regular file", "missing"):

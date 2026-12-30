@@ -820,7 +820,7 @@ python3 migrate-known-issues.py file --repo <owner/name> --manifest <json> [--al
 
 Both `sync-labels` and `file` validate `<owner>` against `--allowed-owners` (defaulting to
 `Profile.org` from the harness profile) before invoking `gh`, exiting 2 with one line on stderr on
-any refusal. The `migrate_known_issues_cases` function in `lib/harness/script_cases.py` tests all
+any refusal. The `migrate_known_issues_cases` function in `tests/harness/script_cases.py` tests all
 three subcommands with fixture files and a stub `gh`. No skill or agent calls it.
 
 ## `screen-pdf.py`
@@ -858,7 +858,7 @@ random chunks reach stage 3) and hit (`> 90%`) bounds.
 The script enforces local-only operation by refusing any Ollama URL outside `http://localhost`,
 `127.0.0.1`, or `[::1]` before opening a connection, connects directly without proxy redirection,
 never modifies any PDF or `metadata.json`, and exits 0 even when passages are flagged (exit 2 on
-usage errors or refusals). The `screen_pdf_cases` function in `lib/harness/script_cases.py` tests
+usage errors or refusals). The `screen_pdf_cases` function in `tests/harness/script_cases.py` tests
 all three stages, refusals, `logprobs` parsing, and `--measure` using synthetic PDF fixtures,
 stub `pymupdf` and `fitz` modules, and a local stub Ollama transport. No skill or agent calls it.
 
@@ -958,7 +958,7 @@ file that it cannot read or whose line holds no password, on an item of `AGENTBO
 that is not `<owner>=<token>` with both not empty, with a line that names the variable and no
 value, and when the `PATH` holds no gh but the wrapper. It uses the standard library only, and
 runs on Python 3.9 or later, the `python3` of macOS. The `gh_token` cases of
-`lib/harness/script_cases.py` run it with a stub gh in scratch homes.
+`tests/harness/script_cases.py` run it with a stub gh in scratch homes.
 
 ## `sealed.py`
 
@@ -1024,7 +1024,7 @@ cause, and runs no gh or glab:
 | a base name that is none of the three | the base name |
 
 The token is in no argument, file or message. The script uses the standard library only, and runs
-on Python 3.9 or later, the `python3` of macOS. The `sealed` cases of `lib/harness/script_cases.py`
+on Python 3.9 or later, the `python3` of macOS. The `sealed` cases of `tests/harness/script_cases.py`
 run it with a stub `age`, gh and glab in scratch homes; no case runs a real `age` or asks for Touch
 ID.
 

@@ -24,7 +24,6 @@ MODULE_NAMES: tuple[str, ...] = (
     "skill_triggers",
     "docs",
     "units",
-    "script_cases",
     "network",
     "providers",
     "doctor",

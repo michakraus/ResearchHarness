@@ -136,7 +136,7 @@ from dataclasses import dataclass, is_dataclass
 from typing import cast
 from unittest import mock
 
-from . import REPO, HarnessError, fsutil, jsonio
+from harness import REPO, HarnessError, fsutil, jsonio
 
 EVIDENCE = REPO / "skills" / "build-part" / "evidence.md"
 COPY_TREE = REPO / "scripts" / "copy-tree.jl"
