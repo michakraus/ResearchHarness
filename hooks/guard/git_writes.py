@@ -877,7 +877,7 @@ def unnamed_target(arguments: list[str]) -> str | None:
 
 def located(tokens: Tokens, cwd: str | None) -> Iterator[tuple[list[str], str | None]]:
     """(the words, the working directory) of each part of the command: for a part that holds a
-    `git` word (`is_git`), the directory moved by each `cd` and `pushd` before the part (`moved`);
+    `git` word (`is_git`), the directory moved by each `cd`, `pushd` and `popd` before the part (`moved`);
     for any other part None, since no check reads its directory. The relative moves since the
     last part with a `git` word join in one step, so that a long chain of `cd` with no `git` word
     between them costs a time linear in its length; each part with a `git` word builds the text of

@@ -9936,16 +9936,12 @@ def shell_cache_and_heredoc_cases(report: Callable[..., None]) -> None:
     )
 
 
-def git_parse_and_selector_cases(report: Callable[..., None]) -> None:
-    """Verify consolidated git global options, inherited selector checks, and overlapping headers."""
+def git_parse_cases(report: Callable[..., None]) -> None:
+    """Verify consolidated git global options across consumers."""
     sys.path.insert(0, HOOKS)
     try:
-        agentbox_worktree: Any = importlib.import_module("guard.agentbox_worktree")
         contract: Any = importlib.import_module("guard.contract")
-        git_no_verify: Any = importlib.import_module("guard.git_no_verify")
         git_parse: Any = importlib.import_module("guard.git_parse")
-        git_push_delete: Any = importlib.import_module("guard.git_push_delete")
-        git_writes: Any = importlib.import_module("guard.git_writes")
         no_blind_stage: Any = importlib.import_module("guard.no_blind_stage")
         rm_scope: Any = importlib.import_module("guard.rm_scope")
         sandbox_semantics: Any = importlib.import_module("guard.sandbox_semantics")
@@ -9963,12 +9959,28 @@ def git_parse_and_selector_cases(report: Callable[..., None]) -> None:
     report(ok=sub == "push", line=f"exp push got {sub!r}  [git_parse]  sandbox_semantics --config-env")
     rm_dirs = rm_scope.git_subcommand(["git", "-C", "/work/repo", "rm", "README.md"])[3]
     report(ok=rm_dirs == ["/work/repo"], line=f"exp ['/work/repo'] got {rm_dirs!r}  [git_parse]  -C dir")
+
+
+def git_selector_and_overlap_cases(report: Callable[..., None]) -> None:
+    """Verify inherited git selector checks and skipping overlapping git headers."""
+    sys.path.insert(0, HOOKS)
+    try:
+        agentbox_worktree: Any = importlib.import_module("guard.agentbox_worktree")
+        contract: Any = importlib.import_module("guard.contract")
+        git_no_verify: Any = importlib.import_module("guard.git_no_verify")
+        git_parse: Any = importlib.import_module("guard.git_parse")
+        git_push_delete: Any = importlib.import_module("guard.git_push_delete")
+        git_writes: Any = importlib.import_module("guard.git_writes")
+        rm_scope: Any = importlib.import_module("guard.rm_scope")
+    finally:
+        sys.path.remove(HOOKS)
     wt = str(pathlib.Path.home() / "Research/.worktrees/Demo-wt")
     selectors = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
     clean_env = {k: v for k, v in os.environ.items() if k not in selectors}
     with mock.patch.dict(os.environ, clean_env, clear=True):
         ok_rm = rm_scope.check(contract.Call("shell", "git rm README.md", (), wt, "main")).decision
         report(ok=ok_rm == "pass", line=f"exp pass got {ok_rm}  [git_parse]  git rm without GIT_DIR")
+    stub_allow = contract.Verdict("allow", "stub")
     for var in selectors:
         with mock.patch.dict(os.environ, {**clean_env, var: "/work/other"}, clear=True):
             rm_v = rm_scope.check(contract.Call("shell", "git rm README.md", (), wt, "main"))
@@ -9977,8 +9989,8 @@ def git_parse_and_selector_cases(report: Callable[..., None]) -> None:
                 line=f"exp ask got {rm_v.decision}  [git_parse]  {var} git rm",
             )
             with (
-                mock.patch.object(git_writes, "worktree_remove", return_value=True),
-                mock.patch.object(git_writes, "lease_push", return_value=True),
+                mock.patch.object(git_writes, "worktree_remove", return_value=stub_allow),
+                mock.patch.object(git_writes, "lease_push", return_value=stub_allow),
             ):
                 wt_v = git_writes.check(
                     contract.Call("shell", f"git worktree remove --force {wt}", (), wt, "main")
@@ -10147,7 +10159,8 @@ def gh_flags_cases(report: Callable[..., None]) -> None:
 def shared_parser_cases(report: Callable[..., None]) -> None:
     """Run unit checks for shared shell, git, directory, and gh flag parsers."""
     shell_cache_and_heredoc_cases(report)
-    git_parse_and_selector_cases(report)
+    git_parse_cases(report)
+    git_selector_and_overlap_cases(report)
     dir_track_cases(report)
     gh_flags_cases(report)
 

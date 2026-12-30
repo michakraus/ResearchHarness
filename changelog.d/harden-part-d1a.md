@@ -6,10 +6,11 @@
   `hooks/guard/no_shell_file_write.py` and `hooks/kaimon-note.py`. Include `Quoted.quote_at` in
   `shell.commands_of`'s LRU cache key so equal quoted words with different quote offsets never
   collide. Include `--config-env` and `--super-prefix` in `git_parse.GLOBAL_VALUE` across all
-  six `git` global-option consumers, enforce inherited `GIT_DIR`/`GIT_WORK_TREE`/`GIT_COMMON_DIR`
+  `git` global-option consumers, enforce inherited `GIT_DIR`/`GIT_WORK_TREE`/`GIT_COMMON_DIR`
   approval prompts on `git rm`, `git worktree remove --force`, and `git push --force-with-lease`,
   and skip overlapping `git` words inside global-option headers (`index < covered`) in
-  `git_writes.py`, `git_no_verify.py`, `git_push_delete.py`, and `agentbox_worktree.py`. Support
+  `git_no_verify.py`, `git_push_delete.py`, and `agentbox_worktree.py` (matching `git_writes.py`).
+  Support
   `cd -- <dir>`, `cd -L`/`-P`/`-e`/`-@`/`-q`/`-s` (and combined clusters), `pushd --`, and
   fail-closed unknown handling on `cd -`, unknown `cd` flags, and two-argument zsh `cd old new`.
   Support clustered short flags (`-fi 60`, `-fi60`) and `--` option termination in `gh_flags.py`

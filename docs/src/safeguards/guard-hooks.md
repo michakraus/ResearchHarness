@@ -325,8 +325,9 @@ reason to ask the user.
 30 seconds, on each shell call of every frontend. A watcher is a `gh run watch` call or a
 `gh pr checks` call with `--watch`, as a simple command, also after assignments such as
 `GH_REPO=…`. The check reads
-the last value of `-i` or `--interval`, in the forms `-i 60`, `-i60`, `-i=60`, `--interval 60`
-and `--interval=60`, because `gh` takes the last one.
+the last value of `-i` or `--interval`, in the forms `-i 60`, `-i60`, `-i=60`, `--interval 60`,
+`--interval=60`, and clustered short flags such as `-fi 60` and `-fi60`, stopping options at `--`,
+because `gh` takes the last one.
 
 A watcher with no interval is refused: `gh run watch` then refreshes every 3 seconds and
 `gh pr checks --watch` every 10 seconds. A watcher whose interval is not a whole number of at
@@ -484,7 +485,8 @@ directory: the working directory, moved by each `-C <dir>` as a `cd` moves it, s
 `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`. In a directory other than
 the call's, Antigravity lifts git out of its sandbox only in the `-C` form. A `-C` whose directory the check cannot know, such as one with
 a variable or a glob, is outside every worktree. A `git rm` gets an `ask` decision outside a
-worktree, with `-f` or `--force`, or with `--git-dir` or `--work-tree`. A `git merge` gets `ask`
+worktree, with `-f` or `--force`, with `--git-dir` or `--work-tree`, or whenever `GIT_DIR`,
+`GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the environment. A `git merge` also gets `ask`
 whenever `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the environment (after
 checking for a missing `cwd` on a relative merge, which denies). Otherwise, a `git merge` in a
 worktree or on a non-default branch of an own-organisation checkout with a readable
@@ -523,7 +525,8 @@ does not see the working directory, the branch or the state of a worktree. A hoo
 not lift a matching `ask` or `deny` rule in Claude Code, so the settings carry no static `ask`
 rules for these forms, and the check answers both ways.
 
-- `git worktree remove --force <path>`, or `-f` once: allow when the path is below
+- `git worktree remove --force <path>`, or `-f` once: allow when no `GIT_DIR`, `GIT_WORK_TREE` or
+  `GIT_COMMON_DIR` is inherited, the path is below
   `~/Research/.worktrees/`, a remote-tracking ref contains the worktree's HEAD, and no tracked file
   is modified or staged. Untracked and ignored files can go. Otherwise ask, with a reason that
   names the commit or the files that the removal loses.
@@ -551,8 +554,9 @@ rules for these forms, and the check answers both ways.
   `git_writes.py`, so Antigravity prompts rather than denies through `git_kept`.
 - `git am`: always ask, even inside a worktree.
 - `git push --force-with-lease origin <branch>`, or with `HEAD:refs/heads/<branch>`: allow when
-  `origin` is in an own organisation and the lease names no ref or the pushed branch. Otherwise
-  ask. In the `<branch>` form, the branch must be a local branch, and `origin` must have no
+  no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited, `origin` is in an own
+  organisation, and the lease names no ref or the pushed branch. Otherwise ask. In the `<branch>`
+  form, the branch must be a local branch, and `origin` must have no
   `remote.origin.push` refspec, which can map the branch onto another remote branch.
 - A lease push that names `main`, `master` or the branch that `origin/HEAD` names as its target is
   refused, also inside a command of several parts such as `git fetch && git push
