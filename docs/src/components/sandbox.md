@@ -474,6 +474,9 @@ one above. Every process in the sandbox can read the token in the relay's argume
 
 `agentbox` exits with status 2, starts nothing and prints one line on stderr when:
 
+- the shared helper library `lib.sh` is neither beside the script nor a readable file at
+  `~/.config/research-harness/sandbox/lib.sh`; the line names the installed path and
+  `harness install --apply`;
 - no frontend is named, or the name is not one of the four; the line lists the four;
 - `AGENTBOX` is set, so it runs inside a launcher already;
 - `~/.local/bin/srt` is not an executable file; the line names `harness setup`;

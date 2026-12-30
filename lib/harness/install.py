@@ -22,6 +22,9 @@ What it installs:
   sandbox/policy.toml and the      -> ~/.config/research-harness/sandbox/<frontend>.json, the srt
   template's `sandbox` section        settings of each chosen frontend (lib/harness/sandbox.py),
                                       and on Linux its key list <frontend>.keys there
+  sandbox/lib.sh                   -> ~/.config/research-harness/sandbox/lib.sh, the shared POSIX
+                                      shell helpers sourced by sandbox/agentbox and
+                                      sandbox/claudex; only where `[setup]` chooses a frontend
   sandbox/agentbox                 -> ~/.local/bin/agentbox, mode 755, the launcher that starts a
                                       frontend under srt, and with `claude` chosen
                                       ~/.config/research-harness/sandbox/claude-inner-off.json;

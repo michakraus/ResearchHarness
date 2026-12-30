@@ -276,7 +276,8 @@ and keeps its sessions and memory in the projects of a plain `claude`. The new s
 no `statusLine`; set one there to use the linked `statusline-command.sh`.
 
 **It refuses.** `claudex` exits 2 with one line on stderr, and starts nothing and makes no link,
-when `AGENTBOX` is set; when `~/.config/claudex/settings.json` is not a file; when `claude` is
+when the shared helper library `lib.sh` is missing; when `AGENTBOX` is set; when
+`~/.config/claudex/settings.json` is not a file; when `claude` is
 not on the `PATH` without the `cmux-cli-shims` entries, or is no absolute path there, as `agentbox`
 finds it; when you pass `--settings`, because Claude Code keeps only the last one, which could
 turn its sandbox off; and when a name of the link set is in `~/.config/claudex` as anything but a

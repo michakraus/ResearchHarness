@@ -147,15 +147,14 @@
 # AGENTBOX_SETTINGS, GIT_TERMINAL_PROMPT, GITLAB_HOST, GITLAB_TOKEN, GIT_CONFIG_COUNT,
 # GIT_CONFIG_KEY_<i>, GIT_CONFIG_VALUE_<i>, AGENTBOX_GITHUB_TOKENS and the variables of the key
 # list, AGENTBOX_KEY_<NAME>, except for the OpenCode directory check above. GITLAB_ACCESS_TOKEN
-# and OAUTH_TOKEN are removed. It exits 2 with one line on stderr, and
-# starts nothing, when the shared helper library lib.sh is missing, when no frontend or an unknown
-# one is named, when AGENTBOX is set, when srt or a
-# settings file is missing, when the program is not on the PATH without the cmux shims, when what
-# `command -v` gives does not start with / (a function that /bin/sh imports, or, where /bin/sh is
-# dash, a program in a relative PATH entry), when mktemp cannot make the run directory, and when
-# claude gets a --settings of the caller's: Claude Code keeps only the last --settings, so the
-# caller's would turn its own sandbox on again. A refused run makes no directory. Otherwise srt's
-# exit status is the script's.
+# and OAUTH_TOKEN are removed. It exits 2 with one line on stderr, and starts nothing, when the
+# shared helper library lib.sh is missing, when no frontend or an unknown one is named, when
+# AGENTBOX is set, when srt or a settings file is missing, when the program is not on the PATH
+# without the cmux shims, when what `command -v` gives does not start with / (a function that
+# /bin/sh imports, or, where /bin/sh is dash, a program in a relative PATH entry), when mktemp
+# cannot make the run directory, and when claude gets a --settings of the caller's: Claude Code
+# keeps only the last --settings, so the caller's would turn its own sandbox on again. A refused
+# run makes no directory. Otherwise srt's exit status is the script's.
 
 if [ -f "${0%/*}/lib.sh" ] && [ -r "${0%/*}/lib.sh" ]; then
     # shellcheck source=sandbox/lib.sh
@@ -400,10 +399,10 @@ gitlab() {
 # entry. The header comment of this script, under "The git headers", lists the whole domain of
 # entries that the script reads. A <file> that does not exist and is no symbolic link, an
 # unmatched glob or a missing default.store, gets no line; a directory, a FIFO or a dangling link
-# gets its line and is not read. A first line with a NUL byte counts as empty, since a command
-# substitution drops the byte. sed's own error on a file that it cannot read goes nowhere. It
-# unsets its variables first, so that none of them is exported from the caller to its programs.
-# Call it from headers only: its variables then stay in that subshell.
+# gets its line and is not read. A first line with a NUL byte is refused before it is read, since
+# a command substitution drops the byte. sed's own error on a file that it cannot read goes
+# nowhere. It unsets its variables first, so that none of them is exported from the caller to its
+# programs. Call it from headers only: its variables then stay in that subshell.
 take() {
     unset name key github b
     if [ ! -f "$1" ]; then
