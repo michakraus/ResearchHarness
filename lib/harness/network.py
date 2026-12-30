@@ -180,7 +180,7 @@ def frontend_tables(
     return out
 
 
-def read(path: str | pathlib.Path, *, missing_ok: bool) -> dict[str, Any]:
+def read(path, missing_ok):
     """{key: value} of the network list at `path`, every key of KEYS present; {} for a missing
     file when `missing_ok`. Exits 2 on a file that breaks the schema."""
     try:
@@ -217,7 +217,9 @@ def read(path: str | pathlib.Path, *, missing_ok: bool) -> dict[str, Any]:
         if not isinstance(reason, str) or not reason.strip():
             raise HarnessError(f"{path}: deny_reasons.{json.dumps(entry)} is not a non-empty string")
     out["deny_reasons"] = reasons
-    out["frontend"] = frontend_tables(path, data.get("frontend", {}), cast("list[str]", out["deny"]))
+    out["frontend"] = frontend_tables(
+        cast("str | pathlib.Path", path), data.get("frontend", {}), cast("list[str]", out["deny"])
+    )
     for key in ("allow", "fetch", "infrastructure"):
         if both := [h for h in out[key] if h in out["deny"]]:
             raise HarnessError(f"{path}: {both[0]!r} is in both {key} and deny")

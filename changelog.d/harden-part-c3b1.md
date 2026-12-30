@@ -15,5 +15,5 @@
   `providers`, and `script_cases` from `per-file-ignores`, removes `lib/harness/dotfiles_kit.py`
   from `extend-per-file-ignores`, and shrinks four other `extend-per-file-ignores` entries
   (`environment.py`, `frontmatter.py`, `network.py`, and `providers.py`), and
-  `.basedpyright/baseline.json` shrinks from 4,279 to 3,977 errors (`lib/harness/environment.py`
+  `.basedpyright/baseline.json` shrinks from 4,279 to 3,985 errors (`lib/harness/environment.py`
   removed completely) with zero `tests/` entries.

@@ -1444,10 +1444,10 @@ def mask_cover_cases(check: Check, root: pathlib.Path) -> None:
             )
 
 
-# The host of the providers of `providers.KEYED` whose keys go over HTTPS, which the overlay of the
+# The host of the providers of `PROVIDERS_KEYED` whose keys go over HTTPS, which the overlay of the
 # key cases allows; the others are uncovered or plain HTTP.
 KEY_HOST = "keys.example.org"
-# The paths of the file keys of `providers.KEYED` that each frontend gets, sorted by the variable,
+# The paths of the file keys of `PROVIDERS_KEYED` that each frontend gets, sorted by the variable,
 # with /h for ~.
 KEYED_FILES: dict[str, list[str]] = {
     "claude": [],

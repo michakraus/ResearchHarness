@@ -14,7 +14,9 @@ from unittest import mock
 from harness import REPO, HarnessError, frontends, jsonio, network
 from harness import profile as profile_module
 from harness.install_cases import Scratch
-from harness.network import LIST, LISTS, TEMPLATE, WEBFETCH, apply, generate, merged, read, registrable
+from harness.network import LIST, LISTS, TEMPLATE, WEBFETCH, apply, generate, merged, registrable
+
+_read_network = cast("Callable[[str | pathlib.Path, bool], dict[str, Any]]", vars(network)["read"])
 
 type Case = Callable[[Callable[[], object], str], None]
 type Refused = Callable[[Callable[[], object]], str | None]
@@ -707,7 +709,8 @@ def selftest() -> tuple[int, int]:
 
     with tempfile.TemporaryDirectory() as raw_tmp:
         tmp = pathlib.Path(raw_tmp)
-        harness_list = read(LIST, missing_ok=False)
+        missing_ok = False
+        harness_list = _read_network(LIST, missing_ok)
         dummy = profile_module.load(profile_module.DUMMY)
 
         def overlay(text: str, name: str = "network.toml") -> pathlib.Path:
