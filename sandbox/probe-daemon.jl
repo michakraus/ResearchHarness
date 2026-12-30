@@ -37,7 +37,7 @@
 # the script itself and sends no event.
 #
 # Each probe takes the home directory as its argument, so that `harness test` runs every probe
-# against a scratch tree (lib/harness/jobsandbox.py).
+# against a scratch tree (tests/harness/jobsandbox.py).
 module ProbeDaemon
 
 using Sockets: Sockets, @ip_str

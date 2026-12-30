@@ -505,11 +505,31 @@ def cmd_install(args):
     return outcome(args, changes)
 
 
+def sandbox_test_module() -> types.ModuleType:
+    """Load `tests/harness/sandbox.py` for its `install_file_cases`."""
+    path = REPO / "tests" / "harness" / "sandbox.py"
+    name = "harness_test_harness_sandbox"
+    if (loaded := sys.modules.get(name)) is not None:
+        return loaded
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise HarnessError(f"{path}: gives no module spec")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
 def selftest():
     """A malformed profile or models.toml exits 2 with no traceback; then `load_cases`,
     `install_cases.restart_cases`, `install_cases.precondition_cases`,
     `install_cases.target_cases`, `install_cases.setup_guard_cases`, `install_cases.setup_cases`
-    and `sandbox.install_file_cases`, the srt settings of the chosen frontends and the launcher."""
+    and `tests/harness/sandbox.py`'s `install_file_cases`, the srt settings of the chosen
+    frontends and the launcher."""
     from .install_cases import precondition_cases, restart_cases, setup_guard_cases, target_cases
 
     total = wrong = 0
@@ -602,7 +622,7 @@ def selftest():
         behind_cases(check, pathlib.Path(tmp))
         install_cases.private_write_cases(check, pathlib.Path(tmp))
         install_cases.replace_directory_cases(check, pathlib.Path(tmp))
-        sandbox.install_file_cases(check, pathlib.Path(tmp) / "sandbox")
+        cast("Any", sandbox_test_module()).install_file_cases(check, pathlib.Path(tmp) / "sandbox")
     return total, wrong
 
 

@@ -1474,14 +1474,14 @@ def _scratch_overlap_cases(check: _Case, root: pathlib.Path) -> None:
             overlap_errs.append(str(e))
     overlap_root = root / "overlap"
     (overlap_root / "tests" / "harness").mkdir(parents=True)
-    (overlap_root / "tests" / "harness" / "profile.py").write_text(
+    (overlap_root / "tests" / "harness" / "units.py").write_text(
         "def selftest():\n    return 1, 0\n", encoding="utf-8"
     )
     (overlap_root / "tests" / "adapters").mkdir(parents=True)
     (overlap_root / "tests" / "adapters" / "opencode.py").write_text(
         "def selftest():\n    return 1, 0\n", encoding="utf-8"
     )
-    for part in ("profile", "opencode"):
+    for part in ("units", "opencode"):
         try:
             _part_selftest(part, cli.modules, root=overlap_root)
             overlap_errs.append("")

@@ -1107,9 +1107,10 @@ modules have only test cases.
 The entry point is `bin/harness`. The code is the Python package `lib/harness/`, which uses the
 standard library and one package of the environment, PyYAML, with which `harness wiki-lint` reads
 a frontmatter. Each module that owns a subcommand has a function `register`, which adds its
-subcommand to the argument parser. Most modules also have a function `selftest`, which runs
-their own test cases. `harness test` runs every `selftest`, the groups of the hook probe
-`hooks/probe.py` and the contract sweep, each as a part in a process of its own. Three
+subcommand to the argument parser. Each tested module has a function `selftest`, either inline or
+in `tests/harness/<name>.py`, which runs its test cases. `harness test` runs every `selftest`,
+the groups of the hook probe `hooks/probe.py` and the contract sweep, each as a part in a process
+of its own. Three
 subcommands live in the adapters: `settings` and `trust` in `adapters/claude/adapter.py`, and
 `permissions` in `adapters/opencode/adapter.py`.
 [The adapters](components/adapters.md) describes them.
@@ -1486,7 +1487,8 @@ how each system installs it; a tool that is installed at its minimum is skipped,
 is read again after its upgrade (`rechecked`). The run stops at the first failed step with status
 2, and otherwise exits with the status of `harness doctor`, 0 or 1.
 
-Its cases run every apply path on a scratch `HOME` with fake programs first on the `PATH`, `brew`,
+Its cases in `tests/harness/setup.py` run every apply path on a scratch `HOME` with fake programs
+first on the `PATH`, `brew`,
 `apt-cache`, `apt-get`, `sudo`, `curl`, `launchctl`, `systemctl` and `harness` among them, each of
 which logs its call, and serve a pinned release from a local file server; a case reaches no
 network and runs `git` only in scratch directories, where it clones `~/.claude` from a local bare
@@ -1575,7 +1577,8 @@ binds of `.git/hooks`, `.git/config` and `.githooks` of each repository at most 
 under that entry, because `bwrap` follows the link; the entry itself, such as `~/.julia`, may be a
 link.
 
-Its cases load the shipped list and a broken copy of it for each refusal, render both jobs with a
+Its cases in `tests/harness/jobsandbox.py` load the shipped list and a broken copy of it for each
+refusal, render both jobs with a
 home path that holds a dot and one that holds a quote, run `harness render` through `bin/harness`
 with a `getconf` stub, run the shim on each form, start `/bin/sh -c true` under each job's
 profile with `/usr/bin/sandbox-exec` and expect exit 0, under Kaimon's profile Python's
@@ -2000,14 +2003,15 @@ policy file that breaks its schema, on a frontend's `network` entry that covers 
 on a token store that it cannot list or whose directory name is no host name in lower case, and
 on a `providers.toml` that `providers.load` or `providers.frontend_keys` refuses, and on a
 `{file:PATH}` key of a chosen frontend whose `PATH` is a directory.
-Its cases check the shipped policy, each refusal, each rendering rule on a fixture and on the
+Its cases in `tests/harness/sandbox.py` check the shipped policy, each refusal, each rendering
+rule on a fixture and on the
 settings template, the forge token store in the template and in each frontend's file
 (`forge_template_cases`) and in the frontends' guard lists (`forge_guard_cases`), the frontend
 hosts of `plan_files` with overlays (`plan_network_cases`), the wrapper and the three names of
 `sealed.py` in the plan on Linux and macOS (`plan_wrapper_cases`), the dotfiles token in every
 list that denies it (`dotfiles_guard_cases`), the sealed secrets in the same lists
 (`sealed_guard_cases`), and the launcher on scratch homes with a stub `srt` (`agentbox_cases`,
-with the variables of the forges in `forge_cases`). Its `install_file_cases`, which the cases of
+with the variables of the forges in `forge_cases`). Their `install_file_cases`, which the cases of
 `install.py` run, check the install on scratch homes. [The srt settings](components/sandbox.md)
 describes the files.
 
