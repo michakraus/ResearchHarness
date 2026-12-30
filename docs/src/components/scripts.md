@@ -1148,7 +1148,7 @@ update phase as failed when the file is missing, as after an `ExecStart` that fa
 update phase began. `julia-update.jl` itself loads only the standard library of its release: its
 first lines set the load path to `@stdlib` and drop every depot outside the release, because the
 jobs write `~/.julia`. The variable `JULIA_UPDATE_SYSTEM`, `Darwin` or `Linux`, takes the place
-of the system's own name, so that the cases of `lib/harness/jobsandbox.py` run the update phase of
+of the system's own name, so that the cases of `tests/harness/jobsandbox.py` run the update phase of
 Linux on macOS.
 
 On macOS the script reads the profile key `launchd_prefix` for the label of the Kaimon job (see

@@ -33,7 +33,7 @@
 # `ExecStopPost` then runs `julia-update-server`, a POSIX `sh` script outside `bwrap`, which reads
 # STATE as data, runs step 4 and sends the alerts; it runs no Julia, because the jobs write the
 # depots and the releases. JULIA_UPDATE_SYSTEM, `Darwin` or `Linux`, takes the place of the
-# system's own name, so that the cases of lib/harness/jobsandbox.py run the Linux phase on macOS.
+# system's own name, so that the cases of tests/harness/jobsandbox.py run the Linux phase on macOS.
 #
 # The app environment at ~/.julia/environments/apps/Kaimon is a derived artefact: every upgrade
 # regenerates its Project.toml from Kaimon's own, so nothing added there survives. Tools reach
