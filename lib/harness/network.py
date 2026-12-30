@@ -74,7 +74,9 @@ TEMPLATE = REPO / "settings" / "settings.proposal.json"
 LISTS = ("allow", "fetch", "infrastructure", "deny")
 KEYS = (*LISTS, "deny_reasons", "frontend")
 LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+LOWER_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
 HOST = re.compile(rf"(?:\*\.)?{LABEL}(?:\.{LABEL})*")
+LOWER_HOST = re.compile(rf"{LOWER_LABEL}(?:\.{LOWER_LABEL})*")
 # The host of a frontend entry: localhost, a name of two or more labels, or `*.` before one.
 FRONTEND_HOST = re.compile(rf"localhost|(?:\*\.)?{LABEL}(?:\.{LABEL})+")
 FRONTEND_PORT = re.compile(r"[1-9][0-9]{0,4}")
@@ -99,7 +101,7 @@ def split_port(entry: str) -> tuple[str, str, str]:
     return entry.rpartition(":") if ":" in entry else (entry, "", "")
 
 
-def check_entry(path, key, entry):
+def check_entry(path: str | pathlib.Path, key: str, entry: object) -> None:
     """Exit 2, naming `path` and `key`, unless `entry` is a host that `key` takes."""
     if not isinstance(entry, str):
         raise HarnessError(f"{path}: {key} holds {entry!r}, which is not a string")
@@ -108,7 +110,7 @@ def check_entry(path, key, entry):
     host, colon, port = split_port(entry)
     if colon and key != "deny":
         raise HarnessError(f"{path}: {key} entry {entry!r} has a port; only a deny entry takes one")
-    if colon and not (port.isascii() and port.isdigit() and 0 < int(port) < 65536):
+    if colon and not (FRONTEND_PORT.fullmatch(port) and int(port) <= MAX_PORT):
         raise HarnessError(f"{path}: {key} entry {entry!r} has no port number after its colon")
     if host == "*":
         if key != "deny":

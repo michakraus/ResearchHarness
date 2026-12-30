@@ -229,8 +229,9 @@ the profile sets `develop = true`). With `claude` chosen, it writes the stamp
 `~/.claude/.harness-install.json`, which the drift warning at session start reads. For each
 chosen frontend it also writes the `srt` settings,
 `~/.config/research-harness/sandbox/<frontend>.json`, and on Linux its key list
-`~/.config/research-harness/sandbox/<frontend>.keys`; with any frontend chosen, the launcher
-`~/.local/bin/agentbox` and the gh wrapper `~/.local/bin/gh`, and on macOS `scripts/sealed.py` as
+`~/.config/research-harness/sandbox/<frontend>.keys`; with any frontend chosen, the shared shell
+library `~/.config/research-harness/sandbox/lib.sh`, the launcher `~/.local/bin/agentbox` and the
+gh wrapper `~/.local/bin/gh`, and on macOS `scripts/sealed.py` as
 `~/.local/bin/ghx`, `~/.local/bin/glabx` and `~/.local/bin/git-credential-sealed`; and with
 `claude` chosen, Claude Code's override `~/.config/research-harness/sandbox/claude-inner-off.json`
 and the launcher `~/.local/bin/claudex` ([The srt settings](components/sandbox.md),

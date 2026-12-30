@@ -203,14 +203,44 @@ def _generation_and_precedence_cases(case: Case, ctx: _Ctx) -> list[str]:
         lambda: _fetch(everything, "allow") == [] and _net(everything)["allowedDomains"] == [],
         "a deny of * removes every allow and infrastructure host",
     )
-    port = rendered('deny = ["github.com:22"]\n')
+    port = rendered('deny = ["github.com:22", "edge.example:1", "edge.example:65535"]\n')
     case(
         lambda: (
             f"{WEBFETCH}github.com)" in _fetch(port, "allow")
             and "github.com" in _net(port)["allowedDomains"]
             and _fetch(port, "deny") == []
+            and _net(port)["deniedDomains"] == ["github.com:22", "edge.example:1", "edge.example:65535"]
         ),
-        "a deny entry with a port leaves its host on the allow lists, and has no WebFetch rule",
+        "a deny entry with a port leaves its host on the allow lists, accepts ports 1 and 65535, and has "
+        "no WebFetch rule",
+    )
+    case(
+        lambda: (
+            isinstance(getattr(network, "LOWER_LABEL", None), str)
+            and (lower_host := getattr(network, "LOWER_HOST", None)) is not None
+            and all(
+                lower_host.fullmatch(h) is not None
+                for h in ("github.com", "localhost", "a", "a-b.c-d", "a--b.example", "0-9.x")
+            )
+            and all(
+                lower_host.fullmatch(h) is None
+                for h in (
+                    "",
+                    "foo-.example",
+                    "example-",
+                    "foo.bar-",
+                    "-gh.example",
+                    "a.-example",
+                    "a..example",
+                    "example.",
+                    ".example",
+                    "GitHub.com",
+                    "a_b.example",
+                    "example.org\n",
+                )
+            )
+        ),
+        "LOWER_LABEL and LOWER_HOST match lower-case host names and reject trailing hyphens and bad labels",
     )
     extra = rendered(
         'allow = ["library.example.org", "nature.com"]\ninfrastructure = ["*.mirror.example.org"]\n'
@@ -344,6 +374,15 @@ def _schema_refusal_cases(
             'deny = ["x.org:\u0664\u0664\u0663"]\n',
             ["deny entry", "no port number"],
         ),
+        ("a port with a leading zero", 'deny = ["x.org:080"]\n', ["deny entry", "no port number"]),
+        ("a port of zero", 'deny = ["x.org:0"]\n', ["deny entry", "no port number"]),
+        ("a port above 65535", 'deny = ["x.org:65536"]\n', ["deny entry", "no port number"]),
+        (
+            "a host label ending in a hyphen",
+            'deny = ["foo-.example"]\n',
+            ["deny entry", "is not a host name"],
+        ),
+        ("a host ending in a hyphen", 'deny = ["example-"]\n', ["deny entry", "is not a host name"]),
         ("a host with a path", 'infrastructure = ["x.org/a"]\n', ["infrastructure entry", "is a URL"]),
         ("a host with a query", 'deny = ["x.org?q=1"]\n', ["deny entry", "is a URL"]),
         ("a port in allow", 'allow = ["x.org:443"]\n', ["allow entry", "has a port"]),

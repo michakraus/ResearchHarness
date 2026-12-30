@@ -9,8 +9,8 @@ import subprocess
 import tempfile
 from collections.abc import Callable
 
-from harness import fsutil, install_cases
-from harness.forge import DEFAULT, GIST, GIT, GITHUB, RENDERED, RENDERED_MODE, STORE, SUFFIX, render
+from harness import HarnessError, fsutil, install_cases, network
+from harness.forge import DEFAULT, GIST, GIT, GITHUB, HOST, RENDERED, RENDERED_MODE, STORE, SUFFIX, render
 
 Check = Callable[[object, str], None]
 # The exit status of `harness install` on a refusal.
@@ -235,29 +235,25 @@ def refusals(token: str) -> list[tuple[str, Callable[[pathlib.Path], pathlib.Pat
     def dashed(store: pathlib.Path) -> pathlib.Path:
         return store_file(store, GITHUB, "-x", token)
 
-    def other_host(store: pathlib.Path) -> pathlib.Path:
-        path = store_file(store, GITHUB, "Example-A", token)
-        fsutil.write_private(path, f"https://x-access-token:{token}@github.example.org\n".encode())
-        return path
+    def write_line(host: str, name: str, content: str) -> Callable[[pathlib.Path], pathlib.Path]:
+        def make(store: pathlib.Path) -> pathlib.Path:
+            path = store_file(store, host, name, token)
+            fsutil.write_private(path, content.encode())
+            return path
+
+        return make
+
+    def host_dir(host: str) -> Callable[[pathlib.Path], pathlib.Path]:
+        def make(store: pathlib.Path) -> pathlib.Path:
+            store_file(store, host, DEFAULT, token)
+            return store / host
+
+        return make
 
     def bad_host(store: pathlib.Path) -> pathlib.Path:
         # With no store file in it, only the check of the directory's name refuses it.
         (store / "bad host").mkdir(parents=True)
         return store / "bad host"
-
-    def capital_host(store: pathlib.Path) -> pathlib.Path:
-        store_file(store, "GitHub.com", DEFAULT, token)
-        return store / "GitHub.com"
-
-    def crlf(store: pathlib.Path) -> pathlib.Path:
-        path = store_file(store, GITHUB, "Example-A", token)
-        fsutil.write_private(path, f"https://x-access-token:{token}@github.com\r\n".encode())
-        return path
-
-    def lone_cr(store: pathlib.Path) -> pathlib.Path:
-        path = store_file(store, GITHUB, "Example-A", token)
-        fsutil.write_private(path, f"https://x-access-token:{token}@github.com\r".encode())
-        return path
 
     def fifo(store: pathlib.Path) -> pathlib.Path:
         path = store / GITHUB / f"Example-A{SUFFIX}"
@@ -287,14 +283,53 @@ def refusals(token: str) -> list[tuple[str, Callable[[pathlib.Path], pathlib.Pat
         ("a store file of mode 644", readable, ["644"]),
         ("a store file of mode 640", group_readable, ["640"]),
         ("a store file named -x.store", dashed, []),
-        ("a store file whose line names another host", other_host, []),
+        (
+            "a store file whose line names another host",
+            write_line(GITHUB, "Example-A", f"https://x-access-token:{token}@github.example.org\n"),
+            [],
+        ),
         ("a store file with a second line", two_lines, []),
-        ("a store file whose line ends in CR LF", crlf, []),
-        ("a store file whose line ends in a lone CR", lone_cr, []),
+        (
+            "a store file whose line ends in CR LF",
+            write_line(GITHUB, "Example-A", f"https://x-access-token:{token}@github.com\r\n"),
+            [],
+        ),
+        (
+            "a store file whose line ends in a lone CR",
+            write_line(GITHUB, "Example-A", f"https://x-access-token:{token}@github.com\r"),
+            [],
+        ),
         ("a store file that is a FIFO", fifo, []),
         ("default.store, a symbolic link to a file of mode 644", linked_readable, ["644"]),
         ("a host directory whose name is no host name", bad_host, []),
-        ("a host directory whose name holds a capital", capital_host, []),
+        ("a host directory whose name holds a capital", host_dir("GitHub.com"), []),
+        ("a host directory with a trailing hyphen in a label", host_dir("foo-.example"), []),
+        ("a host directory ending in a hyphen", host_dir("example-"), []),
+        (
+            "a store file whose user holds %",
+            write_line(GITHUB, "Example-A", f"https://u%41:{token}@github.com\n"),
+            [],
+        ),
+        (
+            "a store file whose user holds NUL",
+            write_line(GITHUB, "Example-A", f"https://u\0v:{token}@github.com\n"),
+            [],
+        ),
+        (
+            "a store file whose token holds +",
+            write_line(GITHUB, "Example-A", f"https://x-access-token:{token}+x@github.com\n"),
+            [],
+        ),
+        (
+            "a store file whose token holds =",
+            write_line(GITHUB, "Example-A", f"https://x-access-token:{token}=x@github.com\n"),
+            [],
+        ),
+        (
+            "a store file whose token holds %",
+            write_line(GITHUB, "Example-A", f"https://x-access-token:{token}%41@github.com\n"),
+            [],
+        ),
         ("a directory at the rendered file", rendered_directory, []),
     ]
     # Root lists a directory of mode 300, so these two refuse nothing there.
@@ -356,6 +391,43 @@ def notice_cases(check: Check, installs: Install, token: str) -> None:
     )
 
 
+def validation_cases(check: Check, root: pathlib.Path) -> None:
+    """Direct `render()` checks for unified host and store-line validation: `forge.HOST` is
+    `network.LOWER_HOST`, trailing-hyphen host directories and invalid `<user>`/`<token>` lines
+    raise `HarnessError` without leaking tokens, and tokens using all of `[A-Za-z0-9_.-]` pass."""
+    check(HOST is getattr(network, "LOWER_HOST", None), "forge.HOST reuses network.LOWER_HOST")
+    token = fake_token("v")
+    good = root / "good"
+    store_file(good, GITHUB, "Example-A", f"{token}_a.b-c")
+    check(
+        "Example-A.store" in render(good),
+        "render accepts a token using letters, digits, _, . and -",
+    )
+    for tag, host, line in [
+        ("trailing-hyphen-label", "foo-.example", f"https://oauth2:{token}@foo-.example\n"),
+        ("trailing-hyphen-host", "example-", f"https://oauth2:{token}@example-\n"),
+        ("percent-user", GITHUB, f"https://u%41:{token}@github.com\n"),
+        ("nul-user", GITHUB, f"https://u\0v:{token}@github.com\n"),
+        ("plus-token", GITHUB, f"https://x-access-token:{token}+x@github.com\n"),
+        ("equals-token", GITHUB, f"https://x-access-token:{token}=x@github.com\n"),
+        ("percent-token", GITHUB, f"https://x-access-token:{token}%41@github.com\n"),
+    ]:
+        store = root / tag
+        path = store / host / f"{DEFAULT}{SUFFIX}"
+        path.parent.mkdir(parents=True)
+        fsutil.write_private(path, line.encode())
+        try:
+            render(store)
+            err = None
+        except HarnessError as e:
+            err = str(e)
+        expected = str(store / host) if "hyphen" in tag else str(path)
+        check(
+            err is not None and expected in err and token not in err,
+            f"render refuses {tag}, naming {expected} and no token: {err!r}",
+        )
+
+
 def selftest() -> tuple[int, int]:
     """`render` with `git credential` on scratch stores, and `harness install` on scratch HOMEs:
     (cases, wrong)."""
@@ -370,5 +442,6 @@ def selftest() -> tuple[int, int]:
     with tempfile.TemporaryDirectory(prefix="harness-forge-") as tmp:
         root = pathlib.Path(tmp)
         fill_cases(check, root / "fill")
+        validation_cases(check, root / "validation")
         install_refusal_cases(check, root / "install")
     return n, wrong

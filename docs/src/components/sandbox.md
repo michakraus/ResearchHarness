@@ -295,10 +295,11 @@ host matches a `fetch` host of the network lists as a deny entry would, because 
 frontend would reach the host; a `fetch` host that a `deny` entry without a port removes is no
 conflict. The message names the frontend's key, the entry and the host.
 
-With at least one frontend chosen, the install also copies the launcher `sandbox/agentbox` to
-`~/.local/bin/agentbox` and the gh wrapper `scripts/gh-token.py` to `~/.local/bin/gh`, each with
-mode 755, a directory that a session cannot write ([The forge tokens](#the-forge-tokens)). On
-macOS it also copies `scripts/sealed.py` there three times, as `ghx`, `glabx` and
+With at least one frontend chosen, the install also copies the shared shell library
+`sandbox/lib.sh` to `~/.config/research-harness/sandbox/lib.sh`, the launcher `sandbox/agentbox` to
+`~/.local/bin/agentbox`, and the gh wrapper `scripts/gh-token.py` to `~/.local/bin/gh`, the last
+two with mode 755 in a directory that a session cannot write ([The forge tokens](#the-forge-tokens)).
+On macOS it also copies `scripts/sealed.py` there three times, as `ghx`, `glabx` and
 `git-credential-sealed`, each with mode 755 (*The sealed secrets* below). With `claude` chosen it
 also copies the launcher `sandbox/claudex` to `~/.local/bin/claudex`, mode 755, on every platform
 ([The launcher `claudex`](../safeguards/sandbox.md#the-launcher-claudex)), and writes Claude
@@ -539,7 +540,8 @@ or host directory that it cannot list, on a store file, after symbolic links, th
 file or that the group or others can read (the line names its mode), on a `<name>` outside
 `[A-Za-z0-9-]+` or starting with `-`, on a store file whose bytes are not the one line
 `https://<user>:<token>@<host>` with `<host>` its directory's name (a CR before the line feed
-too), and on a host directory whose name is no host name in lower case. No message names a token.
+too), `<user>` free of `:`, `/`, `@`, `%`, white space and NUL, and `<token>` of `[A-Za-z0-9_.-]`
+only, and on a host directory whose name is no host name in lower case. No message names a token.
 Where `~/.gitconfig` holds no `include.path` of the rendered file, the install prints one notice
 line and goes on.
 
@@ -561,11 +563,13 @@ that the wrapper cannot read as `-R` with certainty, names another owner or host
 `GLAB_CONFIG_DIR` and `GH_CONFIG_DIR`, the empty directories `glab` and `gh` of the run directory,
 in place of the caller's: glab and gh then read no stored login, and do not fail on their
 configuration files, which srt denies. It removes the caller's `GITLAB_ACCESS_TOKEN` and
-`OAUTH_TOKEN`. Where the store holds exactly one host directory other than `github.com/`, with
-exactly one store file whose first line is `https://<user>:<token>@<host>`, `<host>` the
-directory's name, and the user and the token not empty and free of `%` and white space, it exports
-`GITLAB_HOST` as the directory's name and `GITLAB_TOKEN` as the token; glab sends that token only
-to that host. Otherwise it removes the
+`OAUTH_TOKEN`. Where the store holds exactly one host directory other than `github.com/`, whose
+name is a host name in lower case, with exactly one store file whose `<name>` is in
+`[A-Za-z0-9-]+` and does not start with `-`, and whose first line holds no NUL byte and is
+`https://<user>:<token>@<host>`, `<host>` the directory's name, `<user>` not empty and free of
+`:`, `/`, `@`, `%` and white space, and `<token>` not empty and of `[A-Za-z0-9_.-]` only, it
+exports `GITLAB_HOST` as the directory's name and `GITLAB_TOKEN` as the token; glab sends that
+token only to that host. Otherwise it removes the
 caller's `GITLAB_TOKEN`, prints one line on stderr that names the store, and starts the frontend.
 
 **git and gh tokens under `agentbox`.** The launcher also passes the store's tokens as variables.

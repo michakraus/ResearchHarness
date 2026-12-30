@@ -89,17 +89,18 @@ FRONTENDS, one key list per chosen frontend at `~/.config/research-harness/sandb
 a line `<variable> <path>` per {file:} key, the path with `~/` expanded, sorted by the variable,
 and an empty file for a frontend without one; sandbox/agentbox exports each key that it lists.
 
-With at least one frontend chosen, `plan_files` also plans the launcher sandbox/agentbox at
-`~/.local/bin/agentbox`, mode 755, which starts a frontend under `srt` with its file, the gh
-wrapper scripts/gh-token.py at `~/.local/bin/gh`, mode 755, which runs gh with the token of the
-repository's owner, on macOS only scripts/sealed.py at `~/.local/bin/ghx`, `~/.local/bin/glabx`
-and `~/.local/bin/git-credential-sealed`, each mode 755, which run gh and glab, and answer git as
-a credential helper, with the user's own secrets that Touch ID decrypts, and, with `claude`
-chosen, Claude Code's override `claude-inner-off.json` in the same directory as the files, which
-the launcher passes to Claude Code to turn its own sandbox off. With `claude` chosen it also plans,
-on every platform, the launcher sandbox/claudex at `~/.local/bin/claudex`, mode 755, which starts
-Claude Code outside `agentbox`, with its own sandbox, in the configuration directory
-`~/.config/claudex`.
+With at least one frontend chosen, `plan_files` also plans the shared shell library
+`sandbox/lib.sh` at `~/.config/research-harness/sandbox/lib.sh`, mode None, the launcher
+sandbox/agentbox at `~/.local/bin/agentbox`, mode 755, which starts a frontend under `srt` with
+its file, the gh wrapper scripts/gh-token.py at `~/.local/bin/gh`, mode 755, which runs gh with
+the token of the repository's owner, on macOS only scripts/sealed.py at `~/.local/bin/ghx`,
+`~/.local/bin/glabx` and `~/.local/bin/git-credential-sealed`, each mode 755, which run gh and
+glab, and answer git as a credential helper, with the user's own secrets that Touch ID decrypts,
+and, with `claude` chosen, Claude Code's override `claude-inner-off.json` in the same directory as
+the files, which the launcher passes to Claude Code to turn its own sandbox off. With `claude`
+chosen it also plans, on every platform, the launcher sandbox/claudex at `~/.local/bin/claudex`,
+mode 755, which starts Claude Code outside `agentbox`, with its own sandbox, in the configuration
+directory `~/.config/claudex`.
 
 The module has no subcommand; its cases live in tests/harness/sandbox.py.
 """
@@ -129,6 +130,10 @@ GLOB_CHARS = "*?[]"
 LAUNCHER = REPO / "sandbox" / "agentbox"
 LAUNCHER_PATH = pathlib.PurePosixPath(".local", "bin", "agentbox")
 LAUNCHER_MODE = 0o755
+# The shared POSIX shell library sourced by sandbox/agentbox and sandbox/claudex, installed in the
+# sandbox configuration directory rather than ~/.local/bin so it does not appear on PATH.
+LAUNCHER_LIB = REPO / "sandbox" / "lib.sh"
+LAUNCHER_LIB_NAME = "lib.sh"
 # The launcher that starts Claude Code outside agentbox, with Claude Code's own sandbox, in the
 # configuration directory ~/.config/claudex, and where the install puts it, beside agentbox, with
 # agentbox's mode; the installed path is relative to the home directory.
@@ -587,7 +592,9 @@ def plan_files(
     2, the keys in the order built, with a final newline, and mode None. Then, on Linux
     (`sys.platform` "linux") only, in the same order, each frontend's key list `<frontend>.keys`
     in the same directory, mode None, as the module's docstring says. Then, where `chosen` holds
-    claude, Claude Code's override INNER_OFF, mode None; then the launcher
+    claude, Claude Code's override INNER_OFF, mode None; then, where `chosen` holds opencode, its
+    recorded configuration directory; then the shared shell library sandbox/lib.sh at
+    ~/.config/research-harness/sandbox/lib.sh, mode None; then the launcher
     sandbox/agentbox at ~/.local/bin/agentbox, mode 755; then, where `chosen` holds claude, on
     every platform, the launcher sandbox/claudex at ~/.local/bin/claudex, mode 755; then the gh
     wrapper scripts/gh-token.py at ~/.local/bin/gh, mode 755; then, on macOS (`sys.platform`
@@ -672,6 +679,14 @@ def plan_files(
                 f"~/{DIRECTORY}/{OPENCODE_DIR_NAME}",
             )
         )
+    files.append(
+        (
+            home / DIRECTORY / LAUNCHER_LIB_NAME,
+            LAUNCHER_LIB.read_bytes(),
+            None,
+            f"~/{DIRECTORY}/{LAUNCHER_LIB_NAME}",
+        )
+    )
     files.append((home / LAUNCHER_PATH, LAUNCHER.read_bytes(), LAUNCHER_MODE, f"~/{LAUNCHER_PATH}"))
     if "claude" in names:
         files.append((home / CLAUDEX_PATH, CLAUDEX.read_bytes(), LAUNCHER_MODE, f"~/{CLAUDEX_PATH}"))
