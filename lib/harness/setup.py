@@ -404,20 +404,8 @@ def table(value: object, path: pathlib.Path, where: str) -> dict[str, object]:
 
 # ------------------------------------------------------------------------- the versions ----
 
-
-def numbers(version: str) -> tuple[int, ...]:
-    """The dotted `version` as integers, padded with zeros to three."""
-    parts = tuple(int(n) for n in version.split("."))
-    return parts + (0,) * (3 - len(parts))
-
-
-def meets(version: str, minimums: Sequence[str]) -> bool:
-    """Whether `version` is at or above the last of `minimums`, or at or above an earlier one of
-    the same major release; with no minimums, any version meets them."""
-    if not minimums:
-        return True
-    have, floors = numbers(version), [numbers(m) for m in minimums]
-    return have >= floors[-1] or any(have[0] == f[0] and have >= f for f in floors[:-1])
+numbers = doctor_module.numbers
+meets = doctor_module.meets
 
 
 def installed_version(machine: Machine, program: str, arguments: tuple[str, ...]) -> str | None:

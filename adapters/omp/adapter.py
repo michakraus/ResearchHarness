@@ -169,7 +169,6 @@ TOOLS = {
 # Kaimon is the one server of mcp.json, and oh-my-pi names its tool `mcp__<server>_<tool>`; an
 # agent's body names it as Claude Code does, `mcp__kaimon__<tool>`.
 MCP_PREFIX, OMP_MCP_PREFIX, BODY_MCP_PREFIX = frontmatter.MCP, "mcp__kaimon_", "mcp__kaimon__"
-KAIMON_URL = "http://127.0.0.1:2828/"
 KAIMON_TOKEN = frontends.KAIMON_TOKEN
 # oh-my-pi cuts an MCP request after its server's `timeout` in milliseconds, 30 s when none is
 # set (`mcp/timeout.ts`; `OMP_MCP_TIMEOUT_MS` holds over both). Kaimon moves an eval that takes
@@ -224,52 +223,33 @@ def agent_models(models: profile_module.ModelTables) -> list[str]:
     return sorted({*models.tiers.values(), *models.model_overrides.values(), *seats})
 
 
-def json_value(text: str, where: str) -> Any:
-    """The JSON value of `text`, of any type, read by `jsonio`; a refusal raises HarnessError, which
-    names `where`. Each caller reads the keys of the value as its own code checks them."""
-    return jsonio.loads(text, where=where, top=object)
-
-
 def config_chains(text: str) -> dict[str, list[str]]:
-    """{key: [selector]} of `retry.fallbackChains` in `text`, oh-my-pi's config.yml, in the block
-    form that oh-my-pi writes: `retry:`, `  fallbackChains:`, `    <key>:`, `      - <selector>`,
-    each key and selector plain or quoted. A key in any other form is left out, and so gets the
-    empty chain of render_config."""
+    """{key: [selector]} of `retry.fallbackChains` in `text`, oh-my-pi's config.yml, parsed with
+    `yaml.safe_load`. Malformed, invalid-scalar or deeply nested YAML (`yaml.YAMLError`, `ValueError`,
+    `RecursionError`), non-mapping roots or tables, non-string keys, non-list chain values and
+    non-string chain entries are ignored safely (empty/null chains map to `[]`)."""
+    import yaml  # noqa: PLC0415 -- defer PyYAML so bootstrap loads adapters without site-packages
 
-    def unquote(s: str) -> str:
-        """`s` without its quotes: a double-quoted `s` read as a JSON string, a single-quoted one cut."""
-        if s[:1] == '"':
-            return jsonio.loads(s, where="config.yml", top=str)
-        return s[1:-1] if s[:1] == "'" else s
-
-    chains, section, key = {}, None, None
-    for line in text.splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
+    try:
+        loaded: object = yaml.safe_load(text)
+    except yaml.YAMLError, ValueError, RecursionError:
+        return {}
+    if not isinstance(loaded, dict):
+        return {}
+    retry: object = cast("dict[object, object]", loaded).get("retry")
+    if not isinstance(retry, dict):
+        return {}
+    raw_chains: object = cast("dict[object, object]", retry).get("fallbackChains")
+    if not isinstance(raw_chains, dict):
+        return {}
+    chains: dict[str, list[str]] = {}
+    for key, value in cast("dict[object, object]", raw_chains).items():
+        if not isinstance(key, str):
             continue
-        indent = len(line) - len(line.lstrip(" "))
-        body = line.strip()
-        if indent == 0:
-            section = "retry" if body == "retry:" else None
-        elif section and indent == 2:
-            section = "chains" if body == "fallbackChains:" and section in ("retry", "chains") else "retry"
-            key = None
-        elif section == "chains" and indent == 4:
-            key = None
-            if body.endswith(":"):
-                try:
-                    key = unquote(body[:-1].strip())
-                except HarnessError:
-                    key = None
-                if key is not None:
-                    chains[key] = []
-        elif section == "chains" and indent == 6 and key is not None:
-            try:
-                if not body.startswith("- "):
-                    raise ValueError(body)
-                chains[key].append(unquote(body[2:].strip()))
-            except ValueError, HarnessError:
-                chains.pop(key, None)
-                key = None
+        if value is None:
+            chains[key] = []
+        elif isinstance(value, list):
+            chains[key] = [item for item in cast("list[object]", value) if isinstance(item, str)]
     return chains
 
 
@@ -300,7 +280,9 @@ def render_config(
     fallback chain for each model of agent_models except one whose chain in `chains`, config.yml's
     (config_chains), only names the same model through another provider."""
     chains = chains or {}
-    permissions = json_value(profile_module.render_file(SETTINGS, profile), str(SETTINGS))["permissions"]
+    permissions = frontends.json_value(profile_module.render_file(SETTINGS, profile), str(SETTINGS))[
+        "permissions"
+    ]
     patterns, _ = bash_patterns(permissions)
     config = {
         "tools": {"approvalMode": "yolo", "approval": {"eval": "deny", "edit": "allow", "write": "allow"}},
@@ -344,18 +326,10 @@ def render_models(
             "`!command`: name the variable that holds the key, such as "
             '"AZURE_COGNITIVE_SERVICES_API_KEY", and set that variable in ~/.omp/agent/.env'
         )
-    providers = json_value(json.dumps(own), "the providers")  # a copy, so that the limits do not change `own`
-    for selector, limit in models.context_limits.items():
-        provider, sep, model = selector.partition("/")
-        if not (sep and provider and model):
-            raise HarnessError(
-                f"{models.path}: the context limit of {selector!r} names no `<provider>/<model>`"
-            )
-        if provider in own:
-            raise HarnessError(
-                f"{models.path}: a context limit names the provider {json.dumps(provider)}, "
-                f"which {where} defines too; put the limit there, as the model's `context`"
-            )
+    providers = frontends.json_value(
+        json.dumps(own), "the providers"
+    )  # a copy, so that the limits do not change `own`
+    for provider, model, limit in frontends.validate_context_limits(models, own, where):
         override = providers.setdefault(provider, {}).setdefault("modelOverrides", {}).setdefault(model, {})
         override["contextWindow"] = limit
     if not providers:
@@ -370,8 +344,10 @@ def guard_paths(profile):
     frontends.EDIT_SCOPE_ASKS and OMP_EDIT_ASKS, for `edit` and `write`, each `//` prefix of Claude
     Code's as `/`."""
     rendering = cast("profile_module.Profile", profile)
-    deny = json_value(profile_module.render_file(GUARD_PATHS, rendering), str(GUARD_PATHS))["deny"]
-    permissions = json_value(profile_module.render_file(SETTINGS, rendering), str(SETTINGS))["permissions"]
+    deny = frontends.json_value(profile_module.render_file(GUARD_PATHS, rendering), str(GUARD_PATHS))["deny"]
+    permissions = frontends.json_value(profile_module.render_file(SETTINGS, rendering), str(SETTINGS))[
+        "permissions"
+    ]
     lists = {"deny": [], "ask": []}
     for action, paths in lists.items():
         for rule in permissions.get(action, []):
@@ -387,16 +363,6 @@ def guard_paths(profile):
     lists["ask"] += [p for p in scope_asks if p not in lists["ask"]]
     out = {"deny": deny, "edit": lists["deny"], "ask": lists["ask"]}
     return json.dumps(out, indent=2, ensure_ascii=False) + "\n"
-
-
-def interpreted(text: str) -> str:
-    """The path list `text` with the environment's interpreter (install.python_interpreter) under
-    `python`: guards.ts runs the guard with it, and refuses every call without it."""
-    listed = {
-        **jsonio.loads(text, where="the path list"),
-        "python": str(install.python_interpreter()),
-    }
-    return json.dumps(listed, indent=2, ensure_ascii=False) + "\n"
 
 
 def render_rule(path, data=None):
@@ -565,10 +531,7 @@ def render_agent(
     body = fm.body.replace(BODY_MCP_PREFIX, OMP_MCP_PREFIX)
     section = under_omp(meta, body, len(seats))
     rest = (
-        f"<!-- Generated by `harness install` from agents/{name}.md of the harness repository. Do not "
-        "edit this file: edit the source and run `harness install --apply`. -->\n\n"
-        + (section + "\n" if section else "")
-        + body.lstrip("\n")
+        frontends.generated_comment(name) + "\n\n" + (section + "\n" if section else "") + body.lstrip("\n")
     )
     rest = frontends.relocate(rest.encode(), root)
 
@@ -603,17 +566,13 @@ def render_mcp(profile: profile_module.Profile | None = None) -> str:
     `lean_project`."""
     kaimon = {
         "type": "http",
-        "url": KAIMON_URL,
+        "url": frontends.KAIMON_URL,
         "timeout": KAIMON_TIMEOUT_MS,
         "headers": {"Authorization": f"!printf 'Bearer %s' \"$(cat {KAIMON_TOKEN})\""},
     }
     servers: dict[str, object] = {"kaimon": kaimon}
-    if profile is not None and "lean" in profile.setup.components and profile.lean_project:
-        servers["lean-lsp"] = {
-            "command": f"{profile.home}/.local/bin/lean-lsp-mcp",
-            "args": [],
-            "env": {"LEAN_PROJECT_PATH": profile.lean_project},
-        }
+    if profile is not None and (lean := frontends.lean_lsp_entry(profile)) is not None:
+        servers["lean-lsp"] = lean
     return json.dumps({"mcpServers": servers}, indent=2) + "\n"
 
 
@@ -625,17 +584,7 @@ def render_agents(
     an agent, exit 2."""
     paths = sorted(agents.glob("*.md"))
     names = {p.stem for p in paths}
-    for agent, seats in models.councils.items():
-        if agent not in names:
-            raise HarnessError(
-                f"{models.path}: councils.{agent} names no agent of {agents}; "
-                "a council is keyed by the agent it copies"
-            )
-        for seat in seats:
-            if seat.name in names:
-                raise HarnessError(
-                    f"{models.path}: the seat {seat.name!r} of councils.{agent} has the name of an agent"
-                )
+    frontends.validate_council(models, names, agents)
     return [a for p in paths for a in render_agent(p, models, root)]
 
 
@@ -665,7 +614,7 @@ def render_files(
         (OVERLAY, render_config(profile, models, chains).encode(), None),
         *([("models.yml", model_file.encode(), None)] if model_file else []),
         ("extensions/guards.ts", (SOURCE / "guards.ts").read_bytes(), None),
-        ("extensions/guard-paths.json", interpreted(guard_paths(profile)).encode(), None),
+        ("extensions/guard-paths.json", frontends.interpreted(guard_paths(profile)), None),
         ("AGENTS.md", (SOURCE / "OMP-DELTA.md").read_bytes(), None),
         *((f"rules/{p.name}", text(render_rule(p, data)), None) for p, data in rules),
         ("mcp.json", render_mcp(profile).encode(), None),

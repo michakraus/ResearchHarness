@@ -50,7 +50,7 @@ Then the adapter sets `mcpServers.kaimon` (when a token exists) and `mcpServers.
 `[setup]` chooses `lean` and `lean_project` is set) in `~/.claude.json` and in
 `~/.config/claudex/.claude.json`, through `ownedjson.py`, with mode 600 and no backup. The Kaimon
 entry is an HTTP server at `http://127.0.0.1:2828/` with the token of `~/.config/kaimon/auth-token`
-as its bearer, which the adapter reads through the Antigravity adapter's `kaimon_token`. A missing
+as its bearer, which the adapter reads through `frontends.kaimon_token`. A missing
 file is a warning, as Claude Code writes it at its first start, and so is a token file that gives
 no token. A file that the adapter cannot merge is a `REFUSED` line: the install leaves it,
 installs the other files, and exits with status 2.

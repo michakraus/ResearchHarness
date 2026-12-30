@@ -87,7 +87,7 @@ import types
 import unicodedata
 from collections.abc import Sequence
 from importlib.abc import Loader
-from importlib.machinery import ModuleSpec
+from importlib.machinery import ModuleSpec, SourceFileLoader
 from typing import Any, cast
 
 from . import REPO, HarnessError, changing, forge, frontends, fsutil, outcome, sandbox, sources
@@ -338,13 +338,16 @@ def install_julia_env(apply):
 
 
 @functools.cache
-def boot():
+def boot() -> types.ModuleType:
     """bin/harness as a module, made once per process: the path of the Python environment, its
     stamp and `sync`, which the start of `harness` uses too. Only a run as a script starts it."""
     path = REPO / "bin" / "harness"
-    module = types.ModuleType("harness_boot")
-    module.__file__ = str(path)
-    exec(compile(path.read_text(), str(path), "exec"), module.__dict__)
+    loader = SourceFileLoader("harness_boot", str(path))
+    spec = importlib.util.spec_from_loader("harness_boot", loader)
+    if spec is None:
+        raise HarnessError(f"{path}: no module spec for this path")
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
     return module
 
 

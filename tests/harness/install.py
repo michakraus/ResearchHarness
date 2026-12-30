@@ -12,7 +12,7 @@ from collections.abc import Callable
 from typing import Protocol, cast
 from unittest import mock
 
-from harness import REPO, HarnessError, frontends, install_cases
+from harness import REPO, HarnessError, frontends, install, install_cases
 from harness import profile as profile_module
 from harness.install import behind_origin
 
@@ -230,6 +230,87 @@ def load_cases(check: Check, tmp: pathlib.Path) -> None:
     )
 
 
+def boot_and_frontends_cases(check: Check, tmp: pathlib.Path) -> None:
+    """`install.boot()` caches `bin/harness` loaded via `SourceFileLoader`, and `frontends` shared
+    helpers preserve their per-frontend contracts."""
+    first = install.boot()
+    second = install.boot()
+    check(
+        first is second
+        and first.STAMP == ".harness-sync"
+        and first.interpreter("/opt/env") == "/opt/env/bin/python"
+        and issubclass(first.Refusal, Exception),
+        f"install.boot() caches bin/harness module with expected symbols: {first.__name__}",
+    )
+    dummy = profile_module.load(profile_module.DUMMY)
+    lean_prof = profile_module.Profile(
+        home="/h",
+        harness="/h/Research/Harness",
+        tree_agents="/h/tree",
+        launchd_prefix="org.example",
+        memory_project="p",
+        org=("example-org",),
+        repository_roots=("/r",),
+        leak=("example-user",),
+        autocommit_branch="main",
+        lean_project="/h/Research/Formal",
+    )
+    plain_lean = frontends.lean_lsp_entry(lean_prof)
+    stdio_lean = frontends.lean_lsp_entry(lean_prof, stdio_type=True)
+    check(
+        plain_lean
+        == {
+            "command": "/h/.local/bin/lean-lsp-mcp",
+            "args": [],
+            "env": {"LEAN_PROJECT_PATH": "/h/Research/Formal"},
+        }
+        and stdio_lean
+        == {
+            "type": "stdio",
+            "command": "/h/.local/bin/lean-lsp-mcp",
+            "args": [],
+            "env": {"LEAN_PROJECT_PATH": "/h/Research/Formal"},
+        }
+        and frontends.lean_lsp_entry(dummy) is None,
+        f"frontends.lean_lsp_entry preserves stdio_type=False/True shapes and None when unset: "
+        f"{plain_lean}, {stdio_lean}",
+    )
+    check(
+        frontends.KAIMON_URL == "http://127.0.0.1:2828/"
+        and frontends.json_value('{"a": 1}', "case") == {"a": 1}
+        and "agents/judge.md" in frontends.generated_comment("judge"),
+        "frontends exports KAIMON_URL, json_value and generated_comment",
+    )
+    interpreted_bytes = frontends.interpreted('{"deny": ["/x"]}')
+    check(
+        type(interpreted_bytes) is bytes
+        and frontends.json_value(interpreted_bytes.decode(), "case")["python"]
+        == str(install.python_interpreter()),
+        "frontends.interpreted returns UTF-8 bytes with python set to install.python_interpreter()",
+    )
+    token_home = tmp / "tok"
+    missing_tok, missing_warn = frontends.kaimon_token(token_home, "; none")
+    check(
+        missing_tok is None and missing_warn is not None and missing_warn[0].endswith("; none."),
+        f"frontends.kaimon_token warns on missing token: {missing_warn}",
+    )
+    tok_file = token_home / ".config" / "kaimon" / "auth-token"
+    tok_file.parent.mkdir(parents=True)
+    tok_file.write_text("secret-token\n", encoding="utf-8")
+    check(
+        frontends.kaimon_token(token_home, "; none") == ("secret-token", None),
+        "frontends.kaimon_token reads stripped token from regular file",
+    )
+    mcp_file = tmp / "mcp.json"
+    merged = frontends.merge_mcp(mcp_file, {"kaimon": {"url": frontends.KAIMON_URL}})
+    check(
+        frontends.json_value(merged.decode(), "mcp")
+        == {"mcpServers": {"kaimon": {"url": frontends.KAIMON_URL}}}
+        and frontends.read_regular(mcp_file, "; refused") is None,
+        "frontends.merge_mcp creates mcpServers and read_regular returns None for missing file",
+    )
+
+
 def selftest() -> tuple[int, int]:
     """A malformed profile or models.toml exits 2 with no traceback; then `load_cases`,
     `install_cases.restart_cases`, `install_cases.precondition_cases`,
@@ -319,6 +400,7 @@ def selftest() -> tuple[int, int]:
             f"old keys in [models] and [omp.models] and no [claude] exit 2 with one message that names "
             f"all three: {p.returncode}, {p.stderr.strip()[-300:]!r}",
         )
+        boot_and_frontends_cases(check, root)
         load_cases(check, root)
         cases.restart_cases(check, root)
         cases.precondition_cases(check, root)

@@ -808,6 +808,16 @@ def minimum_cases(check: _Check) -> None:
         f"the checks cover each tool of dependencies.md: missing {sorted(set(found) - names)}, "
         f"extra {sorted(names - set(found))}",
     )
+    for version, minimum, want in (
+        ("8.21", ("8.21",), True),
+        ((8, 21, 0), ("8.21",), True),
+        ("8.20.9", ("8.21",), False),
+        ((8, 20, 9), ("8.21",), False),
+        ("0.1", (), True),
+        ((0, 1, 0), (), True),
+    ):
+        got = doctor_module.meets(version, minimum)
+        check(got is want, f"doctor.meets({version!r}, {minimum!r}) is {want}: {got}")
 
 
 def level_two(text: str) -> list[str]:

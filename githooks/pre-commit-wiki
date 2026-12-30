@@ -38,6 +38,8 @@ an old python3 reads it: below 3.9 it prints bin/harness's own refusal of its ve
     git commit --no-verify     skips this, and every other hook. Use it knowing that.
 """
 
+import importlib.machinery
+import importlib.util
 import os
 import pathlib
 import subprocess
@@ -80,14 +82,16 @@ def environment_bin(harness):
     """The bin/ of the harness's Python environment, by bin/harness's own `environment_path` and
     `interpreter`, or None after one line when bin/harness refuses the path. On an interpreter older
     than bin/harness needs, its version check prints one line and exits 2."""
-    boot = {"__name__": "harness_boot", "__file__": str(harness)}
-    exec(compile(harness.read_text(encoding="utf-8"), str(harness), "exec"), boot)  # noqa: S102 -- the harness's own code
+    loader = importlib.machinery.SourceFileLoader("harness_boot", str(harness))
+    spec = importlib.util.spec_from_loader("harness_boot", loader)
+    boot = importlib.util.module_from_spec(spec)
+    loader.exec_module(boot)
     try:
-        environment = boot["environment_path"]()
-    except boot["Refusal"] as e:
+        environment = boot.environment_path()
+    except boot.Refusal as e:
         say("refused, %s" % e)
         return None
-    return pathlib.Path(boot["interpreter"](environment)).parent
+    return pathlib.Path(boot.interpreter(environment)).parent
 
 
 def run(command, cwd=None):
