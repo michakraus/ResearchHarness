@@ -61,14 +61,15 @@ without --no-verify its push is refused.
 sync. pull, then push, with the same selection and options.
 """
 
+import argparse
 import concurrent.futures
 import os
 import pathlib
 import shutil
 import subprocess
-import sys
 import tomllib
 import unicodedata
+from collections.abc import Sequence
 from typing import Any, cast
 from urllib.parse import urlparse
 
@@ -91,24 +92,24 @@ def table_path(args):
     return profile_module.location(args.profile).parent / "repositories.toml"
 
 
-def directory(key):
+def directory(key: str) -> str:
     """The directory of a group or a fixed repository: its key in title case."""
     return key.capitalize()
 
 
-def check_name(path, name):
+def check_name(path: pathlib.Path, name: str) -> None:
     """Refuse a directory name that leaves its group directory or hides itself."""
     if not name or "/" in name or "\\" in name or name.startswith("."):
         raise HarnessError(f"{path}: {name!r} is not a directory name")
 
 
-def load_table(path):
+def load_table(path: pathlib.Path) -> list[tuple[str, str, str]]:
     """[(selector, directory relative to the root, url)] of the table at `path`, in table order."""
     try:
         data = tomllib.loads(path.read_text())
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise HarnessError(f"{path}: {e}") from None
-    rows = []
+    rows: list[tuple[str, str, str]] = []
     for key, value in data.items():
         if key in FIXED and isinstance(value, str):
             rows.append((key, directory(key), value))
@@ -126,7 +127,7 @@ def load_table(path):
     return rows
 
 
-def selectors(selection, default):
+def selectors(selection: Sequence[str], default: list[str]) -> list[str]:
     """The selection in lower case, checked; `default` when it is empty."""
     chosen = [s.lower() for s in selection] or default
     for s in chosen:
@@ -135,7 +136,7 @@ def selectors(selection, default):
     return chosen
 
 
-def is_clone(path):
+def is_clone(path: pathlib.Path) -> bool:
     return (path / ".git").exists()
 
 
@@ -165,7 +166,7 @@ class Entry:
         self.path = research_root() / name
 
 
-def entries(args, selection, default):
+def entries(args: argparse.Namespace, selection: Sequence[str], default: list[str]) -> list[Entry]:
     """The repositories of the selection: the table's rows, then each git repository of a selected
     group directory that the table does not list. Without a table, every git repository that
     exists in the selection."""
@@ -210,7 +211,7 @@ def fetch_all(found):
         return {name: error for name, error in pool.map(one, targets) if error}
 
 
-def state(path):
+def state(path: pathlib.Path) -> tuple[str | None, str | None, int, int, int]:
     """(branch or None, upstream or None, ahead, behind, changed tracked files) of a clone."""
     branch = git(path, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip() or None
     upstream = git(path, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").stdout.strip() or None
@@ -240,7 +241,7 @@ def default_branch(path):
     )
 
 
-def open_prs(url):
+def open_prs(url: str) -> list[str] | None:
     """The numbers of the open pull requests of `url`, as text: `gh` for github.com, `glab` for any
     other host. None when the host cannot be asked."""
     parsed = urlparse(url if "://" in url else "ssh://" + url.replace(":", "/", 1))
@@ -338,7 +339,7 @@ def cmd_clone(args):
     return outcome(args, len(todo))
 
 
-def cmd_status(args):
+def cmd_status(args: argparse.Namespace) -> int:
     found = entries(args, args.selection, GROUPS + FIXED)
     w = width(found)
     errors = {} if args.no_fetch else fetch_all(found)
@@ -579,15 +580,15 @@ def finish(args, planned, failed):
     return outcome(args, planned)
 
 
-def cmd_pull(args):
+def cmd_pull(args: argparse.Namespace) -> int:
     return finish(args, *pull(args, entries(args, args.selection, GROUPS + FIXED)))
 
 
-def cmd_push(args):
+def cmd_push(args: argparse.Namespace) -> int:
     return finish(args, *push(args, entries(args, args.selection, PUSH_DEFAULT)))
 
 
-def cmd_sync(args):
+def cmd_sync(args: argparse.Namespace) -> int:
     found = entries(args, args.selection, PUSH_DEFAULT)
     pulled, pull_failed = pull(args, found)
     pushed, push_failed = push(args, found)
@@ -690,661 +691,3 @@ def register(sub):
             help="also push a branch that is not the default branch",
         )
         p.set_defaults(run=run)
-
-
-def selftest():
-    """The table, the selection, `clone`, `status`, `pull`, `push` and the pull-request query, on
-    scratch remotes below a temporary directory."""
-    import argparse
-    import contextlib
-    import io
-    import tempfile
-    from unittest import mock
-
-    from .sweep import GIT
-    from .wikilint import PATH_PREFIXES
-
-    results = []
-
-    def check(ok, label):
-        results.append(ok)
-        print(f"{'ok ' if ok else 'BAD'}  repos: {label}")
-
-    def raises(f):
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                f()
-        except HarnessError:
-            return True
-        return False
-
-    def quiet(f, *a):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = f(*a)
-        return code, out.getvalue()
-
-    def args(**kw):
-        return argparse.Namespace(
-            **(
-                {
-                    "profile": None,
-                    "selection": [],
-                    "apply": False,
-                    "no_fetch": False,
-                    "no_prs": True,
-                    "no_verify": False,
-                    "include_topic_branches": False,
-                }
-                | kw
-            )
-        )
-
-    def run(*command: str, cwd: pathlib.Path | None = None) -> None:
-        subprocess.run(command, cwd=cwd, check=True, capture_output=True, timeout=60)
-
-    with (
-        tempfile.TemporaryDirectory() as tmp,
-        mock.patch.dict(
-            os.environ,
-            GIT
-            | {
-                "RESEARCH_ROOT": f"{tmp}/Research",
-                "RESEARCH_HARNESS_REPOSITORIES": f"{tmp}/repositories.toml",
-            },
-        ),
-    ):
-        tmp = pathlib.Path(tmp)
-        root, table = tmp / "Research", tmp / "repositories.toml"
-
-        def remote(name):
-            """A bare remote with one commit on main; a work clone of it in tmp/work/<name>."""
-            run("git", "init", "-q", "--bare", "-b", "main", str(tmp / "remotes" / f"{name}.git"))
-            work = tmp / "work" / name
-            run("git", "clone", "-q", str(tmp / "remotes" / f"{name}.git"), str(work))
-            (work / "readme").write_text("readme")
-            run("git", "add", "readme", cwd=work)
-            commit(work, "one")
-            run("git", "push", "-q", "origin", "HEAD:main", cwd=work)
-            return str(tmp / "remotes" / f"{name}.git")
-
-        def commit(repo, text):
-            (repo / "file").write_text(text)
-            run("git", "add", "file", cwd=repo)
-            run("git", "commit", "-q", "-m", text, cwd=repo)
-
-        urls = {name: remote(name) for name in ("knowledge", "alpha", "paper")}
-        body = (
-            f'knowledge = "{urls["knowledge"]}"\n\n[packages]\nAlpha = "{urls["alpha"]}"\n\n'
-            f'[papers]\n"A Title" = "{urls["paper"]}"\n'
-        )
-        table.write_text(body)
-
-        check(len(load_table(table)) == 3, "the table gives one row per repository")
-        for bad, label in (
-            ('wiki = "x"\n', "an unknown key"),
-            ('[packages]\n"../up" = "x"\n', "a name with a /"),
-            ("[packages]\nAlpha = 1\n", "a URL that is not a string"),
-        ):
-            (tmp / "bad.toml").write_text(bad)
-            check(raises(lambda: load_table(tmp / "bad.toml")), f"{label} is refused")
-        check(raises(lambda: selectors(["slides"], GROUPS)), "an unknown selection is refused")
-        unknown = [k for k in GROUPS + FIXED if f"{directory(k)}/" not in PATH_PREFIXES]
-        check(not unknown, f"wiki-lint knows the directory of each group and fixed repository: {unknown}")
-
-        code, _ = quiet(cmd_clone, args())
-        check(code == 1 and not root.exists(), "the clone dry run plans and writes nothing")
-        code, _ = quiet(cmd_clone, args(selection=["Papers"], apply=True))
-        check(
-            code == 0 and is_clone(root / "Papers" / "A Title") and not (root / "Packages").exists(),
-            "a selection clones its group only",
-        )
-        quiet(cmd_clone, args(apply=True))
-        code, _ = quiet(cmd_clone, args())
-        check(
-            code == 0 and is_clone(root / "Knowledge") and is_clone(root / "Packages" / "Alpha"),
-            "after --apply the dry run has nothing to do",
-        )
-
-        (root / "Packages" / "Beta").mkdir()
-        table.write_text(
-            body.replace("\n\n[papers]", f'\nBeta = "{urls["alpha"]}"\nGamma = "{urls["alpha"]}"\n\n[papers]')
-        )
-        check(
-            raises(lambda: cmd_clone(args(apply=True))) and not (root / "Packages" / "Gamma").exists(),
-            "a directory in the way stops the run before the first clone",
-        )
-        (root / "Packages" / "Beta").rmdir()
-        table.write_text(body.replace("\n\n[papers]", '\nGone = "/nonexistent"\n\n[papers]'))
-
-        commit(tmp / "work" / "alpha", "two")
-        run("git", "push", "-q", "origin", "HEAD:main", cwd=tmp / "work" / "alpha")
-        commit(root / "Knowledge", "local")
-        run("git", "init", "-q", str(root / "Packages" / "Stray"))
-        code, out = quiet(cmd_status, args())
-        lines = {line.split()[0]: line for line in out.splitlines()[1:] if line.strip()}
-        check(
-            code == 0 and lines["Packages/Alpha"].split()[1:4] == ["main", "0", "1"],
-            "status counts a commit behind",
-        )
-        check(lines["Knowledge"].split()[1:4] == ["main", "1", "0"], "status counts a commit ahead")
-        check(
-            "MISSING" in lines["Packages/Gone"]
-            and "not in the table" in lines["Packages/Stray"]
-            and "no origin" in lines["Packages/Stray"],
-            "status names the drift from the table",
-        )
-
-        code, out = quiet(cmd_pull, args())
-        check(
-            code == 1 and "Packages/Alpha" in out and "Knowledge " not in out.split("pull:")[0],
-            "the pull dry run plans the branch behind only",
-        )
-        code, _ = quiet(cmd_pull, args(apply=True))
-        check(code == 0 and state(root / "Packages" / "Alpha")[3] == 0, "pull --apply fast-forwards")
-        commit(tmp / "work" / "alpha", "three")
-        run("git", "push", "-q", "origin", "HEAD:main", cwd=tmp / "work" / "alpha")
-        (root / "Packages" / "Alpha" / "file").write_text("changed")
-        code, out = quiet(cmd_pull, args(selection=["packages"]))
-        check(
-            code == 0 and "change local changes: file" in out,
-            "pull skips incoming commits that change a local change",
-        )
-        (root / "Packages" / "Alpha" / "file").write_text("three")
-        code, out = quiet(cmd_pull, args(selection=["packages"]))
-        check(
-            code == 1 and "would fast-forward" in out and "equal to it: file" in out,
-            "the pull dry run plans past a local change that equals the incoming one",
-        )
-        code, out = quiet(cmd_pull, args(selection=["packages"], apply=True))
-        check(
-            code == 0
-            and state(root / "Packages" / "Alpha")[3:] == (0, 0)
-            and (root / "Packages" / "Alpha" / "file").read_text() == "three",
-            "pull fast-forwards past a local change that equals the incoming one",
-        )
-        commit(tmp / "work" / "alpha", "four")
-        run("git", "push", "-q", "origin", "HEAD:main", cwd=tmp / "work" / "alpha")
-        (root / "Packages" / "Alpha" / "readme").write_text("changed")
-        code, _ = quiet(cmd_pull, args(selection=["packages"], apply=True))
-        check(
-            code == 0
-            and state(root / "Packages" / "Alpha")[3] == 0
-            and (root / "Packages" / "Alpha" / "readme").read_text() == "changed",
-            "pull fast-forwards past a local change to another file, and keeps it",
-        )
-        run("git", "checkout", "-q", "--", "readme", cwd=root / "Packages" / "Alpha")
-
-        code, out = quiet(cmd_push, args(selection=["knowledge"]))
-        check(code == 1 and "would push 1 commit" in out, "the push dry run plans a branch ahead")
-        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True))
-        local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
-        check(
-            code == 0
-            and git(root / "Knowledge", "ls-remote", "origin", "refs/heads/main").stdout.startswith(local),
-            "push --apply lands on the remote",
-        )
-        # Empty rev-parse / ls-remote output must never report success even if git push exited 0.
-        commit(root / "Knowledge", "empty-output")
-        real_git = git
-        real_run = subprocess.run
-
-        def empty_git(repo: pathlib.Path, *gargs: str, **kw: Any) -> subprocess.CompletedProcess[str]:
-            if gargs == ("rev-parse", "HEAD") or gargs[:1] == ("ls-remote",):
-                return subprocess.CompletedProcess(["git", *gargs], 0, "", "")
-            return real_git(repo, *gargs, **kw)
-
-        seen_push_timeouts: list[object] = []
-
-        def record_push_run(cmd: Any, **kw: Any) -> subprocess.CompletedProcess[str]:
-            if isinstance(cmd, list) and "push" in cmd:
-                seen_push_timeouts.append(kw.get("timeout"))
-                return subprocess.CompletedProcess(
-                    cast("list[str]", cmd),
-                    0,
-                    "To origin\n \trefs/heads/main:refs/heads/main\t0000000..1111111\nDone\n",
-                    "",
-                )
-            return cast("subprocess.CompletedProcess[str]", real_run(cast("Any", cmd), **kw))
-
-        with (
-            mock.patch.object(sys.modules[__name__], "git", side_effect=empty_git),
-            mock.patch.object(subprocess, "run", side_effect=record_push_run),
-        ):
-            check(
-                raises(lambda: cmd_push(args(selection=["knowledge"], apply=True))),
-                "push --apply fails when local and remote refs are both empty",
-            )
-            check(
-                seen_push_timeouts == [None],
-                f"git push runs without a timeout: {seen_push_timeouts}",
-            )
-
-        # Non-zero push exit status must fail even if remote already matches local.
-        def failing_push_run(cmd: Any, **kw: Any) -> subprocess.CompletedProcess[str]:
-            if isinstance(cmd, list) and "push" in cmd:
-                return subprocess.CompletedProcess(
-                    cast("list[str]", cmd),
-                    1,
-                    "To origin\n \trefs/heads/main:refs/heads/main\t0000000..1111111\nDone\n",
-                    "pre-push failed",
-                )
-            return cast("subprocess.CompletedProcess[str]", real_run(cast("Any", cmd), **kw))
-
-        def matching_git(repo: pathlib.Path, *gargs: str, **kw: Any) -> subprocess.CompletedProcess[str]:
-            if gargs[:1] == ("ls-remote",):
-                sha = real_git(repo, "rev-parse", "HEAD").stdout.strip()
-                ref = gargs[2] if len(gargs) > 2 else "refs/heads/main"
-                return subprocess.CompletedProcess(["git", *gargs], 0, f"{sha}\t{ref}\n", "")
-            return real_git(repo, *gargs, **kw)
-
-        with (
-            mock.patch.object(sys.modules[__name__], "git", side_effect=matching_git),
-            mock.patch.object(subprocess, "run", side_effect=failing_push_run),
-        ):
-            check(
-                raises(lambda: cmd_push(args(selection=["knowledge"], apply=True))),
-                "push --apply fails when git push exits non-zero even if remote matches local",
-            )
-
-        # Negative porcelain outputs must fail closed even when rc=0 and ls-remote matches HEAD.
-        for porcelain_out, label in (
-            ("To origin\n!\trefs/heads/main:refs/heads/main\t[rejected]\nDone\n", "rejected flag"),
-            ("To origin\nDone\n", "no matching ref line"),
-        ):
-
-            def bad_porcelain_run(
-                cmd: Any, _out: str = porcelain_out, **kw: Any
-            ) -> subprocess.CompletedProcess[str]:
-                if isinstance(cmd, list) and "push" in cmd:
-                    return subprocess.CompletedProcess(cast("list[str]", cmd), 0, _out, "")
-                return cast("subprocess.CompletedProcess[str]", real_run(cast("Any", cmd), **kw))
-
-            with (
-                mock.patch.object(sys.modules[__name__], "git", side_effect=matching_git),
-                mock.patch.object(subprocess, "run", side_effect=bad_porcelain_run),
-            ):
-                check(
-                    raises(lambda: cmd_push(args(selection=["knowledge"], apply=True))),
-                    f"push --apply fails closed on porcelain {label} even if ls-remote matches local",
-                )
-
-        # Multi-destination porcelain push must verify every matched destination ref, not only the first.
-        def multi_porcelain_run(cmd: Any, **kw: Any) -> subprocess.CompletedProcess[str]:
-            if isinstance(cmd, list) and "push" in cmd:
-                return subprocess.CompletedProcess(
-                    cast("list[str]", cmd),
-                    0,
-                    "To origin\n"
-                    " \trefs/heads/main:refs/heads/main\t0000000..1111111\n"
-                    " \trefs/heads/main:refs/heads/mirror\t0000000..1111111\n"
-                    "Done\n",
-                    "",
-                )
-            return cast("subprocess.CompletedProcess[str]", real_run(cast("Any", cmd), **kw))
-
-        def partial_matching_git(
-            repo: pathlib.Path, *gargs: str, **kw: Any
-        ) -> subprocess.CompletedProcess[str]:
-            if gargs[:1] == ("ls-remote",):
-                ref = gargs[2] if len(gargs) > 2 else ""
-                if ref == "refs/heads/main":
-                    sha = real_git(repo, "rev-parse", "HEAD").stdout.strip()
-                    return subprocess.CompletedProcess(["git", *gargs], 0, f"{sha}\t{ref}\n", "")
-                return subprocess.CompletedProcess(["git", *gargs], 0, "", "")
-            return real_git(repo, *gargs, **kw)
-
-        with (
-            mock.patch.object(sys.modules[__name__], "git", side_effect=partial_matching_git),
-            mock.patch.object(subprocess, "run", side_effect=multi_porcelain_run),
-        ):
-            check(
-                raises(lambda: cmd_push(args(selection=["knowledge"], apply=True))),
-                "push --apply fails when a second matched porcelain destination ref does not match HEAD",
-            )
-
-        # Push the local commit cleanly so Knowledge stays synced for later cases.
-        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True))
-        check(code == 0, "push --apply succeeds after restoring real git")
-
-        # Non-origin upstream remote: push and ls-remote query the upstream's remote, not origin.
-        alt_url = remote("upstream")
-        run("git", "remote", "add", "upstream", alt_url, cwd=root / "Knowledge")
-        run("git", "fetch", "-q", "upstream", cwd=root / "Knowledge")
-        run("git", "checkout", "-q", "-B", "alt", "upstream/main", cwd=root / "Knowledge")
-        run("git", "push", "-q", "-u", "upstream", "alt", cwd=root / "Knowledge")
-        commit(root / "Knowledge", "alt-commit")
-        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True, include_topic_branches=True))
-        alt_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
-        alt_remote = (
-            git(root / "Knowledge", "ls-remote", "upstream", "refs/heads/alt").stdout.split("\t")[0].strip()
-        )
-        check(
-            code == 0 and alt_local == alt_remote and bool(alt_local),
-            "push --apply lands on a non-origin upstream remote",
-        )
-        # Triangular pushRemote + push.default=current: verifies the push remote, not the fetch upstream.
-        fork_url = remote("fork")
-        run("git", "remote", "add", "fork", fork_url, cwd=root / "Knowledge")
-        run("git", "checkout", "-q", "-B", "tri", "upstream/main", cwd=root / "Knowledge")
-        run("git", "config", "branch.tri.pushRemote", "fork", cwd=root / "Knowledge")
-        run("git", "config", "push.default", "current", cwd=root / "Knowledge")
-        commit(root / "Knowledge", "tri-commit")
-        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True, include_topic_branches=True))
-        tri_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
-        tri_fork = (
-            git(root / "Knowledge", "ls-remote", "fork", "refs/heads/tri").stdout.split("\t")[0].strip()
-        )
-        tri_upstream = (
-            git(root / "Knowledge", "ls-remote", "upstream", "refs/heads/main").stdout.split("\t")[0].strip()
-        )
-        check(
-            code == 0 and tri_local == tri_fork and bool(tri_local) and tri_upstream != tri_local,
-            "push --apply verifies branch.<name>.pushRemote with push.default=current",
-        )
-        # Triangular remote.pushDefault with push.default=simple pushes to remote.pushDefault.
-        run("git", "config", "--unset", "branch.tri.pushRemote", cwd=root / "Knowledge")
-        run("git", "config", "remote.pushDefault", "fork", cwd=root / "Knowledge")
-        run("git", "config", "push.default", "simple", cwd=root / "Knowledge")
-        commit(root / "Knowledge", "tri-default-commit")
-        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True, include_topic_branches=True))
-        tri2_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
-        tri2_fork = (
-            git(root / "Knowledge", "ls-remote", "fork", "refs/heads/tri").stdout.split("\t")[0].strip()
-        )
-        check(
-            code == 0 and tri2_local == tri2_fork and bool(tri2_local),
-            "push --apply verifies remote.pushDefault in a triangular simple workflow",
-        )
-        run("git", "config", "--unset", "remote.pushDefault", cwd=root / "Knowledge")
-        # Topic branch tracking origin/main with push.default=current pushes to origin/cur, not origin/main.
-        run("git", "checkout", "-q", "-B", "cur", "--track", "origin/main", cwd=root / "Knowledge")
-        run("git", "config", "push.default", "current", cwd=root / "Knowledge")
-        commit(root / "Knowledge", "cur-commit")
-        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True, include_topic_branches=True))
-        cur_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
-        cur_remote = (
-            git(root / "Knowledge", "ls-remote", "origin", "refs/heads/cur").stdout.split("\t")[0].strip()
-        )
-        cur_main = (
-            git(root / "Knowledge", "ls-remote", "origin", "refs/heads/main").stdout.split("\t")[0].strip()
-        )
-        check(
-            code == 0 and cur_local == cur_remote and bool(cur_local) and cur_main != cur_local,
-            "push --apply verifies refs/heads/<branch> when topic tracks origin/main "
-            "under push.default=current",
-        )
-        # Topic branch tracking upstream/alt with push.default=upstream pushes to upstream refs/heads/alt.
-        run("git", "fetch", "-q", "upstream", cwd=root / "Knowledge")
-        run("git", "checkout", "-q", "-B", "upbranch", "--track", "upstream/alt", cwd=root / "Knowledge")
-        run("git", "config", "push.default", "upstream", cwd=root / "Knowledge")
-        commit(root / "Knowledge", "upbranch-commit")
-        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True, include_topic_branches=True))
-        up_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
-        up_remote = (
-            git(root / "Knowledge", "ls-remote", "upstream", "refs/heads/alt").stdout.split("\t")[0].strip()
-        )
-        check(
-            code == 0 and up_local == up_remote and bool(up_local),
-            "push --apply verifies branch.<name>.merge under push.default=upstream",
-        )
-        run("git", "config", "--unset", "push.default", cwd=root / "Knowledge")
-        run("git", "checkout", "-q", "main", cwd=root / "Knowledge")
-        run("git", "branch", "-q", "-D", "alt", "tri", "cur", "upbranch", cwd=root / "Knowledge")
-        run("git", "remote", "remove", "fork", cwd=root / "Knowledge")
-        run("git", "remote", "remove", "upstream", cwd=root / "Knowledge")
-        # Custom remote.<remote>.push refspec overrides branch.<name>.merge under push.default=simple.
-        run("git", "push", "-q", "origin", "HEAD:refs/heads/other", cwd=root / "Knowledge")
-        run("git", "fetch", "-q", "origin", cwd=root / "Knowledge")
-        run("git", "branch", "-q", "--set-upstream-to=origin/other", "main", cwd=root / "Knowledge")
-        run("git", "config", "push.default", "simple", cwd=root / "Knowledge")
-        run(
-            "git",
-            "config",
-            "remote.origin.push",
-            "refs/heads/main:refs/heads/main",
-            cwd=root / "Knowledge",
-        )
-        commit(root / "Knowledge", "refspec-commit")
-        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True))
-        rs_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
-        rs_main = (
-            git(root / "Knowledge", "ls-remote", "origin", "refs/heads/main").stdout.split("\t")[0].strip()
-        )
-        rs_other = (
-            git(root / "Knowledge", "ls-remote", "origin", "refs/heads/other").stdout.split("\t")[0].strip()
-        )
-        check(
-            code == 0 and bool(rs_local) and rs_main == rs_local and rs_other != rs_local,
-            "push --apply verifies remote.origin.push refspec over origin/other tracking",
-        )
-        # Multi-refspec remote.origin.push with literal HEAD source updates and verifies every destination.
-        run("git", "config", "remote.origin.push", "HEAD:refs/heads/custom", cwd=root / "Knowledge")
-        run(
-            "git",
-            "config",
-            "--add",
-            "remote.origin.push",
-            "refs/heads/main:refs/heads/main",
-            cwd=root / "Knowledge",
-        )
-        commit(root / "Knowledge", "head-multi-commit")
-        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True))
-        hm_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
-        hm_custom = (
-            git(root / "Knowledge", "ls-remote", "origin", "refs/heads/custom").stdout.split("\t")[0].strip()
-        )
-        hm_main = (
-            git(root / "Knowledge", "ls-remote", "origin", "refs/heads/main").stdout.split("\t")[0].strip()
-        )
-        check(
-            code == 0 and bool(hm_local) and hm_custom == hm_local and hm_main == hm_local,
-            "push --apply verifies HEAD and multi-refspec destinations from porcelain output",
-        )
-        run("git", "config", "--unset-all", "remote.origin.push", cwd=root / "Knowledge")
-        run("git", "config", "--unset", "push.default", cwd=root / "Knowledge")
-        run("git", "branch", "-q", "--set-upstream-to=origin/main", "main", cwd=root / "Knowledge")
-
-        # Remote name containing '/' must be resolved via branch.<branch>.remote, not upstream.partition('/').
-        slash_url = remote("slash")
-        run("git", "remote", "add", "team/up", slash_url, cwd=root / "Knowledge")
-        run("git", "fetch", "-q", "team/up", cwd=root / "Knowledge")
-        run("git", "checkout", "-q", "-B", "slashbr", "team/up/main", cwd=root / "Knowledge")
-        run("git", "push", "-q", "-u", "team/up", "slashbr", cwd=root / "Knowledge")
-        commit(root / "Knowledge", "slash-remote-commit")
-        code, _ = quiet(cmd_push, args(selection=["knowledge"], apply=True, include_topic_branches=True))
-        sl_local = git(root / "Knowledge", "rev-parse", "HEAD").stdout.strip()
-        sl_remote = (
-            git(root / "Knowledge", "ls-remote", "team/up", "refs/heads/slashbr")
-            .stdout.split("\t")[0]
-            .strip()
-        )
-        check(
-            code == 0 and bool(sl_local) and sl_local == sl_remote,
-            "push --apply resolves remote names containing '/' via branch.<branch>.remote",
-        )
-        run("git", "checkout", "-q", "main", cwd=root / "Knowledge")
-        run("git", "branch", "-q", "-D", "slashbr", cwd=root / "Knowledge")
-        run("git", "remote", "remove", "team/up", cwd=root / "Knowledge")
-
-        # _remote_sha matches the exact ref and ignores other refs or non-zero ls-remote exits.
-        with mock.patch.object(
-            sys.modules[__name__],
-            "git",
-            return_value=subprocess.CompletedProcess(
-                ["git", "ls-remote"],
-                0,
-                "aaaa\trefs/heads/other\nbbbb\trefs/heads/main\n",
-                "",
-            ),
-        ):
-            check(
-                _remote_sha(root / "Knowledge", "origin", "refs/heads/main") == "bbbb",
-                "_remote_sha selects only the exact matching destination ref",
-            )
-        with mock.patch.object(
-            sys.modules[__name__],
-            "git",
-            return_value=subprocess.CompletedProcess(
-                ["git", "ls-remote"],
-                128,
-                "bbbb\trefs/heads/main\n",
-                "fatal",
-            ),
-        ):
-            check(
-                _remote_sha(root / "Knowledge", "origin", "refs/heads/main") == "",
-                "_remote_sha returns empty string on non-zero ls-remote exit",
-            )
-        u2028_branch = "feat\u2028x"
-        u2028_ref = f"refs/heads/{u2028_branch}"
-        with mock.patch.object(
-            sys.modules[__name__],
-            "git",
-            return_value=subprocess.CompletedProcess(
-                ["git", "ls-remote"],
-                0,
-                f"cccc\t{u2028_ref}\n",
-                "",
-            ),
-        ):
-            check(
-                _remote_sha(root / "Knowledge", "origin", u2028_ref) == "cccc",
-                "_remote_sha preserves U+2028 in ref names when splitting lines",
-            )
-        with mock.patch.object(
-            sys.modules[__name__],
-            "git",
-            return_value=subprocess.CompletedProcess(["git", "ls-remote"], 0, "", ""),
-        ):
-            check(
-                _remote_sha(root / "Knowledge", "origin", "refs/heads/main") == "",
-                "_remote_sha returns empty string on empty ls-remote stdout",
-            )
-
-        # Porcelain parser unit checks across accepted flags, rejected/deleted flags, and multi-destination.
-        for flag in (" ", "+", "*", "="):
-            got = _porcelain_pushed_refs(
-                f"To origin\n{flag}\trefs/heads/main:refs/heads/dst\tsummary\nDone\n", "main"
-            )
-            check(got == ["refs/heads/dst"], f"porcelain accepts flag {flag!r}: {got}")
-        for flag in ("!", "-"):
-            got = _porcelain_pushed_refs(
-                f"To origin\n{flag}\trefs/heads/main:refs/heads/dst\tsummary\nDone\n", "main"
-            )
-            check(got == [], f"porcelain rejects flag {flag!r}: {got}")
-        check(
-            _porcelain_pushed_refs(
-                "To origin\n"
-                " \trefs/heads/main:refs/heads/a\ta..b\n"
-                "!\trefs/heads/main:refs/heads/b\t[rejected]\n"
-                "Done\n",
-                "main",
-            )
-            == [],
-            "porcelain rejects mixed accepted and rejected lines for the same branch",
-        )
-        check(
-            _porcelain_pushed_refs("", "main") == []
-            and _porcelain_pushed_refs("To origin\nDone\n", "main") == []
-            and _porcelain_pushed_refs(
-                "To origin\n \trefs/heads/other:refs/heads/other\ta..b\nDone\n", "main"
-            )
-            == []
-            and _porcelain_pushed_refs("To origin\n \trefs/heads/main:\ta..b\nDone\n", "main") == [],
-            "porcelain returns empty on empty stdout, missing match, or empty destination",
-        )
-        check(
-            _porcelain_pushed_refs(
-                "To origin\n"
-                " \tHEAD:refs/heads/custom\ta..b\n"
-                " \trefs/heads/main:refs/heads/main\ta..b\n"
-                "Done\n",
-                "main",
-            )
-            == ["refs/heads/custom", "refs/heads/main"],
-            "porcelain collects HEAD and branch multi-destination refs",
-        )
-        check(
-            _porcelain_pushed_refs(
-                f"To origin\n \t{u2028_ref}:{u2028_ref}\ta..b\nDone\n",
-                u2028_branch,
-            )
-            == [u2028_ref],
-            "porcelain preserves U+2028 in branch and ref names when splitting lines",
-        )
-        alpha = root / "Packages" / "Alpha"
-        run("git", "merge", "-q", "--ff-only", "@{u}", cwd=alpha)
-        run("git", "switch", "-q", "-c", "topic", cwd=alpha)
-        run("git", "push", "-q", "-u", "origin", "topic", cwd=alpha)
-        commit(alpha, "topic")
-        code, out = quiet(cmd_push, args())
-        check(code == 0 and "not the default branch" in out, "push skips a topic branch")
-        code, _ = quiet(cmd_push, args(include_topic_branches=True))
-        check(code == 1, "--include-topic-branches plans the topic branch")
-        check(
-            "Knowledge" not in [e.name for e in entries(args(), [], PUSH_DEFAULT)],
-            "push and sync default to the packages and experiments",
-        )
-
-        table.write_text(
-            f'latex = "{urls["paper"]}"\nformal = "{urls["paper"]}"\n\n[reports]\n"A Report" = "{urls["paper"]}"\n'
-        )
-        new = ["latex", "formal", "reports"]
-        (root / "Latex").mkdir()
-        (root / "Reports" / "Plain").mkdir(parents=True)
-        run("git", "init", "-q", str(root / "Reports" / "Stray"))
-        _, out = quiet(cmd_status, args(selection=new))
-        check(
-            "MISSING" in next(line for line in out.splitlines() if line.startswith("Latex "))
-            and "Reports/Stray" in out
-            and "Reports/Plain" not in out,
-            "status reports a fixed directory that is no repository as missing, and passes over one in a group",
-        )
-        check(
-            raises(lambda: cmd_clone(args(selection=new, apply=True))) and not (root / "Formal").exists(),
-            "a fixed directory that is no repository stops the clone",
-        )
-        (root / "Latex").rmdir()
-        code, _ = quiet(cmd_clone, args(apply=True))
-        check(
-            code == 0 and all(is_clone(root / d) for d in ("Latex", "Formal", "Reports/A Report")),
-            "clone without a selection clones latex, formal and the reports",
-        )
-        check(
-            not {"Latex", "Formal", "Reports/A Report"} & {e.name for e in entries(args(), [], PUSH_DEFAULT)},
-            "push and sync leave latex, formal and the reports out by default",
-        )
-        table.unlink()
-        names = {e.name for e in entries(args(), new, GROUPS)}
-        check(
-            names == {"Latex", "Formal", "Reports/A Report", "Reports/Stray"},
-            f"without a table, the selection takes the repositories that exist: {sorted(names)}",
-        )
-
-        composed, decomposed = "Poincaré", "Poincaré"
-        table.write_text(body + f'\n[projects]\n"{composed}" = "{urls["paper"]}"\n')
-        run("git", "init", "-q", str(root / "Projects" / decomposed))
-        names = [e.name for e in entries(args(), ["projects"], GROUPS)]
-        check(
-            names == [f"Projects/{composed}"],
-            f"a decomposed directory name is the table's composed one: {names}",
-        )
-
-        calls = []
-        with mock.patch.object(
-            subprocess,
-            "run",
-            lambda c, **kw: calls.append(c) or subprocess.CompletedProcess(c, 0, "3\n7\n", ""),
-        ):
-            github = open_prs("https://github.com/Owner/Name.jl.git")
-            gitlab = open_prs("git@gitlab.example.org:group/sub/name.git")
-        check(
-            github == ["3", "7"] and calls[0][:5] == ["gh", "pr", "list", "-R", "github.com/Owner/Name.jl"],
-            "a github.com URL asks gh",
-        )
-        check(
-            calls[1][:5] == ["glab", "mr", "list", "-R", "https://gitlab.example.org/group/sub/name"],
-            "another host asks glab",
-        )
-    return len(results), results.count(False)

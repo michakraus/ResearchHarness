@@ -1217,7 +1217,7 @@ def cmd_leaks(args: argparse.Namespace, repo: pathlib.Path = REPO) -> int:
 
 
 # The required keys of the profile, with values of the example's form, used by tests/harness/profile.py,
-# lib/harness/units.py, and lib/harness/githooks_cases.py.
+# tests/harness/units.py, and lib/harness/githooks_cases.py.
 REQUIRED_TEXT = {
     "memory_project": '"-home-example-Research"',
     "tree_agents": '"/t"',

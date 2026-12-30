@@ -47,7 +47,7 @@ MODULE_NAMES: tuple[str, ...] = (
 MODULES: list[object] = list(MODULE_NAMES)
 
 # Top-level subcommand name -> ("module" | "adapter" | "testrun", target name).
-# `testrun.selftest()` checks that this table matches every top-level subcommand registered by
+# `tests/harness/testrun.py` checks that this table matches every top-level subcommand registered by
 # `modules()` and `testrun`.
 SUBCOMMANDS: dict[str, tuple[str, str]] = {
     "changelog": ("module", "changelog"),
