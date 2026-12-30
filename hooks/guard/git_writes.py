@@ -7,7 +7,8 @@ options on `cherry-pick`, `merge` and `apply`. Its text must also be plain
 bash and zsh run the words that the check read; any other text that it would allow asks. It
 reads the state of the repository with `git` in the resolved target directory.
 
-  * **`git worktree remove --force <path>`**, or `-f`, given once: allow when the path identifies
+  * **`git worktree remove --force <path>`**, or `-f`, given once: allow when no `GIT_DIR`,
+    `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the environment, the path identifies
     a registered linked worktree below `~/Research/.worktrees/`, a remote-tracking ref
     contains the worktree's HEAD (`git for-each-ref --contains HEAD refs/remotes`), and no tracked
     file is modified or staged (`git status --porcelain --untracked-files=no`). Index flags that
@@ -34,7 +35,8 @@ reads the state of the repository with `git` in the resolved target directory.
     prompts rather than denies through `git_kept`.
   * **`git am`**: always ask, even inside a worktree.
   * **`git push --force-with-lease[=<ref>[:<expect>]] origin <branch>`**, or with the refspec
-    `HEAD:refs/heads/<branch>`: allow when every push URL of `origin` is a GitHub repository
+    `HEAD:refs/heads/<branch>`: allow when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
+    inherited in the environment, every push URL of `origin` is a GitHub repository
     of an own organisation and the lease names no ref, or names `<branch>` (`<branch>` or
     `refs/heads/<branch>`). Otherwise ask. A bare lease takes the expected value from the
     remote-tracking ref; an explicit `<expect>` is checked by `git` on the remote.
@@ -100,13 +102,18 @@ from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, strongest
+from .dir_track import cd_target, parse_popd, parse_pushd
+from .git_parse import (
+    GLOBAL_VALUE as TAKES_VALUE,
+    INHERITED_SELECTOR,
+    has_git_selector,
+    parse_global_options,
+)
 from .paths import Place, is_directory, physical_path, place
 from .rm_scope import (
     DEFAULT_BRANCHES as DEFAULTS,
     GLOB,
-    INHERITED_SELECTOR,
     MISSING,
-    TAKES_VALUE,
     WORKTREES,
     Cwd,
     below,
@@ -115,7 +122,6 @@ from .rm_scope import (
     expand,
     git_directory,
     git_read as git,
-    has_git_selector,
     known_defaults,
     own_origin,
     plain_merge,
@@ -163,7 +169,7 @@ ANSI_C_OPENER = re.compile(r"\$[\\'\"]")
 # redirections, as in `git -C . pus{h,}` or `git 2>&1 pus{h,}`. The value of an option such as the
 # `$dir` of `git -C $dir log` is no subcommand. The redirection's quantifiers are possessive, so
 # that a run of `>` cannot be split between operator and target in many ways, each tried again.
-VALUED_GLOBAL = r"(?:-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)"
+VALUED_GLOBAL = r"(?:-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix)"
 GIT_EXPANDED = re.compile(
     r"git(?![\w.-])"
     rf"(?:[ \t]+(?:{VALUED_GLOBAL}[ \t]+\S+|(?!{VALUED_GLOBAL}(?:[ \t]|$))-\S*"
@@ -188,8 +194,6 @@ LEASE_WORD = re.compile(r"(?<![\w-])--force-w")
 # An inline config option can define an alias directly or load one from a config include that
 # the guard's independent config lookup cannot see. Git reads config section names in any case.
 ALIAS_CONFIG = re.compile(r"alias\.|include(?:\.path=|if\.)", re.IGNORECASE)
-# The global options of `git` that set a configuration value, `<key>=<value>` in the next word.
-CONFIGURING = ("-c", "--config-env")
 # An assignment of a variable that gives git configuration, and so can define an alias:
 # `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL`, ….
 CONFIG_VARIABLE = re.compile(r"GIT_CONFIG\w*=")
@@ -681,7 +685,7 @@ def repository_of(words: list[str], directory: str | None) -> str | None:
         value = attached if eq else (words[index + 1] if index + 1 < len(words) else "")
         if option in REPOSITORY:
             directory = moved(directory, value) if value else None
-        index += 2 if words[index] in TAKES_VALUE or words[index] in CONFIGURING else 1
+        index += 2 if words[index] in TAKES_VALUE else 1
     return directory
 
 
@@ -762,15 +766,9 @@ def subcommand(
     `git` among the arguments of another command, as in `grep -r git src`, is none. A loop over
     the `git` calls of a long part finds `head` once, so that it reads the leading assignments of
     the part once."""
-    at, alias = index + 1, False
-    while at < len(words) and words[at].startswith("-"):
-        option, _, attached = words[at].partition("=")
-        if option in CONFIGURING:
-            value = attached if attached else (words[at + 1] if at + 1 < len(words) else "")
-            alias = alias or ALIAS_CONFIG.match(value) is not None
-            at += 1 if attached else 2
-        else:
-            at += 2 if words[at] in TAKES_VALUE else 1
+    parsed = parse_global_options(words, index + 1)
+    at = parsed.subcommand_index
+    alias = any(ALIAS_CONFIG.match(value) is not None for value in parsed.config_values)
     if at >= len(words):
         return at, alias
     name = words[at]
@@ -788,7 +786,7 @@ def subcommand(
 
 def writes(
     words: list[str], directory: str | None = None, *, configured_before: bool = False
-) -> Iterator[tuple[str, int, int]]:
+) -> list[tuple[str, int, int]]:
     """(the write, the index of its `git`, the index of its first argument) for each `git` call of
     `words` that holds a write of the check, in order: `cherry-pick`, `merge`, `apply` or `am`;
     `worktree remove` with any
@@ -806,6 +804,7 @@ def writes(
     configured = -1 if configured_before else configuring(words)
     head = command_index(words)
     covered = -1
+    found: list[tuple[str, int, int]] = []
     for index, word in enumerate(words):
         if not is_git(word):
             continue
@@ -815,13 +814,14 @@ def writes(
         covered = at
         name = words[at] if at < len(words) else None
         if unknown:
-            yield ("push" if last_lease > at else "cherry-pick"), index, at + 1
+            found.append((("push" if last_lease > at else "cherry-pick"), index, at + 1))
         elif name in LEADING_C_WRITES or name == "am":
-            yield name, index, at + 1
+            found.append((name, index, at + 1))
         elif name == "worktree" and words[at + 1 : at + 2] == ["remove"] and last_option > at + 1:
-            yield "worktree remove", index, at + 2
+            found.append(("worktree remove", index, at + 2))
         elif name == "push" and last_lease > at:
-            yield "push", index, at + 1
+            found.append(("push", index, at + 1))
+    return found
 
 
 def push_option_width(word: str) -> int:
@@ -885,13 +885,24 @@ def located(tokens: Tokens, cwd: str | None) -> Iterator[tuple[list[str], str | 
     directory = cwd
     pending: list[str] = []
     for words in parts(unredirected(tokens)):
-        if words[0] in ("cd", "pushd"):
-            path = words[1] if len(words) > 1 else "~"
-            found = expand(path)
-            if found is not None and not found.startswith("/") and directory is not None:
-                pending.append(found)
-            else:
-                directory, pending = moved(directory, path), []
+        head = words[0]
+        if head in ("cd", "pushd", "popd"):
+            path: str | None = None
+            keep = False
+            if head == "cd":
+                path = cd_target(words)
+            elif head == "pushd":
+                action, path = parse_pushd(words[1:])
+                if action != "push":
+                    path = None
+            elif parse_popd(words[1:]) == "drop":
+                keep = True
+            if not keep:
+                found = None if path is None else expand(path)
+                if found is not None and not found.startswith("/") and directory is not None:
+                    pending.append(found)
+                else:
+                    directory, pending = (None if path is None else moved(directory, path)), []
         if not any(is_git(word) for word in words):
             yield words, None
             continue
@@ -951,11 +962,7 @@ def moved_write(tokens: Tokens, cwd: str | None) -> Verdict:
     whose directory a `cd` moved (`located`) can only come from an alias of that directory, or of
     a directory that the check cannot know, as after `cd $X` (`subcommand`), so it is unknown;
     PASS without one."""
-    if not any(
-        next(writes(part, directory), None) is not None
-        for part, directory in located(tokens, cwd)
-        if directory != cwd
-    ):
+    if not any(writes(part, directory) for part, directory in located(tokens, cwd) if directory != cwd):
         return PASS
     return push_refusal(tokens, cwd) or Verdict("ask", UNKNOWN)
 
@@ -992,10 +999,10 @@ def decide(tokens: Tokens, cwd: str | None) -> Verdict:
     (`unredirected`), but a redirection keeps the call from being alone. A write that only an alias
     of a directory that a `cd` moved to makes (`located`) is unknown and never alone."""
     words = [text for kind, text in unredirected(tokens) if kind == "word"]
-    found = next(writes(words, cwd), None)
-    if found is None:
+    all_writes = writes(words, cwd)
+    if not all_writes:
         return moved_write(tokens, cwd)
-    write, index, first = found
+    write, index, first = all_writes[0]
     arguments = words[first:]
     refusal = push_refusal(tokens, cwd)
     if refusal is not None:
@@ -1007,13 +1014,14 @@ def decide(tokens: Tokens, cwd: str | None) -> Verdict:
     if write in LEADING_C_WRITES:
         return decide_leading_c(write, words, sub_at, cwd, single=single)
     alone = single and words[1] == write.split()[0]
-    if not alone or cwd is None:
-        return Verdict(
-            "ask",
-            ALONE.format(write=write)
-            if not alone
-            else f"The check reads `git {write}` against the working directory, and the call names none.",
-        )
+    if not alone or cwd is None or has_git_selector():
+        if not alone:
+            reason = ALONE.format(write=write)
+        elif cwd is None:
+            reason = f"The check reads `git {write}` against the working directory, and the call names none."
+        else:
+            reason = INHERITED_SELECTOR
+        return Verdict("ask", reason)
     return worktree_remove(arguments, cwd) if write == "worktree remove" else lease_push(arguments, cwd)
 
 

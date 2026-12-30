@@ -10,21 +10,8 @@ glob can state it.
 """
 
 from .contract import PASS, Call, Verdict
+from .git_parse import skip_global_options
 from .shell import commands, joined, program, readings
-
-# Global options of `git` that consume the token after them.
-GLOBAL_VALUE = frozenset(
-    {
-        "-C",
-        "-c",
-        "--git-dir",
-        "--work-tree",
-        "--namespace",
-        "--exec-path",
-        "--super-prefix",
-        "--config-env",
-    }
-)
 
 # The short options of `git archive` that take no value, so that `o` may follow them in a cluster.
 SHORT_FLAGS = frozenset("lv0123456789")
@@ -47,16 +34,8 @@ def archive_arguments(words: list[str]) -> list[str] | None:
     a `git … archive` call, else None."""
     if program(words[0]) != "git":
         return None
-    index = 1
-    while index < len(words):
-        word = words[index]
-        if word in GLOBAL_VALUE:
-            index += 2
-        elif word.startswith("-"):
-            index += 1
-        else:
-            return words[index + 1 :] if word == "archive" else None
-    return None
+    at = skip_global_options(words, 1)
+    return words[at + 1 :] if at < len(words) and words[at] == "archive" else None
 
 
 def output_option(arguments: list[str]) -> str | None:

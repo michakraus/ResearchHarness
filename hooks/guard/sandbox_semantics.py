@@ -27,6 +27,8 @@ import re
 from pathlib import Path
 
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
+from .dir_track import cd_target, parse_popd, parse_pushd
+from .git_parse import GLOBAL_VALUE, skip_global_options
 from .paths import Place, place, work_tree
 from .shell import (
     REDIRECTION,
@@ -89,8 +91,8 @@ GIT_WRITES = frozenset(
     }
 )
 
-# `git` global options that consume the token after them.
-TAKES_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"})
+# Re-exported alias for callers that inspect `sandbox_semantics.TAKES_VALUE`.
+TAKES_VALUE = GLOBAL_VALUE
 
 # The `git` commands whose path arguments Claude Code screens, as (subcommand, action).
 PATH_SCREENED = frozenset(
@@ -244,17 +246,8 @@ def head_word(text: str) -> Head:
 
 def git_subcommand_at(arguments: list[str]) -> tuple[str, int] | None:
     """(subcommand, index) of a `git` invocation, or None."""
-    index = 0
-    while index < len(arguments):
-        token = arguments[index]
-        if token in TAKES_VALUE:
-            index += 2
-            continue
-        if token.startswith("-"):
-            index += 1
-            continue
-        return token, index
-    return None
+    at = skip_global_options(arguments, 0)
+    return (arguments[at], at) if at < len(arguments) else None
 
 
 def git_subcommand(arguments: list[str]) -> str | None:
@@ -313,19 +306,26 @@ def moved_by(
     (`moved`), with the stack of `pushd` in `stack`. A `pushd` with no operand swaps the top two
     directories of the stack, which cannot be known with no `pushd` before it in the command; a
     `popd` returns to the top one, or leaves the directories as they are. A `cd` with no operand
-    leaves them as they are too."""
+    or an unknown target leaves them as they are too."""
     if head == "popd":
-        return stack.pop() if stack else cwds
-    if head == "pushd" and not arguments:
-        unknown: list[Place | None] = [None]
-        top = stack.pop() if stack else unknown
-        stack.append(cwds)
-        return distinct([*top, *cwds]) if either else top
-    if not arguments:
+        if parse_popd(arguments) == "pop":
+            return stack.pop() if stack else cwds
+        stack.clear()
         return cwds
     if head == "pushd":
-        stack.append(cwds)
-    return moved(cwds, arguments[0], either=either)
+        pushd_action, target = parse_pushd(arguments)
+        if pushd_action == "swap":
+            unknown: list[Place | None] = [None]
+            top = stack.pop() if stack else unknown
+            stack.append(cwds)
+            return distinct([*top, *cwds]) if either else top
+        if pushd_action == "push" and target is not None:
+            stack.append(cwds)
+            return moved(cwds, target, either=either)
+        stack.clear()
+        return cwds
+    target = cd_target([head, *arguments]) if arguments else None
+    return cwds if target is None else moved(cwds, target, either=either)
 
 
 def distinct(cwds: list[Place | None]) -> list[Place | None]:
@@ -458,7 +458,8 @@ def into_cwd(head: str | None, arguments: list[str], cwd: Place | None) -> bool:
     only makes a command run sandboxed, so this reading denies whatever a working directory would."""
     if head != "cd" or len(arguments) != 1 or cwd is None:
         return False
-    return cwd.go(expanded(arguments[0]), "real").same(cwd)
+    target = cd_target([head, *arguments])
+    return target is not None and cwd.go(expanded(target), "real").same(cwd)
 
 
 def top_level(tokens: Tokens, cwd: Place | None) -> tuple[list[Head], str | None]:

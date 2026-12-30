@@ -43,6 +43,7 @@ import re
 
 from .contract import PASS, Call, Verdict, strongest
 from .gh_api_writes import own_organisations
+from .gh_flags import parse_flags
 from .paths import regular_text
 from .rm_scope import expand
 from .shell import Tokens, commands, joined, program, readings
@@ -112,36 +113,11 @@ The check reads the body of the pull request, and it cannot read the body file `
 
 def option_values(arguments: list[str], letter: str, name: str) -> list[str]:
     """Every value of the flag `-<letter>` and `--<name>` in the arguments after `gh pr create`,
-    read as `gh` reads them: the value of a flag of TAKES_VALUE is no flag, and a cluster of
-    one-letter flags such as `-dR x` ends at its first letter that takes a value, whose value is
-    the rest of the word, after one `=`, or else the next word."""
-    found: list[str] = []
-    index = 0
-    while index < len(arguments):
-        argument = arguments[index]
-        index += 1
-        if argument.startswith("--"):
-            flag, equals, value = argument.partition("=")
-            if flag == f"--{name}":
-                if not equals:
-                    value = arguments[index] if index < len(arguments) else ""
-                    index += 1
-                found.append(value)
-            elif argument in TAKES_VALUE or argument in ("-R", "--repo"):
-                index += 1
-            continue
-        for at, current in enumerate(argument[1:] if argument.startswith("-") else "", start=2):
-            if current in ("R", letter) or f"-{current}" in TAKES_VALUE:
-                value = argument[at:]
-                if len(value) > 1 and value.startswith("="):
-                    value = value[1:]
-                elif not value:
-                    value = arguments[index] if index < len(arguments) else ""
-                    index += 1
-                if current == letter:
-                    found.append(value)
-                break
-    return found
+    read as `gh` reads them: the value of a flag of TAKES_VALUE is no flag, a cluster of one-letter
+    flags such as `-dR x` ends at its first letter that takes a value, and `--` stops options."""
+    target = frozenset({f"-{letter}", f"--{name}"})
+    parsed = parse_flags(arguments, valued=TAKES_VALUE | {"-R", "--repo"} | target)
+    return [value for flag, value in parsed.options if flag in target]
 
 
 def repositories(arguments: list[str]) -> list[str]:

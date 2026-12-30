@@ -8,8 +8,8 @@ which the REST Actions endpoints answer 403 for every session of the account.
 
 The check finds each `gh run watch` call, and each `gh pr checks` call that carries `--watch`, as
 a simple command (`shell.commands`), also after assignments such as `GH_REPO=…`, and reads its
-last `-i` or `--interval` value, in each of the forms `-i 60`, `-i60`, `-i=60`, `--interval 60`
-and `--interval=60`:
+last `-i` or `--interval` value, in each of the forms `-i 60`, `-i60`, `-i=60`, `--interval 60`,
+`--interval=60`, and clustered short flags such as `-fi 60` and `-fi60`, stopping options at `--`:
 
   * **No interval**: deny. The reason names `--interval 60`.
   * **An interval that is not a whole number of at least MIN_INTERVAL seconds**: deny.
@@ -19,10 +19,14 @@ The last value counts, because `gh` takes the last one.
 """
 
 from .contract import PASS, Call, Verdict, strongest
+from .gh_flags import parse_flags
 from .shell import Tokens, commands, joined, program, readings
 
 # The shortest refresh interval, in seconds, that a watcher may use.
 MIN_INTERVAL = 30
+
+# Flags of `gh run watch` and `gh pr checks` that consume the following word when given without `=`.
+TAKES_VALUE = frozenset({"-i", "--interval", "-R", "--repo", "-q", "--jq", "-t", "--template", "--json"})
 
 TOO_FAST = """Refused: {command}
 
@@ -34,19 +38,11 @@ on a long run. Add `--interval 60` and run it again.
 
 def interval(arguments: list[str]) -> str | None:
     """The last value of `-i` or `--interval` in the arguments after the subcommand, or None."""
+    parsed = parse_flags(arguments, valued=TAKES_VALUE)
     found: str | None = None
-    index = 0
-    while index < len(arguments):
-        argument = arguments[index]
-        index += 1
-        name, equals, value = argument.partition("=")
-        if name in ("-i", "--interval"):
-            if not equals:
-                value = arguments[index] if index < len(arguments) else ""
-                index += 1
+    for flag, value in parsed.options:
+        if flag in ("-i", "--interval"):
             found = value
-        elif argument.startswith("-i") and not argument.startswith("--"):
-            found = argument[2:]
     return found
 
 
@@ -67,7 +63,8 @@ def verdict_of(tokens: Tokens) -> Verdict:
         if program(words[0]) != "gh":
             continue
         watches = words[1:3] == ["run", "watch"] or (
-            words[1:3] == ["pr", "checks"] and "--watch" in words[3:]
+            words[1:3] == ["pr", "checks"]
+            and any(flag == "--watch" for flag, _ in parse_flags(words[3:], valued=TAKES_VALUE).options)
         )
         if not watches:
             continue

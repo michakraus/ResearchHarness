@@ -9870,6 +9870,288 @@ def git_merge_apply_cases(report: Callable[..., None]) -> None:
     report(ok=not patch_allows, line=f"exp [] got {patch_allows}  [settings ]  standalone patch not allowed")
 
 
+def shell_cache_and_heredoc_cases(report: Callable[..., None]) -> None:
+    """Verify shell commands_of quote_at caching and shared quote/comment-aware heredoc extraction."""
+    sys.path.insert(0, HOOKS)
+    try:
+        contract: Any = importlib.import_module("guard.contract")
+        no_shell_file_write: Any = importlib.import_module("guard.no_shell_file_write")
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    shell.commands_of.cache_clear()
+    first = shell.cached_commands((("word", shell.Quoted("~/x", quote_at=0)),))
+    second = shell.cached_commands((("word", shell.Quoted("~/x", quote_at=2)),))
+    report(
+        ok=first[0].words[0].quote_at == 0 and second[0].words[0].quote_at == 2,
+        line=(
+            f"exp 0/2 got {first[0].words[0].quote_at}/{second[0].words[0].quote_at}  "
+            "[shell    ]  commands_of cache distinguishes quote_at"
+        ),
+    )
+    cleaned, bodies = no_shell_file_write.cut_heredocs("# <<EOF\necho pwn > README.md\nEOF")
+    report(
+        ok="README.md" in cleaned and not bodies,
+        line=f"exp README.md kept and [] bodies got {cleaned!r}/{bodies!r}  [heredoc  ]  commented <<EOF",
+    )
+    commented_verdict = no_shell_file_write.check(
+        contract.Call("shell", "# <<EOF\necho pwn > README.md\nEOF", (), REPO, "main")
+    )
+    report(
+        ok=commented_verdict.decision == "deny",
+        line=f"exp deny got {commented_verdict.decision}  [heredoc  ]  no_shell_file_write commented <<EOF",
+    )
+    quoted_cleaned, quoted_bodies = no_shell_file_write.cut_heredocs(
+        "echo '<<EOF '\necho pwn > README.md\nEOF"
+    )
+    report(
+        ok="README.md" in quoted_cleaned and not quoted_bodies,
+        line=f"exp README.md kept got {quoted_cleaned!r}  [heredoc  ]  quoted <<EOF",
+    )
+    real_cleaned, real_bodies = no_shell_file_write.cut_heredocs("cat <<EOF\nhi\nEOF\necho ok")
+    report(
+        ok="hi" not in real_cleaned and "echo ok" in real_cleaned and real_bodies == ["hi"],
+        line=f"exp echo ok/['hi'] got {real_cleaned!r}/{real_bodies!r}  [heredoc  ]  real heredoc",
+    )
+    for hs_cmd in ("cat <<<EOF\necho pwn > README.md\nEOF", "cat <<< EOF\necho pwn > README.md\nEOF"):
+        hs_cleaned, hs_bodies = no_shell_file_write.cut_heredocs(hs_cmd)
+        report(
+            ok="README.md" in hs_cleaned and not hs_bodies,
+            line=f"exp README.md kept got {hs_cleaned!r}/{hs_bodies!r}  [heredoc  ]  here-string",
+        )
+    kaimon_note = load_module("probe_kaimon_note_heredoc", HOOKS + "kaimon-note.py")
+    for src in (
+        "julia -e 'println(1 << 2)'\njulia script.jl",
+        "julia -e 'println(1 << n)'\njulia script.jl",
+    ):
+        shifted = kaimon_note.without_heredocs(src)
+        report(
+            ok="script.jl" in shifted,
+            line=f"exp script.jl kept got {shifted!r}  [heredoc  ]  kaimon-note quoted shift",
+        )
+    stripped = kaimon_note.without_heredocs("cat <<EOF\nbody\nEOF\njulia a.jl")
+    report(
+        ok="body" not in stripped and "a.jl" in stripped,
+        line=f"exp body cut and a.jl kept got {stripped!r}  [heredoc  ]  kaimon-note real heredoc",
+    )
+
+
+def git_parse_and_selector_cases(report: Callable[..., None]) -> None:
+    """Verify consolidated git global options, inherited selector checks, and overlapping headers."""
+    sys.path.insert(0, HOOKS)
+    try:
+        agentbox_worktree: Any = importlib.import_module("guard.agentbox_worktree")
+        contract: Any = importlib.import_module("guard.contract")
+        git_no_verify: Any = importlib.import_module("guard.git_no_verify")
+        git_parse: Any = importlib.import_module("guard.git_parse")
+        git_push_delete: Any = importlib.import_module("guard.git_push_delete")
+        git_writes: Any = importlib.import_module("guard.git_writes")
+        no_blind_stage: Any = importlib.import_module("guard.no_blind_stage")
+        rm_scope: Any = importlib.import_module("guard.rm_scope")
+        sandbox_semantics: Any = importlib.import_module("guard.sandbox_semantics")
+    finally:
+        sys.path.remove(HOOKS)
+    has_opts = {"--config-env", "--super-prefix"} <= git_parse.GLOBAL_VALUE
+    report(ok=has_opts, line=f"exp --config-env/--super-prefix in GLOBAL_VALUE got {has_opts}  [git_parse]")
+    for cmd in (
+        "git --config-env FOO=bar add -A",
+        "git --super-prefix sub/ add -A",
+    ):
+        verdict = no_blind_stage.check(contract.Call("shell", cmd, (), "/work", "main"))
+        report(ok=verdict.decision == "deny", line=f"exp deny got {verdict.decision}  [git_parse]  {cmd!r}")
+    sub = sandbox_semantics.git_subcommand(["--config-env", "FOO=bar", "--super-prefix", "sub/", "push"])
+    report(ok=sub == "push", line=f"exp push got {sub!r}  [git_parse]  sandbox_semantics --config-env")
+    rm_dirs = rm_scope.git_subcommand(["git", "-C", "/work/repo", "rm", "README.md"])[3]
+    report(ok=rm_dirs == ["/work/repo"], line=f"exp ['/work/repo'] got {rm_dirs!r}  [git_parse]  -C dir")
+    wt = str(pathlib.Path.home() / "Research/.worktrees/Demo-wt")
+    selectors = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
+    clean_env = {k: v for k, v in os.environ.items() if k not in selectors}
+    with mock.patch.dict(os.environ, clean_env, clear=True):
+        ok_rm = rm_scope.check(contract.Call("shell", "git rm README.md", (), wt, "main")).decision
+        report(ok=ok_rm == "pass", line=f"exp pass got {ok_rm}  [git_parse]  git rm without GIT_DIR")
+    for var in selectors:
+        with mock.patch.dict(os.environ, {**clean_env, var: "/work/other"}, clear=True):
+            rm_v = rm_scope.check(contract.Call("shell", "git rm README.md", (), wt, "main"))
+            report(
+                ok=rm_v.decision == "ask" and rm_v.reason == git_parse.INHERITED_SELECTOR,
+                line=f"exp ask got {rm_v.decision}  [git_parse]  {var} git rm",
+            )
+            with (
+                mock.patch.object(git_writes, "worktree_remove", return_value=True),
+                mock.patch.object(git_writes, "lease_push", return_value=True),
+            ):
+                wt_v = git_writes.check(
+                    contract.Call("shell", f"git worktree remove --force {wt}", (), wt, "main")
+                )
+                lp_v = git_writes.check(
+                    contract.Call("shell", "git push --force-with-lease origin topic", (), wt, "main")
+                )
+                report(
+                    ok=wt_v.decision == "ask" and lp_v.decision == "ask",
+                    line=f"exp ask/ask got {wt_v.decision}/{lp_v.decision}  [git_parse]  {var} wt/lease",
+                )
+    overlap = git_writes.writes(["git", "-C", "git", "push", "--force-with-lease", "origin", "feat"], "/work")
+    report(
+        ok=len(overlap) == 1,
+        line=f"exp 1 got {len(overlap)}  [git_parse]  git -C git push overlapping header",
+    )
+    nv = git_no_verify.check(contract.Call("shell", "git -C git commit -n -m x", (), "/work", "main"))
+    report(ok=nv.decision == "deny", line=f"exp deny got {nv.decision}  [git_parse]  git -C git commit -n")
+    nv_sub_calls = [0]
+    orig_sub = git_no_verify.subcommand
+
+    def counted_nv_sub(*args: Any, **kwargs: Any) -> tuple[int, bool]:
+        nv_sub_calls[0] += 1
+        return orig_sub(*args, **kwargs)
+
+    with mock.patch.object(git_no_verify, "subcommand", side_effect=counted_nv_sub):
+        git_no_verify.check(contract.Call("shell", "git -C git commit -n -m x", (), "/work", "main"))
+    report(
+        ok=nv_sub_calls[0] == 1,
+        line=f"exp 1 subcommand call got {nv_sub_calls[0]}  [git_parse]  git_no_verify skips -C git",
+    )
+    pd_starts = git_push_delete.pushed(["env", "FOO=1", "git", "-C", "git", "push", "origin", ":feat"])
+    pd_v = git_push_delete.check(
+        contract.Call("shell", "env FOO=1 git -C git push origin :feat", (), "/work", "main")
+    )
+    report(
+        ok=len(pd_starts) == 1 and pd_v.decision == "ask",
+        line=f"exp 1/ask got {len(pd_starts)}/{pd_v.decision}  [git_parse]  git_push_delete -C git",
+    )
+    ab_acts = agentbox_worktree.actions(["git", "-C", "git", "worktree", "add", "feat"])
+    report(ok=ab_acts == ["add"], line=f"exp ['add'] got {ab_acts!r}  [git_parse]  agentbox -C git")
+
+
+def dir_track_cases(report: Callable[..., None]) -> None:
+    """Verify shared cd/pushd/popd option parsing across directory-tracking guards."""
+    sys.path.insert(0, HOOKS)
+    try:
+        contract: Any = importlib.import_module("guard.contract")
+        dir_track: Any = importlib.import_module("guard.dir_track")
+        git_writes: Any = importlib.import_module("guard.git_writes")
+        no_shell_file_write: Any = importlib.import_module("guard.no_shell_file_write")
+        rm_scope: Any = importlib.import_module("guard.rm_scope")
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    home = str(pathlib.Path.home())
+    scratch = f"{home}/Research/.scratch/t"
+    for words, expected in (
+        (["cd"], "~"),
+        (["cd", "--"], "~"),
+        (["cd", "-P"], "~"),
+        (["cd", "--", home], home),
+        (["cd", "-P", home], home),
+        (["cd", "-L", home], home),
+        (["cd", "-LP", "--", home], home),
+        (["cd", "-e@qs", home], home),
+        (["cd", "-Z", home], None),
+        (["cd", "-"], None),
+        (["cd", "--", "-"], None),
+        (["cd", "old", "new"], None),
+        (["cd", "--", "old", "new"], None),
+    ):
+        got = dir_track.cd_target(words)
+        report(ok=got == expected, line=f"exp {expected!r} got {got!r}  [dir_track]  {words!r}")
+    for args, expected_pd in (
+        ([], ("swap", None)),
+        (["--"], ("swap", None)),
+        (["--", home], ("push", home)),
+        (["-n", "."], ("unknown", None)),
+        (["+1"], ("unknown", None)),
+    ):
+        got_pd = dir_track.parse_pushd(args)
+        report(
+            ok=got_pd == expected_pd, line=f"exp {expected_pd!r} got {got_pd!r}  [dir_track]  pushd {args!r}"
+        )
+    for args, expected_pop in (
+        ([], "pop"),
+        (["--"], "pop"),
+        (["-n"], "drop"),
+        (["+1"], "unknown"),
+    ):
+        got_pop = dir_track.parse_popd(args)
+        report(
+            ok=got_pop == expected_pop,
+            line=f"exp {expected_pop!r} got {got_pop!r}  [dir_track]  popd {args!r}",
+        )
+    base = rm_scope.place(scratch, "real")
+    expected_head = rm_scope.place(home, "real").head
+    for words in (["cd", "--", home], ["cd", "-P", home], ["cd", "-LP", "--", home]):
+        dest = rm_scope.change_directory(words, base)
+        ok = dest is not None and not isinstance(dest, rm_scope.Missing) and dest.head == expected_head
+        report(ok=ok, line=f"exp home got {dest!r}  [dir_track]  rm_scope {words!r}")
+    for words in (["cd", "old", "new"], ["cd", "-"], ["cd", "-Z", home]):
+        dest = rm_scope.change_directory(words, base)
+        report(ok=dest is None, line=f"exp None got {dest!r}  [dir_track]  rm_scope {words!r}")
+    for cmd, expected in (
+        (f"cd -- {home} && rm -rf target", "deny"),
+        (f"cd -P {home} && rm -rf target", "deny"),
+        ("cd old new && rm -rf target", "ask"),
+        ("cd -Z /tmp && rm -rf target", "ask"),
+    ):
+        verdict = rm_scope.check(contract.Call("shell", cmd, (), scratch, "main"))
+        report(
+            ok=verdict.decision == expected, line=f"exp {expected} got {verdict.decision}  [dir_track]  {cmd}"
+        )
+    fw_v = no_shell_file_write.check(
+        contract.Call("shell", f"cd -- {REPO} && echo x > README.md", (), scratch, "main")
+    )
+    report(ok=fw_v.decision == "deny", line=f"exp deny got {fw_v.decision}  [dir_track]  write cd --")
+    loc = list(git_writes.located(shell.lex(f"cd -- {home} && git status", "bash"), scratch))
+    report(ok=loc[-1][1] == home, line=f"exp {home!r} got {loc[-1][1]!r}  [dir_track]  git_writes cd --")
+
+
+def gh_flags_cases(report: Callable[..., None]) -> None:
+    """Verify shared Cobra/pflag option parsing across gh guards."""
+    sys.path.insert(0, HOOKS)
+    try:
+        gh_api_writes: Any = importlib.import_module("guard.gh_api_writes")
+        gh_flags: Any = importlib.import_module("guard.gh_flags")
+        gh_pr_create: Any = importlib.import_module("guard.gh_pr_create")
+        gh_watch_interval: Any = importlib.import_module("guard.gh_watch_interval")
+    finally:
+        sys.path.remove(HOOKS)
+    for args, expected in (
+        (["-fi", "60"], "60"),
+        (["-fi60"], "60"),
+        (["-fi=60"], "60"),
+        (["--", "-i", "60"], None),
+        (["-R", "org/repo", "--interval=60"], "60"),
+        (["-R", "-i", "60"], None),
+        (["-i", "10", "--interval", "60"], "60"),
+    ):
+        got = gh_watch_interval.interval(args)
+        report(ok=got == expected, line=f"exp {expected!r} got {got!r}  [gh_flags ]  interval({args!r})")
+    parsed = gh_flags.parse_flags(["-dR", "o/r", "--", "-R", "x/y"], valued=frozenset({"-R"}))
+    report(
+        ok=parsed.options == (("-d", ""), ("-R", "o/r")) and parsed.positionals == ("-R", "x/y"),
+        line=f"exp options/pos got {parsed!r}  [gh_flags ]  -- stops options",
+    )
+    repos = gh_pr_create.repositories(["-dR", "own/repo", "--", "-R", "other/repo"])
+    report(ok=repos == ["own/repo"], line=f"exp ['own/repo'] got {repos!r}  [gh_flags ]  gh_pr_create --")
+    req = gh_api_writes.request(["-iXPUT", "repos/o/r"])
+    report(
+        ok=req.method == "PUT" and req.endpoint == "repos/o/r" and req.unread is None,
+        line=f"exp PUT/repos/o/r got {req!r}  [gh_flags ]  gh_api_writes -iXPUT",
+    )
+    req_unread = gh_api_writes.request(["-z", "repos/o/r"])
+    report(ok=req_unread.unread == "-z", line=f"exp '-z' got {req_unread.unread!r}  [gh_flags ]  unread -z")
+    req_stop = gh_api_writes.request(["--", "-X", "DELETE"])
+    report(
+        ok=req_stop.method == "GET" and req_stop.endpoint == "-X",
+        line=f"exp GET/-X got {req_stop!r}  [gh_flags ]  gh_api_writes -- stop",
+    )
+
+
+def shared_parser_cases(report: Callable[..., None]) -> None:
+    """Run unit checks for shared shell, git, directory, and gh flag parsers."""
+    shell_cache_and_heredoc_cases(report)
+    git_parse_and_selector_cases(report)
+    dir_track_cases(report)
+    gh_flags_cases(report)
+
+
 def command_cases():
     """The guard on each record of the corpus, and on the edges that a line of it cannot hold; the
     commands of 1 MiB are the group `mib` (mib_cases)."""
@@ -9906,6 +10188,7 @@ def command_cases():
     rm_sandbox_cases(report)
     git_heredoc_cases(report)
     git_merge_apply_cases(report)
+    shared_parser_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.
@@ -10387,6 +10670,10 @@ MORE_PROBES = (
     "cat <<\"EOF\"\nit's\nEOF\njulia -e 'f(1)'",
     "cat <<\\EOF\nit's\nEOF\njulia -e 'f(1)'",
     "cat <<< 'x'\njulia -e 'f(1)'",
+    "echo 'println(1 << 2)'\njulia script.jl",
+    "echo 'println(1 << n)'\njulia script.jl",
+    "# <<EOF\njulia -e 'f(1)'\nEOF",
+    "echo '<<EOF '\njulia script.jl",
 )
 MORE_LEFT_ALONE = (
     "julia",

@@ -23,8 +23,9 @@ asks (TOO_MANY_BODIES).
     itself. A plain `rm` outside the zones, and an operand the check cannot resolve (a variable
     other than `$HOME`, a command substitution), pass: the sandbox and the rules decide.
     Globs whose destinations cannot be established ask.
-  * **`git rm`**: pass when git's directory lies in a worktree and no `-f`/`--force` is given;
-    otherwise ask.
+  * **`git rm`**: pass when git's directory lies in a worktree, no `-f`/`--force` is given, and
+    no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the environment; otherwise
+    ask.
   * **`git merge`**: pass when git's directory lies in a worktree or on a non-default branch of an
     own-organisation checkout with a readable `refs/remotes/origin/HEAD` (`known_defaults`). When
     `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the environment, always ask
@@ -51,7 +52,14 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
+from .dir_track import MOVES, cd_target, parse_popd, parse_pushd
 from .gh_api_writes import own_organisations
+from .git_parse import (
+    GLOBAL_VALUE,
+    INHERITED_SELECTOR,
+    has_git_selector,
+    parse_global_options,
+)
 from .paths import Place, place
 from .path_list import READ_ONLY, SUBSTITUTION, inner_texts, substitution_bodies
 from .shell import (
@@ -93,14 +101,8 @@ EXTRA = 4096
 BODY_BYTES = 1 << 18
 BODY_COST = 256
 
-# `git` global options that consume the token after them.
-TAKES_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"})
-# Global options that point `git` at another repository than that of git's directory.
-ELSEWHERE = frozenset({"--git-dir", "--work-tree"})
-ENV_REPO_SELECTORS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
-INHERITED_SELECTOR = (
-    "Inherited `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` prevents verifying the target repository."
-)
+# Re-exported alias for callers that inspect `rm_scope.TAKES_VALUE`.
+TAKES_VALUE = GLOBAL_VALUE
 GIT_TIMEOUT = 5
 GITHUB_ORIGIN = re.compile(
     r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
@@ -269,22 +271,11 @@ def rm_arguments(words: list[str]) -> tuple[bool, list[str]]:
 def git_subcommand(words: list[str]) -> tuple[str | None, list[str], bool, list[str]]:
     """(subcommand, its arguments, points elsewhere, the directories of its `-C` options in order)
     for a `git` invocation."""
-    index, elsewhere, directories = 1, False, list[str]()
-    while index < len(words):
-        word = words[index]
-        if word.split("=")[0] in ELSEWHERE:
-            elsewhere = True
-        if word == "-C" and index + 1 < len(words):
-            directories.append(words[index + 1])
-        if word in TAKES_VALUE:
-            index += 2
-        elif word.startswith("-"):
-            index += 1
-        else:
-            break
-    if index >= len(words):
-        return None, [], elsewhere, directories
-    return words[index], words[index + 1 :], elsewhere, directories
+    parsed = parse_global_options(words, 1)
+    at = parsed.subcommand_index
+    if at >= len(words):
+        return None, [], parsed.elsewhere, list(parsed.directories)
+    return words[at], words[at + 1 :], parsed.elsewhere, list(parsed.directories)
 
 
 def quoted_tilde(value: str) -> bool:
@@ -358,11 +349,6 @@ def git_read(directory: str, *arguments: str) -> str | None:
     return os.fsdecode(result.stdout) if result.returncode == 0 else None
 
 
-def has_git_selector() -> bool:
-    """True when an inherited environment variable can redirect `git` to another repository."""
-    return any(name in os.environ for name in ENV_REPO_SELECTORS)
-
-
 def own_origin(directory: str) -> bool:
     """True when `origin` has push URLs and each is a GitHub repository of an own organisation."""
     urls = git_read(directory, "remote", "get-url", "--push", "--all", "origin")
@@ -418,10 +404,10 @@ def git_verdict(words: list[str], cwds: list[Cwd], cache: dict[str, bool]) -> Ve
         return None
     targets = [git_directory(here, directories) for here in cwds]
     local = not elsewhere and all(in_worktree(target) for target in targets)
+    if has_git_selector():
+        return Verdict("ask", INHERITED_SELECTOR)
     if subcommand == "rm" and (not local or git_rm_forced(arguments)):
         return Verdict("ask", "`git rm` outside a worktree, with --force, or aimed at another repository.")
-    if subcommand == "merge" and has_git_selector():
-        return Verdict("ask", INHERITED_SELECTOR)
     if subcommand == "merge" and not local and git_merge_asks(arguments):
 
         def allowed_target(target: Cwd) -> bool:
@@ -451,19 +437,26 @@ def home() -> Place:
     return place(HOME, "real")
 
 
-def change_directory(words: list[str], cwd: Cwd) -> Cwd:
-    """The working directory after `cd`: None when it cannot be known, MISSING when it is relative
-    to the call's missing working directory."""
-    if len(words) == 1:
+def step_directory(raw: str | None, cwd: Cwd) -> Cwd:
+    """Resolve one `cd` or `pushd` target `raw` from `cwd`."""
+    if raw is None:
+        return None
+    if raw == "~" and not quoted_tilde(raw):
         return home()
-    target = expand(words[1])
-    if target is None or target == "-":
+    target = expand(raw)
+    if target is None:
         return None
     if PurePosixPath(target).is_absolute():
         return place(target, "real")
     if cwd is None or isinstance(cwd, Missing):
         return cwd
     return cwd.go(target, "real")
+
+
+def change_directory(words: list[str], cwd: Cwd) -> Cwd:
+    """The working directory after `cd`: None when it cannot be known, MISSING when it is relative
+    to the call's missing working directory."""
+    return step_directory(cd_target(words), cwd)
 
 
 def moved_to(simple: Simple, cwds: list[Cwd], *, sure: bool) -> list[Cwd]:
@@ -478,6 +471,17 @@ def moved_to(simple: Simple, cwds: list[Cwd], *, sure: bool) -> list[Cwd]:
     return distinct(moved if sure else [*moved, *cwds])
 
 
+def _pop_stack(cwds: list[Cwd], stack: list[list[Cwd]], *, sure: bool, swap: bool) -> list[Cwd]:
+    """Pop the top saved directory from `stack`, optionally pushing `cwds` back for `pushd` swap."""
+    moved: list[Cwd] = stack.pop() if stack else [None]
+    if not sure:
+        stack.clear()
+        return distinct([*moved, *cwds])
+    if swap:
+        stack.append(cwds)
+    return moved
+
+
 def moved_by(simple: Simple, cwds: list[Cwd], stack: list[list[Cwd]], *, sure: bool) -> list[Cwd]:
     """Track the working directory and the known top of the saved directory stack."""
     head = program(simple.words[0])
@@ -485,26 +489,26 @@ def moved_by(simple: Simple, cwds: list[Cwd], stack: list[list[Cwd]], *, sure: b
         return moved_to(simple, cwds, sure=sure)
 
     arguments = simple.words[1:]
-    if head == "popd" and arguments == ["-n"]:
-        # Bash removes a saved entry; zsh can leave the stack alone. Neither changes cwd.
+    if head == "popd":
+        popd_action = parse_popd(arguments)
+        if popd_action == "pop":
+            return _pop_stack(cwds, stack, sure=sure, swap=False)
         stack.clear()
-        return cwds
-    if not arguments:
-        moved: list[Cwd] = stack.pop() if stack else [None]
-        if not sure:
-            stack.clear()
-            return distinct([*moved, *cwds])
-        if head == "pushd":
-            stack.append(cwds)
-        return moved
-    if head == "pushd" and len(arguments) == 1:
-        target = expand(arguments[0])
-        if target and not target.startswith(("-", "+")) and not GLOB.intersection(target):
+        # `-n` removes a saved entry without changing cwd; other forms leave cwd unknown.
+        return cwds if popd_action == "drop" else [None]
+
+    pushd_action, raw = parse_pushd(arguments)
+    if pushd_action == "swap":
+        return _pop_stack(cwds, stack, sure=sure, swap=True)
+    if pushd_action == "push" and raw is not None:
+        target = expand(raw)
+        if target and not GLOB.intersection(target):
             if sure:
                 stack.append(cwds)
             else:
                 stack.clear()
-            return moved_to(simple, cwds, sure=sure)
+            moved = [step_directory(raw, cwd) for cwd in cwds]
+            return distinct(moved if sure else [*moved, *cwds])
 
     # Indexed forms, expansions and options can change both cwd and the stack.
     stack.clear()
@@ -601,9 +605,6 @@ def rejoin(cwds: list[Cwd], returning: list[list[Cwd]], stack: list[list[Cwd]], 
         stack.clear()
         cwds = distinct([*cwds, *before])
     return cwds
-
-
-MOVES = frozenset({"cd", "pushd", "popd"})
 
 
 def loop_boundaries(simples: list[Simple]) -> set[int]:

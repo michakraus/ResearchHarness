@@ -54,10 +54,12 @@ def pushed(words: list[str], directory: str | None = None, *, configured_before:
     found: list[int] = []
     configured = -1 if configured_before else configuring(words)
     head = command_index(words)
+    covered = -1
     for index, word in enumerate(words):
-        if not is_git(word):
+        if not is_git(word) or index < covered:
             continue
         at, unknown = subcommand(words, index, directory, configured, head=head)
+        covered = at
         if unknown or words[at : at + 1] == ["push"]:
             found.append(min(at + 1, len(words)))
     return found

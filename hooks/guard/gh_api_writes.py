@@ -5,7 +5,7 @@ The check finds each `gh api` and `glab api` call as a simple command of its own
 (`shell.commands`), also behind `env`, an assignment, `rtk` or `sudo`, and works out the HTTP
 method the way `gh` does: `-X`/`--method` when given, else POST when a body flag is present, else
 GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXPUT` are `-i -X PUT`
-(`short_option`); one with a letter that the check does not know asks, unless the call is a DELETE.
+(`gh_flags.parse_flags`); one with a letter that the check does not know asks, unless the call is a DELETE.
 
   * **GET, HEAD, `search/…`**: pass. The search API has no write.
   * **DELETE, from `gh api` or `glab api`**: deny.
@@ -62,6 +62,8 @@ from typing import cast
 
 from . import HarnessError
 from .contract import PASS, Call, Verdict, strongest
+from .dir_track import MOVES
+from .gh_flags import parse_flags
 from .jsonio import loads
 from .no_shell_file_write import split
 from .paths import contents, regular_text
@@ -91,13 +93,9 @@ TAKES_VALUE = frozenset(
 )
 # The letters of the one-letter flags that take no value: `-i`, and `-h`, which prints the help.
 SWITCHES = "ih"
-# The option of a word of one-letter flags that holds a letter outside TAKES_VALUE and SWITCHES.
-UNREAD = "unread"
 BODY = frozenset({"-f", "--raw-field", "-F", "--field", "--input"})
 # The body flags whose value `gh` reads as a file when it starts with `@`.
 TYPED = frozenset({"-F", "--field"})
-# The commands that move the working directory of the parts after them.
-MOVES = frozenset({"cd", "pushd", "popd"})
 
 # One segment of an endpoint; `gh` refuses an endpoint that holds a newline.
 PART = r"[^/\n]+"
@@ -182,43 +180,6 @@ UNREAD_MESSAGE = (
 )
 
 
-def option(arguments: list[str], index: int) -> tuple[str | None, str, int]:
-    """(the option of `arguments[index]`, its value, the index after them); the option is None for
-    an argument that is no option of `TAKES_VALUE`, whose value is then the argument itself, and
-    UNREAD for one that `short_option` cannot read."""
-    argument = arguments[index]
-    name: str | None = None
-    attached = ""
-    if argument.startswith("--"):
-        flag, _, value = argument.partition("=")
-        if argument in TAKES_VALUE:
-            name = argument
-        elif flag in ("--method", "--raw-field", "--field", "--input") and value:
-            name, attached = flag, value
-    elif argument.startswith("-"):
-        name, attached = short_option(argument)
-    if name in TAKES_VALUE and not attached:
-        return name, arguments[index + 1] if index + 1 < len(arguments) else "", index + 2
-    return name, attached or argument, index + 1
-
-
-def short_option(argument: str) -> tuple[str | None, str]:
-    """(the option, its attached value) of a word of one-letter flags such as `-iXPUT`, read as `gh`
-    reads it: the word ends at its first letter that takes a value, whose value is the rest of the
-    word, after one `=`, or the next word when the rest is empty. The option is None when every
-    letter is one of SWITCHES, and UNREAD at any other letter."""
-    for at, letter in enumerate(argument[1:], start=2):
-        rest = argument[at:]
-        assigned = len(rest) > 1 and rest.startswith("=")
-        if f"-{letter}" in TAKES_VALUE:
-            return f"-{letter}", rest[1:] if assigned else rest
-        if letter not in SWITCHES:
-            return UNREAD, ""
-        if assigned:  # `-i=false`: the rest of the word is the value of the switch.
-            break
-    return None, ""
-
-
 @dataclass(frozen=True, slots=True)
 class Request:
     """One `gh api` call: its method, its endpoint, each body field as (flag, `key=value`), the
@@ -235,31 +196,25 @@ class Request:
 
 def request(arguments: list[str]) -> Request:
     """The `Request` of the arguments after `gh api`."""
+    parsed = parse_flags(arguments, valued=TAKES_VALUE, switches=SWITCHES)
     method: str | None = None
-    endpoint: str | None = None
     fields: list[tuple[str, str]] = []
     source: str | None = None
     hosted = False
-    unread: str | None = None
-    index = 0
-    while index < len(arguments):
-        name, value, index = option(arguments, index)
-        if name == UNREAD:
-            unread = value
-        elif name in ("-X", "--method"):
+    for name, value in parsed.options:
+        if name in ("-X", "--method"):
             method = value
-        elif name == "--hostname" or (name is None and value.startswith("--hostname=")):
+        elif name == "--hostname":
             hosted = True
         elif name == "--input":
             source = value
         elif name in BODY:
             fields.append((name, value))
-        elif name is None and not value.startswith("-") and endpoint is None:
-            endpoint = value
     if method is None:
         method = "POST" if fields or source is not None else "GET"
-    endpoint = (endpoint or "").lstrip("/").split("?", 1)[0]
-    return Request(method.upper(), endpoint, tuple(fields), source, hosted, unread)
+    endpoint = parsed.positionals[0] if parsed.positionals else ""
+    endpoint = endpoint.lstrip("/").split("?", 1)[0]
+    return Request(method.upper(), endpoint, tuple(fields), source, hosted, parsed.unread)
 
 
 @functools.cache

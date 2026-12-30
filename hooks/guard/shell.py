@@ -94,6 +94,11 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 RESERVED = frozenset({"!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done"})
 # The delimiter must be a whole word, so an unsupported suffix cannot change where the body ends.
 HEREDOC = re.compile(r"""<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2(?=[ \t\n;&|<>()]|$)""")
+# Delimiter forms accepted by `extract_heredocs` (including `<<\EOF` and dots/hyphens in names).
+HEREDOC_NAME = r"[A-Za-z_][A-Za-z0-9_.-]*"
+HEREDOC_EXTENDED = re.compile(
+    rf"""<<(-?)[ \t]*(?:'({HEREDOC_NAME})'|"({HEREDOC_NAME})"|\\?({HEREDOC_NAME}))(?=[ \t\n;&|<>()]|$)"""
+)
 # Match `<<<` before `<<` so here-strings are distinguished from heredoc operators.
 HEREDOC_OP = re.compile(r"<<<|<<")
 # UTF-16 surrogate code point bounds, which cannot be encoded as UTF-8.
@@ -752,6 +757,100 @@ def cut_heredocs(command: str) -> str | None:
     return "".join(kept)
 
 
+def _skip_quote(command: str, index: int) -> int | None:
+    """Index after the single, double, ANSI-C, or locale quote starting at `index`, or None."""
+    if command.startswith("$'", index):
+        found = ansi_c(command, index + 1, "bash")
+    else:
+        found = quoted(command, index + (command[index] == "$"))
+    return None if found is None else found[1]
+
+
+def _consume_heredoc_bodies(
+    command: str, index: int, pending: list[tuple[bool, str, int]], bodies: list[list[str]]
+) -> int:
+    """Consume each pending heredoc body starting at `index`, appending body lines to `bodies`."""
+    length = len(command)
+    for tabs, delimiter, body_index in pending:
+        while index < length:
+            end = command.find("\n", index)
+            line = command[index:] if end < 0 else command[index:end]
+            index = length if end < 0 else end + 1
+            if (line.lstrip("\t") if tabs else line) == delimiter:
+                break
+            bodies[body_index].append(line)
+    return index
+
+
+def _skip_less(command: str, index: int) -> int:
+    """Index after the run of `<` characters starting at `index`."""
+    while index < len(command) and command[index] == "<":
+        index += 1
+    return index
+
+
+def _match_heredoc(command: str, index: int) -> tuple[bool, str, int] | None:
+    """Match an unquoted `<<` heredoc operator at `index`, returning `(strip_tabs, delimiter, end)`
+    or None (a `<<<` here-string has `<` after `<<`, so it never matches)."""
+    match = HEREDOC_EXTENDED.match(command, index)
+    if match is None:
+        return None
+    delimiter = next(g for g in match.groups()[1:] if g is not None)
+    return match.group(1) == "-", delimiter, match.end()
+
+
+def extract_heredocs(command: str, *, placeholder: str | None = None) -> tuple[str, list[str]]:
+    """Strip unquoted heredoc bodies from `command` while skipping comments, quotes, escaped `<<`,
+    and `<<<` here-strings, returning `(cleaned, bodies)`. When `placeholder` is set (a format
+    string such as `"__heredoc_{}__"`), each matched `<<...` redirection is replaced with
+    `<< <placeholder>`."""
+    if "<<" not in command:
+        return command, []
+    length = len(command)
+    kept: list[str] = []
+    bodies: list[list[str]] = []
+    pending: list[tuple[bool, str, int]] = []
+    start = index = 0
+    in_word = False
+    while index < length:
+        char = command[index]
+        if char == "\n" and pending:
+            kept.append(command[start:index])
+            index = _consume_heredoc_bodies(command, index + 1, pending, bodies)
+            kept.append("\n" if index < length else "")
+            pending.clear()
+            start, in_word = index, False
+        elif char == "#" and not in_word:
+            end = command.find("\n", index)
+            index = length if end < 0 else end
+        elif char in "'\"" or command.startswith(("$'", '$"'), index):
+            after = _skip_quote(command, index)
+            if after is None:
+                break
+            index, in_word = after, True
+        elif char == "\\":
+            in_word = in_word or command[index + 1 : index + 2] != "\n"
+            index += 2
+        elif command.startswith("<<", index):
+            found = _match_heredoc(command, index)
+            if found is None:
+                index, in_word = _skip_less(command, index), False
+                continue
+            tabs, delimiter, end = found
+            body_index = len(bodies)
+            bodies.append([])
+            pending.append((tabs, delimiter, body_index))
+            if placeholder is not None:
+                kept.extend((command[start:index], "<< " + placeholder.format(body_index)))
+                start = end
+            index, in_word = end, True
+        else:
+            index += 1
+            in_word = char not in OPERATOR and char not in " \t\r"
+    kept.append(command[start:])
+    return "".join(kept), ["\n".join(body) for body in bodies]
+
+
 def readings(text: str, *, nested: bool = False) -> list[Tokens] | None:
     """The readings of `text` that a check decides on, in each of its `dialects`, or None when a
     quote of bash's reading is open. Where `text` holds `<<`, also the readings of the text without
@@ -1379,15 +1478,18 @@ def unreserved(token: Token) -> Token:
 
 def cached_commands(tokens: Tokens) -> tuple[Simple, ...]:
     """The simple commands of `builtin_commands`, made once for each reading. A `Quoted` word
-    equals its plain text, so the reading of `"}"` equals that of `}`; the key of the cache holds
-    which words are quoted, so that neither reading gets the commands of the other."""
-    return commands_of(tokens, tuple(isinstance(text, Quoted) for _, text in tokens))
+    equals its plain text, so the reading of `"}"` equals that of `}`, and two `Quoted` words of
+    the same text can differ in `quote_at`; the key of the cache holds each quoted word's
+    `quote_at` (or None), so no two distinct readings collide."""
+    return commands_of(
+        tokens, tuple(text.quote_at if isinstance(text, Quoted) else None for _, text in tokens)
+    )
 
 
 # Keep token boundaries and the pending part together in this pass.
 @functools.lru_cache(maxsize=4)
 def commands_of(  # noqa: PLR0915 -- one pass shares the state of shell parts and function heads
-    tokens: Tokens, _quoted: tuple[bool, ...]
+    tokens: Tokens, _quoted: tuple[int | None, ...]
 ) -> tuple[Simple, ...]:
     """The simple commands of `cached_commands`, for the reading `tokens` whose quoted words
     `_quoted` marks; only the key of the cache reads it."""

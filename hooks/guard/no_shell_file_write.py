@@ -35,16 +35,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, needs_cwd
+from .dir_track import cd_target
 from .paths import Place, place, work_tree
-from .shell import SEGMENT, Tokens, command_word, joined, lex, program
+from .shell import SEGMENT, Tokens, command_word, extract_heredocs, joined, lex, program
 
 # The redirection at the end of an operator run; what comes before it is a separator: `)>` closes
 # a subshell and redirects it. `<` forms read, and are kept only to find the heredoc placeholder
 # and to skip their target.
 REDIRECT = re.compile(r"(&>>?|>>?[|&]?|<<<|<<-?|<>|<&?)$")
 
-# `<<'EOF'`, `<<-EOF`, `<< "EOF"`; not `<<<`, a here-string.
-HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 PLACEHOLDER = "__heredoc_{}__"
 
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -156,25 +155,7 @@ type Segment = tuple[list[str], list[str], list[int]]
 
 def cut_heredocs(command: str) -> tuple[str, list[str]]:
     """The command with each heredoc body removed, and the bodies in order."""
-    kept: list[str] = []
-    bodies: list[list[str]] = []
-    pending: list[tuple[bool, str]] = []
-    for line in command.split("\n"):
-        if pending:
-            tabs, delimiter = pending[0]
-            if (line.lstrip("\t") if tabs else line) == delimiter:
-                pending.pop(0)
-            else:
-                bodies[len(bodies) - len(pending)].append(line)
-            continue
-
-        def mark(match: re.Match[str]) -> str:
-            pending.append((match.group(1) == "-", match.group(3)))
-            bodies.append([])
-            return "<< " + PLACEHOLDER.format(len(bodies) - 1)
-
-        kept.append(HEREDOC.sub(mark, line))
-    return "\n".join(kept), ["\n".join(body) for body in bodies]
+    return extract_heredocs(command, placeholder=PLACEHOLDER)
 
 
 def split(tokens: Tokens, placeholders: dict[str, int]) -> list[Segment]:
@@ -393,10 +374,13 @@ def home() -> Place:
 def change_directory(words: list[str], cwd: Cwd, variables: dict[str, str | None]) -> Cwd:
     """The directory after `cd`: None when it cannot be known, MISSING when it is relative to the
     call's missing working directory."""
-    if len(words) == 1:
+    raw = cd_target(words)
+    if raw is None:
+        return None
+    if raw == "~":
         return home()
-    target = expand(words[1], variables)
-    if target is None or target == "-":
+    target = expand(raw, variables)
+    if target is None:
         return None
     if PurePosixPath(target).is_absolute():
         return place(target, "plain")

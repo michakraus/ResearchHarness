@@ -16,11 +16,11 @@ checked.
 from pathlib import PurePosixPath
 
 from .contract import PASS, Call, Verdict
+from .git_parse import GLOBAL_VALUE, skip_global_options
 from .shell import SEGMENT, commands, joined, lex, program, readings
 
-# `git` global options that consume the token after them. Anything else starting with `-` before
-# the subcommand is a flag that stands alone.
-TAKES_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"})
+# Re-exported alias for callers that inspect `no_blind_stage.TAKES_VALUE`.
+TAKES_VALUE = GLOBAL_VALUE
 
 # `-A` is `--all` is `--no-ignore-removal`; `-u` is `--update`.
 SWEEP_LONG = frozenset({"--all", "--update", "--no-ignore-removal"})
@@ -45,17 +45,8 @@ in your report.
 
 def subcommand(tokens: list[str]) -> tuple[str | None, list[str]]:
     """The subcommand of a `git` invocation and its arguments."""
-    index = 1
-    while index < len(tokens):
-        token = tokens[index]
-        if token in TAKES_VALUE:
-            index += 2
-            continue
-        if token.startswith("-"):
-            index += 1
-            continue
-        return token, tokens[index + 1 :]
-    return None, []
+    at = skip_global_options(tokens, 1)
+    return (tokens[at], tokens[at + 1 :]) if at < len(tokens) else (None, [])
 
 
 def whole_tree(argument: str) -> bool:
