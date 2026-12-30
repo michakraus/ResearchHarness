@@ -2,7 +2,7 @@
 
 A refspec `:<ref>`, also `+:<ref>`, deletes `<ref>` on the remote; a lone `:` pushes the matching
 branches. The check finds each `git` call of each part of the command, after the global options of
-`git` such as `-C`, also behind another command as in `find -exec`, as `git_writes.is_git` and
+`git` such as `-C`, also behind another command as in `find -exec`, as `git_parse.git_invocations` and
 `git_writes.subcommand` find them: `GIT` and `git 2>&1 push` count, and a subcommand that the
 check cannot know, as in `git pus{h,}` or an alias of the git configuration of the part's
 repository that can run a write, is read as a `push`. It reads each refspec of a
