@@ -9441,7 +9441,7 @@ def git_writes_selector_cases(
     base_env: dict[str, str],
     report: Callable[..., None],
 ) -> None:
-    """Verify inherited GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR ask on leading-C writes without masking am/push."""
+    """Verify GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR ask on leading-C writes without masking am/push."""
     wt = R + "/.worktrees/Own-pushed"
     foreign = R + "/Packages/Foreign"
     expected_reason = getattr(rm_scope, "INHERITED_SELECTOR", None)
@@ -9651,7 +9651,10 @@ def git_writes_merge_apply_cases(
         fallback = rm_scope.defaults_of(own_trunk_no_head)
         report(
             ok=fallback == rm_scope.DEFAULT_BRANCHES,
-            line=f"exp {rm_scope.DEFAULT_BRANCHES!r} got {fallback!r}  [git_write]  defaults_of(OwnTrunkNoHead)",
+            line=(
+                f"exp {rm_scope.DEFAULT_BRANCHES!r} got {fallback!r}  "
+                "[git_write]  defaults_of(OwnTrunkNoHead)"
+            ),
         )
         git_writes_selector_cases(git_writes, rm_scope, contract, base_env, report)
 
@@ -9659,7 +9662,7 @@ def git_writes_merge_apply_cases(
 def rm_scope_selector_cases(
     rm_scope: Any, contract: Any, base_env: dict[str, str], report: Callable[..., None]
 ) -> None:
-    """Verify inherited GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR ask on git merge while preserving cwd=None deny."""
+    """Verify GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR ask on git merge while preserving cwd=None deny."""
     wt = R + "/.worktrees/Own-pushed"
     own_main = R + "/Packages/Own"
     own_feat = R + "/Packages/OwnFeature"
@@ -9761,6 +9764,68 @@ def rm_scope_merge_cases(rm_scope: Any, contract: Any, report: Callable[..., Non
             got = rm_scope.check(contract.Call("shell", command, (), cwd, "main")).decision
             report(ok=got == expected, line=f"exp {expected} got {got}  [rm_scope ]  {command!r} ({cwd})")
         rm_scope_selector_cases(rm_scope, contract, base_env, report)
+        rm_scope_cache_and_defaults_cases(rm_scope, contract, report)
+
+
+def rm_scope_cache_and_defaults_cases(rm_scope: Any, contract: Any, report: Callable[..., None]) -> None:
+    """Verify per-check branch lookup caching and malformed origin/HEAD fallback in rm_scope."""
+    own_feat = R + "/Packages/OwnFeature"
+    real_git_read = rm_scope.git_read
+    chained = " && ".join(["git merge --no-ff topic"] * 100)
+    with mock.patch.object(rm_scope, "git_read", wraps=real_git_read) as mocked_read:
+        verdict = rm_scope.check(contract.Call("shell", chained, (), own_feat, "main"))
+        calls = mocked_read.call_count
+        report(
+            ok=verdict.decision == "pass" and calls == 3,
+            line=(
+                f"exp pass/3 got {verdict.decision}/{calls}  [rm_scope ]  100 chained git merge --no-ff topic"
+            ),
+        )
+        verdict_next = rm_scope.check(contract.Call("shell", "git merge --no-ff topic", (), own_feat, "main"))
+        calls_next = mocked_read.call_count
+        report(
+            ok=verdict_next.decision == "pass" and calls_next == 6,
+            line=(
+                f"exp pass/6 got {verdict_next.decision}/{calls_next}  "
+                "[rm_scope ]  fresh per-check cache on second call"
+            ),
+        )
+        sub_cmd = "git merge --no-ff topic && echo $(git merge --no-ff topic)"
+        verdict_sub = rm_scope.check(contract.Call("shell", sub_cmd, (), own_feat, "main"))
+        calls_sub = mocked_read.call_count
+        report(
+            ok=verdict_sub.decision == "pass" and calls_sub == 9,
+            line=(
+                f"exp pass/9 got {verdict_sub.decision}/{calls_sub}  "
+                "[rm_scope ]  shared per-check cache in command substitution"
+            ),
+        )
+        mixed_cmd = f"cd {R}/.worktrees/Any-wt; git merge --no-ff topic"
+        verdict_mixed = rm_scope.check(contract.Call("shell", mixed_cmd, (), own_feat, "main"))
+        report(
+            ok=verdict_mixed.decision == "pass",
+            line=(
+                f"exp pass got {verdict_mixed.decision}  [rm_scope ]  mixed worktree and own-feature targets"
+            ),
+        )
+
+    for label, raw_ref in (
+        ("K4 bad prefix", "refs/other/main\n"),
+        ("K5 empty branch", "refs/remotes/origin/\n"),
+    ):
+
+        def fake_git_read(directory: str, *arguments: str, raw: str = raw_ref) -> str | None:
+            if arguments == ("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"):
+                return raw
+            return real_git_read(directory, *arguments)
+
+        with mock.patch.object(rm_scope, "git_read", side_effect=fake_git_read):
+            defaults = rm_scope.known_defaults(own_feat)
+            non_default = rm_scope.own_non_default_branch(own_feat)
+            report(
+                ok=defaults is None and non_default is False,
+                line=f"exp None/False got {defaults!r}/{non_default!r}  [rm_scope ]  {label}",
+            )
 
 
 def git_merge_apply_cases(report: Callable[..., None]) -> None:

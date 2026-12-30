@@ -411,7 +411,7 @@ def own_non_default_branch(directory: str) -> bool:
     return branch is not None and defaults is not None and branch not in defaults
 
 
-def git_verdict(words: list[str], cwds: list[Cwd]) -> Verdict | None:
+def git_verdict(words: list[str], cwds: list[Cwd], cache: dict[str, bool]) -> Verdict | None:
     """The `ask` verdict for `git rm` or `git merge`, or None when permitted."""
     subcommand, arguments, elsewhere, directories = git_subcommand(words)
     if subcommand not in ("rm", "merge"):
@@ -423,11 +423,18 @@ def git_verdict(words: list[str], cwds: list[Cwd]) -> Verdict | None:
     if subcommand == "merge" and has_git_selector():
         return Verdict("ask", INHERITED_SELECTOR)
     if subcommand == "merge" and not local and git_merge_asks(arguments):
-        permitted = not elsewhere and all(
-            isinstance(target, Place) and (in_worktree(target) or own_non_default_branch(target.text()))
-            for target in targets
-        )
-        if not permitted:
+
+        def allowed_target(target: Cwd) -> bool:
+            if not isinstance(target, Place):
+                return False
+            if in_worktree(target):
+                return True
+            key = target.text()
+            if key not in cache:
+                cache[key] = own_non_default_branch(key)
+            return cache[key]
+
+        if elsewhere or not all(allowed_target(target) for target in targets):
             return Verdict("ask", "`git merge` outside a worktree, or aimed at another repository.")
     return None
 
@@ -634,7 +641,7 @@ def loop_boundaries(simples: list[Simple]) -> set[int]:
     return boundaries
 
 
-def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
+def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None, cache: dict[str, bool]) -> Verdict:
     """The verdict on one reading of the command, with each directory where a part of it can run
     added to `reached` (note): each simple command from its command word on (`shell.commands`), so
     also an `rm` behind `sudo`, `env` or `then`, or spelled `RM`. A `cd` moves the directory as
@@ -686,7 +693,7 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
             found = Verdict("ask", TOO_MANY.format(segment=" ".join(words))) if extra > EXTRA else found
             unknown = unknown or found
         elif head == "git":
-            unknown = unknown or git_verdict(words, cwds)
+            unknown = unknown or git_verdict(words, cwds, cache)
     note(reached, cwds)
     return unknown or PASS
 
@@ -718,7 +725,7 @@ def bodies_of(command: str, depth: int, budget: list[int]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verdict:
+def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int], cache: dict[str, bool]) -> Verdict:
     """The verdict on `command` run in each directory of `cwds`: each of its readings (decide), and
     the body of each command substitution that the shell runs, also one inside double quotes, in
     a heredoc whose delimiter holds no quote or in a script (bodies_of), read the same way
@@ -738,7 +745,7 @@ def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verd
     bodies = [body for body in bodies_of(command, DEPTH, budget) if mentions(body)] if depth > 0 else []
     over = budget[0] < 0
     reached: list[Cwd] | None = list(cwds) if bodies and not over else None
-    verdicts = [decide(tokens, cwd, reached) for tokens in read.tokens for cwd in cwds]
+    verdicts = [decide(tokens, cwd, reached, cache) for tokens in read.tokens for cwd in cwds]
     if cut is None:
         verdicts.append(Verdict("ask", UNREADABLE))
     verdicts.append(limit)
@@ -751,7 +758,7 @@ def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verd
             if budget[0] < 0:
                 verdicts.append(Verdict("ask", TOO_MANY_BODIES))
                 break
-            verdicts.append(judged(body, places, depth - 1, budget))
+            verdicts.append(judged(body, places, depth - 1, budget, cache))
     return strongest(verdicts)
 
 
@@ -760,6 +767,6 @@ def check(call: Call) -> Verdict:
     `git merge` outside a worktree and off a non-default own-organisation branch."""
     cwd: Cwd = MISSING if call.cwd is None else place(call.cwd, "real")
     try:
-        return judged(call.command, [cwd], DEPTH, [BODY_BYTES])
+        return judged(call.command, [cwd], DEPTH, [BODY_BYTES], {})
     except NeedsCwdError:
         return needs_cwd("rm", call.command)
