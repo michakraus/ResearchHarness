@@ -238,15 +238,20 @@ def last(text):
 
 
 def numbers(text: str) -> tuple[int, ...]:
-    """The version `text` as three integers, a missing patch 0."""
-    return tuple(int(n) for n in text.split(".")) + (0,) * (3 - text.count(".") - 1)
+    """The dotted version `text` as integers, padded with zeros to three."""
+    parts = tuple(int(n) for n in text.split("."))
+    return parts + (0,) * (3 - len(parts))
 
 
-def meets(version: tuple[int, ...], minimums: Sequence[str]) -> bool:
-    """Whether `version`, three integers, meets `minimums`: at or above the last, or at or above
-    an earlier one of the same major release."""
+def meets(version: str | tuple[int, ...], minimums: Sequence[str]) -> bool:
+    """Whether `version` (a dotted string or tuple of integers) meets `minimums`: at or above the
+    last, or at or above an earlier one of the same major release; with no minimums, any version
+    meets them."""
+    if not minimums:
+        return True
+    have = numbers(version) if isinstance(version, str) else version
     floors = [numbers(m) for m in minimums]
-    return version >= floors[-1] or any(version[0] == f[0] and version >= f for f in floors[:-1])
+    return have >= floors[-1] or any(have[0] == f[0] and have >= f for f in floors[:-1])
 
 
 class Doctor:

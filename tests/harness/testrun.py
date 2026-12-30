@@ -317,7 +317,7 @@ def _part_and_owner_cases(check: Check) -> list[str]:
         ("lib/harness/profile.py", ["profile"]),
         ("lib/harness/profile.py.orig", []),
         ("lib/harness/fmt.py", ["fmt"]),
-        ("lib/harness/doctor.py", sorted(f"doctor:{g}" for g in doctor_groups)),
+        ("lib/harness/doctor.py", sorted(["setup", *(f"doctor:{g}" for g in doctor_groups)])),
         ("tests/harness/doctor.py", sorted(f"doctor:{g}" for g in doctor_groups)),
         ("adapters/omp/OMP-DELTA.md", ["omp", "probe:omp"]),
         (

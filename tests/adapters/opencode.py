@@ -79,6 +79,7 @@ class _YamlModule(Protocol):
 
 class _PlanResult(Protocol):
     files: list[tuple[object, ...]]
+    extra: list[str]
 
 
 class _OpenCodeAdapter(Protocol):
@@ -88,7 +89,6 @@ class _OpenCodeAdapter(Protocol):
     ENV_LINE: str
 
     def load_models(self, path: str | pathlib.Path) -> profile_module.ModelTables: ...
-    def generated_comment(self, source: str) -> str: ...
     def preamble(
         self, name: str, meta: Mapping[str, object], body: str, models: profile_module.ModelTables
     ) -> str: ...
@@ -203,7 +203,65 @@ def selftest() -> tuple[int, int]:
         install_cases(check, pathlib.Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         key_platform_cases(check, pathlib.Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        extra_fold_cases(check, pathlib.Path(tmp))
     return total, wrong
+
+
+def extra_fold_cases(check: _CheckFn, tmp: pathlib.Path) -> None:
+    """`EXTRA:` scanning folds case and NFC/NFD forms with `install.fold()` on macOS-style paths."""
+    oc = _adapter()
+    dest = tmp / "opencode"
+    for sub in ("agents", "plugins", "rules", "skills/MY-SKILL"):
+        (dest / sub).mkdir(parents=True)
+    # Differently cased and NFD copies of planned entries must NOT be reported as EXTRA.
+    folded_files = [
+        dest / "agents" / "JUDGE.md",
+        dest / "plugins" / "ENV.ts",
+        dest / "rules" / "ALPHA.md",
+        dest / "rules" / "cafe\u0301.md",
+        dest / "skills" / "MY-SKILL" / "SKILL.md",
+    ]
+    for path in folded_files:
+        path.write_text("installed\n", encoding="utf-8")
+    stale = dest / "rules" / "stale.md"
+    stale.write_text("stale\n", encoding="utf-8")
+
+    agents_dir = tmp / "agents"
+    agents_dir.mkdir()
+    (agents_dir / "judge.md").write_text((FIXTURES / "agents" / "judge.md").read_text(), encoding="utf-8")
+    models_path = tmp / "models.toml"
+    models_path.write_text(
+        '[models]\nlarge = "provider-a/large"\nmedium = "provider-b/medium"\nsmall = "provider-c/small"\n',
+        encoding="utf-8",
+    )
+    ctx = argparse.Namespace(
+        args=argparse.Namespace(profile=str(profile_module.DUMMY), force=False),
+        profile=profile_module.load(profile_module.DUMMY),
+        models=models_path,
+        agents=agents_dir,
+        plans={
+            "claude": types.SimpleNamespace(
+                rules=[
+                    ("rules/alpha.md", tmp / "alpha.md", b"alpha\n"),
+                    ("rules/caf\u00e9.md", tmp / "cafe.md", b"cafe\n"),
+                ],
+                shared=[
+                    ("skills/build-part/SKILL.md", b"---\nname: build-part\n---\nbody\n", 0o644),
+                    ("skills/my-skill/SKILL.md", b"---\nname: my-skill\n---\nbody\n", 0o644),
+                ],
+            )
+        },
+    )
+    with mock.patch.dict(os.environ, OPENCODE_CONFIG_DIR=str(dest)):
+        extra = oc.plan(ctx).extra
+    joined = "\n".join(extra)
+    check(
+        f"EXTRA: {stale} " in joined
+        and all(f"EXTRA: {p} " not in joined for p in folded_files)
+        and f"EXTRA: {dest / 'skills' / 'MY-SKILL'} " not in joined,
+        f"EXTRA scanning folds case and NFC/NFD paths while still flagging genuine extras: {extra}",
+    )
 
 
 def _agent_fixture_cases(check: _CheckFn, models: profile_module.ModelTables) -> dict[str, str]:
@@ -267,7 +325,7 @@ def _agent_fixture_cases(check: _CheckFn, models: profile_module.ModelTables) ->
         expected_header[key] = effort
         check(
             bool(separator)
-            and oc.generated_comment("judge") in prompt
+            and frontends.generated_comment("judge") in prompt
             and yaml.safe_load(header) == expected_header,
             f"model and {key} are single YAML strings and preserve the rest of the header",
         )

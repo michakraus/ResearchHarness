@@ -162,7 +162,67 @@ def selftest() -> tuple[int, int]:
         omp_cases(scratch.case, scratch.fresh, scratch.run)
     with tempfile.TemporaryDirectory() as tmp:
         key_platform_cases(check, pathlib.Path(tmp))
+    config_chains_edge_cases(check)
     return total, wrong
+
+
+def config_chains_edge_cases(check: _CheckFn) -> None:
+    """`config_chains` parses YAML with `yaml.safe_load` and handles malformed/non-dict/non-string inputs."""
+    omp = _adapter()
+    for label, text in (
+        ("empty document", ""),
+        ("whitespace only", "   \n\n"),
+        ("comment only", "# comment\n"),
+        ("null document", "null\n"),
+        ("tilde null", "~\n"),
+        ("malformed YAML", "retry:\n  fallbackChains: [\n"),
+        ("unsafe YAML tag", "!!python/object/apply:os.system ['echo hi']\n"),
+        ("list root", "- a\n- b\n"),
+        ("string root", "just a string\n"),
+        ("int root", "42\n"),
+        ("bool root", "true\n"),
+        ("null retry", "retry: null\n"),
+        ("list retry", "retry: [1, 2]\n"),
+        ("scalar retry", "retry: bad\n"),
+        ("null fallbackChains", "retry:\n  fallbackChains: null\n"),
+        ("list fallbackChains", "retry:\n  fallbackChains: [a, b]\n"),
+        ("scalar fallbackChains", "retry:\n  fallbackChains: bad\n"),
+    ):
+        got = omp.config_chains(text)
+        check(got == {}, f"config_chains returns {{}} on {label}: {got}")
+
+    mixed = (
+        "retry:\n"
+        "  fallbackChains:\n"
+        "    123:\n      - other/m\n"
+        "    true:\n      - other/m\n"
+        "    null:\n      - other/m\n"
+        "    provider-a/null:\n"
+        "    provider-b/empty: []\n"
+        "    provider-c/scalar: other/m\n"
+        "    provider-d/mapping: {a: b}\n"
+        "    provider-e/mixed:\n"
+        "      - 123\n"
+        "      - null\n"
+        "      - {a: b}\n"
+        "      - other/good\n"
+        "      - true\n"
+        "    provider-f/all-bad:\n"
+        "      - 42\n"
+        "      - false\n"
+    )
+    got_mixed = omp.config_chains(mixed)
+    want_mixed = {
+        "provider-a/null": [],
+        "provider-b/empty": [],
+        "provider-e/mixed": ["other/good"],
+        "provider-f/all-bad": [],
+    }
+    check(
+        got_mixed == want_mixed,
+        f"config_chains drops non-string keys, non-list values and non-string entries, maps None/[] to []: "
+        f"{got_mixed}",
+    )
 
 
 def key_platform_cases(check: _CheckFn, tmp: pathlib.Path) -> None:
@@ -1010,11 +1070,11 @@ def _omp_patterns_and_chains_cases(ctx: _OmpCtx, permissions: dict[str, JsonValu
                 "provider-b/medium-model": ["other/medium-model"],
                 "provider-a/large-model": ["provider-c/other-model"],
                 "provider-c/other-model": [],
+                "provider-d/small-model": [],
                 "default": ["other/medium-model"],
             }
         ),
-        f"config_chains reads retry.fallbackChains of the block form, a quoted key too, and leaves out an "
-        f"inline value: {parsed}",
+        f"config_chains reads retry.fallbackChains via YAML, quoted keys and inline [] too: {parsed}",
     )
     escaped = omp.config_chains(
         'retry:\n  fallbackChains:\n    "p/\\u0065scaped":\n      - "q/\\u006dodel"\n'

@@ -45,7 +45,7 @@ whose guard package, install-drift.py, instructions, rules and skills it copies.
                                  ~/.config/kaimon/auth-token written out) and `mcpServers.lean-lsp`
                                  (when `[setup]` chooses `lean` and `lean_project` is set) set,
                                  every other server and key kept, mode 600 and no backup
-                                 (render_mcp, merge_mcp); a file that is not a JSON object exits 2
+                                 (render_mcp, frontends.merge_mcp); a file that is not a JSON object exits 2
                                  before any write. With neither server, the file is neither read
                                  nor written; a missing token gives one warning
 
@@ -141,11 +141,10 @@ import os
 import pathlib
 import re
 import shlex
-import stat
 import types
 from typing import Any, cast
 
-from harness import REPO, HarnessError, frontends, frontmatter, install, jsonio, ownedjson, units
+from harness import REPO, HarnessError, frontends, frontmatter, install, ownedjson, units
 from harness import profile as profile_module
 from harness.githooks import research_root
 from harness.jsonio import JsonValue
@@ -229,10 +228,9 @@ TOOLS = {
     "web_search": ("search_web",),
     "web_fetch": ("read_url_content",),
 }
-KAIMON_URL = "http://127.0.0.1:2828/"
 # Kaimon's bearer token, below the home directory. Antigravity expands no shell form in a header,
 # so mcp_config.json holds the token itself.
-KAIMON_TOKEN = pathlib.Path(".config", "kaimon", "auth-token")
+KAIMON_TOKEN = frontends.KAIMON_TOKEN_PATH
 # The installed agents, which an agent that rewrites them could use to widen its own tools.
 AGENTS = "config/agents/**"
 # The desktop app's settings, whose userSettings.globalPermissionGrants holds its grants, in the
@@ -307,7 +305,7 @@ def render_rule(src, data):
     end = next(i for i, line in enumerate(lines) if i and line in (b"---", b"---\r"))
     fields = dict(line.split(b": ", 1) for line in lines[1:end])
     if b"globs" in fields:
-        globs = ", ".join(json_value(fields[b"globs"].decode(), "globs"))
+        globs = ", ".join(frontends.json_value(fields[b"globs"].decode(), "globs"))
         trigger = [b"trigger: glob", b"globs: " + json.dumps(globs, ensure_ascii=False).encode()]
     else:
         trigger = [b"trigger: always_on"]
@@ -405,11 +403,13 @@ def guard_paths(
     does not write; then the installed agents, AGENTS, and the app's settings, APP_CONFIG, whose
     grants an agent could widen; under `bash_deny` and `bash_ask` the body of every `Bash` deny and
     ask of the template; under `web_deny` the rendered WebFetch deny hosts."""
-    deny = json_value(profile_module.render_file(GUARD_PATHS, profile), str(GUARD_PATHS))["deny"]
+    deny = frontends.json_value(profile_module.render_file(GUARD_PATHS, profile), str(GUARD_PATHS))["deny"]
     token = str(root.parent / KAIMON_TOKEN)
     if token not in deny:
         deny.append(token)
-    permissions = json_value(profile_module.render_file(SETTINGS, profile), str(SETTINGS))["permissions"]
+    permissions = frontends.json_value(profile_module.render_file(SETTINGS, profile), str(SETTINGS))[
+        "permissions"
+    ]
     bodies = {
         (tool, key): [
             m.group(1) for e in permissions.get(key, []) if (m := re.fullmatch(rf"{tool}\((.*)\)", e, re.S))
@@ -646,43 +646,16 @@ def clones():
     ]
 
 
-def json_value(text: str, where: str) -> Any:
-    """The JSON value of `text`, of any type, read by `jsonio`; a refusal raises HarnessError, which
-    names `where`. Each caller reads the keys of the value as its own code checks them."""
-    return jsonio.loads(text, where=where, top=object)
-
-
-def read_regular(path, refused):
-    """The text of the file at `path`, None when it does not exist. Exits 2 on a file that is not a
-    regular file, cannot be read, or is not UTF-8, its message ended by `refused`. One lstat, so
-    that a link, a FIFO or a directory is refused before it is opened."""
-    try:
-        st = os.lstat(path)
-    except FileNotFoundError:
-        return None
-    except OSError as e:
-        raise HarnessError(f"{path} cannot be read: {e.strerror}") from None
-    if not stat.S_ISREG(st.st_mode):
-        raise HarnessError(f"{path} is not a regular file{refused}")
-    try:
-        return path.read_bytes().decode("utf-8")
-    except OSError as e:
-        raise HarnessError(f"{path} cannot be read: {e.strerror}") from None
-    except UnicodeDecodeError as e:
-        raise HarnessError(f"{path} is not UTF-8: {e.reason} at byte {e.start}{refused}") from None
-
-
 def merge_settings(path, rules):
     """The bytes of the CLI's settings at `path` with `permissions` set to `rules` and the keys of
     POSTURE set, and every other byte of the file kept (`ownedjson.merged`); a missing file holds
     no key. Exits 2, before anything is written, on a file that is not a regular file, cannot be
-    read, is not UTF-8, or is not a JSON object that `jsonio` reads (`json_object`)."""
-    claude = frontends.adapter("claude")
+    read, is not UTF-8, or is not a JSON object that `jsonio` reads (`frontends.json_object`)."""
     refused = "; the install sets three keys of a JSON object in a regular file there, and writes nothing"
-    text = read_regular(path, refused)
-    content, file = cast("str | None", text), cast("pathlib.Path", path)
+    file = cast("pathlib.Path", path)
+    content = frontends.read_regular(file, refused)
     if content is not None:
-        claude.json_object(file, content)
+        frontends.json_object(file, content)
 
     def change(settings: dict[str, JsonValue]) -> dict[str, JsonValue]:
         settings.update(permissions=cast("JsonValue", rules), **POSTURE)
@@ -697,19 +670,19 @@ def merge_grants(path, rules):
     list holds: every other key, every entry and every other byte of the file stays
     (`ownedjson.merged`), and a missing key is created. A missing file holds no key. Exits 2,
     before anything is written, on a file that is not a regular file, cannot be read, is not UTF-8,
-    is not a JSON object that `jsonio` reads (`json_object`: a key twice in one object is refused),
-    or has a `userSettings` or a `globalPermissionGrants` that is not an object or one of the three
-    lists that is not a list. The install removes no entry, so a rule that it wrote once stays."""
-    claude = frontends.adapter("claude")
+    is not a JSON object that `jsonio` reads (`frontends.json_object`: a key twice in one object is
+    refused), or has a `userSettings` or a `globalPermissionGrants` that is not an object or one of
+    the three lists that is not a list. The install removes no entry, so a rule that it wrote once
+    stays."""
     refused = (
         "; the install adds its rules to userSettings.globalPermissionGrants of a JSON object in a regular "
         "file there, and writes nothing"
     )
-    text = read_regular(path, refused)
-    content, file = cast("str | None", text), cast("pathlib.Path", path)
+    file = cast("pathlib.Path", path)
+    content = frontends.read_regular(file, refused)
     settings: dict[str, Any] = {}
     if content is not None:
-        settings = claude.json_object(file, content)
+        settings = frontends.json_object(file, content)
     node = cast("object", settings)
     where: list[str] = []
     for key in ("userSettings", "globalPermissionGrants"):
@@ -845,8 +818,8 @@ def render_agent(
         head["inheritMcp"] = True
     section = under_antigravity(meta, fm.body)
     rest = (
-        f"<!-- Generated by `harness install` from agents/{name}.md of the harness repository. Do not "
-        "edit this file: edit the source and run `harness install --apply`. -->\n\n"
+        frontends.generated_comment(name)
+        + "\n\n"
         + (section + "\n" if section else "")
         + fm.body.lstrip("\n")
     )
@@ -855,92 +828,28 @@ def render_agent(
     ).encode() + relocate(rest.encode(), root)
 
 
-def lean_lsp_entry(profile: profile_module.Profile) -> dict[str, JsonValue] | None:
-    """The Antigravity MCP entry of `lean-lsp` when `[setup]` chooses `lean` and `lean_project` is
-    set, else None."""
-    if "lean" not in profile.setup.components or not profile.lean_project:
-        return None
-    return {
-        "command": f"{profile.home}/.local/bin/lean-lsp-mcp",
-        "args": [],
-        "env": {"LEAN_PROJECT_PATH": profile.lean_project},
-    }
-
-
 def render_mcp(
     home: pathlib.Path, config: pathlib.Path, profile: profile_module.Profile
 ) -> tuple[bytes | None, tuple[str, ...] | None]:
     """(the bytes of the MCP configuration at `config` with the harness-managed servers set, any
-    warning): `mcpServers.kaimon` when `kaimon_token` gives a token, and `mcpServers.lean-lsp` when
-    `lean_lsp_entry` gives an entry. With neither, the configuration is neither read nor written."""
-    lean = lean_lsp_entry(profile)
+    warning): `mcpServers.kaimon` when `frontends.kaimon_token` gives a token, and
+    `mcpServers.lean-lsp` when `frontends.lean_lsp_entry` gives an entry. With neither, the
+    configuration is neither read nor written."""
+    lean = frontends.lean_lsp_entry(profile)
     none = (
         "; the install writes no Kaimon entry"
         if lean is not None
         else "; the install writes no Kaimon entry and leaves ~/.gemini/config/mcp_config.json as it is"
     )
-    token, warning = kaimon_token(home, none)
+    token, warning = frontends.kaimon_token(home, none)
     servers: dict[str, JsonValue] = {}
     if token is not None:
-        servers["kaimon"] = {"url": KAIMON_URL, "headers": {"Authorization": f"Bearer {token}"}}
+        servers["kaimon"] = {"url": frontends.KAIMON_URL, "headers": {"Authorization": f"Bearer {token}"}}
     if lean is not None:
         servers["lean-lsp"] = lean
     if not servers:
         return None, warning
-    return merge_mcp(config, servers), warning
-
-
-def kaimon_token(home: pathlib.Path, none: str) -> tuple[str, None] | tuple[None, tuple[str, ...]]:
-    """(the token of KAIMON_TOKEN below `home`, None); or (None, a warning whose first line ends
-    with `none` and a period) when the file does not exist, is not a regular file, cannot be read,
-    is not UTF-8, or holds no token. The Claude Code layer reads the token through this function
-    too."""
-    path = home / KAIMON_TOKEN
-    try:
-        # A FIFO would block the read, so the file's type is checked first.
-        if not stat.S_ISREG(path.stat().st_mode):
-            return None, (
-                f"{path} is not a regular file{none}.",
-                "Make it a file, mode 600, with Kaimon's token alone.",
-            )
-        token = path.read_bytes().decode("utf-8").strip()
-    except FileNotFoundError:
-        return None, (f"{path} does not exist{none}.", "Create it, mode 600, with Kaimon's token alone.")
-    except OSError as e:
-        return None, (f"{path} cannot be read: {e.strerror}{none}.",)
-    except UnicodeDecodeError:
-        return None, (f"{path} is not UTF-8{none}.",)
-    if not token:
-        return None, (f"{path} is empty{none}.", "Write Kaimon's token into it.")
-    return token, None
-
-
-def merge_mcp(path: pathlib.Path, servers: dict[str, JsonValue]) -> bytes:
-    """The bytes of the MCP configuration at `path` with each entry of `servers` set under
-    `mcpServers`, and every other byte of the file kept (`ownedjson.merged`). A missing file, an
-    empty one, or one of whitespace only holds no key. Exits 2, before anything is written and
-    without the file's text, on a file that is not a regular file, cannot be read, is not UTF-8, is
-    not a JSON object that `jsonio` reads (`json_object`: a key twice in one object is refused with
-    its line and its name), or has a `mcpServers` that is not an object. No error prints a value of
-    the file."""
-    claude = frontends.adapter("claude")
-    refused = (
-        "; the install sets harness-managed entries under mcpServers of a JSON object in a regular file "
-        "there, and writes nothing"
-    )
-    text = read_regular(path, refused)
-    if text is not None and text.strip():
-        cfg = claude.json_object(path, text)
-        if not isinstance(cfg.get("mcpServers", {}), dict):
-            raise HarnessError(f"{path}: its mcpServers is not a JSON object{refused}")
-
-    def change(merged: dict[str, JsonValue]) -> dict[str, JsonValue]:
-        mcp_servers = cast("dict[str, JsonValue]", merged.setdefault("mcpServers", {}))
-        for name, entry in servers.items():
-            mcp_servers[name] = entry
-        return merged
-
-    return ownedjson.merged(text or "", change, where=str(path)).encode()
+    return frontends.merge_mcp(config, servers), warning
 
 
 def council_warnings(path: str | pathlib.Path) -> list[tuple[str]]:

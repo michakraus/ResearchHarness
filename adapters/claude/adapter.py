@@ -80,7 +80,7 @@ The permission rules of the other settings files of the research tree give a war
 Kaimon and Lean. Claude Code keeps its user-scope MCP servers in .claude.json: ~/.claude.json for
 claude, ~/.config/claudex/.claude.json for claudex. The install sets `mcpServers.kaimon` (to the
 HTTP entry of `kaimon_entry`) and, when `[setup]` chooses `lean` and `lean_project` is set,
-`mcpServers.lean-lsp` (`lean_lsp_entry`) in each, and keeps every other byte (`kaimon_files`). The
+`mcpServers.lean-lsp` (`frontends.lean_lsp_entry`) in each, and keeps every other byte (`kaimon_files`). The
 Kaimon entry holds the
 token of ~/.config/kaimon/auth-token as its bearer, as the Antigravity layer's does. Under
 agentbox the whole Claude Code process runs inside srt, whose file for `claude` denies reads of the
@@ -224,13 +224,13 @@ PROPOSAL = REPO / "settings" / "settings.proposal.json"
 PROFILE: str | None = None  # `harness --profile`; None lets the profile module choose
 
 
-def read_settings(path):
+def read_settings(path: str | os.PathLike[str]):
     """A settings file parsed, and rendered with the profile when it holds a placeholder.
 
     The proposal is a template (`{home}`, `{org}`, …); the live file is its render, with the
     network rules that `network.apply` generates. Every command reads through here, so a proposal
     and a live file compare as the same thing. A file that is missing, cannot be read, or is not
-    UTF-8, not JSON (`json_object`) or not a JSON object, or whose `permissions` is not an object,
+    UTF-8, not JSON (`frontends.json_object`) or not a JSON object, or whose `permissions` is not an object,
     exits 2.
     """
     try:
@@ -241,33 +241,12 @@ def read_settings(path):
         raise HarnessError(f"cannot read {path}: {e.strerror}") from e
     except UnicodeDecodeError as e:
         raise HarnessError(f"{path} is not UTF-8: {e.reason} at byte {e.start}") from None
-    cfg = json_object(path, text)
+    cfg = frontends.json_object(path, text)
     if not isinstance(cfg.get("permissions", {}), dict):
         raise HarnessError(f"{path}: the value of permissions is not a JSON object")
     if render_profile.PLACEHOLDER.search(text):
         profile = render_profile.load(PROFILE)
         cfg = network.apply(render_profile.render_data(cfg, profile), render_profile.network_path(PROFILE))
-    return cfg
-
-
-def json_value(text: str, where: str) -> Any:
-    """The JSON value of `text`, of any type, read by `jsonio`; a refusal raises HarnessError, which
-    names `where`. Each caller reads the keys of the value as its own code checks them."""
-    return jsonio.loads(text, where=where, top=object)
-
-
-def json_object(path: str | os.PathLike[str], text: str) -> dict[str, Any]:
-    """`text`, the contents of the file at `path`, read by `jsonio`; exits 2 when it is nested deeper
-    than `jsonio.MAX_DEPTH`, is not JSON that `jsonio` reads (a key twice in one object and `NaN`
-    are not), or is not a JSON object."""
-    if jsonio.too_deep(text) is not None:
-        raise HarnessError(f"{path} is JSON nested too deep: deeper than {jsonio.MAX_DEPTH}")
-    try:
-        cfg = jsonio.loads(text, where=str(path), top=object)
-    except HarnessError as e:
-        raise HarnessError(f"{path} is not JSON: {str(e).removeprefix(f'{path}: ')}") from None
-    if not isinstance(cfg, dict):
-        raise HarnessError(f"{path} is not a JSON object")
     return cfg
 
 
@@ -316,7 +295,7 @@ def commands(days):
                 if '"tool_use"' not in line:
                     continue
                 try:
-                    rec = json_value(line, str(path))
+                    rec = frontends.json_value(line, str(path))
                 except HarnessError:
                     continue
                 if not isinstance(rec.get("timestamp"), str) or rec["timestamp"] < cutoff:
@@ -681,7 +660,7 @@ def settings_file(root, profile, overlay):
     the file. Owned sections equal to the template's, in a file that holds every key and `env`
     variable of the template, leave the file as it is. A missing file is created with the keys of
     the template, indented by 2, mode 0644. Exits 2, before anything is written, on a file that is
-    a symlink, is not a regular file, cannot be read, is not UTF-8 or JSON (`json_object`), is not
+    a symlink, is not a regular file, cannot be read, is not UTF-8 or JSON (`frontends.json_object`), is not
     a JSON object, or holds an owned key whose value is not an object. The plan entry and the diff
     header name the file with the home written as `~`, `~/.claude/settings.json` for `root`
     ~/.claude.
@@ -718,7 +697,7 @@ def settings_file(root, profile, overlay):
             text = old.decode("utf-8")
         except UnicodeDecodeError as e:
             raise HarnessError(f"{live} is not UTF-8: {e.reason} at byte {e.start}") from None
-        cfg = json_object(live, text)
+        cfg = frontends.json_object(live, text)
         wrong = [k for k in OWNED if k in cfg and not isinstance(cfg[k], dict)]
         if wrong:
             raise HarnessError(f"{live}: the value of {', '.join(wrong)} is not a JSON object")
@@ -783,7 +762,9 @@ def stray_warnings():
             info = path.stat()
             if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
                 continue
-            permissions = json_value(path.read_text(encoding="utf-8"), str(path)).get("permissions", {})
+            permissions = frontends.json_value(path.read_text(encoding="utf-8"), str(path)).get(
+                "permissions", {}
+            )
             for kind in ("allow", "ask", "deny"):
                 rules = permissions.get(kind, [])
                 if isinstance(rules, list):
@@ -958,7 +939,7 @@ def trust(home: pathlib.Path, found: list[str], *, apply: bool) -> int:
             raise HarnessError(f"cannot read {config}: {e.strerror} — run it outside a session") from e
         except UnicodeDecodeError as e:
             raise HarnessError(f"{config} is not UTF-8: {e.reason} at byte {e.start}") from None
-        projects = json_object(config, text).get("projects", {})
+        projects = frontends.json_object(config, text).get("projects", {})
         if not isinstance(projects, dict):
             raise HarnessError(f"{config}: the value of projects is not a JSON object")
         missing = [
@@ -1238,23 +1219,9 @@ def render_source(src: pathlib.Path, data: bytes, tiers: dict[str, str] | None) 
 
 
 def kaimon_entry(token: str) -> dict[str, JsonValue]:
-    """The user-scope MCP entry of Kaimon: an HTTP server at the URL of the Antigravity layer, with
-    `token` as its bearer, as `claude mcp add --transport http --header` writes it."""
-    url = frontends.adapter("antigravity").KAIMON_URL
-    return {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}
-
-
-def lean_lsp_entry(profile: render_profile.Profile) -> dict[str, JsonValue] | None:
-    """The user-scope MCP entry of `lean-lsp` when `[setup]` chooses `lean` and `lean_project` is
-    set, else None."""
-    if "lean" not in profile.setup.components or not profile.lean_project:
-        return None
-    return {
-        "type": "stdio",
-        "command": f"{profile.home}/.local/bin/lean-lsp-mcp",
-        "args": [],
-        "env": {"LEAN_PROJECT_PATH": profile.lean_project},
-    }
+    """The user-scope MCP entry of Kaimon: an HTTP server at `frontends.KAIMON_URL`, with `token`
+    as its bearer, as `claude mcp add --transport http --header` writes it."""
+    return {"type": "http", "url": frontends.KAIMON_URL, "headers": {"Authorization": f"Bearer {token}"}}
 
 
 def kaimon_files(
@@ -1263,14 +1230,13 @@ def kaimon_files(
 ) -> tuple[list[tuple[Any, ...]], list[tuple[str, ...]], list[tuple[str, list[str], str]]]:
     """(files, warnings, refused): the file of the plan for each .claude.json, Claude Code's own
     and claudex's, with `mcpServers.kaimon` (when a token exists) and `mcpServers.lean-lsp` (when
-    `lean_lsp_entry` gives an entry) set and every other byte kept (antigravity's `merge_mcp`),
+    `frontends.lean_lsp_entry` gives an entry) set and every other byte kept (`frontends.merge_mcp`),
     mode 0600, written through a temporary name and with no backup beside it, outside the sandbox's
     read deny of the file. A missing .claude.json is a warning, not a file: Claude Code writes it
     at its first start, and the install makes none. A token file that gives no token is one
-    warning. A file that `merge_mcp` refuses is a refusal of the plan: the install leaves that file
-    as it is, installs the others, and exits 2 after its count line, so a dry run still prints its
-    plan."""
-    antigravity = frontends.adapter("antigravity")
+    warning. A file that `frontends.merge_mcp` refuses is a refusal of the plan: the install leaves
+    that file as it is, installs the others, and exits 2 after its count line, so a dry run still
+    prints its plan."""
     files: list[tuple[Any, ...]] = []
     warnings: list[tuple[str, ...]] = []
     refused: list[tuple[str, list[str], str]] = []
@@ -1278,7 +1244,7 @@ def kaimon_files(
     for config, program in ((home / ".claude.json", "claude"), (home / CLAUDEX / ".claude.json", "claudex")):
         label = f"~/{config.relative_to(home).as_posix()}"
         # Only a missing file is missing. A sandbox that hides the file makes lstat fail with
-        # EPERM: the file counts as present, and `merge_mcp` names the cause if it is read.
+        # EPERM: the file counts as present, and `frontends.merge_mcp` names the cause if it is read.
         try:
             config.lstat()
         except FileNotFoundError:
@@ -1294,13 +1260,13 @@ def kaimon_files(
         present.append((config, label))
     if not present:
         return files, warnings, refused
-    lean = lean_lsp_entry(profile) if profile is not None else None
+    lean = frontends.lean_lsp_entry(profile, stdio_type=True) if profile is not None else None
     none = (
         "; the install writes no Kaimon entry into a .claude.json"
         if lean is not None
         else "; the install writes no Kaimon entry into a .claude.json and leaves each as it is"
     )
-    token, warning = antigravity.kaimon_token(home, none)
+    token, warning = frontends.kaimon_token(home, none)
     servers: dict[str, JsonValue] = {}
     if warning is not None:
         warnings.append(warning)
@@ -1312,7 +1278,7 @@ def kaimon_files(
         return files, warnings, refused
     for config, label in present:
         try:
-            files.append((config, antigravity.merge_mcp(config, servers), 0o600, label))
+            files.append((config, frontends.merge_mcp(config, servers), 0o600, label))
         except HarnessError as e:
             refused.append((label, ["REFUSED — the Kaimon entry cannot be merged"], str(e)))
     return files, warnings, refused

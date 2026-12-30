@@ -81,7 +81,7 @@ OWNERS = [
         ["antigravity", "omp", "opencode", "sandbox", "probe:antigravity", "probe:omp", "probe:opencode"],
     ),
     (r"launchagents/.+", ["autocommit", "units"]),
-    (r"lib/harness/doctor\.py", ["doctor:*"]),
+    (r"lib/harness/doctor\.py", ["doctor:*", "setup"]),
     (r"lib/harness/jsonio\.py", ["jsonio", "guard:jsonio"]),
     (r"lib/harness/([^/]+)\.py", [r"\1"]),
     (r"tests/harness/doctor\.py", ["doctor:*"]),
