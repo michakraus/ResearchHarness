@@ -55,11 +55,11 @@ or an added job fails `harness test` rather than leave every pull request pendin
 Rulesets. Each repository has one ruleset, named `main`, matched by name and updated in place;
 one that matches no branch is repaired, not duplicated. More than one named `main` is an error;
 rulesets of other names are left alone. Rulesets need a public repository on the Free plan, and
-rulesets need the Team plan, which a free organisation does not have. Organisation-owned packages
-and experiments carry a `merge_queue` rule (`MERGE`, `ALLGREEN`, 250 min timeout covering the
-serial `groups`, `test`, and `test-other` chain); user-owned repositories omit it because GitHub
-rejects `merge_queue` on personal accounts, and the Harness omits it because its
-`"changelog fragment"` check runs on `pull_request` only.
+organisation-level rulesets need the Team plan, which a free organisation does not have.
+Organisation-owned packages and experiments carry a `merge_queue` rule (`MERGE`, `ALLGREEN`,
+250 min timeout covering the serial `groups`, `test`, and `test-other` chain); user-owned
+repositories omit it because GitHub rejects `merge_queue` on personal accounts, and the Harness
+omits it because its `"changelog fragment"` check runs on `pull_request` only.
 
 Admin bypass. The admin bypass is load-bearing. `bypass_actors` gives the repository-admin role
 (actor_id 5) the `always` mode, so the owner can push the narrow direct-to-main commits: a release
