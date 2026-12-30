@@ -40,7 +40,7 @@ import tempfile
 import threading
 import time
 import types
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol, cast
 from unittest import mock
 
@@ -89,6 +89,7 @@ OWNERS = [
     (r"lib/harness/doctor\.py", ["doctor:*"]),
     (r"lib/harness/jsonio\.py", ["jsonio", "guard:jsonio"]),
     (r"lib/harness/([^/]+)\.py", [r"\1"]),
+    (r"tests/harness/doctor\.py", ["doctor:*"]),
     (r"tests/harness/([^/]+)\.py", [r"\1"]),
     (r"tests/adapters/([^/]+)\.py", [r"\1"]),
     (r"tests/guard/test_([^/]+)\.py", [r"guard:\1"]),
@@ -164,6 +165,55 @@ class _Subparsers(Protocol):
     ) -> argparse.ArgumentParser: ...
 
 
+def _validated_doctor_tests(module: types.ModuleType, path: pathlib.Path) -> types.ModuleType:
+    """Validate that `module`, loaded from `path`, exposes callable `GROUPS` entries and `selftest`."""
+    raw_groups: object = getattr(module, "GROUPS", None)
+    if not isinstance(raw_groups, Mapping):
+        raise HarnessError(f"{path}: defines no non-empty GROUPS mapping of callables")
+    groups = cast("Mapping[object, object]", raw_groups)
+    if not groups or not all(isinstance(k, str) and k and callable(v) for k, v in groups.items()):
+        raise HarnessError(f"{path}: defines no non-empty GROUPS mapping of callables")
+    fn: object = getattr(module, "selftest", None)
+    if not callable(fn):
+        raise HarnessError(f"{path}: defines no callable selftest")
+    return module
+
+
+def load_doctor_tests(root: pathlib.Path = REPO) -> types.ModuleType:
+    """Load `tests/harness/doctor.py` via `spec_from_file_location`, caching it in `sys.modules`
+    and rejecting inline `selftest` or `GROUPS` on `harness.doctor`."""
+    path = root / "tests" / "harness" / "doctor.py"
+    if not path.is_file() and root != REPO:
+        path = REPO / "tests" / "harness" / "doctor.py"
+    if not path.is_file():
+        raise HarnessError(f"{path}: missing doctor test module")
+    doctor_mod = importlib.import_module("harness.doctor")
+    if hasattr(doctor_mod, "selftest") or hasattr(doctor_mod, "GROUPS"):
+        raise HarnessError("part doctor defines both inline and external selftest")
+    resolved = path.resolve()
+    mod_name = "harness_test_harness_doctor"
+    cached = sys.modules.get(mod_name)
+    if cached is not None:
+        cached_file: object = getattr(cached, "__file__", None)
+        if isinstance(cached_file, str) and pathlib.Path(cached_file).resolve() == resolved:
+            return _validated_doctor_tests(cached, path)
+    spec = importlib.util.spec_from_file_location(mod_name, path)
+    if spec is None or spec.loader is None:
+        raise HarnessError(f"{path}: gives no module spec")
+    module = importlib.util.module_from_spec(spec)
+    previous = sys.modules.get(mod_name)
+    sys.modules[mod_name] = module
+    try:
+        spec.loader.exec_module(module)
+        return _validated_doctor_tests(module, path)
+    except BaseException:
+        if previous is None:
+            sys.modules.pop(mod_name, None)
+        else:
+            sys.modules[mod_name] = previous
+        raise
+
+
 def part_name(module: object) -> str:
     """The part name of a module of lib/harness/ or of an adapter."""
     name = cast("_NamedModule", module).__name__
@@ -173,7 +223,8 @@ def part_name(module: object) -> str:
 def parts(modules: Sequence[object], root: pathlib.Path = REPO) -> dict[str, list[str]]:
     """Every part, sorted by name: {name: the command line of the child process that runs it}."""
     doctor_mod = importlib.import_module("harness.doctor")
-    doctor_groups = cast("Sequence[str]", doctor_mod.GROUPS)
+    doctor_tests = load_doctor_tests(root)
+    doctor_groups = tuple(cast("Mapping[str, object]", doctor_tests.GROUPS))
     inline = {
         part_name(m): [*HARNESS, "test", "--part", part_name(m)]
         for m in modules
@@ -195,9 +246,11 @@ def selftest_of(
 ) -> Callable[[], tuple[int, int]]:
     """The function that the child process of the part `name` runs: () -> (cases, wrong)."""
     if name.startswith("doctor:"):
-        doctor_mod = importlib.import_module("harness.doctor")
+        doctor_tests = load_doctor_tests(root)
         group = name.partition(":")[2]
-        return lambda: cast("Callable[[tuple[str, ...]], tuple[int, int]]", doctor_mod.selftest)((group,))
+        if group not in cast("Mapping[str, object]", doctor_tests.GROUPS):
+            raise KeyError(name)
+        return lambda: cast("Callable[[tuple[str, ...]], tuple[int, int]]", doctor_tests.selftest)((group,))
     if name == "sweep":
         if name in external_tests(root):
             raise HarnessError(f"part {name} defines both inline and external selftest")
@@ -423,8 +476,8 @@ def _part_selftest(name: str, modules: object, root: pathlib.Path = REPO) -> Cal
     if name == "sweep":
         return selftest_of(name, (), root)
     if name.startswith("doctor:"):
-        doctor_mod = importlib.import_module("harness.doctor")
-        if name.partition(":")[2] not in cast("Sequence[str]", doctor_mod.GROUPS):
+        doctor_tests = load_doctor_tests(root)
+        if name.partition(":")[2] not in cast("Mapping[str, object]", doctor_tests.GROUPS):
             raise HarnessError(f"no part {name} runs through --part")
         return selftest_of(name, (), root)
     cli_mod = importlib.import_module("harness.cli")
@@ -723,7 +776,7 @@ def selftest():
     # The part table: every module with cases, each adapter, the groups of the probe and of doctor,
     # and the sweep; the probe's groups are those of hooks/probe.py.
     cli = importlib.import_module("harness.cli")
-    doctor = importlib.import_module("harness.doctor")
+    doctor = load_doctor_tests()
 
     names = list(parts(cli.modules()))
     spec = importlib.util.spec_from_file_location("harness_probe", PROBE)
@@ -782,6 +835,7 @@ def selftest():
         ("lib/harness/profile.py.orig", []),
         ("lib/harness/fmt.py", ["fmt"]),
         ("lib/harness/doctor.py", sorted(f"doctor:{g}" for g in doctor.GROUPS)),
+        ("tests/harness/doctor.py", sorted(f"doctor:{g}" for g in doctor.GROUPS)),
         ("adapters/omp/OMP-DELTA.md", ["omp", "probe:omp"]),
         (
             "hooks/guard/path_list.py",
@@ -1370,7 +1424,10 @@ def _scratch_external_cases(check: _Case) -> None:
             ("tests/harness/guard_foo.py", "def selftest():\n    return 6, 0\n"),
             ("tests/guard/test_foo.py", "def selftest():\n    return 7, 0\n"),
             ("tests/harness/boom.py", "raise RuntimeError('boom')\n"),
-            ("tests/harness/doctor.py", "def selftest():\n    return 8, 0\n"),
+            (
+                "tests/harness/doctor.py",
+                "GROUPS = {'sample': lambda check, root: None}\ndef selftest(groups):\n    return 8, 0\n",
+            ),
         ):
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1508,7 +1565,123 @@ def _scratch_overlap_cases(check: _Case, root: pathlib.Path) -> None:
         ok="duplicate external test part" in dup_err and "dup" in dup_err,
     )
     _scratch_sweep_collision_cases(check, root)
+    _scratch_doctor_external_cases(check, root)
     _scratch_adapter_location_cases(check, root)
+
+
+def _scratch_doctor_external_cases(check: _Case, root: pathlib.Path) -> None:
+    """External `tests/harness/doctor.py` discovery, caching, validation, and inline overlap."""
+    cli = importlib.import_module("harness.cli")
+    doctor_mod = importlib.import_module("harness.doctor")
+    check(
+        "lib/harness/doctor.py defines neither selftest nor GROUPS",
+        ok=not hasattr(doctor_mod, "selftest") and not hasattr(doctor_mod, "GROUPS"),
+    )
+
+    first = load_doctor_tests(REPO)
+    second = load_doctor_tests(REPO)
+    first_file = getattr(first, "__file__", "") or ""
+    check(
+        f"load_doctor_tests caches tests/harness/doctor.py in sys.modules: {first_file!r}",
+        ok=first is second
+        and sys.modules.get("harness_test_harness_doctor") is first
+        and first_file.endswith("tests/harness/doctor.py"),
+    )
+
+    try:
+        selftest_of("doctor:no-such-group", [], root=root)
+        unknown_group_ok = False
+    except KeyError:
+        unknown_group_ok = True
+    check(
+        "doctor:sample resolves and runs from scratch tests/harness/doctor.py and unknown group "
+        "raises KeyError",
+        ok="doctor:sample" in parts([], root=root)
+        and selftest_of("doctor:sample", [], root=root)() == (8, 0)
+        and _part_selftest("doctor:sample", cli.modules, root=root)() == (8, 0)
+        and unknown_group_ok,
+    )
+
+    for label, body, needle in (
+        ("missing GROUPS", "def selftest(groups):\n    return 1, 0\n", "GROUPS"),
+        ("empty GROUPS", "GROUPS = {}\ndef selftest(groups):\n    return 1, 0\n", "GROUPS"),
+        (
+            "non-mapping GROUPS",
+            "GROUPS = [('a', lambda check, root: None)]\ndef selftest(groups):\n    return 1, 0\n",
+            "GROUPS",
+        ),
+        (
+            "empty group key",
+            "GROUPS = {'a': lambda check, root: None, '': lambda check, root: None}\n"
+            "def selftest(groups):\n    return 1, 0\n",
+            "GROUPS",
+        ),
+        (
+            "non-string group key",
+            "GROUPS = {'a': lambda check, root: None, 1: lambda check, root: None}\n"
+            "def selftest(groups):\n    return 1, 0\n",
+            "GROUPS",
+        ),
+        (
+            "non-callable group",
+            "GROUPS = {'a': lambda check, root: None, 'b': 'not-callable'}\n"
+            "def selftest(groups):\n    return 1, 0\n",
+            "GROUPS",
+        ),
+        ("missing selftest", "GROUPS = {'a': lambda check, root: None}\n", "selftest"),
+    ):
+        bad_root = root / f"doctor-{label.replace(' ', '-')}"
+        (bad_root / "tests" / "harness").mkdir(parents=True)
+        (bad_root / "tests" / "harness" / "doctor.py").write_text(body, encoding="utf-8")
+        before_mod = sys.modules.get("harness_test_harness_doctor")
+        errs: list[str] = []
+        for fn_call in (
+            lambda r=bad_root: parts([], root=r),
+            lambda r=bad_root: selftest_of("doctor:a", [], root=r),
+            lambda r=bad_root: _part_selftest("doctor:a", cli.modules, root=r),
+        ):
+            try:
+                fn_call()
+                errs.append("")
+            except HarnessError as e:
+                errs.append(str(e))
+        check(
+            f"tests/harness/doctor.py with {label} raises HarnessError without polluting sys.modules: {errs}",
+            ok=len(errs) == 3
+            and all(needle in msg for msg in errs)
+            and sys.modules.get("harness_test_harness_doctor") is before_mod,
+        )
+
+    def dummy_selftest(_groups: Sequence[str]) -> tuple[int, int]:
+        return 0, 0
+
+    def dummy_group(_c: object, _r: pathlib.Path) -> None:
+        return None
+
+    overlap_attrs: tuple[tuple[str, object], ...] = (
+        ("selftest", dummy_selftest),
+        ("GROUPS", {"minimum": dummy_group}),
+    )
+    for attr, value in overlap_attrs:
+        overlap_errs: list[str] = []
+        with mock.patch.object(doctor_mod, attr, value, create=True):
+            for fn_call in (
+                lambda: parts([], root=REPO),
+                lambda: selftest_of("doctor:minimum", [], root=REPO),
+                lambda: _part_selftest("doctor:minimum", cli.modules, root=REPO),
+            ):
+                try:
+                    fn_call()
+                    overlap_errs.append("")
+                except HarnessError as e:
+                    overlap_errs.append(str(e))
+        check(
+            f"inline harness.doctor.{attr} alongside tests/harness/doctor.py raises HarnessError: "
+            f"{overlap_errs}",
+            ok=len(overlap_errs) == 3 and all("both inline and external" in msg for msg in overlap_errs),
+        )
+    # Restore cached REPO module for any subsequent checks.
+    load_doctor_tests(REPO)
 
 
 def _scratch_sweep_collision_cases(check: _Case, root: pathlib.Path) -> None:
