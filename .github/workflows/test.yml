@@ -44,11 +44,12 @@ jobs:
           environment="$HOME/.local/share/research-harness/python"
           UV_PROJECT_ENVIRONMENT="$environment" UV_PYTHON="$(command -v python)" uv sync --locked --no-dev
           python -c '
-          import sys
-          boot = {"__name__": "harness_boot", "__file__": "bin/harness"}
-          exec(compile(open("bin/harness").read(), "bin/harness", "exec"), boot)
-          with open(sys.argv[1] + "/" + boot["STAMP"], "w") as f:
-              f.write(boot["stamp_text"](False))
+          import importlib.machinery, importlib.util, pathlib, sys
+          loader = importlib.machinery.SourceFileLoader("harness_boot", "bin/harness")
+          spec = importlib.util.spec_from_loader("harness_boot", loader)
+          boot = importlib.util.module_from_spec(spec)
+          loader.exec_module(boot)
+          pathlib.Path(sys.argv[1], boot.STAMP).write_text(boot.stamp_text(False))
           ' "$environment"
           "$environment/bin/python" --version
       - name: harness test

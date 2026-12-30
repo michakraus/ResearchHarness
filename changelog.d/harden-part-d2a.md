@@ -15,7 +15,7 @@
   strings and integer tuples and returns `True` on an empty minimum list. `harness test --changed`
   maps edits of `lib/harness/doctor.py` to both `doctor:*` and `setup`.
 - **Replace dynamic `exec(compile(...))` loads of `bin/harness` with `SourceFileLoader`.**
-  `install.boot()` and `githooks/pre-commit-wiki` load `bin/harness` through
-  `importlib.machinery.SourceFileLoader` instead of `exec(compile(...))`, removing the `S102` lint
-  suppression for `lib/harness/install.py` while keeping `githooks/pre-commit-wiki` within the
-  closed Python 3.0 syntax subset.
+  `install.boot()`, `githooks/pre-commit-wiki`, and `.github/workflows/test.yml` load
+  `bin/harness` through `importlib.machinery.SourceFileLoader` instead of `exec(compile(...))`,
+  removing the `S102` lint suppression for `lib/harness/install.py` while keeping
+  `githooks/pre-commit-wiki` within the closed Python 3.0 syntax subset.
