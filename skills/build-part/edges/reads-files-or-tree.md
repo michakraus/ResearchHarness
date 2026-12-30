@@ -57,7 +57,7 @@ for full mechanisms and remedies.
 - [RF-52] POSIX shell command substitution (`dash`) silently drops NUL bytes on first line
 - [RF-53] Path with embedded newline splits one-line error message; format with `!r`
 - [RF-54] Regular file at expected directory path separates `exists()` from `is_dir()`
-- [RF-55] Splitting `name path` at first whitespace fails when `HOME` contains spaces
+- [RF-55] Launcher rejects whitespace in `name path` when `HOME` contains spaces; take rest of line
 - [RF-56] Name derived from last path component is empty for `/` and `~/`; refuse
 - [RF-57] Last component computed two ways disagrees on `/.` and `~/.`; compute once
 - [RF-58] Check run as first pipe stage loses exit status; invoke check directly from translator

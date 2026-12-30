@@ -546,9 +546,9 @@ an uncommitted edit in its main checkout blocks the user's `harness update --app
    the checklist at or below 8,192 bytes) and the matching full `**[XX-NN]**` entry to
    `skills/build-part/edges/<kind>-evidence.md`, and add the changelog fragment that
    `changelog.d/README.md` names for the branch.
-3. Run `python-branch-verifier` on the branch. On `clear to open`, commit the edited
-   `skills/build-part/edges/` files, the fragment and each path that the verifier returns, and push
-   the branch. Open the pull request with
+3. Run `bin/harness test scripts` and `python-branch-verifier` on the branch. On a green run and
+   `clear to open`, commit the edited `skills/build-part/edges/` files, the fragment and each path
+   that the verifier returns, and push the branch. Open the pull request with
    `gh pr create -R <owner>/<repo> --title '<title>' --body-file <file>`, the repository from
    `git remote get-url origin`, and the verifier's block in its body. Never merge it: the user
    merges it, and the user's `harness update --apply` installs the entries.

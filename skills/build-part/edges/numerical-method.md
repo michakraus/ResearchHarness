@@ -1,11 +1,12 @@
 # A numerical method
 
-Short triggers; search `numerical-method-evidence.md` by ID for full mechanisms.
+Short triggers; search `numerical-method-evidence.md` by ID for full mechanisms. Magnitude entries
+apply inside the clause's range; `1e±8` applies when no range is stated (see `../edges.md`).
 
 - [NM-01] `NaN`/`Inf` in input/trial; `-Inf` slope as descent
 - [NM-02] Non-finite / zero-partial AD dual poisons Jacobian
-- [NM-03] Subnormal input, underflow to 0, near `floatmin`
-- [NM-04] Scale `1e±8` and non-power-of-2 scale
+- [NM-03] Subnormal input, underflow to 0, near `floatmin` (within clause range)
+- [NM-04] Scale at clause-range ends (`1e±8` when no range is stated) and non-power-of-2 scale
 - [NM-05] Other precision: `Float32`, `Float64`, `Float16`
 - [NM-06] Mutant unkillable in one precision (exact cast)
 - [NM-07] `BigFloat` base path fails LAPACK-only dep

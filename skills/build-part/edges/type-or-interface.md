@@ -16,7 +16,7 @@ full mechanisms and remedies.
 - [TI-11] `JLArray` failure/pass misread as Metal support for `lu!`/`ldiv!`; test Metal vs host ref
 - [TI-12] Device precision (`Float32`-only Metal, no `qr`/`svd`); query `supports_float64`
 - [TI-13] Off-by-default `Bool` field in kernel struct breaks device compiler; use type parameter
-- [TI-14] Mutable static array (`MVector`/`MMatrix`) iterate allocates on heap; restrict to `SVector`
+- [TI-14] Mutable static array (`MVector`/`MMatrix`) iterate allocates; limit zero-allocation clause to `SVector`
 - [TI-15] Non-`isbits` eltype (`BigFloat`) fails `setindex!` on `MMatrix` kernel path
 - [TI-16] Result array backend matches input device (`zero(Y)`), not only that it runs
 - [TI-17] Deleted dependency method falls back to generic returning wrong shape

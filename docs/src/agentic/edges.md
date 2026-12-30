@@ -36,7 +36,7 @@ agent reads whole. Its paired evidence file (`*-evidence.md`) carries the matchi
 search, and has no byte-size cap. Two short checklist entries of `edges/numerical-method.md`:
 
 ```markdown
-- [NM-03] Subnormal input, underflow to 0, near `floatmin`
+- [NM-03] Subnormal input, underflow to 0, near `floatmin` (within clause range)
 - [NM-13] Tie decided by round-off (`w <= wprev / 2`)
 ```
 
