@@ -177,6 +177,8 @@ def config_chains_edge_cases(check: _CheckFn) -> None:
         ("tilde null", "~\n"),
         ("malformed YAML", "retry:\n  fallbackChains: [\n"),
         ("unsafe YAML tag", "!!python/object/apply:os.system ['echo hi']\n"),
+        ("invalid date", "unused: 2024-99-99\n"),
+        ("deeply nested lists", "[" * 600 + "]" * 600),
         ("list root", "- a\n- b\n"),
         ("string root", "just a string\n"),
         ("int root", "42\n"),

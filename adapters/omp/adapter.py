@@ -225,13 +225,14 @@ def agent_models(models: profile_module.ModelTables) -> list[str]:
 
 def config_chains(text: str) -> dict[str, list[str]]:
     """{key: [selector]} of `retry.fallbackChains` in `text`, oh-my-pi's config.yml, parsed with
-    `yaml.safe_load`. Malformed YAML, non-mapping roots or tables, non-string keys, non-list chain
-    values and non-string chain entries are ignored safely (empty/null chains map to `[]`)."""
+    `yaml.safe_load`. Malformed, invalid-scalar or deeply nested YAML (`yaml.YAMLError`, `ValueError`,
+    `RecursionError`), non-mapping roots or tables, non-string keys, non-list chain values and
+    non-string chain entries are ignored safely (empty/null chains map to `[]`)."""
     import yaml  # noqa: PLC0415 -- defer PyYAML so bootstrap loads adapters without site-packages
 
     try:
         loaded: object = yaml.safe_load(text)
-    except yaml.YAMLError:
+    except yaml.YAMLError, ValueError, RecursionError:
         return {}
     if not isinstance(loaded, dict):
         return {}
