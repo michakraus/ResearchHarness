@@ -9910,8 +9910,23 @@ def shell_cache_and_heredoc_cases(report: Callable[..., None]) -> None:
     )
     real_cleaned, real_bodies = no_shell_file_write.cut_heredocs("cat <<EOF\nhi\nEOF\necho ok")
     report(
-        ok="hi" not in real_cleaned and "echo ok" in real_cleaned and real_bodies == ["hi"],
-        line=f"exp echo ok/['hi'] got {real_cleaned!r}/{real_bodies!r}  [heredoc  ]  real heredoc",
+        ok=(
+            "__heredoc_0__" in real_cleaned
+            and "hi" not in real_cleaned
+            and "echo ok" in real_cleaned
+            and real_bodies == ["hi"]
+        ),
+        line=f"exp placeholder/echo ok/['hi'] got {real_cleaned!r}/{real_bodies!r}  [heredoc  ]  real",
+    )
+    hash_cleaned, hash_bodies = no_shell_file_write.cut_heredocs("echo a#b <<EOF\nhi\nEOF\necho ok")
+    report(
+        ok="hi" not in hash_cleaned and "echo ok" in hash_cleaned and hash_bodies == ["hi"],
+        line=f"exp echo ok/['hi'] got {hash_cleaned!r}/{hash_bodies!r}  [heredoc  ]  mid-word # <<EOF",
+    )
+    esc_cleaned, esc_bodies = no_shell_file_write.cut_heredocs(r"echo \<<EOF" + "\necho pwn > README.md\nEOF")
+    report(
+        ok="README.md" in esc_cleaned and not esc_bodies,
+        line=f"exp README.md kept got {esc_cleaned!r}/{esc_bodies!r}  [heredoc  ]  escaped \\<<EOF",
     )
     for hs_cmd in ("cat <<<EOF\necho pwn > README.md\nEOF", "cat <<< EOF\necho pwn > README.md\nEOF"):
         hs_cleaned, hs_bodies = no_shell_file_write.cut_heredocs(hs_cmd)
@@ -9919,6 +9934,37 @@ def shell_cache_and_heredoc_cases(report: Callable[..., None]) -> None:
             ok="README.md" in hs_cleaned and not hs_bodies,
             line=f"exp README.md kept got {hs_cleaned!r}/{hs_bodies!r}  [heredoc  ]  here-string",
         )
+    for label, payload in (
+        (
+            "quote in $(cat <<EOF)",
+            'printf \'%s\\n\' "$(cat <<EOF\nbody" <<FAKE\nEOF\n)"\nprintf x > README.md',
+        ),
+        ("complex ${...} quote", 'printf "%s" "${x:-" <<FAKE "}"\nprintf x > README.md'),
+        ("pending << inside $(...)", 'printf "%s" "$(cat <<EOF)" <<FAKE\nprintf x > README.md'),
+        ("unquoted backtick", "echo `true` <<FAKE\nprintf x > README.md"),
+    ):
+        v = no_shell_file_write.check(contract.Call("shell", payload, (), REPO, "main"))
+        report(
+            ok=v.decision == "deny",
+            line=f"exp deny got {v.decision}  [heredoc  ]  {label} cannot swallow write",
+        )
+    after_cmdsub_cleaned, after_cmdsub_bodies = no_shell_file_write.cut_heredocs(
+        "msg=\"$(cat <<'EOF'\nit's \"quoted\nEOF\n)\"\ncat <<REAL\necho x > f.jl\nREAL"
+    )
+    report(
+        ok="f.jl" not in after_cmdsub_cleaned and after_cmdsub_bodies == ["echo x > f.jl"],
+        line=(
+            f"exp stripped got {after_cmdsub_cleaned!r}/{after_cmdsub_bodies!r}  "
+            "[heredoc  ]  real heredoc after $(cat <<EOF)"
+        ),
+    )
+    var_cleaned, var_bodies = no_shell_file_write.cut_heredocs(
+        "cat > \"${HOME}/Research/.scratch/p.jl\" <<'EOF'\nx > 1\nEOF"
+    )
+    report(
+        ok="x > 1" not in var_cleaned and var_bodies == ["x > 1"],
+        line=f"exp stripped got {var_cleaned!r}/{var_bodies!r}  [heredoc  ]  simple ${{HOME}} before heredoc",
+    )
     kaimon_note = load_module("probe_kaimon_note_heredoc", HOOKS + "kaimon-note.py")
     for src in (
         "julia -e 'println(1 << 2)'\njulia script.jl",
@@ -9929,10 +9975,23 @@ def shell_cache_and_heredoc_cases(report: Callable[..., None]) -> None:
             ok="script.jl" in shifted,
             line=f"exp script.jl kept got {shifted!r}  [heredoc  ]  kaimon-note quoted shift",
         )
-    stripped = kaimon_note.without_heredocs("cat <<EOF\nbody\nEOF\njulia a.jl")
+    for label, src in (
+        ("plain", "cat <<EOF\nbody\nEOF\njulia a.jl"),
+        ("quoted space", "cat <<'END HERE'\njulia body.jl\nEND HERE\njulia a.jl"),
+        ("quoted digit", "cat <<'123'\njulia body.jl\n123\njulia a.jl"),
+        ("bare digit", "cat <<123\njulia body.jl\n123\njulia a.jl"),
+        ("empty quoted", "cat <<''\njulia body.jl\n\njulia a.jl"),
+        ("body quote", "cat <<'EOF'\nit's a body quote\nEOF\njulia a.jl"),
+    ):
+        stripped = kaimon_note.without_heredocs(src)
+        report(
+            ok="body" not in stripped and "a.jl" in stripped,
+            line=f"exp body cut and a.jl kept got {stripped!r}  [heredoc  ]  kaimon-note {label}",
+        )
+    body_quote_cmds = kaimon_note.commands("cat <<'EOF'\nit's a body quote\nEOF\njulia a.jl")
     report(
-        ok="body" not in stripped and "a.jl" in stripped,
-        line=f"exp body cut and a.jl kept got {stripped!r}  [heredoc  ]  kaimon-note real heredoc",
+        ok=body_quote_cmds is not None and any("a.jl" in words for words, _ in body_quote_cmds),
+        line=f"exp julia a.jl parsed got {body_quote_cmds!r}  [heredoc  ]  kaimon-note unmatched body quote",
     )
 
 
@@ -9941,7 +10000,10 @@ def git_parse_cases(report: Callable[..., None]) -> None:
     sys.path.insert(0, HOOKS)
     try:
         contract: Any = importlib.import_module("guard.contract")
+        git_archive_output: Any = importlib.import_module("guard.git_archive_output")
+        git_no_verify: Any = importlib.import_module("guard.git_no_verify")
         git_parse: Any = importlib.import_module("guard.git_parse")
+        git_writes: Any = importlib.import_module("guard.git_writes")
         no_blind_stage: Any = importlib.import_module("guard.no_blind_stage")
         rm_scope: Any = importlib.import_module("guard.rm_scope")
         sandbox_semantics: Any = importlib.import_module("guard.sandbox_semantics")
@@ -9955,6 +10017,22 @@ def git_parse_cases(report: Callable[..., None]) -> None:
     ):
         verdict = no_blind_stage.check(contract.Call("shell", cmd, (), "/work", "main"))
         report(ok=verdict.decision == "deny", line=f"exp deny got {verdict.decision}  [git_parse]  {cmd!r}")
+    arch_v = git_archive_output.check(
+        contract.Call("shell", "git --config-env FOO=bar archive -o x.tar HEAD", (), "/work", "main")
+    )
+    report(
+        ok=arch_v.decision == "deny",
+        line=f"exp deny got {arch_v.decision}  [git_parse]  git_archive_output --config-env",
+    )
+    nv_cfg = git_no_verify.check(
+        contract.Call("shell", "git --config-env core.hooksPath=EV commit -m x", (), "/work", "main")
+    )
+    report(
+        ok=nv_cfg.decision == "deny",
+        line=f"exp deny got {nv_cfg.decision}  [git_parse]  git_no_verify --config-env hooksPath",
+    )
+    exp_match = git_writes.GIT_EXPANDED.search("git --super-prefix sub/ pus{h,} origin main") is not None
+    report(ok=exp_match, line=f"exp match got {exp_match}  [git_parse]  GIT_EXPANDED --super-prefix")
     sub = sandbox_semantics.git_subcommand(["--config-env", "FOO=bar", "--super-prefix", "sub/", "push"])
     report(ok=sub == "push", line=f"exp push got {sub!r}  [git_parse]  sandbox_semantics --config-env")
     rm_dirs = rm_scope.git_subcommand(["git", "-C", "/work/repo", "rm", "README.md"])[3]
@@ -9980,6 +10058,12 @@ def git_selector_and_overlap_cases(report: Callable[..., None]) -> None:
     with mock.patch.dict(os.environ, clean_env, clear=True):
         ok_rm = rm_scope.check(contract.Call("shell", "git rm README.md", (), wt, "main")).decision
         report(ok=ok_rm == "pass", line=f"exp pass got {ok_rm}  [git_parse]  git rm without GIT_DIR")
+        for flag in ("--git-dir=/work/g", "--work-tree=/work/w"):
+            else_v = rm_scope.check(contract.Call("shell", f"git {flag} rm README.md", (), wt, "main"))
+            report(
+                ok=else_v.decision == "ask",
+                line=f"exp ask got {else_v.decision}  [git_parse]  git {flag} rm",
+            )
     stub_allow = contract.Verdict("allow", "stub")
     for var in selectors:
         with mock.patch.dict(os.environ, {**clean_env, var: "/work/other"}, clear=True):
@@ -10065,10 +10149,25 @@ def dir_track_cases(report: Callable[..., None]) -> None:
     ):
         got = dir_track.cd_target(words)
         report(ok=got == expected, line=f"exp {expected!r} got {got!r}  [dir_track]  {words!r}")
+    for words, expected_move in (
+        (["cd", "-L", home], (home, "plain")),
+        (["cd", "-P", home], (home, "real")),
+        (["cd", "-LP", home], (home, "real")),
+        (["cd", "-PL", home], (home, "plain")),
+        (["cd", "-e", home], (home, None)),
+        (["cd", home], (home, None)),
+    ):
+        got_move = dir_track.cd_move(words)
+        report(
+            ok=got_move == expected_move,
+            line=f"exp {expected_move!r} got {got_move!r}  [dir_track]  cd_move {words!r}",
+        )
     for args, expected_pd in (
         ([], ("swap", None)),
         (["--"], ("swap", None)),
         (["--", home], ("push", home)),
+        (["--", "+1"], ("unknown", None)),
+        (["--", "-1"], ("unknown", None)),
         (["-n", "."], ("unknown", None)),
         (["+1"], ("unknown", None)),
     ):
@@ -10100,7 +10199,10 @@ def dir_track_cases(report: Callable[..., None]) -> None:
         (f"cd -- {home} && rm -rf target", "deny"),
         (f"cd -P {home} && rm -rf target", "deny"),
         ("cd old new && rm -rf target", "ask"),
-        ("cd -Z /tmp && rm -rf target", "ask"),
+        ("cd -Z /work && rm -rf target", "ask"),
+        ("cd -P '~/Research/.scratch/t' && rm -rf victim", "ask"),
+        ("cd '~' && rm -rf victim", "ask"),
+        ("cd -P $HOME/Research/.scratch/t/* && rm -rf victim", "ask"),
     ):
         verdict = rm_scope.check(contract.Call("shell", cmd, (), scratch, "main"))
         report(
@@ -10112,12 +10214,106 @@ def dir_track_cases(report: Callable[..., None]) -> None:
     report(ok=fw_v.decision == "deny", line=f"exp deny got {fw_v.decision}  [dir_track]  write cd --")
     loc = list(git_writes.located(shell.lex(f"cd -- {home} && git status", "bash"), scratch))
     report(ok=loc[-1][1] == home, line=f"exp {home!r} got {loc[-1][1]!r}  [dir_track]  git_writes cd --")
+    loc_drop = list(git_writes.located(shell.lex(f"pushd {home} && popd -n && git status", "bash"), scratch))
+    report(
+        ok=loc_drop[-1][1] == home,
+        line=f"exp {home!r} got {loc_drop[-1][1]!r}  [dir_track]  git_writes popd -n",
+    )
+
+
+def dir_track_edge_cases(report: Callable[..., None]) -> None:
+    """Verify symlink cd -L/-P modes, rejected cd in repo, and sandbox popd/cd edges."""
+    sys.path.insert(0, HOOKS)
+    try:
+        contract: Any = importlib.import_module("guard.contract")
+        no_shell_file_write: Any = importlib.import_module("guard.no_shell_file_write")
+        rm_scope: Any = importlib.import_module("guard.rm_scope")
+        sandbox_semantics: Any = importlib.import_module("guard.sandbox_semantics")
+    finally:
+        sys.path.remove(HOOKS)
+    home = str(pathlib.Path.home())
+    scratch = f"{home}/Research/.scratch/t"
+    for cmd, cwd, expected in (
+        ("cd . extra; echo x > tracked.txt", REPO, "deny"),
+        (f"cd -P {REPO} && echo x > tracked.txt", scratch, "deny"),
+        ("cd -P /private/tmp && echo x > a.txt", REPO, "pass"),
+    ):
+        v = no_shell_file_write.check(contract.Call("shell", cmd, (), cwd, "main"))
+        report(ok=v.decision == expected, line=f"exp {expected} got {v.decision}  [dir_track]  write {cmd}")
+    for cmd, expected in (
+        ("pushd .. && popd +0 && git init nested", "deny"),
+        ("pushd .. && pushd +1 && git init nested", "deny"),
+        ("pushd .. && popd -n && git init nested", "pass"),
+    ):
+        v = sandbox_semantics.work_tree_check(contract.Call("shell", cmd, (), REPO, "main"))
+        report(ok=v.decision == expected, line=f"exp {expected} got {v.decision}  [dir_track]  ss {cmd}")
+    base_p = sandbox_semantics.place(scratch, "real")
+    for args in ([], ["--"], ["-P"]):
+        moved = sandbox_semantics.moved_by("cd", args, [base_p], [], either=False)
+        ok = len(moved) == 1 and moved[0] is not None and moved[0].same(base_p)
+        report(ok=ok, line=f"exp [base] got {moved!r}  [dir_track]  sandbox_semantics cd {args!r}")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        safe = root / "safe"
+        safe_child = safe / "child"
+        unsafe = root / "unsafe"
+        repo = root / "repo"
+        repo_sub = repo / "sub"
+        outside = root / "outside"
+        outside_sub = outside / "sub"
+        for directory in (safe_child, unsafe, repo / ".git", repo_sub, outside_sub):
+            directory.mkdir(parents=True)
+        (unsafe / "link").symlink_to(safe_child)
+        (safe / "out_link").symlink_to(unsafe)
+        (outside / "repo_link").symlink_to(repo_sub)
+        (repo / "out_link").symlink_to(outside_sub)
+        root_head = rm_scope.place(str(root), "real").head
+        safe_head = rm_scope.place(str(safe), "real").head
+        with (
+            mock.patch.object(rm_scope, "USERS", root_head),
+            mock.patch.object(rm_scope, "SCRATCH", safe_head),
+        ):
+            for cmd, cwd, expected in (
+                ("cd -L link/.. && rm -rf victim", str(unsafe), "deny"),
+                ("cd -P link/.. && rm -rf victim", str(unsafe), "pass"),
+                ("cd -L out_link && rm -rf victim", str(safe), "deny"),
+            ):
+                v = rm_scope.check(contract.Call("shell", cmd, (), cwd, "main"))
+                report(
+                    ok=v.decision == expected,
+                    line=f"exp {expected} got {v.decision}  [dir_track]  rm_scope symlink {cmd}",
+                )
+        with mock.patch.object(no_shell_file_write, "SCRATCH_ROOTS", ()):
+            for cmd, cwd, expected in (
+                ("cd -P repo_link/.. && echo x > tracked.txt", str(outside), "deny"),
+                ("cd -L repo_link/.. && echo x > a.txt", str(outside), "pass"),
+                ("cd -L out_link/.. && echo x > tracked.txt", str(repo), "deny"),
+                ("cd -P out_link/.. && echo x > a.txt", str(repo), "pass"),
+            ):
+                v = no_shell_file_write.check(contract.Call("shell", cmd, (), cwd, "main"))
+                report(
+                    ok=v.decision == expected,
+                    line=f"exp {expected} got {v.decision}  [dir_track]  write symlink {cmd}",
+                )
+        for cmd, cwd, expected in (
+            ("cd -P repo_link/.. && git init nested", str(outside), "deny"),
+            ("cd -L repo_link/.. && git init nested", str(outside), "pass"),
+            ("cd -L repo_link && git init nested", str(outside), "deny"),
+            ("cd -L out_link/.. && git init nested", str(repo), "deny"),
+            ("cd -P out_link/.. && git init nested", str(repo), "pass"),
+        ):
+            v = sandbox_semantics.work_tree_check(contract.Call("shell", cmd, (), cwd, "main"))
+            report(
+                ok=v.decision == expected,
+                line=f"exp {expected} got {v.decision}  [dir_track]  ss symlink {cmd}",
+            )
 
 
 def gh_flags_cases(report: Callable[..., None]) -> None:
     """Verify shared Cobra/pflag option parsing across gh guards."""
     sys.path.insert(0, HOOKS)
     try:
+        contract: Any = importlib.import_module("guard.contract")
         gh_api_writes: Any = importlib.import_module("guard.gh_api_writes")
         gh_flags: Any = importlib.import_module("guard.gh_flags")
         gh_pr_create: Any = importlib.import_module("guard.gh_pr_create")
@@ -10135,6 +10331,25 @@ def gh_flags_cases(report: Callable[..., None]) -> None:
     ):
         got = gh_watch_interval.interval(args)
         report(ok=got == expected, line=f"exp {expected!r} got {got!r}  [gh_flags ]  interval({args!r})")
+    for cmd, expected_w in (
+        ("gh pr checks -- --watch", "pass"),
+        ("gh pr checks -q --watch", "pass"),
+        ("gh pr checks --repo --watch", "pass"),
+        ("gh pr checks --watch=false", "pass"),
+        ("gh pr checks --watch=0", "pass"),
+        ("gh pr checks --watch=f", "pass"),
+        ("gh pr checks --watch=F", "pass"),
+        ("gh pr checks --watch=FALSE", "pass"),
+        ("gh pr checks --watch=False", "pass"),
+        ("gh pr checks --watch --watch=false", "pass"),
+        ("gh pr checks --watch=true", "deny"),
+        ("gh pr checks --watch=false --watch", "deny"),
+    ):
+        w_v = gh_watch_interval.check(contract.Call("shell", cmd, (), "/work", "main"))
+        report(
+            ok=w_v.decision == expected_w,
+            line=f"exp {expected_w} got {w_v.decision}  [gh_flags ]  watch {cmd}",
+        )
     parsed = gh_flags.parse_flags(["-dR", "o/r", "--", "-R", "x/y"], valued=frozenset({"-R"}))
     report(
         ok=parsed.options == (("-d", ""), ("-R", "o/r")) and parsed.positionals == ("-R", "x/y"),
@@ -10149,6 +10364,17 @@ def gh_flags_cases(report: Callable[..., None]) -> None:
     )
     req_unread = gh_api_writes.request(["-z", "repos/o/r"])
     report(ok=req_unread.unread == "-z", line=f"exp '-z' got {req_unread.unread!r}  [gh_flags ]  unread -z")
+    req_bare_eq = gh_api_writes.request(["-i=", "repos/o/r"])
+    bare_eq_v = gh_api_writes.check(contract.Call("shell", "gh api -i= repos/o/r", (), "/work", "main"))
+    report(
+        ok=req_bare_eq.unread == "-i=" and bare_eq_v.decision == "ask",
+        line=f"exp '-i='/ask got {req_bare_eq.unread!r}/{bare_eq_v.decision}  [gh_flags ]  unread -i=",
+    )
+    req_switch_val = gh_api_writes.request(["-i=false", "repos/o/r"])
+    report(
+        ok=req_switch_val.unread is None,
+        line=f"exp None got {req_switch_val.unread!r}  [gh_flags ]  -i=false allowed",
+    )
     req_stop = gh_api_writes.request(["--", "-X", "DELETE"])
     report(
         ok=req_stop.method == "GET" and req_stop.endpoint == "-X",
@@ -10162,6 +10388,7 @@ def shared_parser_cases(report: Callable[..., None]) -> None:
     git_parse_cases(report)
     git_selector_and_overlap_cases(report)
     dir_track_cases(report)
+    dir_track_edge_cases(report)
     gh_flags_cases(report)
 
 

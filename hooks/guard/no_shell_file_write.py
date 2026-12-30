@@ -35,8 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, needs_cwd
-from .dir_track import cd_target
-from .paths import Place, place, work_tree
+from .dir_track import cd_move
+from .paths import Mode, Place, place, work_tree
 from .shell import SEGMENT, Tokens, command_word, extract_heredocs, joined, lex, program
 
 # The redirection at the end of an operator run; what comes before it is a separator: `)>` closes
@@ -373,20 +373,19 @@ def home() -> Place:
 
 def change_directory(words: list[str], cwd: Cwd, variables: dict[str, str | None]) -> Cwd:
     """The directory after `cd`: None when it cannot be known, MISSING when it is relative to the
-    call's missing working directory."""
-    raw = cd_target(words)
+    call's missing working directory. A rejected `cd` inside a git working tree keeps `cwd`."""
+    raw, move_mode = cd_move(words)
     if raw is None:
-        return None
+        return cwd if isinstance(cwd, Place) and not scratch(cwd) and work_tree(cwd, "plain") else None
+    mode: Mode = move_mode or "plain"
     if raw == "~":
-        return home()
+        return home() if mode == "plain" else place(HOME, mode)
     target = expand(raw, variables)
     if target is None:
         return None
     if PurePosixPath(target).is_absolute():
-        return place(target, "plain")
-    if cwd is None or isinstance(cwd, Missing):
-        return cwd
-    return cwd.go(target, "plain")
+        return place(target, mode)
+    return cwd if cwd is None or isinstance(cwd, Missing) else cwd.go(target, mode)
 
 
 def short_option(tool: str, option: str) -> tuple[bool, str, str]:

@@ -52,7 +52,7 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
-from .dir_track import MOVES, cd_target, parse_popd, parse_pushd
+from .dir_track import MOVES, cd_move, parse_popd, parse_pushd
 from .gh_api_writes import own_organisations
 from .git_parse import (
     GLOBAL_VALUE,
@@ -60,7 +60,7 @@ from .git_parse import (
     has_git_selector,
     parse_global_options,
 )
-from .paths import Place, place
+from .paths import Mode, Place, place
 from .path_list import READ_ONLY, SUBSTITUTION, inner_texts, substitution_bodies
 from .shell import (
     DEPTH,
@@ -437,26 +437,29 @@ def home() -> Place:
     return place(HOME, "real")
 
 
-def step_directory(raw: str | None, cwd: Cwd) -> Cwd:
-    """Resolve one `cd` or `pushd` target `raw` from `cwd`."""
-    if raw is None:
+def step_directory(raw: str | None, cwd: Cwd, *, mode: Mode = "real") -> Cwd:
+    """Resolve one `cd` or `pushd` target `raw` from `cwd` in `mode` (`plain` for `-L`, `real` for `-P`)."""
+    if raw is None or quoted_tilde(raw):
         return None
-    if raw == "~" and not quoted_tilde(raw):
+    if raw == "~":
         return home()
     target = expand(raw)
-    if target is None:
+    if target is None or GLOB.intersection(target):
         return None
     if PurePosixPath(target).is_absolute():
-        return place(target, "real")
-    if cwd is None or isinstance(cwd, Missing):
+        dest = place(target, mode)
+    elif cwd is None or isinstance(cwd, Missing):
         return cwd
-    return cwd.go(target, "real")
+    else:
+        dest = cwd.go(target, mode)
+    return place(dest.text(), "real") if mode == "plain" else dest
 
 
 def change_directory(words: list[str], cwd: Cwd) -> Cwd:
     """The working directory after `cd`: None when it cannot be known, MISSING when it is relative
     to the call's missing working directory."""
-    return step_directory(cd_target(words), cwd)
+    raw, move_mode = cd_move(words)
+    return step_directory(raw, cwd, mode=move_mode or "real")
 
 
 def moved_to(simple: Simple, cwds: list[Cwd], *, sure: bool) -> list[Cwd]:
@@ -500,7 +503,7 @@ def moved_by(simple: Simple, cwds: list[Cwd], stack: list[list[Cwd]], *, sure: b
     pushd_action, raw = parse_pushd(arguments)
     if pushd_action == "swap":
         return _pop_stack(cwds, stack, sure=sure, swap=True)
-    if pushd_action == "push" and raw is not None:
+    if pushd_action == "push" and raw is not None and not quoted_tilde(raw):
         target = expand(raw)
         if target and not GLOB.intersection(target):
             if sure:

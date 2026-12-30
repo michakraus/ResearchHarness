@@ -27,6 +27,8 @@ MIN_INTERVAL = 30
 
 # Flags of `gh run watch` and `gh pr checks` that consume the following word when given without `=`.
 TAKES_VALUE = frozenset({"-i", "--interval", "-R", "--repo", "-q", "--jq", "-t", "--template", "--json"})
+# False boolean spellings accepted by Go's `strconv.ParseBool` (used by Cobra/pflag).
+FALSE_BOOL = frozenset({"0", "f", "F", "false", "FALSE", "False"})
 
 TOO_FAST = """Refused: {command}
 
@@ -46,6 +48,15 @@ def interval(arguments: list[str]) -> str | None:
     return found
 
 
+def watching(arguments: list[str]) -> bool:
+    """True when `arguments` after `gh pr checks` enable `--watch` (the last `--watch` wins)."""
+    found: str | None = None
+    for flag, value in parse_flags(arguments, valued=TAKES_VALUE).options:
+        if flag == "--watch":
+            found = value
+    return found is not None and found not in FALSE_BOOL
+
+
 def problem(arguments: list[str]) -> str | None:
     """Why the watcher's interval is refused, or None when it is at least MIN_INTERVAL seconds."""
     value = interval(arguments)
@@ -62,10 +73,7 @@ def verdict_of(tokens: Tokens) -> Verdict:
     for words in commands(tokens):
         if program(words[0]) != "gh":
             continue
-        watches = words[1:3] == ["run", "watch"] or (
-            words[1:3] == ["pr", "checks"]
-            and any(flag == "--watch" for flag, _ in parse_flags(words[3:], valued=TAKES_VALUE).options)
-        )
+        watches = words[1:3] == ["run", "watch"] or (words[1:3] == ["pr", "checks"] and watching(words[3:]))
         if not watches:
             continue
         why = problem(words[3:])

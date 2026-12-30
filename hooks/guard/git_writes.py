@@ -169,7 +169,9 @@ ANSI_C_OPENER = re.compile(r"\$[\\'\"]")
 # redirections, as in `git -C . pus{h,}` or `git 2>&1 pus{h,}`. The value of an option such as the
 # `$dir` of `git -C $dir log` is no subcommand. The redirection's quantifiers are possessive, so
 # that a run of `>` cannot be split between operator and target in many ways, each tried again.
-VALUED_GLOBAL = r"(?:-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix)"
+VALUED_GLOBAL = (
+    "(?:" + "|".join(re.escape(option) for option in sorted(TAKES_VALUE, key=lambda o: (-len(o), o))) + ")"
+)
 GIT_EXPANDED = re.compile(
     r"git(?![\w.-])"
     rf"(?:[ \t]+(?:{VALUED_GLOBAL}[ \t]+\S+|(?!{VALUED_GLOBAL}(?:[ \t]|$))-\S*"

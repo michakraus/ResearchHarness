@@ -18,6 +18,40 @@ class ParsedFlags:
     unread: str | None = None
 
 
+def _parse_short_flags(
+    arguments: list[str],
+    index: int,
+    *,
+    valued: frozenset[str],
+    switches: str | None,
+) -> tuple[list[tuple[str, str]], int, str | None]:
+    """Parse one short-flag word at `arguments[index - 1]`, returning `(found, next_index, unread)`."""
+    argument = arguments[index - 1]
+    found: list[tuple[str, str]] = []
+    for at, letter in enumerate(argument[1:], start=2):
+        short = f"-{letter}"
+        rest = argument[at:]
+        if short in valued:
+            if rest.startswith("="):
+                value = rest[1:]
+            elif rest:
+                value = rest
+            else:
+                value = arguments[index] if index < len(arguments) else ""
+                index += 1
+            found.append((short, value))
+            return found, index, None
+        if switches is not None and letter not in switches:
+            return found, index, argument
+        if rest.startswith("="):
+            if switches is not None and len(rest) == 1:
+                return found, index, argument
+            found.append((short, rest[1:]))
+            return found, index, None
+        found.append((short, ""))
+    return found, index, None
+
+
 def parse_flags(
     arguments: list[str],
     *,
@@ -48,26 +82,10 @@ def parse_flags(
             options.append((flag, value if flag in valued or equals else ""))
             continue
         if argument.startswith("-") and argument != "-":
-            for at, letter in enumerate(argument[1:], start=2):
-                short = f"-{letter}"
-                rest = argument[at:]
-                if short in valued:
-                    if rest.startswith("="):
-                        value = rest[1:]
-                    elif rest:
-                        value = rest
-                    else:
-                        value = arguments[index] if index < len(arguments) else ""
-                        index += 1
-                    options.append((short, value))
-                    break
-                if switches is not None and letter not in switches:
-                    unread = argument
-                    break
-                if rest.startswith("="):
-                    options.append((short, rest[1:]))
-                    break
-                options.append((short, ""))
+            short_opts, index, bad = _parse_short_flags(arguments, index, valued=valued, switches=switches)
+            options.extend(short_opts)
+            if bad is not None:
+                unread = bad
             continue
         positionals.append(argument)
     return ParsedFlags(tuple(options), tuple(positionals), unread)

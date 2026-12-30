@@ -27,9 +27,9 @@ import re
 from pathlib import Path
 
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
-from .dir_track import cd_target, parse_popd, parse_pushd
+from .dir_track import cd_move, cd_target, parse_popd, parse_pushd
 from .git_parse import GLOBAL_VALUE, skip_global_options
-from .paths import Place, place, work_tree
+from .paths import Mode, Place, place, work_tree
 from .shell import (
     REDIRECTION,
     SEGMENT,
@@ -287,11 +287,54 @@ def path_screened(heads: list[Head]) -> tuple[str, str] | None:
     return None
 
 
-def moved(cwds: list[Place | None], target: str, *, either: bool) -> list[Place | None]:
+def moved(cwds: list[Place | None], target: str, *, either: bool, mode: Mode = "real") -> list[Place | None]:
     """The directories after a `cd` or `pushd` to `target` from each of `cwds`; with `either`,
     also `cwds` themselves (`distinct`)."""
-    found = [None if cwd is None else cwd.go(expanded(target), "real") for cwd in cwds]
+    dest = expanded(target)
+    found: list[Place | None] = []
+    for cwd in cwds:
+        if cwd is None:
+            found.append(None)
+        else:
+            landed = cwd.go(dest, mode)
+            found.append(place(landed.text(), "real") if mode == "plain" else landed)
     return distinct([*found, *cwds] if either else found)
+
+
+def _unknown_stack(cwds: list[Place | None], stack: list[list[Place | None]]) -> list[Place | None]:
+    """Preserve saved stack destinations (or `[None]` when empty) on an indexed `popd`/`pushd`."""
+    saved = [here for frame in reversed(stack) for here in frame]
+    stack.clear()
+    return distinct([*saved, *cwds]) if saved else [None]
+
+
+def _moved_by_popd(
+    arguments: list[str], cwds: list[Place | None], stack: list[list[Place | None]]
+) -> list[Place | None]:
+    """The directories after `popd` with `arguments`, updating `stack`."""
+    popd_action = parse_popd(arguments)
+    if popd_action == "pop":
+        return stack.pop() if stack else cwds
+    if popd_action == "drop":
+        stack.clear()
+        return cwds
+    return _unknown_stack(cwds, stack)
+
+
+def _moved_by_pushd(
+    arguments: list[str], cwds: list[Place | None], stack: list[list[Place | None]], *, either: bool
+) -> list[Place | None]:
+    """The directories after `pushd` with `arguments`, updating `stack`."""
+    pushd_action, target = parse_pushd(arguments)
+    if pushd_action == "swap":
+        unknown: list[Place | None] = [None]
+        top = stack.pop() if stack else unknown
+        stack.append(cwds)
+        return distinct([*top, *cwds]) if either else top
+    if pushd_action == "push" and target is not None:
+        stack.append(cwds)
+        return moved(cwds, target, either=either)
+    return _unknown_stack(cwds, stack)
 
 
 def moved_by(
@@ -305,27 +348,18 @@ def moved_by(
     """The directories after the `cd`, `pushd` or `popd` `head` with `arguments` from `cwds`
     (`moved`), with the stack of `pushd` in `stack`. A `pushd` with no operand swaps the top two
     directories of the stack, which cannot be known with no `pushd` before it in the command; a
-    `popd` returns to the top one, or leaves the directories as they are. A `cd` with no operand
+    `popd` returns to the top one, or leaves the directories as they are; `popd -n` drops a saved
+    entry without changing directories; indexed forms (`popd +0`, `pushd +1`) keep all saved
+    directories (or unknown when empty) so work-tree checks fail closed. A `cd` with no operand
     or an unknown target leaves them as they are too."""
     if head == "popd":
-        if parse_popd(arguments) == "pop":
-            return stack.pop() if stack else cwds
-        stack.clear()
-        return cwds
+        return _moved_by_popd(arguments, cwds, stack)
     if head == "pushd":
-        pushd_action, target = parse_pushd(arguments)
-        if pushd_action == "swap":
-            unknown: list[Place | None] = [None]
-            top = stack.pop() if stack else unknown
-            stack.append(cwds)
-            return distinct([*top, *cwds]) if either else top
-        if pushd_action == "push" and target is not None:
-            stack.append(cwds)
-            return moved(cwds, target, either=either)
-        stack.clear()
+        return _moved_by_pushd(arguments, cwds, stack, either=either)
+    target, move_mode = cd_move([head, *arguments])
+    if target is None or (target == "~" and (not arguments or arguments[-1] != "~")):
         return cwds
-    target = cd_target([head, *arguments]) if arguments else None
-    return cwds if target is None else moved(cwds, target, either=either)
+    return moved(cwds, target, either=either, mode=move_mode or "real")
 
 
 def distinct(cwds: list[Place | None]) -> list[Place | None]:
