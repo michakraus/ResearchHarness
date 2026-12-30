@@ -1014,6 +1014,9 @@ def _scratch_overlap_cases(check: _Case, root: pathlib.Path) -> None:
             overlap_errs.append(str(e))
     fake_inline = types.ModuleType("harness.fake_inline")
     fake_inline.__dict__["selftest"] = lambda: (1, 0)
+    fake_adapter = types.ModuleType("harness_adapter_opencode")
+    fake_adapter.__dict__["NAME"] = "opencode"
+    fake_adapter.__dict__["selftest"] = lambda: (1, 0)
     overlap_root = root / "overlap"
     (overlap_root / "tests" / "harness").mkdir(parents=True)
     (overlap_root / "tests" / "harness" / "fake_inline.py").write_text(
@@ -1025,7 +1028,10 @@ def _scratch_overlap_cases(check: _Case, root: pathlib.Path) -> None:
     )
     extended_names = (*cast("tuple[str, ...]", cli.MODULE_NAMES), "fake_inline")
     with (
-        mock.patch.dict(sys.modules, {"harness.fake_inline": fake_inline}),
+        mock.patch.dict(
+            sys.modules,
+            {"harness.fake_inline": fake_inline, "harness_adapter_opencode": fake_adapter},
+        ),
         mock.patch.object(cli, "MODULE_NAMES", extended_names),
         mock.patch.object(cli, "MODULES", list(extended_names)),
     ):
@@ -1221,9 +1227,7 @@ def _scratch_adapter_location_cases(check: _Case, root: pathlib.Path) -> None:
     # 1. External-only adapter (no inline selftest, tests/adapters/opencode.py present) loads and runs.
     ext_repo = root / "adapter-ext-only"
     (ext_repo / "adapters" / "opencode").mkdir(parents=True)
-    (ext_repo / "adapters" / "opencode" / "adapter.py").write_text(
-        opencode_src + "\ndel selftest\n", encoding="utf-8"
-    )
+    (ext_repo / "adapters" / "opencode" / "adapter.py").write_text(opencode_src, encoding="utf-8")
     (ext_repo / "tests" / "adapters").mkdir(parents=True)
     (ext_repo / "tests" / "adapters" / "opencode.py").write_text(
         "def selftest():\n    return 13, 0\n", encoding="utf-8"
@@ -1246,9 +1250,7 @@ def _scratch_adapter_location_cases(check: _Case, root: pathlib.Path) -> None:
     # 2. Adapter lacking both inline selftest and external file fails and does not stay in sys.modules.
     none_repo = root / "adapter-no-selftest"
     (none_repo / "adapters" / "opencode").mkdir(parents=True)
-    (none_repo / "adapters" / "opencode" / "adapter.py").write_text(
-        opencode_src + "\ndel selftest\n", encoding="utf-8"
-    )
+    (none_repo / "adapters" / "opencode" / "adapter.py").write_text(opencode_src, encoding="utf-8")
     none_results: list[tuple[str, bool]] = []
     with mock.patch.dict(sys.modules), mock.patch.object(frontends_mod, "REPO", none_repo):
         sys.modules.pop("harness_adapter_opencode", None)
@@ -1272,9 +1274,7 @@ def _scratch_adapter_edge_cases(check: _Case, root: pathlib.Path, opencode_src: 
     # 3. Directory named tests/adapters/opencode.py does not satisfy the external suite check.
     dir_repo = root / "adapter-dir-ext"
     (dir_repo / "adapters" / "opencode").mkdir(parents=True)
-    (dir_repo / "adapters" / "opencode" / "adapter.py").write_text(
-        opencode_src + "\ndel selftest\n", encoding="utf-8"
-    )
+    (dir_repo / "adapters" / "opencode" / "adapter.py").write_text(opencode_src, encoding="utf-8")
     (dir_repo / "tests" / "adapters" / "opencode.py").mkdir(parents=True)
     with mock.patch.dict(sys.modules), mock.patch.object(frontends_mod, "REPO", dir_repo):
         sys.modules.pop("harness_adapter_opencode", None)
@@ -1291,7 +1291,9 @@ def _scratch_adapter_edge_cases(check: _Case, root: pathlib.Path, opencode_src: 
     # 4. Adapter with both inline selftest and tests/adapters/opencode.py fails and cleans sys.modules.
     both_repo = root / "adapter-both"
     (both_repo / "adapters" / "opencode").mkdir(parents=True)
-    (both_repo / "adapters" / "opencode" / "adapter.py").write_text(opencode_src, encoding="utf-8")
+    (both_repo / "adapters" / "opencode" / "adapter.py").write_text(
+        opencode_src + "\ndef selftest():\n    return 1, 0\n", encoding="utf-8"
+    )
     (both_repo / "tests" / "adapters").mkdir(parents=True)
     (both_repo / "tests" / "adapters" / "opencode.py").write_text(
         "def selftest():\n    return 1, 0\n", encoding="utf-8"

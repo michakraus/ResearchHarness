@@ -3,6 +3,7 @@ the helpers of its cases.
 """
 
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -12,13 +13,14 @@ import shutil
 import stat
 import subprocess
 import sys
+import types
 from collections.abc import Callable, Iterable, Mapping
 from importlib.abc import Loader
 from importlib.machinery import ModuleSpec
-from typing import cast
+from typing import Protocol, cast
 from unittest import mock
 
-from . import REPO, fsutil, install
+from . import REPO, HarnessError, fsutil, install
 from . import profile as profile_module
 
 # The frontmatter of a rule that the cases write: oh-my-pi's rendering needs a `description`.
@@ -504,28 +506,73 @@ def target_cases(check, tmp):
     )
 
 
+class _ScratchLike(Protocol):
+    def fresh(
+        self, tree_files: Iterable[str] = (), *, key: bool = True, raw: str | None = None
+    ) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]: ...
+
+    def case(self, ok: Callable[[], object], label: str) -> None: ...
+
+
+class _ClaudeTestSuite(Protocol):
+    def layer_cases(self, check: Callable[[object, str], object], tmp: pathlib.Path) -> None: ...
+
+
+class _OpenCodeTestSuite(Protocol):
+    def install_cases(self, check: Callable[[object, str], object], tmp: pathlib.Path) -> None: ...
+
+
+class _OmpTestSuite(Protocol):
+    def omp_cases(
+        self,
+        case: Callable[[Callable[[], object], str], None],
+        fresh: Callable[..., tuple[pathlib.Path, pathlib.Path, pathlib.Path]],
+        run: Callable[..., tuple[int | None, str]],
+    ) -> None: ...
+
+
+def _load_adapter_tests(name: str) -> types.ModuleType:
+    """Load `tests/adapters/<name>.py` via `spec_from_file_location`, caching it in `sys.modules`."""
+    key = f"harness_test_adapters_{name}"
+    cached = sys.modules.get(key)
+    if cached is not None:
+        return cached
+    path = REPO / "tests" / "adapters" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(key, path)
+    if spec is None or spec.loader is None:
+        raise HarnessError(f"{path}: gives no module spec")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[key] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(key, None)
+        raise
+    return module
+
+
 def setup_guard_cases(check, tmp):
-    """The groups of cases that edit or read the files of a setup install — `layer_cases` of the
-    Claude Code adapter, `install_cases` of the OpenCode adapter, `omp_cases` of the oh-my-pi
-    adapter — and `drift_cases` of the hook probe, each run with every `harness install` failing:
-    each reports the failed setup install as one wrong case with the exit status and the last line,
-    raises nothing, and runs no case after it."""
-    from unittest import mock
-
-    from . import frontends
-
+    """The groups of cases that edit or read the files of a setup install — `layer_cases` of
+    `tests/adapters/claude.py`, `install_cases` of `tests/adapters/opencode.py`, `omp_cases` of
+    `tests/adapters/omp.py` — and `drift_cases` of the hook probe, each run with every `harness
+    install` failing: each reports the failed setup install as one wrong case with the exit status
+    and the last line, raises nothing, and runs no case after it."""
     failure = "harness install: an injected failure of the setup install"
 
-    def failing(base, *argv, extra_env=None, models=None):
+    def failing(*_args: object, **_kwargs: object) -> tuple[int | None, str]:
         return 2, failure
 
-    def omp(record, where):
-        scratch = Scratch(record, where)
-        frontends.adapter("omp").omp_cases(scratch.case, scratch.fresh, failing)
+    claude_suite = cast("_ClaudeTestSuite", _load_adapter_tests("claude"))
+    opencode_suite = cast("_OpenCodeTestSuite", _load_adapter_tests("opencode"))
+    omp_suite = cast("_OmpTestSuite", _load_adapter_tests("omp"))
 
-    groups = [
-        ("claude", frontends.adapter("claude").layer_cases),
-        ("opencode", frontends.adapter("opencode").install_cases),
+    def omp(record: Callable[[object, str], object], where: pathlib.Path) -> None:
+        scratch = cast("_ScratchLike", Scratch(record, where))
+        omp_suite.omp_cases(scratch.case, scratch.fresh, failing)
+
+    groups: list[tuple[str, Callable[[Callable[[object, str], object], pathlib.Path], None]]] = [
+        ("claude", claude_suite.layer_cases),
+        ("opencode", opencode_suite.install_cases),
         ("omp", omp),
     ]
     for n, (name, group) in enumerate(groups):

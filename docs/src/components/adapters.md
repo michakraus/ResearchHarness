@@ -10,12 +10,12 @@ Antigravity.
 Each adapter has one Python module, `adapter.py`. `lib/harness/frontends.py` loads the four
 modules by path, in the order Claude Code, OpenCode, oh-my-pi, Antigravity. Each module gives its
 own subcommands, its part of `harness install`, and the restart line that the install prints after
-a change. Its test cases for `harness test` live either in `adapter.py` or in
-`tests/adapters/<frontend>.py`. The other files of an adapter are instruction text,
-configuration and extension code. `harness install --apply` copies or renders them into the
-configuration directory of the frontend.
+a change. Its test cases for `harness test` live in `tests/adapters/<frontend>.py`. The other
+files of an adapter are instruction text, configuration and extension code.
+`harness install --apply` copies or renders them into the configuration directory of the frontend.
 [The architecture](../architecture.md#the-opencode-and-oh-my-pi-adapters) describes what each
-frontend receives, and [the harness command](../harness-command.md#the-implementation) describes the loader.
+frontend receives, and [the harness command](../harness-command.md#the-implementation) describes
+the loader.
 
 The sections follow the four frontends: Claude Code, OpenCode, oh-my-pi, then Antigravity. In each
 group, the module `adapter.py` comes first, then the files that it installs.
