@@ -140,9 +140,16 @@ def list_cases(case: Case, policy: DaemonPolicy) -> None:
         f"kaimon writes the decided paths and the temp token: {k.write}", ok=all(p in k.write for p in writes)
     )
     case(
-        f"kaimon denies writes to the depot's programs, startup code and juliaup, and to the hooks' source: "
-        f"{k.deny_write}",
-        ok=set(k.deny_write) == {"~/.julia/bin", "~/.julia/config", "~/.julia/juliaup", "$HARNESS/githooks"},
+        f"kaimon denies writes to the depot's programs, startup code and juliaup, the hooks' source, "
+        f"and Kaimon's tools.json: {k.deny_write}",
+        ok=set(k.deny_write)
+        == {
+            "~/.julia/bin",
+            "~/.julia/config",
+            "~/.julia/juliaup",
+            "$HARNESS/githooks",
+            "~/Research/.kaimon/tools.json",
+        },
     )
     case(
         f"kaimon writes back into a denied directory only juliaup's lock file, and julia-update nothing: "
@@ -638,7 +645,13 @@ def bwrap_cases(case: Case, policy: DaemonPolicy) -> None:
     writes = [triple(a, "--bind-try", f"/h/a.b/{p}") for p in ("Research", ".julia", ".config/kaimon")]
     denies = [
         triple(a, "--ro-bind", f"/h/a.b/{p}")
-        for p in (".julia/bin", ".julia/config", ".julia/juliaup", "Research/Harness/githooks")
+        for p in (
+            ".julia/bin",
+            ".julia/config",
+            ".julia/juliaup",
+            "Research/Harness/githooks",
+            "Research/.kaimon/tools.json",
+        )
     ]
     lock = triple(a, "--bind-try", "/h/a.b/.julia/juliaup/.juliaup-lock")
     case(
@@ -1564,8 +1577,9 @@ def profile_cases(case: Case, policy: DaemonPolicy) -> None:
             ok=any(re.search(r, path) for r in regexes) == hit,
         )
     case(
-        "$HARNESS/githooks is a write deny below the default harness path",
-        ok='(subpath "/h/a.b/Research/Harness/githooks")' in denies,
+        "$HARNESS/githooks and ~/Research/.kaimon/tools.json are write denies below the default paths",
+        ok='(subpath "/h/a.b/Research/Harness/githooks")' in denies
+        and '(subpath "/h/a.b/Research/.kaimon/tools.json")' in denies,
     )
     case("the depot's juliaup is a write deny of kaimon", ok='(subpath "/h/a.b/.julia/juliaup")' in denies)
     after = text[text.index("(deny file-write*\n") :]

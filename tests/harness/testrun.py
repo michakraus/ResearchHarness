@@ -328,7 +328,20 @@ def _part_and_owner_cases(check: Check) -> list[str]:
         ("adapters/opencode/plugins/guards.ts", ["opencode", "probe:opencode"]),
         (
             "settings/guard-paths.json",
-            ["antigravity", "omp", "opencode", "probe:antigravity", "probe:omp", "probe:opencode", "sandbox"],
+            [
+                "antigravity",
+                "omp",
+                "opencode",
+                "policy",
+                "probe:antigravity",
+                "probe:omp",
+                "probe:opencode",
+                "sandbox",
+            ],
+        ),
+        (
+            "lib/harness/policy.py",
+            ["antigravity", "claude", "jobsandbox", "network", "omp", "opencode", "policy", "sandbox"],
         ),
         ("settings/settings.proposal.json", []),
         ("adapters/claude/adapter.py", ["claude"]),

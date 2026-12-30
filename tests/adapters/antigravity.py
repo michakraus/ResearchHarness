@@ -94,6 +94,7 @@ class _AntigravityAdapter(Protocol):
     BUDGET: int
     DELTA: pathlib.Path
     GLOB_RULE: bytes
+    GRANTS_MANIFEST: str
     GUARD_PATHS: pathlib.Path
     HOOK: str
     LISTS: tuple[str, ...]
@@ -124,7 +125,14 @@ class _AntigravityAdapter(Protocol):
     def load_models(
         self, path: str | pathlib.Path, agents: str | pathlib.Path
     ) -> tuple[dict[str, str], dict[str, str]]: ...
-    def merge_grants(self, path: pathlib.Path, rules: dict[str, list[str]]) -> bytes: ...
+    def merge_grants(
+        self,
+        path: pathlib.Path,
+        rules: Mapping[str, Sequence[str]],
+        previous: Mapping[str, Sequence[str]] | None = None,
+    ) -> bytes: ...
+    def read_grants_manifest(self, path: pathlib.Path) -> dict[str, list[str]]: ...
+    def render_grants_manifest(self, rules: Mapping[str, Sequence[str]]) -> bytes: ...
     def relocate(self, data: bytes, root: str) -> bytes: ...
     def render_agent(
         self,
@@ -134,7 +142,12 @@ class _AntigravityAdapter(Protocol):
         root: str = "~/.gemini/config",
     ) -> bytes: ...
     def render_permissions(
-        self, cfg: dict[str, JsonValue], profile: profile_module.Profile, root: pathlib.Path
+        self,
+        cfg: dict[str, JsonValue],
+        profile: profile_module.Profile,
+        root: pathlib.Path,
+        *,
+        network_lists: Mapping[str, object] | None = None,
     ) -> tuple[dict[str, list[str]], list[tuple[str, str, str | None]]]: ...
     def render_rule(self, src: pathlib.Path, data: bytes) -> bytes: ...
     def render_skill(self, data: bytes) -> bytes: ...
@@ -192,6 +205,7 @@ class _RuleBundle:
     profile: profile_module.Profile
     root: pathlib.Path
     perms: dict[str, list[str]]
+    allowed_domains: frozenset[str]
     rules: dict[str, list[str]]
     dropped: list[tuple[str, str, str | None]]
     reasons: dict[tuple[str, str], str | None]
@@ -362,6 +376,7 @@ def layer_cases(scratch: _Scratch) -> None:
         [
             "config/hooks.json",
             "config/guard-paths.json",
+            "config/harness-grants.json",
             *(f"config/hooks/guard/{f}" for f in package),
             "config/hooks/install-drift.py",
             "antigravity-cli/settings.json",
@@ -576,6 +591,7 @@ def _layer_guard_paths(scratch: _Scratch, base: pathlib.Path, gemini: pathlib.Pa
         f"{gemini}/GEMINI.md",
         f"{gemini}/config/agents/**",
         f"{gemini}/config/config.json",
+        f"{gemini}/config/harness-grants.json",
     ]
     lists = config / "guard-paths.json"
     written = _as_dict_str_list(_json_obj(lists.read_text(), "guard-paths.json")) if lists.is_file() else {}
@@ -718,7 +734,14 @@ def _layer_settings_and_grants(
         f"read_file({config / 'mcp_config.json'})",
         *(
             f"write_file({config / rel})"
-            for rel in ("mcp_config.json", "hooks.json", "hooks", "guard-paths.json")
+            for rel in (
+                "mcp_config.json",
+                "hooks.json",
+                "hooks",
+                "guard-paths.json",
+                "config.json",
+                "harness-grants.json",
+            )
         ),
         f"write_file({gemini / 'antigravity-cli/settings.json'})",
     }
@@ -1261,6 +1284,17 @@ def _find_wrong_rules(bundle: _RuleBundle) -> list[tuple[str, str, object]]:
         for entry in bundle.perms[key]:
             if (key, entry) in bundle.reasons or agy.MCP_TOOL.fullmatch(entry):
                 continue
+            if key == "allow" and (host_match := re.fullmatch(r"WebFetch\(domain:(.*)\)", entry)):
+                host = host_match.group(1)
+                expected_urls = (
+                    (f"read_url({host})", f"execute_url({host})", f"download_url({host})")
+                    if host.lower() in bundle.allowed_domains
+                    else (f"read_url({host})", f"download_url({host})")
+                )
+                got_urls = tuple(next(out, None) for _ in expected_urls)
+                if got_urls != expected_urls:
+                    wrong.append((key, entry, got_urls))
+                continue
             got = next(out, None)
             if not _check_entry_rule(key, entry, got):
                 wrong.append((key, entry, got))
@@ -1285,13 +1319,19 @@ def rule_cases(case: _CaseFn) -> None:
     reasons = {(key, entry): reason for key, entry, reason in dropped}
     h = profile.home
     perms = _perm_lists(cfg["permissions"])
+    allowed_domains = frozenset(
+        d.lower() for d in _as_str_list(_as_dict(_as_dict(cfg["sandbox"])["network"])["allowedDomains"])
+    )
+    # `read_file({h}/.gemini/config/mcp_config.json)` is emitted from the template's Read deny and
+    # deduplicated; the layer and manifest write_file denies follow the template's entries.
     extras = [
-        f"read_file({h}/.gemini/config/mcp_config.json)",
         f"write_file({h}/.gemini/config/hooks.json)",
         f"write_file({h}/.gemini/config/hooks)",
         f"write_file({h}/.gemini/config/guard-paths.json)",
         f"write_file({h}/.gemini/antigravity-cli/settings.json)",
         f"write_file({h}/.gemini/config/mcp_config.json)",
+        f"write_file({h}/.gemini/config/config.json)",
+        f"write_file({h}/.gemini/config/harness-grants.json)",
     ]
     # Each harness-managed MCP tool of the template as `mcp(<server>/<tool>)`.
     kaimon = {
@@ -1314,6 +1354,7 @@ def rule_cases(case: _CaseFn) -> None:
         profile=profile,
         root=root,
         perms=perms,
+        allowed_domains=allowed_domains,
         rules=rules,
         dropped=dropped,
         reasons=reasons,
@@ -1325,16 +1366,48 @@ def rule_cases(case: _CaseFn) -> None:
     wrong = _find_wrong_rules(bundle)
     case(
         lambda: not wrong and rules["allow"] and rules["ask"] and rules["deny"],
-        "each Bash, Read and Edit entry and each allow host is one rule in its list, in order, that "
-        "matches the entry's lines or names its path; after them, mcp_config.json is a read_file deny, the "
-        "files of the layer and mcp_config.json are write_file denies, then each Kaimon tool of the list is "
-        "its mcp(kaimon/<tool>) rule, in the template's order, and in `allow` each command(<word>) of the "
-        f"template's excludedCommands that the list does not hold, and last the worktree hook rule: "
+        "each Bash, Read and Edit entry and each allow/fetch host renders in order (allow hosts get "
+        "read_url/execute_url/download_url, fetch hosts get read_url/download_url only); after them, "
+        "the files of the layer, mcp_config.json, config.json and harness-grants.json are write_file "
+        "denies, then each Kaimon tool, excludedCommands and the worktree hook rule: "
         f"{wrong[:5]}",
+    )
+    allow_set = set(rules["allow"])
+    case(
+        lambda: (
+            {"read_url(arxiv.org)", "execute_url(arxiv.org)", "download_url(arxiv.org)"} <= allow_set
+            and {"read_url(acm.org)", "execute_url(acm.org)", "download_url(acm.org)"} <= allow_set
+            and {"read_url(hal.science)", "download_url(hal.science)"} <= allow_set
+            and "execute_url(hal.science)" not in allow_set
+            and rules["deny"].count(f"read_file({h}/.gemini/config/mcp_config.json)") == 1
+        ),
+        "allow hosts emit read_url/execute_url/download_url, fetch hosts emit read_url/download_url "
+        "without execute_url, and mcp_config.json read_file deny is not duplicated",
+    )
+    explicit_rules, _ = agy.render_permissions(
+        cfg,
+        profile,
+        root,
+        network_lists={
+            "allow": ["arxiv.org", "blocked.example"],
+            "fetch": ["hal.science"],
+            "deny": ["blocked.example"],
+        },
+    )
+    case(
+        lambda: (
+            {"read_url(arxiv.org)", "execute_url(arxiv.org)", "download_url(arxiv.org)"}
+            <= set(explicit_rules["allow"])
+            and {"read_url(hal.science)", "download_url(hal.science)"} <= set(explicit_rules["allow"])
+            and "execute_url(hal.science)" not in explicit_rules["allow"]
+            and not any("blocked.example" in r for r in explicit_rules["allow"])
+        ),
+        "render_permissions honours explicit network_lists for allow, fetch and deny filtering",
     )
     _worktree_rule_cases(case, h)
     _rule_coverage_cases(case, bundle)
     _rule_edge_cases(case, bundle)
+    _managed_grants_unit_cases(case, profile, root)
 
 
 def _worktree_rule_cases(case: _CaseFn, h: str) -> None:
@@ -1507,13 +1580,30 @@ def _rule_edge_cases(case: _CaseFn, bundle: _RuleBundle) -> None:
         }
     }
     rendered = agy.render_permissions(small, profile, root)
+    no_domains_cfg: dict[str, JsonValue] = {
+        "permissions": {"allow": ["WebFetch(domain:y.org)"]},
+        "sandbox": {"network": {}},
+    }
+    no_domains_allow = agy.render_permissions(no_domains_cfg, profile, root)[0]["allow"]
+    case(
+        lambda: {"read_url(y.org)", "execute_url(y.org)", "download_url(y.org)"} <= set(no_domains_allow),
+        f"a sandbox.network without allowedDomains treats allow WebFetch hosts as full allow grants: "
+        f"{no_domains_allow}",
+    )
+    small_extras = [f"read_file({h}/.gemini/config/mcp_config.json)", *extras]
     case(
         lambda: (
             rendered[0]
             == {
-                "deny": ["write_file(/a/b)", *extras, f"read_file({h}/.config/kaimon/auth-token)"],
+                "deny": ["write_file(/a/b)", *small_extras, f"read_file({h}/.config/kaimon/auth-token)"],
                 "ask": ["mcp(kaimon/debug_eval)"],
-                "allow": ["read_url(y.org)", "mcp(kaimon/ex)", worktree],
+                "allow": [
+                    "read_url(y.org)",
+                    "execute_url(y.org)",
+                    "download_url(y.org)",
+                    "mcp(kaimon/ex)",
+                    worktree,
+                ],
             }
             and [e for _, e, _ in rendered[1]]
             == [
@@ -1526,8 +1616,8 @@ def _rule_edge_cases(case: _CaseFn, bundle: _RuleBundle) -> None:
             ]
         ),
         "a WebFetch deny, a relative path, a glob in a path, another server's MCP tool and a Kaimon entry "
-        "that names no tool are dropped; an allow host is a read_url rule, and a Kaimon tool is its mcp rule "
-        f"after the others, in its list: {rendered}",
+        "that names no tool are dropped; an allow host emits read_url/execute_url/download_url, and a "
+        f"Kaimon tool is its mcp rule after the others, in its list: {rendered}",
     )
     allows: dict[str, JsonValue] = {"allow": ["Bash(ps *)", "mcp__kaimon__ex"]}
     sandboxes: list[tuple[dict[str, JsonValue], list[str]]] = [
@@ -1590,6 +1680,138 @@ def _rule_edge_cases(case: _CaseFn, bundle: _RuleBundle) -> None:
     # `git push  *` is a body of one literal part with a trailing ` *`, a form that no template body
     # has: each such body is a prefix body.
     matcher_cases(case, [*lists["bash_deny"], *lists["bash_ask"], "git push  *"])
+
+
+def _managed_grants_unit_cases(case: _CaseFn, profile: profile_module.Profile, root: pathlib.Path) -> None:
+    """Sidecar manifest (`GRANTS_MANIFEST`), pruning in `merge_grants`, preservation of user-added
+    grants, malformed manifest refusals, and `guard_paths` edit-only protection."""
+    agy = _adapter()
+    with tempfile.TemporaryDirectory(prefix="agy-manifest-") as raw:
+        tmp = pathlib.Path(raw)
+        manifest = tmp / "harness-grants.json"
+        case(
+            lambda: (
+                agy.GRANTS_MANIFEST == "config/harness-grants.json"
+                and agy.read_grants_manifest(manifest) == {"allow": [], "deny": [], "ask": []}
+            ),
+            "missing grants manifest returns empty allow/deny/ask lists",
+        )
+        rules = {
+            "allow": ["read_url(arxiv.org)", "execute_url(arxiv.org)", "read_url(arxiv.org)"],
+            "deny": ["write_file(/x)"],
+            "ask": ["command(gh pr merge)"],
+        }
+        manifest.write_bytes(agy.render_grants_manifest(rules))
+        case(
+            lambda: (
+                agy.read_grants_manifest(manifest)
+                == {
+                    "allow": ["read_url(arxiv.org)", "execute_url(arxiv.org)"],
+                    "deny": ["write_file(/x)"],
+                    "ask": ["command(gh pr merge)"],
+                }
+            ),
+            "render_grants_manifest deduplicates and round-trips through read_grants_manifest",
+        )
+        cfg = tmp / "config.json"
+        cfg.write_text(
+            json.dumps(
+                {
+                    "userSettings": {
+                        "globalPermissionGrants": {
+                            "allow": [
+                                "read_url(archive.org)",
+                                "execute_url(127.0.0.1:4173)",
+                                "execute_url(127.0.0.1:4174)",
+                                "read_url(custom.example)",
+                                "read_url(arxiv.org)",
+                            ],
+                            "deny": ["write_file(/old)", "write_file(/user)"],
+                            "ask": ["command(old)", "command(user)"],
+                        }
+                    }
+                }
+            )
+            + "\n"
+        )
+        prev = {
+            "allow": ["read_url(archive.org)", "read_url(arxiv.org)"],
+            "deny": ["write_file(/old)"],
+            "ask": ["command(old)"],
+        }
+        new_rules = {
+            "allow": ["read_url(arxiv.org)", "execute_url(arxiv.org)", "download_url(arxiv.org)"],
+            "deny": ["write_file(/new)"],
+            "ask": ["command(new)"],
+        }
+        out = _as_dict(
+            _as_dict(_json_obj(agy.merge_grants(cfg, new_rules, prev).decode(), "cfg")["userSettings"])[
+                "globalPermissionGrants"
+            ]
+        )
+        allow = _as_str_list(out["allow"])
+        deny = _as_str_list(out["deny"])
+        ask = _as_str_list(out["ask"])
+        case(
+            lambda: (
+                "read_url(archive.org)" not in allow
+                and allow
+                == [
+                    "execute_url(127.0.0.1:4173)",
+                    "execute_url(127.0.0.1:4174)",
+                    "read_url(custom.example)",
+                    "read_url(arxiv.org)",
+                    "execute_url(arxiv.org)",
+                    "download_url(arxiv.org)",
+                ]
+                and deny == ["write_file(/user)", "write_file(/new)"]
+                and ask == ["command(user)", "command(new)"]
+            ),
+            f"merge_grants prunes removed previous managed grants across allow/deny/ask and preserves all "
+            f"user-added grants including local preview ports: {allow}, {deny}, {ask}",
+        )
+        for bad_label, payload in (
+            ("empty", b""),
+            ("JSON array", b"[]\n"),
+            ("invalid JSON", b"{bad\n"),
+            ("non-UTF-8", b"\xff\n"),
+            ("duplicate key", b'{"allow": [], "allow": []}\n'),
+            ("unknown key", b'{"allow": [], "extra": []}\n'),
+            ("non-list allow", b'{"allow": "x"}\n'),
+            ("non-string entry", b'{"allow": [1]}\n'),
+        ):
+            bad_path = tmp / f"bad-{bad_label.replace(' ', '-')}.json"
+            bad_path.write_bytes(payload)
+            try:
+                agy.read_grants_manifest(bad_path)
+                err: str | None = None
+            except HarnessError as e:
+                err = str(e)
+            case(
+                lambda err=err, bad_path=bad_path: err is not None and str(bad_path) in err,
+                f"read_grants_manifest refuses {bad_label} with HarnessError naming the path: {err!r}",
+            )
+        link = tmp / "link.json"
+        link.symlink_to(manifest)
+        try:
+            agy.read_grants_manifest(link)
+            link_err: str | None = None
+        except HarnessError as e:
+            link_err = str(e)
+        case(
+            lambda: link_err is not None and str(link) in link_err,
+            f"read_grants_manifest refuses a symlink: {link_err!r}",
+        )
+        gp = _as_dict_str_list(_json_obj(agy.guard_paths(profile, root), "guard-paths.json"))
+        case(
+            lambda: (
+                f"{root}/config/harness-grants.json" in gp["edit"]
+                and f"{root}/config/harness-grants.json" not in gp["deny"]
+                and f"{root}/config/config.json" in gp["edit"]
+                and f"{root}/config/config.json" not in gp["deny"]
+            ),
+            "guard_paths places config/config.json and config/harness-grants.json in edit only, not deny",
+        )
 
 
 def reference_matcher(body: str, word_break: str) -> Callable[[list[str]], bool]:
@@ -1832,8 +2054,22 @@ def web_deny_cases(scratch: _Scratch) -> None:
     )
     code, output = scratch.run(base, "--apply")
     scratch.case(
+        lambda: code == 0 and not allowed(),
+        f"reinstall prunes the previously harness-managed desktop grant once denied: {code}, "
+        f"{scratch.tail(output)!r}",
+    )
+    # Manually re-add a user-owned desktop grant not in harness-grants.json: reinstall preserves it,
+    # and the URL guard still denies the host via web_deny.
+    doc = _json_obj(app.read_text(), "config.json")
+    user_settings = _as_dict(doc["userSettings"])
+    grants = _as_dict(user_settings["globalPermissionGrants"])
+    _as_str_list(grants["allow"]).append("read_url(previously-allowed.example)")
+    app.write_text(json.dumps(doc, indent=2) + "\n")
+    code, output = scratch.run(base, "--apply")
+    scratch.case(
         lambda: code == 0 and allowed(),
-        f"reinstall preserves the previous desktop grant: {code}, {scratch.tail(output)!r}",
+        f"reinstall preserves a user-added desktop grant while the URL guard still denies it: {code}, "
+        f"{scratch.tail(output)!r}",
     )
     for target, decision in (
         (url, "deny"),

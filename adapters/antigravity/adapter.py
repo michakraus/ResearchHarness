@@ -62,17 +62,22 @@ listed nor touched. The other files:
 
   config/guard-paths.json        the guard's path list (guard_paths): under `deny` that of
                                  settings/guard-paths.json, the actual Kaimon token path,
-                                 MCP_CONFIG and the files of this layer, LAYER; under `edit` and `ask` the template's
-                                 Edit denies and asks, then the same rules for this layer's copies
-                                 of the files that frontends.SHARED_ROOTS names (relocate), and
-                                 under `edit` the global instruction files that Antigravity loads,
-                                 config/GEMINI.md, config/AGENTS.md and ~/.gemini/GEMINI.md, the
-                                 installed agents, config/agents/, and the app's grants,
-                                 config/config.json (APP_CONFIG); the guard applies `edit`
-                                 and `ask` to the tools that write; under `bash_deny` and
-                                 `bash_ask` the bodies of its Bash denies and asks, which the guard
-                                 applies to each segment of a command; under `web_deny` the
-                                 WebFetch deny hosts, checked before desktop URL grants
+                                 MCP_CONFIG and the files of this layer, LAYER (deduplicated);
+                                 under `edit` and `ask` the template's Edit denies and asks, then
+                                 the same rules for this layer's copies of the files that
+                                 frontends.SHARED_ROOTS names (relocate), and under `edit` the
+                                 global instruction files that Antigravity loads, config/GEMINI.md,
+                                 config/AGENTS.md and ~/.gemini/GEMINI.md, the installed agents,
+                                 config/agents/, the app's grants, config/config.json (APP_CONFIG),
+                                 and the managed grants manifest, config/harness-grants.json
+                                 (GRANTS_MANIFEST); the guard applies `edit` and `ask` to the tools
+                                 that write; under `bash_deny` and `bash_ask` the bodies of its
+                                 Bash denies and asks, which the guard applies to each segment of a
+                                 command; under `web_deny` the WebFetch deny hosts, checked before
+                                 desktop URL grants
+  config/harness-grants.json     the sidecar manifest of rules managed by `harness install`
+                                 (render_grants_manifest, read_grants_manifest), so a later install
+                                 prunes removed managed grants while keeping user-added grants
   antigravity-cli/settings.json  the keys `permissions`, `toolPermission` and
                                  `enableTerminalSandbox` of the CLI's settings, set in the file
                                  as it is, every other key kept, after a backup (merge_settings);
@@ -80,9 +85,11 @@ listed nor touched. The other files:
                                  before any write
   config/config.json             the desktop app's settings: each rule added once to its list,
                                  `allow`, `deny` or `ask`, of `userSettings.globalPermissionGrants`,
-                                 after the entries there, every other key and entry kept in its
-                                 place, after a backup (merge_grants); a file that is not a regular
-                                 file or not a JSON object, or a `userSettings`,
+                                 after the entries there, pruning entries present in the previous
+                                 GRANTS_MANIFEST and absent from the new rules while keeping every
+                                 user-added entry, every other key and every other byte in place,
+                                 after a backup (merge_grants); a file that is not a regular file
+                                 or not a JSON object, or a `userSettings`,
                                  `globalPermissionGrants` or list there of the wrong type, exits 2
                                  before any write
 
@@ -103,8 +110,9 @@ template's order:
   Read(p), Edit(p)       read_file(p), write_file(p): a leading `//` as `/`, and a trailing `/**`
                          removed, because a path covers its subtree. A path with any other glob,
                          `**/X` among them, has no form in Antigravity and is dropped
-  WebFetch(domain:X)     read_url(X), for each allow and fetch host of settings/network.toml and
-                         its overlay
+  WebFetch(domain:X)     read_url(X), execute_url(X) and download_url(X) for each allow host, and
+                         only read_url(X) and download_url(X) for each fetch host of
+                         settings/network.toml and its overlay
   mcp__kaimon__<tool>    mcp(kaimon/<tool>), after the other rules of its list; in `deny`, after
                          the denies below
   sandbox.excludedCommands
@@ -123,10 +131,11 @@ template's order:
                          it or below it, is a warning and no rule. One warning names the number
                          of clones covered
 
-MCP_CONFIG is a `read_file` deny after the template's, and LAYER and MCP_CONFIG are `write_file`
-denies after that. Last in `allow`, one `command(regex:…)` rule matches exactly the worktree hook
-line that the guard lifts out of the sandbox (worktree_rule). The app needs one grant per Kaimon
-tool, and no wildcard covers them, so each Kaimon tool of the template is its own rule. Every other entry is dropped, with its reason. A
+MCP_CONFIG is a `read_file` deny after the template's (if not already present), and LAYER,
+MCP_CONFIG, APP_CONFIG and GRANTS_MANIFEST are `write_file` denies after that. Last in `allow`,
+one `command(regex:…)` rule matches exactly the worktree hook line that the guard lifts out of the
+sandbox (worktree_rule). The app needs one grant per Kaimon tool, and no wildcard covers them, so
+each Kaimon tool of the template is its own rule. Every other entry is dropped, with its reason. A
 dropped `Read(**/X)` deny is still in the `deny` list of the guard, and a dropped Edit entry in its
 `edit` or `ask` list. A command with `$(…)` or a backtick matches only a full-line rule in
 Antigravity, so a `deny` does not reach it; the guard applies the Bash denies and asks to each
@@ -142,9 +151,10 @@ import pathlib
 import re
 import shlex
 import types
+from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
-from harness import REPO, HarnessError, frontends, frontmatter, install, ownedjson, units
+from harness import REPO, HarnessError, frontends, frontmatter, install, network, ownedjson, policy, units
 from harness import profile as profile_module
 from harness.githooks import research_root
 from harness.jsonio import JsonValue
@@ -236,6 +246,9 @@ AGENTS = "config/agents/**"
 # The desktop app's settings, whose userSettings.globalPermissionGrants holds its grants, in the
 # lists of LISTS and in the rule form of the CLI.
 APP_CONFIG = "config/config.json"
+# The sidecar manifest of rules that `harness install` manages in APP_CONFIG, so a later install
+# prunes removed managed grants while keeping all user-added grants.
+GRANTS_MANIFEST = "config/harness-grants.json"
 # An MCP tool of a harness-managed server in the settings template, `mcp__<server>__<tool>`.
 MCP_TOOL = re.compile(r"mcp__(kaimon|lean-lsp)__(\w+)")
 
@@ -400,9 +413,10 @@ def guard_paths(
     path of this layer's copy (relocate) of each such path below a root of frontends.SHARED_ROOTS,
     and `edit` then the global instruction files that Antigravity loads: config/GEMINI.md, the
     counterpart of ~/.claude/CLAUDE.md, config/AGENTS.md and ~/.gemini/GEMINI.md, which the install
-    does not write; then the installed agents, AGENTS, and the app's settings, APP_CONFIG, whose
-    grants an agent could widen; under `bash_deny` and `bash_ask` the body of every `Bash` deny and
-    ask of the template; under `web_deny` the rendered WebFetch deny hosts."""
+    does not write; then the installed agents, AGENTS, the app's settings, APP_CONFIG, and the
+    managed grants manifest, GRANTS_MANIFEST, whose grants an agent could widen; under `bash_deny`
+    and `bash_ask` the body of every `Bash` deny and ask of the template; under `web_deny` the
+    rendered WebFetch deny hosts."""
     deny = frontends.json_value(profile_module.render_file(GUARD_PATHS, profile), str(GUARD_PATHS))["deny"]
     token = str(root.parent / KAIMON_TOKEN)
     if token not in deny:
@@ -437,12 +451,14 @@ def guard_paths(
             "GEMINI.md",
             AGENTS,
             APP_CONFIG,
+            GRANTS_MANIFEST,
         )
     ]
+    deny_list = list(dict.fromkeys([*deny, *(str(root / p) for p in (MCP_CONFIG, *LAYER))]))
     return (
         json.dumps(
             {
-                "deny": [*deny, *(str(root / p) for p in (MCP_CONFIG, *LAYER))],
+                "deny": deny_list,
                 "edit": [*edits["deny"], *copies["deny"], *globals_],
                 "ask": [*edits["ask"], *copies["ask"]],
                 "bash_deny": bodies["Bash", "deny"],
@@ -515,64 +531,119 @@ def path_rule(action, body):
     return f"{action}({path})", None
 
 
+def _allowed_domain_set(cfg: Mapping[str, Any]) -> set[str] | None:
+    """Lower-cased `sandbox.network.allowedDomains` from `cfg`, or None when absent."""
+    sandbox_obj = cfg.get("sandbox")
+    if not isinstance(sandbox_obj, Mapping):
+        return None
+    net_obj = cast("Mapping[str, object]", sandbox_obj).get("network")
+    if not isinstance(net_obj, Mapping):
+        return None
+    domains = cast("Mapping[str, object]", net_obj).get("allowedDomains")
+    if not isinstance(domains, list):
+        return None
+    return {d.lower() for d in cast("list[object]", domains) if isinstance(d, str)}
+
+
+def _extra_deny_rules(root: pathlib.Path) -> list[str]:
+    """Read and write deny rules for Antigravity's own control files and Kaimon's token."""
+    return [
+        f"read_file({root / MCP_CONFIG})",
+        *(
+            f"write_file({root / p.removesuffix('/**')})"
+            for p in (*LAYER, MCP_CONFIG, APP_CONFIG, GRANTS_MANIFEST)
+        ),
+        f"read_file({root.parent / KAIMON_TOKEN})",
+    ]
+
+
+def _append_unique(target: list[str], items: Sequence[str]) -> None:
+    """Append each item of `items` not already present in `target`, preserving order."""
+    target.extend(item for item in items if item not in target)
+
+
+def _render_permission_list(
+    key: str,
+    entries: Sequence[str],
+    allowed_domains: set[str] | None,
+    *,
+    use_network_lists: bool,
+) -> tuple[list[str], list[str], list[tuple[str, str, str | None]]]:
+    """Translate one permission list `key` into `(rules, mcp_rules, dropped)`."""
+    rendered: list[str] = []
+    mcp_rules: list[str] = []
+    dropped: list[tuple[str, str, str | None]] = []
+    for entry in entries:
+        if m := MCP_TOOL.fullmatch(entry):
+            mcp_rules.append(f"mcp({m.group(1)}/{m.group(2)})")
+            continue
+        if (m := re.fullmatch(r"WebFetch\(domain:(.*)\)", entry)) and key == "allow":
+            if not use_network_lists:
+                host = m.group(1)
+                execute = allowed_domains is None or host.lower() in allowed_domains
+                _append_unique(rendered, policy.antigravity_url_rules(host, execute=execute))
+            continue
+        rule, reason = _render_one_entry(key, entry)
+        if rule is None:
+            dropped.append((key, entry, reason))
+        elif rule not in rendered:
+            rendered.append(rule)
+    return rendered, mcp_rules, dropped
+
+
 def render_permissions(
-    cfg: dict[str, Any], profile: profile_module.Profile, root: pathlib.Path
+    cfg: dict[str, Any],
+    profile: profile_module.Profile,
+    root: pathlib.Path,
+    *,
+    network_lists: Mapping[str, object] | None = None,
 ) -> tuple[dict[str, list[str]], list[tuple[str, str, str | None]]]:
     """({list: [rule]}, [(list, entry, reason)]) of the `permissions` of `cfg`, the rendered
     settings template: the Antigravity rules in the template's lists and order, MCP_CONFIG as a
-    `read_file` deny and LAYER and MCP_CONFIG as `write_file` denies at their installed paths,
-    plus a read deny for the source token if missing, then each MCP
-    tool of a harness-managed server (MCP_TOOL) as `mcp(<server>/<tool>)` after them, in the
-    template's order, then in `allow` the first word of each command of the template's
+    `read_file` deny and LAYER, MCP_CONFIG, APP_CONFIG and GRANTS_MANIFEST as `write_file` denies
+    at their installed paths (deduplicated), plus a read deny for the source token if missing, then
+    each MCP tool of a harness-managed server (MCP_TOOL) as `mcp(<server>/<tool>)` after them, in
+    the template's order, then in `allow` the first word of each command of the template's
     `sandbox.excludedCommands` as `command(<word>)`, each rule once, and last the worktree hook
-    line (`worktree_rule`); and each entry that has no rule, with its reason. The app needs one
-    grant per MCP tool, and no wildcard covers them. Claude Code runs the commands of
-    `excludedCommands` outside its sandbox, and these rules let Antigravity run them with no
-    prompt; the guard applies the template's Bash denies and asks to each of them before
-    Antigravity's rules. Claude Code runs the worktree hook as its `WorktreeCreate` hook, with no
-    prompt; the guard lifts the hook line, and its rule lets Antigravity run it with no prompt
-    too."""
-    rules: dict[str, list[str]] = {key: [] for key in LISTS}
+    line (`worktree_rule`); and each entry that has no rule, with its reason. Every kept `allow`
+    host emits `read_url`, `execute_url` and `download_url`, while every kept `fetch` host emits
+    only `read_url` and `download_url`."""
+    rules: dict[str, list[str]] = {}
     dropped: list[tuple[str, str, str | None]] = []
-    kaimon: dict[str, list[str]] = {key: [] for key in LISTS}
+    kaimon: dict[str, list[str]] = {}
+    allowed_domains = None if network_lists is not None else _allowed_domain_set(cfg)
     for key in LISTS:
-        for entry in cfg["permissions"].get(key, []):
-            rule, reason = None, None
-            if m := MCP_TOOL.fullmatch(entry):
-                kaimon[key].append(f"mcp({m.group(1)}/{m.group(2)})")
-                continue
-            if m := re.fullmatch(r"Bash\((.*)\)", entry, re.S):
-                rule = command_rule(m.group(1), key == "allow")
-            elif m := re.fullmatch(r"(Read|Edit)\((.*)\)", entry, re.S):
-                rule, reason = path_rule({"Read": "read_file", "Edit": "write_file"}[m.group(1)], m.group(2))
-            elif (m := re.fullmatch(r"WebFetch\(domain:(.*)\)", entry)) and key == "allow":
-                rule = f"read_url({m.group(1)})"
-            elif key == "deny" and m:
-                reason = "the PreToolUse guard enforces the WebFetch deny with network policy matching"
-            else:
-                reason = (
-                    "no Antigravity rule renders it: the rules come from the Bash, Read and Edit entries, "
-                    "the allow hosts and the harness-managed MCP tools"
-                )
-            if rule is None:
-                dropped.append((key, entry, reason))
-            else:
-                rules[key].append(rule)
-    rules["deny"] += [
-        f"read_file({root / MCP_CONFIG})",
-        *(f"write_file({root / p.removesuffix('/**')})" for p in (*LAYER, MCP_CONFIG)),
-    ]
-    token = f"read_file({root.parent / KAIMON_TOKEN})"
-    if token not in rules["deny"]:
-        rules["deny"].append(token)
+        entries = cast("Sequence[str]", cfg["permissions"].get(key, ()))
+        rendered, mcp_rules, list_dropped = _render_permission_list(
+            key, entries, allowed_domains, use_network_lists=network_lists is not None
+        )
+        rules[key] = rendered
+        kaimon[key] = mcp_rules
+        dropped.extend(list_dropped)
+    if network_lists is not None:
+        _append_unique(rules["allow"], policy.antigravity_network_grants(network_lists))
+    _append_unique(rules["deny"], _extra_deny_rules(root))
     for key in LISTS:
         rules[key] += kaimon[key]
-    for command in cfg.get("sandbox", {}).get("excludedCommands", []):
-        rule = f"command({command.split()[0]})"
-        if rule not in rules["allow"]:
-            rules["allow"].append(rule)
+    excluded = [f"command({cmd.split()[0]})" for cmd in cfg.get("sandbox", {}).get("excludedCommands", [])]
+    _append_unique(rules["allow"], excluded)
     rules["allow"].append(worktree_rule(render("{home}", profile)))
     return rules, dropped
+
+
+def _render_one_entry(key: str, entry: str) -> tuple[str | None, str | None]:
+    """Translate one non-MCP, non-allow-WebFetch template entry into `(rule, reason)`."""
+    if m := re.fullmatch(r"Bash\((.*)\)", entry, re.S):
+        return command_rule(m.group(1), key == "allow"), None
+    if m := re.fullmatch(r"(Read|Edit)\((.*)\)", entry, re.S):
+        return path_rule({"Read": "read_file", "Edit": "write_file"}[m.group(1)], m.group(2))
+    if key == "deny" and re.fullmatch(r"WebFetch\(domain:(.*)\)", entry):
+        return None, "the PreToolUse guard enforces the WebFetch deny with network policy matching"
+    return (
+        None,
+        "no Antigravity rule renders it: the rules come from the Bash, Read and Edit entries, "
+        "the allow hosts and the harness-managed MCP tools",
+    )
 
 
 def deny_write(entries, home, root, found, taken=()):
@@ -664,25 +735,58 @@ def merge_settings(path, rules):
     return ownedjson.merged(content or "", change, where=str(file)).encode()
 
 
-def merge_grants(path, rules):
+def read_grants_manifest(path: pathlib.Path) -> dict[str, list[str]]:
+    """Read the harness-managed rules recorded in `path` (`GRANTS_MANIFEST`), returning empty
+    `allow`/`deny`/`ask` lists when the file is missing. Exits 2 before anything is written on a
+    file that is not a regular file, cannot be read, is not UTF-8, is not a JSON object that
+    `jsonio` reads, holds an unknown key, or has a non-string-list value for `allow`, `deny` or
+    `ask`."""
+    refused = (
+        "; the install reads its managed grants manifest from a regular JSON file there, and writes nothing"
+    )
+    content = frontends.read_regular(path, refused)
+    if content is None:
+        return {"allow": [], "deny": [], "ask": []}
+    data = frontends.json_object(path, content)
+    if unknown := [k for k in data if k not in ("allow", "deny", "ask")]:
+        raise HarnessError(f"{path}: unknown key {unknown[0]!r}{refused}")
+    out: dict[str, list[str]] = {}
+    for key in ("allow", "deny", "ask"):
+        raw = data.get(key, [])
+        if not isinstance(raw, list) or not all(isinstance(item, str) for item in cast("list[object]", raw)):
+            raise HarnessError(f"{path}: its {key} is not a JSON list of strings{refused}")
+        out[key] = list(cast("list[str]", raw))
+    return out
+
+
+def render_grants_manifest(rules: Mapping[str, Sequence[str]]) -> bytes:
+    """Render `GRANTS_MANIFEST` JSON bytes recording the harness-managed `rules`."""
+    payload = {key: list(dict.fromkeys(rules[key])) for key in ("allow", "deny", "ask")}
+    return (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def merge_grants(
+    path: pathlib.Path,
+    rules: Mapping[str, Sequence[str]],
+    previous: Mapping[str, Sequence[str]] | None = None,
+) -> bytes:
     """The bytes of the app's settings at `path` with each rule of `rules` added once to its list,
     `allow`, `deny` or `ask`, of `userSettings.globalPermissionGrants`, after the entries that the
-    list holds: every other key, every entry and every other byte of the file stays
+    list holds, and any rule present in `previous` and absent from `rules` pruned. Every user-added
+    entry (absent from `previous`), every other key and every other byte of the file stays
     (`ownedjson.merged`), and a missing key is created. A missing file holds no key. Exits 2,
     before anything is written, on a file that is not a regular file, cannot be read, is not UTF-8,
     is not a JSON object that `jsonio` reads (`frontends.json_object`: a key twice in one object is
     refused), or has a `userSettings` or a `globalPermissionGrants` that is not an object or one of
-    the three lists that is not a list. The install removes no entry, so a rule that it wrote once
-    stays."""
+    the three lists that is not a list."""
     refused = (
         "; the install adds its rules to userSettings.globalPermissionGrants of a JSON object in a regular "
         "file there, and writes nothing"
     )
-    file = cast("pathlib.Path", path)
-    content = frontends.read_regular(file, refused)
+    content = frontends.read_regular(path, refused)
     settings: dict[str, Any] = {}
     if content is not None:
-        settings = frontends.json_object(file, content)
+        settings = frontends.json_object(path, content)
     node = cast("object", settings)
     where: list[str] = []
     for key in ("userSettings", "globalPermissionGrants"):
@@ -692,7 +796,6 @@ def merge_grants(path, rules):
     for key in ("allow", "deny", "ask"):
         if not isinstance(cast("dict[str, Any]", node).get(key, []), list):
             raise HarnessError(f"{path}: its {'.'.join(where)}.{key} is not a JSON list{refused}")
-    wanted = cast("dict[str, list[str]]", rules)
 
     def change(merged: dict[str, JsonValue]) -> dict[str, JsonValue]:
         grants = merged
@@ -700,12 +803,17 @@ def merge_grants(path, rules):
             grants = cast("dict[str, JsonValue]", grants.setdefault(key, {}))
         for key in ("allow", "deny", "ask"):
             entries = cast("list[JsonValue]", grants.setdefault(key, []))
-            for rule in wanted[key]:
+            if previous is not None:
+                wanted_set = set(rules[key])
+                stale = {r for r in previous.get(key, ()) if r not in wanted_set}
+                if stale and any(e in stale for e in entries):
+                    entries[:] = [e for e in entries if e not in stale]
+            for rule in rules[key]:
                 if rule not in entries:
                     entries.append(rule)
         return merged
 
-    return ownedjson.merged(content or "", change, where=str(file)).encode()
+    return ownedjson.merged(content or "", change, where=str(path)).encode()
 
 
 def load_models(
@@ -892,8 +1000,9 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
         )
     tiers, overrides = load_models(ctx.models, ctx.agents)
     claude = frontends.adapter("claude")
-    cfg = claude.settings_template(ctx.profile, profile_module.network_path(ctx.args.profile))
-    rules, _ = render_permissions(cfg, ctx.profile, root)
+    overlay = profile_module.network_path(ctx.args.profile)
+    cfg = claude.settings_template(ctx.profile, overlay)
+    rules, _ = render_permissions(cfg, ctx.profile, root, network_lists=network.merged(overlay))
     web_deny = tuple(
         m.group(1)
         for entry in cfg["permissions"].get("deny", [])
@@ -963,6 +1072,8 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
     if mcp is not None:
         files.append((MCP_CONFIG, mcp, 0o600))
     settings, app = root / "antigravity-cli" / "settings.json", root / APP_CONFIG
+    previous = read_grants_manifest(root / GRANTS_MANIFEST)
+    files.append((GRANTS_MANIFEST, render_grants_manifest(rules), None))
     # The CLI's and the app's settings hold the user's own keys, so a replaced file is backed up first.
     return frontends.Plan(
         files=[
@@ -974,7 +1085,7 @@ def plan(ctx: types.SimpleNamespace | argparse.Namespace):
                 "antigravity/antigravity-cli/settings.json",
                 True,
             ),
-            (app, merge_grants(app, rules), None, "antigravity/config/config.json", True),
+            (app, merge_grants(app, rules, previous), None, "antigravity/config/config.json", True),
         ],
         extra=extras(root, files),
         warnings=warnings,

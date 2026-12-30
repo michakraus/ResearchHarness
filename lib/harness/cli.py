@@ -41,6 +41,7 @@ MODULE_NAMES: tuple[str, ...] = (
     "jobsandbox",
     "testrun",
     "sandbox",
+    "policy",
     "forge",
     "worktree",
 )

@@ -160,7 +160,8 @@ through Kaimon's `ex` under [Kaimon's profile](#the-daemon-profiles), which allo
 connection but to the loopback address and to Kaimon's own sockets. The files of Claude Code and
 Antigravity deny reads of the token: each keeps Kaimon's bearer in its own configuration,
 `~/.claude.json` and `~/.gemini/config/mcp_config.json`, which the frontend and its commands
-can read. On macOS OpenCode and oh-my-pi also read the key file of each `{file:PATH}` key of
+can read (`~/.gemini/config/mcp_config.json` is write-denied in `agentbox agy`). On macOS OpenCode
+and oh-my-pi also read the key file of each `{file:PATH}` key of
 their providers in `providers.toml`, and a command that either frontend runs can read it too; on
 Linux neither reads a key file ([The policy file](../components/sandbox.md#the-policy-file)).
 

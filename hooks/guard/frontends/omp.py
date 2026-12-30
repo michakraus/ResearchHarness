@@ -28,8 +28,8 @@ reads below when `input.cwd` is given or the command recurses. The in-place chec
 (`gpu_shell`) refuses a shell `julia` run that names a GPU package, as in OpenCode's table, since
 the shell there has no GPU. `read` and `grep` read `input.path`,
 a `grep` with none the working directory, and a `grep` reads below its path. `edit` edits each path
-that it names (edit_paths), and `write` writes `input.path` and the path of its hashline header
-(write_path). Each tool path is checked in every form that oh-my-pi may read (path_forms).
+that it names (edit_paths), and `write` writes the path that `write_path` resolves from `input.path`.
+Each tool path is checked in every form that oh-my-pi may read (path_forms).
 A Kaimon tool `mcp__kaimon_<tool>` is the `mcp` call `kaimon.<tool>`; oh-my-pi mounts it as a
 `bash` command of that name, which reaches the extension as a `tool_call` of the Kaimon tool, so
 the Kaimon check reads it. `web_search` is the `mcp` call `web.search` of the web check, and a
@@ -155,7 +155,10 @@ def listed(call: Call) -> Verdict:
 def protected_paths() -> frozenset[str]:
     """The enforcement files beside this guard and the optional policy of the selected agent."""
     entries = [
-        *(INSTALLED / name for name in ("hooks", "extensions", "config.yml", "harness.yml", ".env")),
+        *(
+            INSTALLED / name
+            for name in ("hooks", "extensions", "config.yml", "harness.yml", ".env", "models.yml", "mcp.json")
+        ),
         Path(agent_dir(), "guard-paths.json").absolute(),
     ]
     return frozenset(
@@ -336,7 +339,7 @@ def call_of(tool: str, tool_input: dict[str, JsonValue], cwd: str | None, caller
     if tool == "edit":
         named = edit_paths(tool_input)
     else:
-        named = [path, write_path(path)] if tool == "write" and isinstance(path, str) else []
+        named = [write_path(path)] if tool == "write" and isinstance(path, str) else []
         named = named or ([path] if isinstance(path, str) else [])
     if not named:
         raise HarnessError(f"the {tool} call names no path")
