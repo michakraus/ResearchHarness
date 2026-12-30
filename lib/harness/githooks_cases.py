@@ -1,5 +1,5 @@
 """The cases of the dependents workflow and of `harness workflows`, on fixture research roots below
-a temporary directory. No subcommand of its own; `githooks.selftest` runs them.
+a temporary directory. No subcommand of its own; `tests/harness/githooks.py` runs them.
 
 - `harness dependents`: on a root whose base has a dependent through `[deps]` with an origin that
   ends in `.git` and one with an origin that does not, beside a package with the base only in
