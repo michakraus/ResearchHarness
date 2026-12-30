@@ -1,4 +1,5 @@
-"""Refuse a recursive `rm` outside the scratch zones; ask for a `git rm` or `git merge` outside a worktree.
+"""Refuse a recursive `rm` outside the scratch zones; ask for a `git rm` outside a worktree or a
+`git merge` outside a worktree and off a non-default own-organisation branch.
 
 The check follows the working directory through each `cd` of the command and resolves every
 operand. A `cd` that can fail, and one that one shell runs as its own and another in a child,
@@ -24,9 +25,12 @@ asks (TOO_MANY_BODIES).
     Globs whose destinations cannot be established ask.
   * **`git rm`**: pass when git's directory lies in a worktree and no `-f`/`--force` is given;
     otherwise ask.
-  * **`git merge`**: pass when git's directory lies in a worktree. Elsewhere, or aimed at another
-    repository by `--git-dir` or `--work-tree`, ask, except for a `--ff-only` or `--no-edit` merge
-    with none of `--no-ff`, `--squash`, `--no-commit` and `-m`. `--abort` is left to its `ask` rule.
+  * **`git merge`**: pass when git's directory lies in a worktree or on a non-default branch of an
+    own-organisation checkout with a readable `refs/remotes/origin/HEAD` (`known_defaults`). When
+    `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the environment, always ask
+    (after checking for a missing `cwd` on a relative merge). Elsewhere, or aimed at another
+    repository by `--git-dir` or `--work-tree`, ask, except for `--abort` alone or a merge whose
+    every option before `--` is in `SAFE_MERGE_FLAGS` and includes `--ff-only` or `--no-edit`.
 
 Git's directory is the working directory, moved by each `-C <dir>` of the command as a `cd` moves
 it (`git_directory`), so `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`.
@@ -40,14 +44,19 @@ unread at the script depth limit. An operand or a `git rm` or
 """
 
 import functools
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
+from .gh_api_writes import own_organisations
 from .paths import Place, place
 from .path_list import READ_ONLY, SUBSTITUTION, inner_texts, substitution_bodies
 from .shell import (
     DEPTH,
+    Quoted,
     Simple,
     Tokens,
     builtin_commands,
@@ -88,6 +97,33 @@ BODY_COST = 256
 TAKES_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"})
 # Global options that point `git` at another repository than that of git's directory.
 ELSEWHERE = frozenset({"--git-dir", "--work-tree"})
+ENV_REPO_SELECTORS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
+INHERITED_SELECTOR = (
+    "Inherited `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` prevents verifying the target repository."
+)
+GIT_TIMEOUT = 5
+GITHUB_ORIGIN = re.compile(
+    r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
+    r"([A-Za-z0-9-]+)/[A-Za-z0-9._-]+?(?:\.git)?/?$"
+)
+DEFAULT_BRANCHES = frozenset({"main", "master"})
+SAFE_MERGE_FLAGS = frozenset(
+    {
+        "--ff-only",
+        "--no-edit",
+        "-q",
+        "--quiet",
+        "-v",
+        "--verbose",
+        "--stat",
+        "--no-stat",
+        "--summary",
+        "--progress",
+        "--no-progress",
+        "--log",
+        "--no-log",
+    }
+)
 
 MESSAGE = """Refused: {segment}
 
@@ -251,13 +287,23 @@ def git_subcommand(words: list[str]) -> tuple[str | None, list[str], bool, list[
     return words[index], words[index + 1 :], elsewhere, directories
 
 
+def quoted_tilde(value: str) -> bool:
+    """True when a leading `~` or its `/` is quoted, so the shell passes a literal `~`."""
+    if not value.startswith("~") or not isinstance(value, Quoted):
+        return False
+    slash = value.find("/")
+    return value.quote_at <= (len(value) if slash < 0 else slash)
+
+
 def git_directory(cwd: Cwd, directories: list[str]) -> Cwd:
     """The directory where `git` runs from `cwd` after its `-C` options `directories`, each read
-    from the one before, as git reads them: None when one cannot be known, an empty one, a variable
-    other than `$HOME` or a glob."""
+    from the one before, as git reads them: None when one cannot be known, an empty one, a quoted
+    tilde, a variable other than `$HOME` or a glob."""
     for word in directories:
+        if not word or quoted_tilde(word):
+            return None
         path = expand(word)
-        if not word or path is None or GLOB & set(path):
+        if path is None or GLOB & set(path):
             return None
         if PurePosixPath(path).is_absolute():
             cwd = place(path, "real")
@@ -281,19 +327,116 @@ def git_rm_forced(arguments: list[str]) -> bool:
     )
 
 
+def plain_merge(arguments: list[str]) -> bool:
+    """True when `arguments` is `--abort` alone, or every option token before `--` is in
+    `SAFE_MERGE_FLAGS` and at least one of `--ff-only` or `--no-edit` is present."""
+    if arguments == ["--abort"]:
+        return True
+    flags = [word for word in options(arguments) if word.startswith("-")]
+    return all(word in SAFE_MERGE_FLAGS for word in flags) and ("--ff-only" in flags or "--no-edit" in flags)
+
+
 def git_merge_asks(arguments: list[str]) -> bool:
-    """True when a `git merge` outside a worktree asks: anything but a plain `--ff-only` or
-    `--no-edit` merge."""
-    words = options(arguments)
-    if "--abort" in words:
+    """True when a `git merge` outside a worktree and off a non-default own branch asks."""
+    return not plain_merge(arguments)
+
+
+def git_read(directory: str, *arguments: str) -> str | None:
+    """The stdout of `git -C <directory> <arguments>`, or None when git fails or times out."""
+    executable = shutil.which("git")
+    if executable is None:
+        return None
+    try:
+        result = subprocess.run(
+            [executable, "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", directory, *arguments],
+            capture_output=True,
+            timeout=GIT_TIMEOUT,
+            check=False,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return None
+    return os.fsdecode(result.stdout) if result.returncode == 0 else None
+
+
+def has_git_selector() -> bool:
+    """True when an inherited environment variable can redirect `git` to another repository."""
+    return any(name in os.environ for name in ENV_REPO_SELECTORS)
+
+
+def own_origin(directory: str) -> bool:
+    """True when `origin` has push URLs and each is a GitHub repository of an own organisation."""
+    urls = git_read(directory, "remote", "get-url", "--push", "--all", "origin")
+    if not urls or not urls.split():
         return False
-    named = any(
-        word in ("--no-ff", "--squash", "--no-commit")
-        or word.startswith("--message")
-        or (word.startswith("-m") and not word.startswith("--"))
-        for word in words
-    )
-    return named or not any(word in ("--ff-only", "--no-edit") for word in words)
+    owners = [GITHUB_ORIGIN.match(url) for url in urls.split()]
+    return all(found is not None and found.group(1).lower() in own_organisations() for found in owners)
+
+
+def current_branch(directory: str) -> str | None:
+    """The current branch name of `directory`, or None on detached HEAD or git failure."""
+    found = git_read(directory, "symbolic-ref", "--quiet", "HEAD")
+    if found is None:
+        return None
+    ref = found.strip()
+    if not ref.startswith("refs/heads/"):
+        return None
+    return ref.removeprefix("refs/heads/") or None
+
+
+def known_defaults(directory: str) -> frozenset[str] | None:
+    """`main`, `master` and the branch that `refs/remotes/origin/HEAD` of `directory` names, or
+    None when `origin/HEAD` cannot be read."""
+    found = git_read(directory, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+    if found is None:
+        return None
+    ref = found.strip()
+    if not ref.startswith("refs/remotes/origin/"):
+        return None
+    branch = ref.removeprefix("refs/remotes/origin/")
+    return DEFAULT_BRANCHES | {branch} if branch else None
+
+
+def defaults_of(cwd: str | None) -> frozenset[str]:
+    """`main`, `master` and the branch that `refs/remotes/origin/HEAD` of `cwd` names."""
+    return DEFAULT_BRANCHES if cwd is None else (known_defaults(cwd) or DEFAULT_BRANCHES)
+
+
+def own_non_default_branch(directory: str) -> bool:
+    """True when `directory` has an own-organisation GitHub `origin`, a readable `origin/HEAD`,
+    and a known current branch outside `main`, `master`, and `origin/HEAD`."""
+    if not own_origin(directory):
+        return False
+    branch = current_branch(directory)
+    defaults = known_defaults(directory)
+    return branch is not None and defaults is not None and branch not in defaults
+
+
+def git_verdict(words: list[str], cwds: list[Cwd], cache: dict[str, bool]) -> Verdict | None:
+    """The `ask` verdict for `git rm` or `git merge`, or None when permitted."""
+    subcommand, arguments, elsewhere, directories = git_subcommand(words)
+    if subcommand not in ("rm", "merge"):
+        return None
+    targets = [git_directory(here, directories) for here in cwds]
+    local = not elsewhere and all(in_worktree(target) for target in targets)
+    if subcommand == "rm" and (not local or git_rm_forced(arguments)):
+        return Verdict("ask", "`git rm` outside a worktree, with --force, or aimed at another repository.")
+    if subcommand == "merge" and has_git_selector():
+        return Verdict("ask", INHERITED_SELECTOR)
+    if subcommand == "merge" and not local and git_merge_asks(arguments):
+
+        def allowed_target(target: Cwd) -> bool:
+            if not isinstance(target, Place):
+                return False
+            if in_worktree(target):
+                return True
+            key = target.text()
+            if key not in cache:
+                cache[key] = own_non_default_branch(key)
+            return cache[key]
+
+        if elsewhere or not all(allowed_target(target) for target in targets):
+            return Verdict("ask", "`git merge` outside a worktree, or aimed at another repository.")
+    return None
 
 
 def in_worktree(cwd: Cwd) -> bool:
@@ -498,7 +641,7 @@ def loop_boundaries(simples: list[Simple]) -> set[int]:
     return boundaries
 
 
-def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
+def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None, cache: dict[str, bool]) -> Verdict:
     """The verdict on one reading of the command, with each directory where a part of it can run
     added to `reached` (note): each simple command from its command word on (`shell.commands`), so
     also an `rm` behind `sudo`, `env` or `then`, or spelled `RM`. A `cd` moves the directory as
@@ -550,18 +693,7 @@ def decide(tokens: Tokens, cwd: Cwd, reached: list[Cwd] | None) -> Verdict:
             found = Verdict("ask", TOO_MANY.format(segment=" ".join(words))) if extra > EXTRA else found
             unknown = unknown or found
         elif head == "git":
-            subcommand, arguments, elsewhere, directories = git_subcommand(words)
-            if subcommand not in ("rm", "merge"):
-                continue
-            local = not elsewhere and all(in_worktree(git_directory(here, directories)) for here in cwds)
-            if subcommand == "rm" and (not local or git_rm_forced(arguments)):
-                unknown = unknown or Verdict(
-                    "ask", "`git rm` outside a worktree, with --force, or aimed at another repository."
-                )
-            if subcommand == "merge" and not local and git_merge_asks(arguments):
-                unknown = unknown or Verdict(
-                    "ask", "`git merge` outside a worktree, or aimed at another repository."
-                )
+            unknown = unknown or git_verdict(words, cwds, cache)
     note(reached, cwds)
     return unknown or PASS
 
@@ -593,7 +725,7 @@ def bodies_of(command: str, depth: int, budget: list[int]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verdict:
+def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int], cache: dict[str, bool]) -> Verdict:
     """The verdict on `command` run in each directory of `cwds`: each of its readings (decide), and
     the body of each command substitution that the shell runs, also one inside double quotes, in
     a heredoc whose delimiter holds no quote or in a script (bodies_of), read the same way
@@ -613,7 +745,7 @@ def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verd
     bodies = [body for body in bodies_of(command, DEPTH, budget) if mentions(body)] if depth > 0 else []
     over = budget[0] < 0
     reached: list[Cwd] | None = list(cwds) if bodies and not over else None
-    verdicts = [decide(tokens, cwd, reached) for tokens in read.tokens for cwd in cwds]
+    verdicts = [decide(tokens, cwd, reached, cache) for tokens in read.tokens for cwd in cwds]
     if cut is None:
         verdicts.append(Verdict("ask", UNREADABLE))
     verdicts.append(limit)
@@ -626,14 +758,15 @@ def judged(command: str, cwds: list[Cwd], depth: int, budget: list[int]) -> Verd
             if budget[0] < 0:
                 verdicts.append(Verdict("ask", TOO_MANY_BODIES))
                 break
-            verdicts.append(judged(body, places, depth - 1, budget))
+            verdicts.append(judged(body, places, depth - 1, budget, cache))
     return strongest(verdicts)
 
 
 def check(call: Call) -> Verdict:
-    """Deny a recursive `rm` outside the zones; ask for a `git rm` or `git merge` outside a worktree."""
+    """Deny a recursive `rm` outside the zones; ask for a `git rm` outside a worktree or a
+    `git merge` outside a worktree and off a non-default own-organisation branch."""
     cwd: Cwd = MISSING if call.cwd is None else place(call.cwd, "real")
     try:
-        return judged(call.command, [cwd], DEPTH, [BODY_BYTES])
+        return judged(call.command, [cwd], DEPTH, [BODY_BYTES], {})
     except NeedsCwdError:
         return needs_cwd("rm", call.command)

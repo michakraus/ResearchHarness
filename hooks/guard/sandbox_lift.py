@@ -67,8 +67,10 @@ GIT_GLOBAL = frozenset({"-P", "--no-pager", "--no-optional-locks", "--no-replace
 GIT_TRANSPORT = frozenset({"archive", "fetch", "ls-remote", "pull", "push"})
 GIT_COUNT_SHORT = frozenset({"log", "rev-list"})
 GIT_CONTEXT_SHORT = frozenset({"diff", "log", "show"})
+GIT_STRIP_SHORT = frozenset({"apply"})
 COUNT_FLAG = re.compile(r"-[0-9]+")
 CONTEXT_FLAG = re.compile(r"-U[0-9]+")
+STRIP_FLAG = re.compile(r"-[pC][0-9]+")
 GIT_CONFIG_FLAGS = frozenset(
     {
         "--get",
@@ -89,6 +91,12 @@ GIT_CONFIG_VALUE = frozenset({"--type", "--default"})
 GIT_STASH_LIST_FLAGS = frozenset({"--oneline", "--stat", "--name-only", "--name-status"})
 GIT_FLAGS = {
     "add": "-n --dry-run -u --update -v --verbose -f --force -N --intent-to-add --renormalize",
+    "apply": (
+        "--stat --numstat --summary --check --intent-to-add --no-3way "
+        "-R --reverse --allow-empty --reject -z --cached --ignore-space-change --ignore-whitespace "
+        "--inaccurate-eof -v --verbose -q --quiet --recount --unidiff-zero --no-add "
+        "--allow-binary-replacement --binary"
+    ),
     "archive": "-l --list -v --verbose",
     "branch": (
         "-a --all -r --remotes -v -vv --verbose --list --show-current "
@@ -206,6 +214,7 @@ GIT_FLAGS = {
 }
 # Options that take a separate value, and options that accept a value via '='.
 GIT_VALUE = {
+    "apply": "-p -C --whitespace --include --exclude",
     "archive": "--format --prefix",
     "branch": "--points-at --sort --format -u --set-upstream-to",
     "checkout": "-b -B",
@@ -242,6 +251,7 @@ GIT_VALUE = {
     "worktree": "-b -B --reason --expire",
 }
 GIT_ATTACHED = {
+    "apply": "--whitespace --include --exclude",
     "archive": "--format --prefix",
     "branch": "--points-at --sort --format --set-upstream-to",
     "cat-file": "--batch --batch-check",
@@ -374,6 +384,8 @@ def git_options_allowed(subcommand: str, words: Iterator[str]) -> bool:
         if subcommand in GIT_COUNT_SHORT and COUNT_FLAG.fullmatch(argument) is not None:
             continue
         if subcommand in GIT_CONTEXT_SHORT and CONTEXT_FLAG.fullmatch(argument) is not None:
+            continue
+        if subcommand in GIT_STRIP_SHORT and STRIP_FLAG.fullmatch(argument) is not None:
             continue
         option, equals, _ = argument.partition("=")
         if equals and option in attached:
