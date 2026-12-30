@@ -1238,11 +1238,12 @@ the timeout (`dispatch`).
 The subcommand `harness test`. `parts` gives the table of the parts, by name: each module and
 adapter with a `selftest` (inline or in `tests/harness/<name>.py` and
 `tests/adapters/<name>.py`), each guard test module in `tests/guard/test_<name>.py` as
-`guard:<name>`, the groups of `tests/harness/doctor.py` (its `GROUPS`) and of `hooks/probe.py` (`PROBE_GROUPS`,
-which a case checks against the probe's `GROUPS`), and the sweep. A part runs in a child process:
-a probe group as `hooks/probe.py <group>`, every other part as `harness test --part <name>`, an
-option that `--help` does not show and that resolves a single part without importing unrelated
-modules. The child prints one line per case and, last, `<n> cases, <w> wrong`.
+`guard:<name>`, the groups of `tests/harness/doctor.py` (its `GROUPS`) and of `hooks/probe.py`
+(`PROBE_GROUPS`, which a case checks against the probe's `GROUPS`), and the sweep. A part runs in a
+child process: a probe group as `hooks/probe.py <group>`, every other part as
+`harness test --part <name>`, an option that `--help` does not show and that resolves a single part
+without importing unrelated modules. The child prints one line per case and, last,
+`<n> cases, <w> wrong`.
 
 `run_parts` runs the parts in a pool of `--jobs` threads, each of which waits on one child, and
 `report` prints each part's output whole, in the order of the part names. A child that prints no
