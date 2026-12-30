@@ -26,7 +26,9 @@
 # and writes <out-dir>/gate.md. `--quick` runs the first four steps only, and takes no `--named`.
 # The .jl files of the range are those that it adds or changes, a renamed file under its new path.
 # The units of a named list are the mirrors of the test convention:
-# `<path>.jl` for each `src/<path>.jl` that a mutant edits, where `test/<path>.jl` exists. A file
+# `<path>.jl`, any split sibling `<dir>/<stem>_*.jl` whose own `src/` file does not exist, and any
+# `verification/<stem>.jl` or `verification/<stem>_*.jl` for each `src/<path>.jl` that a mutant
+# edits, among the test files registered in `runtests.jl`. A file
 # with no mirror gets the test files, of any group, that name a function whose method a mutant
 # there changes; where none does, those that name a function of the package that calls one; where
 # none does, those that name a name that it alone defines; where none does, those that
@@ -310,9 +312,39 @@ function calling_names(texts, names)
 end
 
 """
+The registered test files of `entries` (under `test`) that mirror `f` (`src/<stem>.jl`): the exact
+mirror `<stem>.jl`, any split sibling `<dir>/<stem>_*.jl` that does not mirror another file of
+`src/`, and any verification mirror `verification/<stem>.jl` or `verification/<stem>_*.jl`.
+"""
+function mirror_units(pkg, entries, test, f)
+    m = match(r"^src/(.+)\.jl$", f)
+    m === nothing && return String[]
+    stem = String(m[1])
+    dir = dirname(stem)
+    base = basename(stem)
+    exact = stem * ".jl"
+    prefix = stem * "_"
+    vexact = "verification/" * base * ".jl"
+    vprefix = base * "_"
+    out = String[]
+    for e in entries
+        r = relpath(e.path, test)
+        if r == exact ||
+           (dirname(r) == dir && startswith(r, prefix) && !isfile(joinpath(pkg, "src", r))) ||
+           r == vexact ||
+           (dirname(r) == "verification" && startswith(basename(r), vprefix))
+            push!(out, r)
+        end
+    end
+    return out
+end
+
+"""
 The units of the named list `list` in `pkg`, and the step's detail about them. With `override`, the
-units of `--units`. Else, for each file that a mutant edits, its mirror: `<path>.jl` for
-`src/<path>.jl` where `test/<path>.jl` exists. A file with no mirror gets the test files that
+units of `--units`. Else, for each file that a mutant edits, its mirrors (`mirror_units`):
+`<path>.jl`, any split sibling `<dir>/<stem>_*.jl` with no `src/` file of its own, and any
+`verification/<stem>.jl` or `verification/<stem>_*.jl` registered in `runtests.jl`. A file with no
+mirror gets the test files that
 name, themselves or in a file they include, a function that a mutant of the list changes in that
 file (`changed_names`), in any group; where none does, those that name a function of `src/` or
 `ext/` that calls one of them (`calling_names`), in any group; where none does, the test files of
@@ -328,11 +360,10 @@ function named_units(pkg, list, override)
     edits = [e for (_, es) in l for e in es]
     files = sort(unique(normpath(e[1]) for e in edits))
     RT, test = Mutate.RunTests, joinpath(pkg, "test")
-    mirror(f) = (m = match(r"^src/(.+\.jl)$", f);
-        m !== nothing && isfile(joinpath(test, m[1])) ? String(m[1]) : nothing)
-    bare = filter(f -> mirror(f) === nothing, files)
-    isempty(bare) && return unique(mirror.(files)), String[]
     entries = RT.units(pkg)
+    mirrored = Dict(f => mirror_units(pkg, entries, test, f) for f in files)
+    bare = filter(f -> isempty(mirrored[f]), files)
+    isempty(bare) && return unique(vcat((mirrored[f] for f in files)...)), String[]
     groups = RT.affected_groups(pkg)
     runnable = filter(e -> e.group in groups, entries)
     texts = Dict(e.path => join((read(p, String) for p in [e.path; collect(RT.reach(e.path))] if isfile(p)), "\n")
@@ -345,8 +376,8 @@ function named_units(pkg, list, override)
     quoted(names) = join(("`$n`" for n in sort!(collect(names))), ", ")
     units, why, none = String[], String[], String[]
     for f in files
-        m = mirror(f)
-        m === nothing || (push!(units, m); continue)
+        ms = mirrored[f]
+        isempty(ms) || (append!(units, ms); continue)
         path = joinpath(pkg, f)
         # a test file that names a changed function, or one that calls it, is the likeliest to
         # catch the mutant, in any group, `slow` too

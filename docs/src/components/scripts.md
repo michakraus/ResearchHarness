@@ -273,8 +273,10 @@ under `<out-dir>`. `--quick` runs the first four only, the title of the report s
    `test/quality/doctests.jl`, nothing runs, and the step is information that says why.
 5. `tests`: `run-tests.jl <package> affected`, which runs no doctest.
 6. `named`: `mutate.jl --warm` on a copy of each `--named` list. A mutant that is not CAUGHT
-   fails the step. The units of a list are the mirrors of the files that its mutants edit:
-   `<path>.jl` for `src/<path>.jl` where `test/<path>.jl` exists. A file with no mirror, such as
+   fails the step. The units of a list are the registered mirrors of the files that its mutants
+   edit: `<path>.jl`, any split sibling `<dir>/<stem>_*.jl` with no `src/` file of its own, and
+   any `verification/<stem>.jl` or `verification/<stem>_*.jl` for `src/<path>.jl`. A file with
+   no mirror, such as
    a file under `ext/`, gets the test files, of any group, that name a function whose method a
    mutant of the list changes in that file, in the test file itself or in a file that it
    includes. Where no test file names one, it gets those, of any group, that name a function of

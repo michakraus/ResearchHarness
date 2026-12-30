@@ -1,0 +1,1 @@
+- `scripts/gate.jl`: `named_units` includes split sibling mirrors (`<dir>/<stem>_*.jl` with no matching file under `src/`) and verification mirrors (`verification/<stem>.jl`, `verification/<stem>_*.jl`) registered in `test/runtests.jl`, fixing false survivors when a source file's tests are split across multiple files or paired with a `test/verification/` file.

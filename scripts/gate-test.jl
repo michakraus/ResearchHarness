@@ -353,6 +353,46 @@ end
     end
 end
 
+@testset "mirrors include split siblings and verification tests, excluding other sources' mirrors" begin
+    pkg = mktempdir(DIR)
+    files = Dict(
+        # fixed_boundary.jl has split tests (steps + gradient), plus a sibling source file whose own mirror must stay excluded
+        "src/couplings/fixed_boundary.jl" => "f(x) = x + 1\n",
+        "src/couplings/fixed_boundary_types.jl" => "struct FB end\n",
+        "src/ansatz/spatial_elm.jl" => "g(x) = x + 2\n",
+        "test/couplings/fixed_boundary_steps.jl" => "true\n",
+        "test/couplings/fixed_boundary_gradient.jl" => "true\n",
+        "test/couplings/fixed_boundary_types.jl" => "true\n",
+        "test/ansatz/spatial_elm.jl" => "true\n",
+        "test/verification/spatial_elm.jl" => "true\n",
+        "test/verification/spatial_elm_extra.jl" => "true\n",
+        "test/runtests.jl" => """
+        using Test
+        const GROUPS = isempty(ARGS) ? ["core"] : ARGS
+        if "core" in GROUPS
+            @testset "FBSteps" include("couplings/fixed_boundary_steps.jl")
+            @testset "FBGrad" include("couplings/fixed_boundary_gradient.jl")
+            @testset "FBTypes" include("couplings/fixed_boundary_types.jl")
+            @testset "Elm" include("ansatz/spatial_elm.jl")
+            @testset "ElmVer" include("verification/spatial_elm.jl")
+            @testset "ElmVerExtra" include("verification/spatial_elm_extra.jl")
+        end
+        """)
+    for (f, text) in files
+        mkpath(dirname(joinpath(pkg, f)))
+        write(joinpath(pkg, f), text)
+    end
+    function list(name, f, from, to)
+        p = joinpath(DIR, name)
+        write(p, "[[mutant]]\nname = \"M1\"\nfile = \"$f\"\nfrom = \"$from\"\nto = \"$to\"\n")
+        return p
+    end
+    @test Gate.named_units(pkg, list("fb.toml", "src/couplings/fixed_boundary.jl", "x + 1", "x + 2"), String[]) ==
+          (["couplings/fixed_boundary_steps.jl", "couplings/fixed_boundary_gradient.jl"], String[])
+    @test Gate.named_units(pkg, list("elm.toml", "src/ansatz/spatial_elm.jl", "x + 2", "x + 3"), String[]) ==
+          (["ansatz/spatial_elm.jl", "verification/spatial_elm.jl", "verification/spatial_elm_extra.jl"], String[])
+end
+
 @testset "the generated step lists the survivors by line, as information" begin
     result = joinpath(DIR, "generated.result.json")
     write(result, """
