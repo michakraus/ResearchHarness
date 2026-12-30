@@ -67,17 +67,18 @@ state and wrong in another:
 
 | command | the check |
 |:--|:--|
-| `git worktree remove --force` | passes when the worktree is below `~/Research/.worktrees/`, a remote-tracking branch contains its `HEAD`, and no tracked file is changed; asks otherwise |
+| `git worktree remove --force` | passes when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited, the worktree is below `~/Research/.worktrees/`, a remote-tracking branch contains its `HEAD`, and no tracked file is changed; asks otherwise |
 | `git [-C <dir>] cherry-pick` | asks outside a worktree or a checkout of your own organisations, or when `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited |
 | `git [-C <dir>] merge` | passes in a worktree, on a non-default branch of an own-organisation checkout with a readable `refs/remotes/origin/HEAD`, or in an own-organisation checkout for `--abort` alone or an allowlisted `--ff-only`/`--no-edit` merge (`SAFE_MERGE_FLAGS`); asks otherwise or when `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited |
 | `git [-C <dir>] apply` | passes in a worktree or an own-organisation checkout when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited and none of `-3`/`--3way`, `--index`, `--directory`, `--unsafe-paths`, `--build-fake-ancestor` or `--exec` (or an abbreviation or `=`-attached form, anywhere in the arguments) is passed; asks otherwise (option-shaped arguments after `--`, such as `git apply -- --index`, are lifted by `sandbox_lift.py` and asked by `git_writes.py`, so Antigravity prompts rather than denies through `git_kept`) |
 | `git am` | always asks, even inside a worktree |
-| `git push --force-with-lease` | refuses a lease push to the default branch, or one that names no branch; asks for a push to another organisation; passes a lease push of a topic branch of your own organisation |
+| `git push --force-with-lease` | refuses a lease push to the default branch, or one that names no branch; asks for a push to another organisation or when `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited; passes a lease push of a topic branch of your own organisation |
 
 Other guards of git and `gh`:
 
-- [The rm check](guard-hooks.md#the-rm-check) asks for a `git rm` outside a worktree, and for a
-  `git rm -f` inside one too; it asks on `git merge` when `GIT_DIR`, `GIT_WORK_TREE` or
+- [The rm check](guard-hooks.md#the-rm-check) asks for a `git rm` outside a worktree, for a
+  `git rm -f` inside one, or when `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited; it
+  asks on `git merge` when `GIT_DIR`, `GIT_WORK_TREE` or
   `GIT_COMMON_DIR` is inherited (after denying a relative merge with no `cwd`), passes a
   `git merge` in a worktree or on a non-default branch of an own-organisation checkout with a
   readable `refs/remotes/origin/HEAD`, and otherwise asks except for `--abort` alone or a merge

@@ -55,13 +55,12 @@ nor the commits that a push carries.
 import re
 
 from .contract import PASS, Call, Verdict, strongest
+from .git_parse import CONFIGURING, git_invocations, parse_global
 from .git_writes import (
-    CONFIGURING,
     EXPANSIONS,
     command_index,
     configuring,
     git,
-    is_git,
     located,
     push_arguments,
     repository_of,
@@ -138,30 +137,20 @@ def is_no_verify(word: str) -> bool:
 def hooks_path(words: list[str], index: int, at: int) -> bool:
     """Whether a `-c` or `--config-env` among the global options `words[index + 1 : at]` of the
     `git` at `index` sets `core.hooksPath`."""
-    options = words[index + 1 : at]
-    for position, word in enumerate(options):
-        name, equals, attached = word.partition("=")
-        if name not in ("-c", "--config-env"):
-            continue
-        value = attached if equals else (options[position + 1] if position + 1 < len(options) else "")
-        if HOOKS_PATH.match(value) is not None:
-            return True
-    return False
+    return any(
+        option.name in CONFIGURING and HOOKS_PATH.match(option.value or "") is not None
+        for option in parse_global(words[:at], index + 1).options
+    )
 
 
 def configures(words: list[str], index: int, at: int) -> bool:
     """Whether a `-c` or `--config-env` among the global options `words[index + 1 : at]` of the
     `git` at `index` sets a configuration value other than `core.hooksPath`: the `git` of the
     check does not read it."""
-    options = words[index + 1 : at]
-    for position, word in enumerate(options):
-        name, equals, attached = word.partition("=")
-        if name not in CONFIGURING:
-            continue
-        value = attached if equals else (options[position + 1] if position + 1 < len(options) else "")
-        if HOOKS_PATH.match(value) is None:
-            return True
-    return False
+    return any(
+        option.name in CONFIGURING and HOOKS_PATH.match(option.value or "") is None
+        for option in parse_global(words[:at], index + 1).options
+    )
 
 
 def commit_flag(arguments: list[str]) -> str | None:
@@ -433,9 +422,7 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
             else next((index for index, word in enumerate(words) if PLACING.match(word)), len(words))
         )
         head = command_index(words)
-        for index, word in enumerate(words):
-            if not is_git(word):
-                continue
+        for index, _ in git_invocations(words):
             at, unknown = subcommand(words, index, directory, configured, head=head)
             name = words[at] if at < len(words) else None
             arguments = words[at + 1 :]

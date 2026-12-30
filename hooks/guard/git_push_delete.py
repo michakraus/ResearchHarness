@@ -19,10 +19,10 @@ wildcard is a `:*` that is not at the end of the rule, which Claude Code reports
 """
 
 from .contract import PASS, Call, Verdict, strongest
+from .git_parse import git_invocations
 from .git_writes import (
     command_index,
     configuring,
-    is_git,
     located,
     may_be_unknown,
     push_option_width,
@@ -54,9 +54,7 @@ def pushed(words: list[str], directory: str | None = None, *, configured_before:
     found: list[int] = []
     configured = -1 if configured_before else configuring(words)
     head = command_index(words)
-    for index, word in enumerate(words):
-        if not is_git(word):
-            continue
+    for index, _ in git_invocations(words):
         at, unknown = subcommand(words, index, directory, configured, head=head)
         if unknown or words[at : at + 1] == ["push"]:
             found.append(min(at + 1, len(words)))

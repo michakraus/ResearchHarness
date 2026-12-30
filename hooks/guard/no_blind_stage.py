@@ -15,12 +15,12 @@ checked.
 
 from pathlib import PurePosixPath
 
+from . import git_parse
 from .contract import PASS, Call, Verdict
+from .git_parse import parse_global
 from .shell import SEGMENT, commands, joined, lex, program, readings
 
-# `git` global options that consume the token after them. Anything else starting with `-` before
-# the subcommand is a flag that stands alone.
-TAKES_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"})
+TAKES_VALUE = git_parse.GLOBAL_VALUE
 
 # `-A` is `--all` is `--no-ignore-removal`; `-u` is `--update`.
 SWEEP_LONG = frozenset({"--all", "--update", "--no-ignore-removal"})
@@ -45,17 +45,10 @@ in your report.
 
 def subcommand(tokens: list[str]) -> tuple[str | None, list[str]]:
     """The subcommand of a `git` invocation and its arguments."""
-    index = 1
-    while index < len(tokens):
-        token = tokens[index]
-        if token in TAKES_VALUE:
-            index += 2
-            continue
-        if token.startswith("-"):
-            index += 1
-            continue
-        return token, tokens[index + 1 :]
-    return None, []
+    parsed = parse_global(tokens)
+    if parsed.subcommand is None:
+        return None, []
+    return parsed.subcommand, tokens[parsed.subcommand_index + 1 :]
 
 
 def whole_tree(argument: str) -> bool:

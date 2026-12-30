@@ -9,22 +9,12 @@ of `--output` (`--out=x`), and after global options (`git -C repo archive`), so 
 glob can state it.
 """
 
+from . import git_parse
 from .contract import PASS, Call, Verdict
+from .git_parse import parse_global
 from .shell import commands, joined, program, readings
 
-# Global options of `git` that consume the token after them.
-GLOBAL_VALUE = frozenset(
-    {
-        "-C",
-        "-c",
-        "--git-dir",
-        "--work-tree",
-        "--namespace",
-        "--exec-path",
-        "--super-prefix",
-        "--config-env",
-    }
-)
+GLOBAL_VALUE = git_parse.GLOBAL_VALUE
 
 # The short options of `git archive` that take no value, so that `o` may follow them in a cluster.
 SHORT_FLAGS = frozenset("lv0123456789")
@@ -47,16 +37,8 @@ def archive_arguments(words: list[str]) -> list[str] | None:
     a `git … archive` call, else None."""
     if program(words[0]) != "git":
         return None
-    index = 1
-    while index < len(words):
-        word = words[index]
-        if word in GLOBAL_VALUE:
-            index += 2
-        elif word.startswith("-"):
-            index += 1
-        else:
-            return words[index + 1 :] if word == "archive" else None
-    return None
+    parsed = parse_global(words)
+    return words[parsed.subcommand_index + 1 :] if parsed.subcommand == "archive" else None
 
 
 def output_option(arguments: list[str]) -> str | None:

@@ -1379,18 +1379,21 @@ def unreserved(token: Token) -> Token:
 
 def cached_commands(tokens: Tokens) -> tuple[Simple, ...]:
     """The simple commands of `builtin_commands`, made once for each reading. A `Quoted` word
-    equals its plain text, so the reading of `"}"` equals that of `}`; the key of the cache holds
-    which words are quoted, so that neither reading gets the commands of the other."""
-    return commands_of(tokens, tuple(isinstance(text, Quoted) for _, text in tokens))
+    equals its plain text, so the reading of `"}"` equals that of `}` and two `Quoted` words with
+    different `quote_at` offsets compare equal; the cache key stores each quoted word's `quote_at`
+    (or `None` when unquoted) so distinct readings never collide."""
+    return commands_of(
+        tokens, tuple(text.quote_at if isinstance(text, Quoted) else None for _, text in tokens)
+    )
 
 
 # Keep token boundaries and the pending part together in this pass.
 @functools.lru_cache(maxsize=4)
 def commands_of(  # noqa: PLR0915 -- one pass shares the state of shell parts and function heads
-    tokens: Tokens, _quoted: tuple[bool, ...]
+    tokens: Tokens, _quoted: tuple[int | None, ...]
 ) -> tuple[Simple, ...]:
-    """The simple commands of `cached_commands`, for the reading `tokens` whose quoted words
-    `_quoted` marks; only the key of the cache reads it."""
+    """The simple commands of `cached_commands`, for the reading `tokens` whose quoted words and
+    their `quote_at` offsets `_quoted` marks; only the key of the cache reads it."""
     found: list[Simple] = []
     current: list[str] = []
     lead: list[str] = []

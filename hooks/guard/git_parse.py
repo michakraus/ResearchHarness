@@ -1,0 +1,97 @@
+"""Shared `git` global-option and environment-selector helpers for shell guards."""
+
+import os
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+
+from .shell import program
+
+# `git` global options that consume the next word as their value.
+GLOBAL_VALUE = frozenset(
+    {
+        "-C",
+        "-c",
+        "--git-dir",
+        "--work-tree",
+        "--exec-path",
+        "--namespace",
+        "--config-env",
+        "--super-prefix",
+    }
+)
+# Global options that point `git` at a repository other than the working directory.
+ELSEWHERE = frozenset({"--git-dir", "--work-tree"})
+# Global options that pass inline configuration entries (`<key>=<value>`).
+CONFIGURING = ("-c", "--config-env")
+# Environment variables that redirect `git` to another repository.
+ENV_REPO_SELECTORS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
+INHERITED_SELECTOR = (
+    "Inherited `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` prevents verifying the target repository."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class GlobalOption:
+    """One global option before a `git` subcommand."""
+
+    word: str
+    name: str
+    value: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedGit:
+    """Global options and subcommand boundary of a `git` invocation."""
+
+    options: tuple[GlobalOption, ...]
+    subcommand_index: int
+    subcommand: str | None
+    elsewhere: bool
+    directories: tuple[str, ...]
+
+
+def has_git_selector(env: Mapping[str, str] | None = None) -> bool:
+    """True when an inherited environment variable can redirect `git` to another repository."""
+    source = os.environ if env is None else env
+    return any(name in source for name in ENV_REPO_SELECTORS)
+
+
+def parse_global(words: Sequence[str], start: int = 1) -> ParsedGit:
+    """Walk global options of a `git` invocation from `start` up to its subcommand."""
+    options: list[GlobalOption] = []
+    elsewhere = False
+    directories: list[str] = []
+    index = start
+    while index < len(words):
+        word = words[index]
+        if not word.startswith("-"):
+            return ParsedGit(tuple(options), index, word, elsewhere, tuple(directories))
+        name, equals, attached = word.partition("=")
+        if name in ELSEWHERE:
+            elsewhere = True
+        if word in GLOBAL_VALUE:
+            value: str | None = words[index + 1] if index + 1 < len(words) else ""
+            if word == "-C" and index + 1 < len(words):
+                directories.append(words[index + 1])
+            options.append(GlobalOption(word, name, value))
+            index += 2
+        else:
+            value = attached if equals else None
+            options.append(GlobalOption(word, name, value))
+            index += 1
+    return ParsedGit(tuple(options), min(index, len(words)), None, elsewhere, tuple(directories))
+
+
+def git_invocations(words: Sequence[str]) -> Iterator[tuple[int, ParsedGit]]:
+    """Yield `(index, parsed)` for each non-overlapping `git` word in `words`.
+
+    A `git` word consumed inside an earlier `git` command's global options (such as
+    `git -C git ...`) is skipped (`index < covered`).
+    """
+    covered = -1
+    for index, word in enumerate(words):
+        if program(word) != "git" or index < covered:
+            continue
+        parsed = parse_global(words, index + 1)
+        covered = parsed.subcommand_index
+        yield index, parsed
