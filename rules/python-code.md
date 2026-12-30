@@ -30,7 +30,7 @@ it; "review" means that the critic checks it and no tool does.
 - **`pathlib` for paths** (`ruff check`, `PTH`). No `os.path`, and no string joins of paths.
 - **`subprocess.run` names `check=`** (`ruff check`, `PLW1510`), sets `text=True` where it reads
   text, and sets a `timeout=`, or carries `# no timeout: <reason>` on the line where it starts
-  (`harness test`, the `untimed_runs` case of `lib/harness/strict.py` in the Harness). Pass a list
+  (`harness test`, the `untimed_runs` case of `tests/harness/strict.py` in the Harness). Pass a list
   of arguments, never `shell=True` (`ruff check`, `S`).
 - **A failure that the user must read raises `HarnessError`** (review), with one line that names
   the cause; the command's entry point catches it and exits 2. No `sys.exit` deep in a module, and
@@ -48,10 +48,10 @@ it; "review" means that the critic checks it and no tool does.
   shell that runs the command, so a split that passes can still run something else.
 - **A secret file is written by one helper** that creates it with mode `0600`, `write_private`
   where the repository has it; never `write_text` followed by `chmod`, which leaves the file
-  readable in between (`harness test`, the `chmods_after_writes` case of `lib/harness/strict.py`
+  readable in between (`harness test`, the `chmods_after_writes` case of `tests/harness/strict.py`
   in the Harness).
 - **Hooks and guards import only the standard library** (`harness test`, a case of
-  `lib/harness/strict.py` in the Harness).
+  `tests/harness/strict.py` in the Harness).
 
 ## Tests
 
