@@ -1318,8 +1318,9 @@ The module also holds the helpers of a layer that copies its sources one to one:
 `check_targets` and `stamp_bytes`, the stamp that the `SessionStart` hook `hooks/install-drift.py`
 computes again.
 
-Its cases check that the install exits with status 2 and names the file on a broken profile or
-`models.toml`, and that it exits with status 2 and writes nothing when an adapter fails to load.
+Its cases in `tests/harness/install.py` check that the install exits with status 2 and names the
+file on a broken profile or `models.toml`, and that it exits with status 2 and writes nothing when
+an adapter fails to load.
 They also run the restart cases of `install_cases.py`, and `behind_origin` on a scratch
 repository whose `origin/main` is ahead of, level with and behind its `HEAD`. Under umask 0, they
 check that no file that holds the bytes of a new file of mode 0600, or of its backup, has a group
@@ -1457,8 +1458,9 @@ as `git ls-remote` reports it.
 
 Run `push` and `sync` in your own terminal. The pre-push hook of each repository can run a full
 test suite, so the subcommand can take hours, and a tool call of a session stops after ten
-minutes. The `selftest` runs each subcommand on scratch remotes below a temporary directory, and
-the query for pull requests on a stub of `gh` and `glab`; the sweep runs the dry runs.
+minutes. Its cases in `tests/harness/repos.py` run each subcommand on scratch remotes below a
+temporary directory, and the query for pull requests on a stub of `gh` and `glab`; the sweep runs
+the dry runs.
 
 ### `update.py`
 
@@ -1804,8 +1806,8 @@ three assistant messages names it. A failed query runs twice more, and the major
 passes when at least 8 of its 10 `load` queries load it and at most 1 of its 5 `near` queries does.
 The report goes to `.scratch/skill-triggers/` below the research root. Every session costs tokens.
 
-Its cases run the parser, the verdict, the majority and the pass rule, and run `--apply` on a fake
-`claude`. [Typical use](daily-use.md) shows the commands.
+Its cases in `tests/harness/skill_triggers.py` run the parser, the verdict, the majority and the
+pass rule, and run `--apply` on a fake `claude`. [Typical use](daily-use.md) shows the commands.
 
 ### `doctor.py`
 
@@ -1901,7 +1903,8 @@ the part `doctor:<group>`.
 
 ### `units.py`
 
-The cases of the `systemd --user` units in `systemd/`. The module has no subcommand. It renders
+The checks of the `systemd --user` units in `systemd/`. The module has no subcommand; its cases
+live in `tests/harness/units.py`. It renders
 each unit and its plist in `launchagents/` with `examples/profile.toml`. Then it checks that both
 describe one job: the program and its arguments, after the `sandbox-exec -f <profile>` that the
 plist starts with on macOS, the working directory, the environment and its `PATH`, after the
@@ -2182,8 +2185,8 @@ profile.
 
 ### `docs.py`
 
-The check of the component pages of the documentation site, which runs in `harness test`. It has
-no subcommand.
+The check of the component pages of the documentation site, whose cases live in
+`tests/harness/docs.py` and run in `harness test`. It has no subcommand.
 
 The table `KINDS` maps each page of `docs/src/components/` to the tracked files that are its
 components, and to the name of each. The check reads the level-2 headings of each page and the

@@ -1,5 +1,5 @@
 """The cases of `harness.sandbox`: `sandbox/policy.toml`, `srt_settings`, `plan_files`,
-`sandbox/agentbox`, `sandbox/claudex`, and `install_file_cases` (called by `install.selftest`)."""
+`sandbox/agentbox`, `sandbox/claudex`, and `install_file_cases` (called by `tests/harness/install.py`)."""
 
 import base64
 import copy
@@ -245,7 +245,7 @@ def selftest() -> tuple[int, int]:
     wrapper and the three names of scripts/sealed.py in `plan_files` on Linux and macOS,
     sandbox/agentbox on scratch homes (`agentbox_cases`), and sandbox/claudex in `plan_files`
     (`plan_claudex_cases`) and on scratch homes (`claudex_cases`): (cases, wrong). The cases of
-    `harness install` on scratch HOMEs, `install_file_cases`, run in the selftest of install.py."""
+    `harness install` on scratch HOMEs, `install_file_cases`, run in `tests/harness/install.py`."""
     n = wrong = 0
 
     def check(ok: object, label: str) -> None:
