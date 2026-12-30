@@ -205,8 +205,9 @@ reproducer directories of every critic of every earlier round.
 - **Fix every blocking defect.** Each names a reproducer: make it a test that fails before your
   fix. Where you are sure a blocking defect is wrong, leave the code and show the evidence. A fix
   that adds an exit, a guard or a status changes the result on inputs that no reproducer names:
-  test the new rule on each class of `~/.claude/skills/build-part/edges.md` for the part's kind
-  that it can reach.
+  test the new rule on each class in the checklist for the part's kind under
+  `~/.claude/skills/build-part/edges/` (indexed in `~/.claude/skills/build-part/edges.md`) that it
+  can reach.
 - **Fix an other defect that your branch causes**: one absent on the base, caused by a line that
   your branch adds or changes, such as a false comment, a changelog line, or a test weaker than its
   name.

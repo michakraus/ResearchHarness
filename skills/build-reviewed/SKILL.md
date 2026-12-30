@@ -151,8 +151,9 @@ review of it, goes to the user.
 Write the state cell from the builder's report, or from the result of the command where you ran one:
 `PR #NN in review`, or the reason of the failure. Add one line to the part's section:
 `**The loop:**` the rounds, each decision, and each defect the critic found, with its class. For a
-defect class that is not in `~/.claude/skills/build-part/edges.md`, write one line and send it to
-the harness through a pull request, as step 6 of `~/.claude/skills/build-part/SKILL.md` says.
+defect class that is not in the kind's checklist indexed in `~/.claude/skills/build-part/edges.md`,
+write the checklist line and evidence entry and send them to the harness through a pull request, as
+step 6 of `~/.claude/skills/build-part/SKILL.md` says.
 
 ## What this skill does not do
 

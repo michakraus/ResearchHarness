@@ -59,7 +59,9 @@ Where a builder resolved a conflict in that merge, `git show --remerge-diff <mer
 fix too. Re-run a reproducer where a diagnosis rests on it. Your `cd` does not persist: put it in
 each call. Never `git -C`.
 
-Read `~/.claude/skills/build-part/edges.md` and, in prose repositories, the repository's
+Read `~/.claude/skills/build-part/edges.md`, the checklist for the part's kind under
+`~/.claude/skills/build-part/edges/` (searching its paired evidence file when needed), and, in prose
+repositories, the repository's
 `KNOWN_ISSUES.md`; in GitHub code repositories, open issues touching the part's files are included
 in the spec bundle.
 

@@ -85,11 +85,13 @@ blocks the round. For a part whose spec is in the spec-delta format, each round 
 end, a builder replaces the body of the draft with one that lists every decision taken without the
 user and every clause the head does not meet as written, and the skill marks the pull request ready
 once CI passes on that head. In the task file, the skill writes only the `state` cell and the lines
-that record the loop. Each class of a found-late defect that `edges.md` does not hold goes to the
-harness in a pull request of its own, which the skill opens from a worktree and never merges.
+that record the loop. Each class of a found-late defect that the edge catalogue does not hold goes
+to the harness in a pull request of its own, which the skill opens from a worktree and never merges.
 
-Three other files belong to the skill. `edges.md` is the catalogue of edge cases by kind of part.
-`defensive-julia.md` is the catalogue of how a builder writes Julia code that holds against the
+Three other resources belong to the skill. `edges.md` is the index and universal numeric rules for
+the edge catalogue, whose per-kind checklists (at most 8,192 bytes each) and searchable evidence
+files live under `edges/`. `defensive-julia.md` is the catalogue of how a builder writes Julia code
+that holds against the
 defects that reviews find: each entry has a rule, the code that fails and the code that holds, a
 check, and the edge it answers. `evidence.md` gives the evidence table, the test and mutation
 tools, and the rules for each row.

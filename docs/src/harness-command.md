@@ -1466,7 +1466,8 @@ and exits 1 when there is one. `--apply` needs a terminal: it shows the whole di
 merges `--ff-only` and runs `harness install --apply` in a process of its own, from the merged
 checkout with `RESEARCH_HARNESS_INTERPRETER` cleared so `bin/harness` checks `uv.lock`. It stops
 at a detached HEAD, a pinned checkout, at changes to tracked files, and at
-commits that `origin/main` lacks. The `selftest` runs it on a scratch remote and its clone.
+commits that `origin/main` lacks. Its cases in `tests/harness/update.py` run it on a scratch remote
+and its clone.
 
 ### `setup.py`
 
@@ -1693,8 +1694,9 @@ into a skip list and runs the script again, at most 40 times. At the end it prin
 JuliaFormatter cannot handle. The marker, the skip list and the log use a private directory
 for each run under `$FMT_OUT`, or under the system temporary directory if it is not set.
 
-The dry run counts the files that the script would format, from its summary line. The module's
-`selftest` uses a disposable formatter process. The sweep does not run Julia over the tree.
+The dry run counts the files that the script would format, from its summary line. Its cases in
+`tests/harness/fmt.py` use a disposable formatter process. The sweep does not run Julia over the
+tree.
 
 ### `worktree.py`
 
@@ -1921,7 +1923,8 @@ that those of `worktree-sweep` start the same interpreter on the installed workt
 
 ### `autocommit.py`
 
-The cases of `launchagents/claude-autocommit`. The module has no subcommand. Each case builds a
+The module entry for `launchagents/claude-autocommit`. The module has no subcommand; its cases live
+in `tests/harness/autocommit.py`. Each case builds a
 fixture `.claude` repository in a scratch HOME, with a bare remote, and runs the script on it on
 this interpreter, with HOME, TMPDIR, the git identity and `XDG_STATE_HOME` set in the child's
 environment. The cases check the commit and its message, the staged file that the commit leaves
@@ -2172,7 +2175,8 @@ fails, no uv, and a `develop` that is not `true` or `false`.
 
 ### `strict.py`
 
-The cases of the strict profile of the Python code. The module has no subcommand. Its first cases
+The strict-profile checkers of the Python code. The module has no subcommand; its cases live in
+`tests/harness/strict.py`. Its first cases
 parse each `.py` file below `hooks/`, each `adapters/*/guard*.py` and `githooks/pre-commit-wiki`
 with `ast` and fail on an import outside the standard library, in this repository and in scratch trees: `hooks/probe.py`
 may also import `harness`, the guard's tables of its frontends and the four hooks that read JSON

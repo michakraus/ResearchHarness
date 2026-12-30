@@ -1,0 +1,123 @@
+# A numerical method
+
+Short triggers; search `numerical-method-evidence.md` by ID for full mechanisms. Magnitude entries
+apply inside the clause's range; `1e±8` applies when no range is stated (see `../edges.md`).
+
+- [NM-01] `NaN`/`Inf` in input/trial; `-Inf` slope as descent
+- [NM-02] Non-finite / zero-partial AD dual poisons Jacobian
+- [NM-03] Subnormal input, underflow to 0, near `floatmin` (within clause range)
+- [NM-04] Scale at clause-range ends (`1e±8` when no range is stated) and non-power-of-2 scale
+- [NM-05] Other precision: `Float32`, `Float64`, `Float16`
+- [NM-06] Mutant unkillable in one precision (exact cast)
+- [NM-07] `BigFloat` base path fails LAPACK-only dep
+- [NM-08] First step `Inf` or above ceiling; bad ceiling
+- [NM-09] Empty, one-element, zero-width, or grid edge
+- [NM-10] Reversed interval (`lo > hi`) throws `DomainError`
+- [NM-11] Stored result aliases live cache; vary per step
+- [NM-12] Cache tables reused on same-size other object
+- [NM-13] Tie decided by round-off (`w <= wprev / 2`)
+- [NM-14] Unscaled square/product overflows at high scale
+- [NM-15] `abs(r) <= rtol * bound` passes `Inf <= Inf`
+- [NM-16] Loss share of overflowing sum gives silent `0`
+- [NM-17] Field reset before `try` or substep after `try`
+- [NM-18] Scalar `1/(‖R‖‖Y‖)` underflows in `Float32`
+- [NM-19] Un-equilibrated `pinv` drops multi-unit rows
+- [NM-20] `sqrt(diag(S))` fails indefinite or overflows
+- [NM-21] `norm(view(W, i, :))` on CSC is `O(rows·N)`
+- [NM-22] Relative stop cannot end budget (bracket at 0)
+- [NM-23] Bound test runs real solve at `typemax(Int32)`
+- [NM-24] Floored vs halved aggregate on unlabelled data
+- [NM-25] Status hides failure (`stalled` on increase)
+- [NM-26] Reverting iterate drops solve `step_failures`
+- [NM-27] Fixed-step `Float64` FD ref fails near zero
+- [NM-28] Same-method ref stops at identical `0.0` error
+- [NM-29] `maximum(abs, u)` untested on all-nonpositive
+- [NM-30] Minimiser near bracket end falls back to bisect
+- [NM-31] Narrow ULP bracket repeats already-tried step
+- [NM-32] Near-quadratic merit cancels cubic root
+- [NM-33] Non-monotone `φ(α)=φ(0)` stalls early
+- [NM-34] Stationary maximum passes slope-sign test
+- [NM-35] Bit-exact compare across CPUs; use `>= 8 eps`
+- [NM-36] Solver swap changes norm (`max|F|` vs `‖F‖₂`)
+- [NM-37] Model exception escapes solver failure contract
+- [NM-38] Complex eltype in `maximum(norm)`/reductions
+- [NM-39] Singular in-place LAPACK ignores `info`
+- [NM-40] Weakening `==` to `rtol` hides norm mutant
+- [NM-41] `Float32` fixture uses `Float64` literal scale
+- [NM-42] Unsynchronised device warm-up skews timing
+- [NM-43] Kernel docstring omits tested size/scale domain
+- [NM-44] Rewritten docstring signature wider than methods
+- [NM-45] Bit-exact QR pin differs across OpenBLAS
+- [NM-46] Solver table flips on knife-edge across CPUs
+- [NM-47] One-machine oracle cap fails ×16 CI spread
+- [NM-48] Generator control mixes fixed entries with draws
+- [NM-49] Bracket threshold ±25%, mutants at 0.5× and 2×
+- [NM-50] `det` penalty AD calls `inv(A)` at singular pt
+- [NM-51] Higher-deriv default overflows on some seeds
+- [NM-52] Relative tol on cancelling `softplus(x) - x`
+- [NM-53] Design ruling applied w/o re-running mutants
+- [NM-54] Recording fake stores `eltype` only, not shape
+- [NM-55] Test cut as "tautology" w/o running `src/` mutant
+- [NM-56] `Dirichlet` trace basis breaks `Free` corners
+- [NM-57] Local Metal vendor status differs from CI
+- [NM-58] Table label from plan instead of adapter call
+- [NM-59] Interval Newton checks `F` at centre / analytic `J`
+- [NM-60] Literal eltype tuple fails `quality/matrix.jl`
+- [NM-61] Whole-`src/` check in mirror file skipped
+- [NM-62] `mutate.jl --warm` skips `test/quality/`
+- [NM-63] Rounding shift breaks other tests' pins
+- [NM-64] Widened exponent overflows `ldexp` in reader
+- [NM-65] Blended homotopy shifts under `F->sF`/near root
+- [NM-66] Continuation start at fold (`H_x` singular)
+- [NM-67] Relative-only `Newton()` stalls within 8 ULP
+- [NM-68] Predictor residual satisfies `f_reltol` loosely
+- [NM-69] Inter-step record untested with fixed forcing
+- [NM-70] Docs state `2s` where member has order `2s-2`
+- [NM-71] Fix arithmetic overflows/aliases; run hostile
+- [NM-72] Multi-form datum untested across options/devices
+- [NM-73] Rejection sampler hangs on tiny/empty box
+- [NM-74] Fixed-cell quadrature misses mass at large `V`
+- [NM-75] `Int(T/Δt)` throws `InexactError` at large `T`
+- [NM-76] Scalar checked before `T` cast overflows/zeros
+- [NM-77] Relative measure divides by zero velocity total
+- [NM-78] Rank-deficient `\` throws CPU-dependently
+- [NM-79] `grep -cF 'function plan'` hits `function plans`
+- [NM-80] Property docs omit class/vars (`c == A𝟙`)
+- [NM-81] Formatter passes `BigFloat(Inf)` to `%.4g`
+- [NM-82] High-prec self-compare hides `Float64` cast
+- [NM-83] Clamp test starts at root (0 vs 1 step equal)
+- [NM-84] Measurement column reads unwritten zero field
+- [NM-85] Source change breaks `docs/test/` fixture
+- [NM-86] Widened `(x::Real,y::Real)` throws on mixed
+- [NM-87] Relative gauge on zero-mean const hits `O(1)`
+- [NM-88] Affine map on square (`Lx==Ly`) hides swap
+- [NM-89] `Float32` sparse sum rounds `M` before CHOLMOD
+- [NM-90] `float(Int64)` stays `Float64` for `BigFloat`
+- [NM-91] Consistent `L²` B-spline undershoots negative
+- [NM-92] Sweep emits undecided `DomainError` unrecorded
+- [NM-93] Post-driver read sees later step; use callback
+- [NM-94] `T^2` and `inv(T)^2` overflow to `0*Inf=NaN`
+- [NM-95] `(m,e)` dual casts to float in `hypot`/`/`/`^`
+- [NM-96] `a*b/scale` on one factor fails; split `ldexp`
+- [NM-97] Finiteness checks `x`,`dx` separately, not sum
+- [NM-98] High-contrast PCG `D^4` overflows; centre `D`
+- [NM-99] Shared `(sA,sB)` flushes smaller pair to `0`
+- [NM-100] `ldexp` on `Dual` overflows near `floatmin`
+- [NM-101] Uninit `similar(u)` snapshot holds `NaN`
+- [NM-102] Second symmetric substep guard/rollback untested
+- [NM-103] Conservation drift grows `c·n·eps(T)`
+- [NM-104] Rank cap untested when starts begin `< rmax`
+- [NM-105] Rank cut at near-equal weights flips on x86
+- [NM-106] Implicit error grows with `‖A⁻¹‖`; 1-ULP draws
+- [NM-107] Shared uniformity bound masks O(1) vs `1e15`
+- [NM-108] Branch-free `sign`/`min` loses 2nd deriv at 0
+- [NM-109] Intermediate overflows under AD to `NaN` deriv
+- [NM-110] Relative tol fails in subnormal-intermediate band
+- [NM-111] Continued run held to single-run tol
+- [NM-112] Nyquist `-Vmax` flips to `+Vmax` on 1 ULP
+- [NM-113] `norm` fails `Float16`/subnormal²/empty `map`
+- [NM-114] `x > 0` admits `Dual(0, 1)` into `log`/`exponent`
+- [NM-115] Bare `ForwardDiff` tag / `Dual(true, false)`
+- [NM-116] Uniform-mesh guard removal trips graded mesh
+- [NM-117] Reused lifted gradient amplifies `Float32` err
+- [NM-118] Step-length cache repeats on rescaled dir
