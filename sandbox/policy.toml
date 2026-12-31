@@ -64,7 +64,10 @@ state = [
     "~/.config/anthropic/credentials",
     "~/.config/anthropic/credentials.lock",
 ]
-deny_write = []
+deny_write = [
+    "~/.claude/statusline-command.sh",
+    "~/.config/claudex/statusline-command.sh",
+]
 own = [
     "~/.claude.json",
     "~/.claude/.credentials.json",
@@ -96,7 +99,12 @@ mach_lookup = ["com.apple.trustd.agent"]
 
 [frontend.omp]
 state = ["~/.omp"]
-deny_write = ["~/.omp/agent/config.yml", "~/.omp/agent/extensions"]
+deny_write = [
+    "~/.omp/agent/config.yml",
+    "~/.omp/agent/extensions",
+    "~/.omp/agent/models.yml",
+    "~/.omp/agent/mcp.json",
+]
 own = [
     "~/.omp/agent/agent.db",
     "~/.omp/agent/agent.db-wal",
@@ -114,8 +122,20 @@ mach_lookup = ["mul-xpc (Apple)_OpenStep", "com.apple.trustd.agent"]
 
 [frontend.antigravity]
 state = ["~/.gemini"]
-deny_write = []
-own = ["~/.gemini/jetski-standalone-oauth-token", "~/.config/research-harness/forge"]
+deny_write = [
+    "~/.gemini/config/hooks.json",
+    "~/.gemini/config/hooks",
+    "~/.gemini/config/guard-paths.json",
+    "~/.gemini/config/mcp_config.json",
+    "~/.gemini/config/config.json",
+    "~/.gemini/config/harness-grants.json",
+    "~/.gemini/antigravity-cli/settings.json",
+]
+own = [
+    "~/.gemini/jetski-standalone-oauth-token",
+    "~/.gemini/config/mcp_config.json",
+    "~/.config/research-harness/forge",
+]
 read_files = []
 # agy refreshes its login token at the first host, checks its eligibility and calls its model at the
 # second, and reads the account at the third. The fourth is Kaimon, through the relay of

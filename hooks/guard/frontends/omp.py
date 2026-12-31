@@ -28,8 +28,8 @@ reads below when `input.cwd` is given or the command recurses. The in-place chec
 (`gpu_shell`) refuses a shell `julia` run that names a GPU package, as in OpenCode's table, since
 the shell there has no GPU. `read` and `grep` read `input.path`,
 a `grep` with none the working directory, and a `grep` reads below its path. `edit` edits each path
-that it names (edit_paths), and `write` writes `input.path` and the path of its hashline header
-(write_path). Each tool path is checked in every form that oh-my-pi may read (path_forms).
+that it names (edit_paths), and `write` writes the path that `write_path` resolves from `input.path`.
+Each tool path is checked in every form that oh-my-pi may read (path_forms).
 A Kaimon tool `mcp__kaimon_<tool>` is the `mcp` call `kaimon.<tool>`; oh-my-pi mounts it as a
 `bash` command of that name, which reaches the extension as a `tool_call` of the Kaimon tool, so
 the Kaimon check reads it. `web_search` is the `mcp` call `web.search` of the web check, and a
@@ -155,7 +155,10 @@ def listed(call: Call) -> Verdict:
 def protected_paths() -> frozenset[str]:
     """The enforcement files beside this guard and the optional policy of the selected agent."""
     entries = [
-        *(INSTALLED / name for name in ("hooks", "extensions", "config.yml", "harness.yml", ".env")),
+        *(
+            INSTALLED / name
+            for name in ("hooks", "extensions", "config.yml", "harness.yml", ".env", "models.yml", "mcp.json")
+        ),
         Path(agent_dir(), "guard-paths.json").absolute(),
     ]
     return frozenset(
@@ -336,7 +339,7 @@ def call_of(tool: str, tool_input: dict[str, JsonValue], cwd: str | None, caller
     if tool == "edit":
         named = edit_paths(tool_input)
     else:
-        named = [path, write_path(path)] if tool == "write" and isinstance(path, str) else []
+        named = [write_path(path)] if tool == "write" and isinstance(path, str) else []
         named = named or ([path] if isinstance(path, str) else [])
     if not named:
         raise HarnessError(f"the {tool} call names no path")
@@ -345,6 +348,58 @@ def call_of(tool: str, tool_input: dict[str, JsonValue], cwd: str | None, caller
     if tool == "grep":
         return Call(action, first, (), cwd, caller, wide=forms)
     return Call(action, first, forms, cwd, caller)
+
+
+def check_raw_write_path(path: object, call: Call | None, found: path_list.Lists) -> Verdict:
+    """Check the raw literal forms of a `write` tool path unwrapped by `write_path` against
+    `protect_write` and literal `fullmatch` over `found.deny`, `found.edit` and `found.ask`,
+    without expanding bracket characters as globs or checking `found.allow`."""
+    if call is None or call.action != "write" or not isinstance(path, str) or write_path(path) == path:
+        return PASS
+    raw_forms = tuple(form for form in path_forms(path) if form not in call.paths)
+    if not raw_forms:
+        return PASS
+    verdicts: list[Verdict] = [protect_write(Call("write", path, raw_forms, call.cwd, call.caller))]
+    try:
+        candidates = [
+            candidate
+            for form in raw_forms
+            for candidate in path_list.policy_names(path_list.anchored(form, call.cwd))
+        ]
+    except path_list.NeedsCwdError as error:
+        verdicts.append(needs_cwd("path list", str(error)))
+    else:
+        for candidate in candidates:
+            for name, pattern, _prefix in found.deny:
+                if pattern.fullmatch(candidate):
+                    verdicts.append(
+                        Verdict(
+                            "deny",
+                            f"Refused by the path guard: {candidate} matches the deny rule {name}. "
+                            "Use only the paths your task names. Do not reach this path in another form.",
+                        )
+                    )
+                    break
+            for name, pattern, _prefix in found.edit:
+                if pattern.fullmatch(candidate):
+                    verdicts.append(
+                        Verdict(
+                            "deny",
+                            f"Refused by the path guard: {candidate} matches the edit rule {name}. "
+                            "Do not make the change in another form.",
+                        )
+                    )
+                    break
+            for name, pattern, _prefix in found.ask:
+                if pattern.fullmatch(candidate):
+                    verdicts.append(
+                        Verdict(
+                            "ask",
+                            f"The path guard asks the user: {candidate} matches the ask rule {name}.",
+                        )
+                    )
+                    break
+    return strongest(verdicts)
 
 
 def decide(data: bytes) -> Verdict:
@@ -357,8 +412,11 @@ def decide(data: bytes) -> Verdict:
     if isinstance(found, str):
         return Verdict("deny", found)
     message = read(data)
-    calls = [call for call in (call_of(*message), web_call(*message)) if call is not None]
-    return strongest(check(call) for call in calls for check in CHECKS[call.action])
+    main_call = call_of(*message)
+    calls = [call for call in (main_call, web_call(*message)) if call is not None]
+    verdicts = [check(call) for call in calls for check in CHECKS[call.action]]
+    verdicts.append(check_raw_write_path(message[1].get("path"), main_call, found))
+    return strongest(verdicts)
 
 
 def web_call(tool: str, tool_input: dict[str, JsonValue], cwd: str | None, caller: Caller) -> Call | None:

@@ -78,11 +78,24 @@ OWNERS = [
     # The guards' shared deny list: the three adapters, the sandbox cases and the probe read it.
     (
         r"settings/guard-paths\.json",
-        ["antigravity", "omp", "opencode", "sandbox", "probe:antigravity", "probe:omp", "probe:opencode"],
+        [
+            "antigravity",
+            "omp",
+            "opencode",
+            "policy",
+            "sandbox",
+            "probe:antigravity",
+            "probe:omp",
+            "probe:opencode",
+        ],
     ),
     (r"launchagents/.+", ["autocommit", "units"]),
     (r"lib/harness/doctor\.py", ["doctor:*", "setup"]),
     (r"lib/harness/jsonio\.py", ["jsonio", "guard:jsonio"]),
+    (
+        r"lib/harness/policy\.py",
+        ["policy", "antigravity", "claude", "opencode", "omp", "sandbox", "network", "jobsandbox"],
+    ),
     (r"lib/harness/([^/]+)\.py", [r"\1"]),
     (r"tests/harness/doctor\.py", ["doctor:*"]),
     (r"tests/harness/([^/]+)\.py", [r"\1"]),

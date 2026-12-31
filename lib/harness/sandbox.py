@@ -117,6 +117,7 @@ from typing import Any, cast
 
 from . import REPO, HarnessError, frontends, network, providers
 from . import forge as forge_module
+from . import policy as policy_module
 from . import profile as profile_module
 
 POLICY = REPO / "sandbox" / "policy.toml"
@@ -557,8 +558,12 @@ def installed_settings(
         # Keep the installed spelling, so srt also protects symlinks along the route to the
         # canonical target. Mark these as literal even when the directory name contains glob characters.
         fs["denyWrite"].extend(
-            {"path": str(agent / entry), "literal": True}
-            for entry in ("hooks", "extensions", "config.yml", omp.OVERLAY, ".env", "guard-paths.json")
+            {"path": str(agent / entry), "literal": True} for entry in policy_module.OMP_CONTROL_NAMES
+        )
+    if name == "antigravity":
+        gemini = (machine.home / ".gemini").absolute()
+        fs["denyWrite"].extend(
+            {"path": str(gemini / rel), "literal": True} for rel in policy_module.ANTIGRAVITY_CONTROL_REL
         )
     return settings
 

@@ -410,10 +410,14 @@
       "Read(/{home}/.gnupg/**)",
       "Read(/{home}/.netrc)",
       "Read(/{home}/.claude.json)",
+      "Read(/{home}/.config/claudex/.claude.json)",
       "Read(/{home}/.claude/backups/**)",
       "Read(/{home}/.config/kaimon/config.json)",
       "Read(/{home}/.config/kaimon/auth-token)",
       "Read(/{home}/.config/api-keys/**)",
+      "Read(/{home}/.config/anthropic/credentials/**)",
+      "Read(/{home}/.gemini/jetski-standalone-oauth-token)",
+      "Read(/{home}/.gemini/config/mcp_config.json)",
       "Read(/{home}/.config/chezmoi/**)",
       "Read(/{home}/.config/gh/hosts.yml)",
       "Read(/{home}/.config/research-harness/forge/**)",
@@ -427,6 +431,8 @@
       "Read(/{home}/.omp/agent/agent.db-wal)",
       "Read(/{home}/.local/share/opencode/auth.json)",
       "Read(/{home}/.local/share/opencode/mcp-auth.json)",
+      "Read(/{home}/.cache/gh/**)",
+      "Read(/{home}/.cache/kaimon/sessions.json)",
       "Read(**/.env)",
       "Read(**/.env.*)",
       "Read(**/secrets/**)",
@@ -487,6 +493,7 @@
       "Edit(/{home}/Library/Application Support/rtk/filters.toml)",
       "Edit(/{home}/Library/Application Support/rtk/trusted_filters.json)",
       "Edit(/{home}/.local/share/rtk/trusted_filters.json)",
+      "Edit(/{home}/Research/.kaimon/tools.json)",
       "Edit(/{home}/{protected_dir}/**)",
       "Bash(git init --template*)",
       "Bash(git init * --template*)",
@@ -858,6 +865,8 @@
         "~/.claude/.git/config",
         "~/.claude/settings.json",
         "~/.claude/settings.local.json",
+        "~/.claude/statusline-command.sh",
+        "~/.config/claudex/statusline-command.sh",
         "~/.claude.json",
         "~/.claude/plugins",
         "~/.zshrc",
@@ -890,7 +899,8 @@
         "~/Research/**/.git/hooks",
         "~/Research/**/.git/config",
         "~/Research/**/.githooks",
-        "~/Research/**/.claude"
+        "~/Research/**/.claude",
+        "~/Research/.kaimon/tools.json"
       ],
       "denyRead": [
         "~/.ssh",
@@ -898,12 +908,14 @@
         "~/.gnupg",
         "~/.netrc",
         "~/.claude.json",
+        "~/.config/claudex/.claude.json",
         "~/.claude/backups",
         "~/.config/kaimon/config.json",
         "~/.config/kaimon/auth-token",
         "~/.config/api-keys",
         "~/.config/anthropic/credentials",
         "~/.gemini/jetski-standalone-oauth-token",
+        "~/.gemini/config/mcp_config.json",
         "~/.config/chezmoi",
         "~/.config/gh/hosts.yml",
         "~/.config/glab-cli/config.yml",
@@ -942,6 +954,10 @@
           "mode": "deny"
         },
         {
+          "path": "~/.config/claudex/.claude.json",
+          "mode": "deny"
+        },
+        {
           "path": "~/.config/kaimon/config.json",
           "mode": "deny"
         },
@@ -959,6 +975,10 @@
         },
         {
           "path": "~/.gemini/jetski-standalone-oauth-token",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.gemini/config/mcp_config.json",
           "mode": "deny"
         },
         {

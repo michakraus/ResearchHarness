@@ -492,19 +492,24 @@ directory `~/.gemini/config/`. The adapter writes:
 - three keys of the CLI's `antigravity-cli/settings.json`: `permissions`, `toolPermission` and
   `enableTerminalSandbox`. The merge keeps every other byte of that file (`ownedjson.py`), and
   backs up the file it replaces;
+- `config/harness-grants.json`, written after `config/config.json`, recording only the
+  harness-owned rules written to `config/config.json` (never adopting pre-existing user grants);
 - the same permission rules in the desktop app's grants, `userSettings.globalPermissionGrants` of
   `config/config.json`: each rule once in its list, `allow`, `deny` or `ask`, after the entries
-  there. The merge keeps every other byte of the file, so a minified file stays minified, removes
-  no entry, and backs up the file it replaces. The app's grants per project, in `config/projects/`,
-  stay as they are.
+  there. The merge keeps every other byte of the file, so a minified file stays minified, prunes
+  rules recorded in `config/harness-grants.json` that the rendered rule set omits, keeps every
+  user-added entry, and backs up the file it replaces. The app's grants per project, in
+  `config/projects/`, stay as they are.
 
 In each text except `GEMINI.md`, a path below `~/.claude/` names Antigravity's copy, and
 `RTK.md` and the files of `instructions/` are in `config/rules/`. Antigravity loads no glob rule
 of `config/rules/`, so the delta lists each rule with the files it applies to.
 
 The permission rules are the settings template's: a Bash entry becomes a `command(…)` rule, a Read
-or Edit path a `read_file(…)` or `write_file(…)` rule, and a network host of `allow` or `fetch` a
-`read_url(…)` rule. A `*` of an allow rule in regex form matches no text that ends a segment, so
+or Edit path a `read_file(…)` or `write_file(…)` rule, an `allow` network host `read_url(…)`,
+`execute_url(…)` and `download_url(…)` rules, and a `fetch` network host only `read_url(…)` and
+`download_url(…)` rules (a host with a denied descendant in portless `deny` gets only
+`read_url(…)`). A `*` of an allow rule in regex form matches no text that ends a segment, so
 the rule never matches across `;`, `|`, `&`, a substitution or a redirection. A path with a glob
 that Antigravity cannot express is dropped, and the guard's path lists cover it. Each MCP tool of a harness-managed server in the template, `mcp__<server>__<tool>` (for `kaimon`
 and `lean-lsp`), becomes `mcp(<server>/<tool>)` after the other rules of its list, in `deny`
@@ -520,9 +525,9 @@ hook line that the guard lifts,
 that the app makes and removes a worktree with no prompt, as Claude Code runs its
 `WorktreeCreate` hook. No `unsandboxed(…)` rule is written. The guard applies the template's
 Bash denies and asks before these rules, so `git push --force` and `git add -A` are still refused,
-and `gh pr merge` still asks. The guard's path list refuses a write to `config/config.json` by a
-tool that writes or edits a file, so an agent cannot widen its own grants with one. A command that
-writes the file gets `ask` from the guard, not `deny`.
+and `gh pr merge` still asks. The guard's path list refuses a write to `config/config.json` and `config/harness-grants.json` by
+a tool that writes or edits a file, so an agent cannot widen its own grants or alter the managed
+grants manifest with one. A command that writes either file gets `ask` from the guard, not `deny`.
 
 The guard hook is the guard package of `hooks/guard/` run with `--from antigravity`: its
 Antigravity table reads each tool call and answers with a decision. It runs the ten shell checks
@@ -588,8 +593,11 @@ above it or below it, gives a warning that names it, and no rule.
 
 The install exits with status 2, before it writes a file, in these cases among others:
 
-- the CLI's `settings.json`, the app's `config.json` or `mcp_config.json` is not a regular file or
-  not a JSON object that `jsonio.py` reads, such as one with a key twice in one object;
+- the CLI's `settings.json`, the app's `config.json`, `config/harness-grants.json` or
+  `mcp_config.json` is not a regular file or not a JSON object that `jsonio.py` reads, such as one
+  with a key twice in one object;
+- `config/harness-grants.json` holds an unknown key or an `allow`, `deny` or `ask` value that is
+  not a list of strings;
 - the app's `userSettings` or `globalPermissionGrants` is not an object, or its `allow`, `deny` or
   `ask` is not a list;
 - two sources hold the same path;
