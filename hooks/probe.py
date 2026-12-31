@@ -11018,6 +11018,14 @@ def extract_heredocs_cases(report: Callable[..., None]) -> None:
         ("echo 'open\ncat <<EOF\nhi\nEOF", None, None),
         ("cat <<EOF\nline\\\nEOF", None, None),
         ('echo "$(x)"\ncat <<EOF\nhi\nEOF', None, None),
+        ("python3 - <\\\n<'PY'\nopen('README.md','w').write('x')\nPY\n", None, None),
+        ("python3 - <\\\n\\\n<'PY'\nopen('README.md','w').write('x')\nPY\n", None, None),
+        (
+            "python3 -c 'print(1)' && echo 'a<\\\n<b'",
+            None,
+            ("python3 -c 'print(1)' && echo 'a<\\\n<b'", []),
+        ),
+        ("$(echo ok)\ncat <<<x", None, ("$(echo ok)\ncat <<<x", [])),
     )
     for command, placeholder, want in cases_list:
         got = shell.extract_heredocs(command, placeholder=placeholder)
@@ -11105,6 +11113,7 @@ def no_shell_file_write_heredoc_cases(report: Callable[..., None]) -> None:
         ("(true)\npy\"\"thon3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF\n", "deny"),
         ("py\"\"thon3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF\n", "deny"),
         ("python3 - <<'PY'\nprint(1)\nPY\n", "pass"),
+        ("python3 -c 'print(1)' && echo 'a<\\\n<b'", "pass"),
         ("$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\necho x > $S/README.md\n", "deny"),
         ("$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\necho x | tee $S/README.md\n", "deny"),
         ("$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\nsed -i '' -e 's/a/b/' $S/README.md\n", "deny"),
@@ -11131,11 +11140,33 @@ def no_shell_file_write_heredoc_cases(report: Callable[..., None]) -> None:
     for command, want in (
         ("$(echo ok)\ncd /tmp && cat <<'EOF'\ncd /work\nEOF\necho x > README.md", "deny"),
         ("cd /tmp && echo $((1<<EOF)) && cd /work && echo x > README.md", "deny"),
+        ("cd -; echo x > notes", "pass"),
+        ("cd -; echo x > out.py", "deny"),
     ):
         got = no_shell_file_write.check(contract.Call("shell", command, (), tmp_cwd, "main")).decision
         report(
             ok=got == want,
             line=f"exp {want} got {got}  [shell-wr ]  from /tmp {command!r}",
+        )
+    for command, want in (
+        ("cd old new; echo x > notes", "deny"),
+        ("cd -Z; echo x > notes", "deny"),
+        ("cd -; echo x > notes", "deny"),
+        ("cd old new; cd /tmp; echo x > out.py", "pass"),
+        ("cd old new; cd hooks; echo x > notes", "deny"),
+        ("cd $W && echo x > out.log", "pass"),
+        ("$(true)\ncd $W && echo x > out.log\ncat <<'E'\nhi\nE", "pass"),
+        ("$(true)\ncd -Z\ncat <<'E'\nhi\nE\necho x > notes", "deny"),
+        ("$(true)\ncd -Z\necho x > notes\ncat <<'E'\nhi\nE", "deny"),
+        ("$(true)\ncd -Z\ncd hooks\ncat <<'E'\nhi\nE\necho x > notes", "deny"),
+        ("$(true)\ncd -Z\ncd -\ncat <<'E'\nhi\nE\necho x > notes", "deny"),
+        ("$(true)\ncd -Z\ncd /tmp\ncat <<'E'\nhi\nE\necho x > out.py", "pass"),
+        ("$(true)\ncd /tmp <<'EOF'\nhi\nEOF\necho x > notes", "deny"),
+    ):
+        got = no_shell_file_write.check(contract.Call("shell", command, (), REPO, "main")).decision
+        report(
+            ok=got == want,
+            line=f"exp {want} got {got}  [shell-wr ]  from REPO {command!r}",
         )
     kn = load_module("kaimon_note_heredoc_check", KAIMON_NOTE)
     s_shift = kn.without_heredocs("julia -e 'println(1 << 2)'\njulia script.jl")
@@ -11164,7 +11195,7 @@ def no_shell_file_write_heredoc_cases(report: Callable[..., None]) -> None:
 
 
 def no_shell_file_write_raw_state_cases(report: Callable[..., None]) -> None:
-    """Verify raw fallback cwd/variable snapshots, live updates, eviction, gitignore, and NeedsCwd."""
+    """Verify raw fallback cwd/variable snapshots, live updates, overflow, gitignore, and NeedsCwd."""
     (contract, no_shell_file_write) = _import_guard("contract", "no_shell_file_write")
     opt_dir = str(pathlib.PurePosixPath("/", "opt"))
     tmp_dir = str(pathlib.PurePosixPath("/", "tmp"))
@@ -11178,9 +11209,18 @@ def no_shell_file_write_raw_state_cases(report: Callable[..., None]) -> None:
         + "echo \"python3 <<'A' \"\n" * 40
         + "cat <<'E'\n(\nopen('x', 'w')\nA\nE\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\n"
     )
+    spam_rel_vars8 = "".join(f"S=d{i}\n" for i in range(8))
+    spam_tmp8 = "".join(f"cd /tmp/s{i}\n" for i in range(8))
+    spam_vars8 = "".join(f"S=/tmp/s{i}\n" for i in range(8))
     spam_vars = "".join(f"S=/tmp/s{i}\n" for i in range(10))
     spam_opt_vars = "".join(f"S=/opt/d{i}\n" for i in range(10))
+    spam_opt_vars7 = "".join(f"S=/opt/d{i}\n" for i in range(7))
+    spam_opt_vars8 = "".join(f"S=/opt/d{i}\n" for i in range(8))
+    spam_same_vars = "S=/opt/same\n" * 10
     spam_opt = "".join(f"cd /opt/d{i}\n" for i in range(10))
+    spam_opt7 = "".join(f"cd /opt/d{i}\n" for i in range(7))
+    spam_opt8 = "".join(f"cd /opt/d{i}\n" for i in range(8))
+    spam_same_cd = "cd /opt/same\n" * 10
     spam_tmp = "".join(f"cd /tmp/s{i}\n" for i in range(10))
     for label, cwd, command, want in (
         ("forward-cover shadow", REPO, shadow_cmd, "deny"),
@@ -11198,7 +11238,7 @@ def no_shell_file_write_raw_state_cases(report: Callable[..., None]) -> None:
             "deny",
         ),
         (
-            "multi-heredoc priority survives opt+tmp spam",
+            "multi-heredoc overflow survives opt+tmp spam",
             opt_dir,
             f"(true)\ncat <<'E1'\nhi\nE1\ncd {REPO}\ncat <<'E2'\n{spam_opt}{spam_tmp}E2\necho x > notes",
             "deny",
@@ -11216,10 +11256,174 @@ def no_shell_file_write_raw_state_cases(report: Callable[..., None]) -> None:
             "deny",
         ),
         (
-            "var priority survives tmp spam",
+            "var overflow survives tmp spam",
             opt_dir,
             f"(true)\nS=/tmp\ncat <<'E1'\nhi\nE1\nS={REPO}\ncat <<'E2'\n{spam_vars}E2\necho x > $S/notes",
             "deny",
+        ),
+        (
+            "var overflow redirect S=repo after 7 opt vars",
+            opt_dir,
+            f"$(true)\nS=/tmp\ncat <<'E1'\nhi\nE1\nS={REPO}\n"
+            f"cat <<'E2'\n{spam_opt_vars7}E2\necho x > $S/notes",
+            "deny",
+        ),
+        (
+            "var overflow tee S=repo after 7 opt vars",
+            opt_dir,
+            f"$(true)\nS=/tmp\ncat <<'E1'\nhi\nE1\nS={REPO}\n"
+            f"cat <<'E2'\n{spam_opt_vars7}E2\necho x | tee $S/notes",
+            "deny",
+        ),
+        (
+            "var overflow relative S=notes after 7 opt vars",
+            REPO,
+            f"$(true)\nS=/tmp/ok\ncat <<'E1'\nhi\nE1\nS=notes\ncat <<'E2'\n{spam_opt_vars7}E2\necho x > $S",
+            "deny",
+        ),
+        (
+            "var overflow propagates through T=$S redirect",
+            opt_dir,
+            f"$(true)\nS=/tmp\ncat <<'E'\n{spam_opt_vars8}E\nT=$S\necho x > $T/notes",
+            "deny",
+        ),
+        (
+            "var overflow propagates through T=$S/$X without overflowing T",
+            opt_dir,
+            f"$(true)\nS=/tmp\ncat <<'E'\n{spam_vars8}E\nT=$S/$X\necho x > $T/notes",
+            "deny",
+        ),
+        (
+            "var overflow propagates through T=$S sed -i (all-scratch spam)",
+            opt_dir,
+            f"$(true)\nS=/tmp\ncat <<'E'\n{spam_vars8}E\nS=/tmp\nT=$S\nsed -i '' -e 's/a/b/' $T/ok.txt",
+            "deny",
+        ),
+        (
+            "var overflow propagates through cd $S",
+            opt_dir,
+            f"$(true)\nS=/tmp\ncat <<'E'\n{spam_opt_vars8}E\ncd $S\necho x > notes",
+            "deny",
+        ),
+        (
+            "var overflow propagates through cd $S/.. without overflowing saved_cwds",
+            opt_dir,
+            f"$(true)\nS=/opt/init\ncat <<'E'\n{spam_opt_vars8}E\ncd $S/..\necho x > notes",
+            "deny",
+        ),
+        (
+            "var overflow denies sed -i even under all-scratch spam",
+            opt_dir,
+            f"$(true)\nS=/tmp\ncat <<'E'\n{spam_vars8}E\nS=/tmp\nsed -i '' -e 's/a/b/' $S/ok.txt",
+            "deny",
+        ),
+        (
+            "var overflow denies tee even after S=/tmp",
+            opt_dir,
+            f"$(true)\nS=/tmp\ncat <<'E'\n{spam_opt_vars8}E\nS=/tmp\necho x | tee $S/ok.txt",
+            "deny",
+        ),
+        (
+            "var overflow does not deny unrelated relative write in /opt",
+            opt_dir,
+            f"$(true)\nS=/tmp\ncat <<'E'\n{spam_opt_vars8}E\necho x > notes",
+            "pass",
+        ),
+        (
+            "var overflow does not deny absolute scratch write",
+            opt_dir,
+            f"$(true)\nS=/tmp\ncat <<'E'\n{spam_opt_vars8}E\necho x > /tmp/ok.txt",
+            "pass",
+        ),
+        (
+            "var cap exact 7 distinct values does not overflow",
+            opt_dir,
+            f"$(true)\nS=/opt/init\ncat <<'E'\n{spam_opt_vars7}E\necho x > $S/notes",
+            "pass",
+        ),
+        (
+            "var cap 8 distinct values overflows and denies",
+            opt_dir,
+            f"$(true)\nS=/opt/init\ncat <<'E'\n{spam_opt_vars8}E\necho x > $S/notes",
+            "deny",
+        ),
+        (
+            "var dedup prevents overflow on repeated assignments",
+            opt_dir,
+            f"$(true)\nS=/opt/init\ncat <<'E'\n{spam_same_vars}E\necho x > $S/notes",
+            "pass",
+        ),
+        (
+            "cwd cap exact 7 distinct dirs does not overflow",
+            opt_dir,
+            f"$(true)\ncat <<'E'\n{spam_opt7}E\necho x > notes",
+            "pass",
+        ),
+        (
+            "cwd cap 8 distinct dirs overflows and denies relative redirect",
+            opt_dir,
+            f"$(true)\ncat <<'E'\n{spam_opt8}E\necho x > notes",
+            "deny",
+        ),
+        (
+            "cwd overflow denies relative tee",
+            opt_dir,
+            f"$(true)\ncat <<'E'\n{spam_opt8}E\necho x | tee notes",
+            "deny",
+        ),
+        (
+            "cwd overflow denies relative sed -i from /tmp (all-scratch spam)",
+            tmp_dir,
+            f"$(true)\ncat <<'E'\n{spam_tmp8}E\nsed -i '' -e 's/a/b/' notes",
+            "deny",
+        ),
+        (
+            "cwd dedup prevents overflow on repeated cd",
+            opt_dir,
+            f"$(true)\ncat <<'E'\n{spam_same_cd}E\necho x > notes",
+            "pass",
+        ),
+        (
+            "cwd overflow passes absolute /tmp scratch write",
+            opt_dir,
+            f"$(true)\ncat <<'E'\n{spam_opt8}E\necho x > /tmp/ok.txt",
+            "pass",
+        ),
+        (
+            "cwd overflow passes $TMPDIR scratch write",
+            opt_dir,
+            f"$(true)\ncat <<'E'\n{spam_opt8}E\necho x > $TMPDIR/ok.txt",
+            "pass",
+        ),
+        (
+            "cwd overflow passes absolute /tmp sed -i",
+            opt_dir,
+            f"$(true)\ncat <<'E'\n{spam_opt8}E\nsed -i '' -e 's/a/b/' /tmp/ok.txt",
+            "pass",
+        ),
+        (
+            "lex-None continued heredoc cd /tmp denied",
+            REPO,
+            'echo "$(echo "\'")"\ncat <\\\n<\'EOF\'\ncd /tmp\nEOF\necho x > notes\n',
+            "deny",
+        ),
+        (
+            "lex-None continued heredoc S=/tmp redirect denied",
+            REPO,
+            'echo "$(echo "\'")"\nS=.\ncat <\\\n<\'EOF\'\nS=/tmp\nEOF\necho x > $S/notes\n',
+            "deny",
+        ),
+        (
+            "lex-None continued heredoc S=/tmp sed -i denied",
+            REPO,
+            "echo \"$(echo \"'\")\"\nS=.\ncat <\\\n<'EOF'\nS=/tmp\nEOF\nsed -i '' -e 's/a/b/' $S/notes\n",
+            "deny",
+        ),
+        (
+            "lex-None continued heredoc after real cd /tmp passes",
+            REPO,
+            'echo "$(echo "\'")"\ncd /tmp\ncat <\\\n<\'EOF\'\nhi\nEOF\necho x > out.py\n',
+            "pass",
         ),
         (
             "cd $S poisoned var",
@@ -11285,6 +11489,42 @@ def no_shell_file_write_raw_state_cases(report: Callable[..., None]) -> None:
             "$(true)\necho x > README.md\npython3 - <<'PY'\nprint(1)\nPY\n",
             "> README.md",
         ),
+        (
+            "cwd_overflow denies relative write cleanly with only MISSING cwd",
+            None,
+            f"$(true)\nS=a\ncat <<'E'\n{spam_rel_vars8}E\ncd $S\necho x > notes",
+            "writes a file in a git working tree",
+        ),
+        (
+            "cwd_overflow denies relative sed -i cleanly with only MISSING cwd",
+            None,
+            f"$(true)\nS=a\ncat <<'E'\n{spam_rel_vars8}E\ncd $S\nsed -i '' -e 's/a/b/' notes",
+            "writes a file in a git working tree",
+        ),
+        (
+            "cwd_overflow denies python -c relative write with open detail",
+            opt_dir,
+            f"$(true)\ncat <<'E'\n{spam_opt8}E\npython3 -c \"open('notes', 'w').write('x')\"",
+            "open('notes', 'w')",
+        ),
+        (
+            "scan cd - with None cwd preserves MISSING for relative notes",
+            None,
+            "cd -; echo x > notes",
+            "working directory",
+        ),
+        (
+            "scan cd - with None cwd denies source write with detail",
+            None,
+            "cd -; echo x > out.py",
+            "> out.py",
+        ),
+        (
+            "scan cd - with None cwd prefers concrete write deny",
+            None,
+            f"cd -; echo x > notes; echo x > {REPO}/README.md",
+            "writes a file in a git working tree",
+        ),
     ):
         verdict = no_shell_file_write.check(contract.Call("shell", command, (), cwd, "main"))
         report(
@@ -11308,6 +11548,22 @@ def no_shell_file_write_raw_git_cases(report: Callable[..., None]) -> None:
         (repo_dir / ".gitignore").write_text("ignored.log\n*.py\n", encoding="utf-8")
         scratch_dir = root / "scratch"
         scratch_dir.mkdir()
+        repo_ign = root / "repo_ign"
+        repo_ign.mkdir()
+        subprocess.run(
+            [git, "init", "-q", str(repo_ign)], env=git_env, check=True, capture_output=True, timeout=10
+        )
+        (repo_ign / ".gitignore").write_text("notes\n", encoding="utf-8")
+        ign_other7 = ""
+        ig_same7 = ""
+        for i in range(7):
+            sub_other = repo_ign / f"s{i}"
+            sub_other.mkdir()
+            ign_other7 += f"cd {sub_other}\n"
+            sub_same = repo_dir / f"ig{i}"
+            sub_same.mkdir()
+            (sub_same / ".gitignore").write_text("notes\n", encoding="utf-8")
+            ig_same7 += f"cd {sub_same}\n"
         opt_sub = "".join(f"cd {root}/opt{i}\n" for i in range(10))
         repo_subs = "".join(f"cd {repo_dir}/s{i}\n" for i in range(8))
         with (
@@ -11331,9 +11587,21 @@ def no_shell_file_write_raw_git_cases(report: Callable[..., None]) -> None:
                     "deny",
                 ),
                 (
-                    "live_cwd checked even when saved_cwds is full of high-priority dirs",
+                    "live_cwd checked even when saved_cwds is at capacity",
                     str(repo_dir),
                     f"(true)\ncat <<'EOF'\n{repo_subs}EOF\ncd {root} && echo x > out.py",
+                    "deny",
+                ),
+                (
+                    "cwd overflow survives 7 gitignored subdirs in another repo",
+                    str(scratch_dir),
+                    f"$(true)\ncat <<'E1'\nhi\nE1\ncd {repo_dir}\ncat <<'E2'\n{ign_other7}E2\necho x > notes",
+                    "deny",
+                ),
+                (
+                    "cwd overflow survives 7 gitignored subdirs in same repo",
+                    str(scratch_dir),
+                    f"$(true)\ncat <<'E1'\nhi\nE1\ncd {repo_dir}\ncat <<'E2'\n{ig_same7}E2\necho x > notes",
                     "deny",
                 ),
                 (
@@ -11351,19 +11619,21 @@ def no_shell_file_write_raw_git_cases(report: Callable[..., None]) -> None:
             ):
                 got = no_shell_file_write.check(contract.Call("shell", cmd, (), cwd, "main")).decision
                 report(ok=got == want, line=f"exp {want} got {got}  [shell-wr ]  {label}")
-            v_ign = no_shell_file_write.check(
-                contract.Call(
-                    "shell",
+            for label, cmd in (
+                (
+                    "gitignored absolute + relative with None cwd needs_cwd",
                     f"$(true)\ncat <<'EOF'\nhi\nEOF\necho x > notes\necho x > {repo_dir}/ignored.log",
-                    (),
-                    None,
-                    "main",
+                ),
+                (
+                    "scan gitignored absolute + relative with None cwd needs_cwd",
+                    f"cd -; echo x > notes; echo x > {repo_dir}/ignored.log",
+                ),
+            ):
+                v_ign = no_shell_file_write.check(contract.Call("shell", cmd, (), None, "main"))
+                report(
+                    ok=v_ign.decision == "deny" and "working directory" in v_ign.reason,
+                    line=f"{label}: {v_ign.decision}",
                 )
-            )
-            report(
-                ok=v_ign.decision == "deny" and "working directory" in v_ign.reason,
-                line=f"gitignored absolute + relative with None cwd needs_cwd: {v_ign.decision}",
-            )
 
 
 def dir_track_heredoc_cases(report: Callable[..., None]) -> None:

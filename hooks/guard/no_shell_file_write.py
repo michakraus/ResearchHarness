@@ -30,7 +30,7 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from . import dir_track
@@ -52,14 +52,10 @@ from .shell import (
 REDIRECT = re.compile(r"(&>>?|>>?[|&]?|<<<|<<-?|<>|<&?)$")
 # Unquoted heredoc operator (excluding `<<<` here-strings) used in unparsed fallback checks.
 HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)")
+CONTINUED_HEREDOC = re.compile(r"<(?:\\\n)+<")
 PYTHON_WORD = re.compile(r"(?<![A-Za-z0-9_.-])python(?:3(?:\.[0-9]+)?)?(?![A-Za-z0-9_.-])")
 MAX_RAW_CWDS = 8
 MAX_RAW_VARS = 8
-_CWD_SCRATCH = 0
-_CWD_OTHER = 1
-_CWD_HIGH = 2
-_VAR_SCRATCH = 0
-_VAR_HIGH = 1
 
 PLACEHOLDER = "__heredoc_{}__"
 
@@ -354,7 +350,14 @@ class Ignores:
             self.known.update(ignored_together(root, paths))
 
 
-def tree_write(target: str, cwd: Cwd, variables: dict[str, str | None], ignores: Ignores) -> bool:
+def tree_write(
+    target: str,
+    cwd: Cwd,
+    variables: dict[str, str | None],
+    ignores: Ignores,
+    *,
+    cwd_overflow: bool = False,
+) -> bool:
     """True when writing the target writes a file inside a git working tree."""
     if not target or target.startswith(SCRATCH_PREFIXES):
         return False
@@ -362,6 +365,8 @@ def tree_write(target: str, cwd: Cwd, variables: dict[str, str | None], ignores:
     if path is None:
         return False
     if not PurePosixPath(path).is_absolute():
+        if cwd_overflow:
+            return True
         if isinstance(cwd, Missing):
             raise NeedsCwdError
         if cwd is None:
@@ -374,12 +379,20 @@ def tree_write(target: str, cwd: Cwd, variables: dict[str, str | None], ignores:
     return written.refused
 
 
-def scratch_file(target: str, cwd: Cwd, variables: dict[str, str | None]) -> bool:
+def scratch_file(
+    target: str,
+    cwd: Cwd,
+    variables: dict[str, str | None],
+    *,
+    cwd_overflow: bool = False,
+) -> bool:
     """True when the target is known to lie under a scratch root."""
     path = expand(target, variables)
     if not path or path.startswith(("-", "~")) or DYNAMIC_WORD.search(path):
         return False
     if not PurePosixPath(path).is_absolute():
+        if cwd_overflow:
+            return False
         if isinstance(cwd, Missing):
             raise NeedsCwdError
         if cwd is None:
@@ -567,22 +580,29 @@ def python_writes(code: str) -> list[tuple[str, str]]:
     return found
 
 
+def _leading_var(path: str) -> str | None:
+    """The leading `$NAME` or `${NAME}` variable name of `path`, or None."""
+    match = LEADING_VARIABLE.match(path)
+    return None if match is None else (match.group(1) or match.group(2))
+
+
 @dataclass(frozen=True, slots=True)
 class _VarScope:
-    """Live variables paired with optional pre-heredoc saved variable values."""
+    """Variable bindings, optional pre-heredoc values, and overflow flags for scanning."""
 
     live: dict[str, str | None]
     saved: dict[str, list[str | None]] | None = None
+    overflow: frozenset[str] | set[str] = frozenset()
+    cwd_overflow: bool = False
 
 
 def var_candidates(path: str, scope: _VarScope) -> list[dict[str, str | None]]:
     """Bindings to check for `path`: live binding plus any distinct saved pre-heredoc values."""
     if scope.saved is None:
         return [scope.live]
-    match = LEADING_VARIABLE.match(path)
-    if not match:
+    name = _leading_var(path)
+    if name is None:
         return [scope.live]
-    name = match.group(1) or match.group(2)
     saved = scope.saved.get(name)
     if not saved:
         return [scope.live]
@@ -594,10 +614,13 @@ def var_candidates(path: str, scope: _VarScope) -> list[dict[str, str | None]]:
 
 def any_tree_write(target: str, cwd: Cwd, scope: _VarScope, ignores: Ignores) -> bool:
     """True when `target` writes inside a git working tree under any candidate binding."""
+    name = _leading_var(target)
+    if name is not None and name in scope.overflow:
+        return True
     need_cwd = False
     for binding in var_candidates(target, scope):
         try:
-            if tree_write(target, cwd, binding, ignores):
+            if tree_write(target, cwd, binding, ignores, cwd_overflow=scope.cwd_overflow):
                 return True
         except NeedsCwdError:
             need_cwd = True
@@ -608,10 +631,13 @@ def any_tree_write(target: str, cwd: Cwd, scope: _VarScope, ignores: Ignores) ->
 
 def all_scratch_file(target: str, cwd: Cwd, scope: _VarScope) -> bool:
     """True when `target` lies under a scratch root under every candidate binding."""
+    name = _leading_var(target)
+    if name is not None and name in scope.overflow:
+        return False
     need_cwd = False
     for binding in var_candidates(target, scope):
         try:
-            if not scratch_file(target, cwd, binding):
+            if not scratch_file(target, cwd, binding, cwd_overflow=scope.cwd_overflow):
                 return False
         except NeedsCwdError:
             need_cwd = True
@@ -647,7 +673,7 @@ def offence(
     if PYTHON.match(head):
         code = python_code(words, [bodies[i] for i in docs])
         for path, detail in python_writes(code) if code else []:
-            if tree_write(path, cwd, {}, ignores):
+            if tree_write(path, cwd, {}, ignores, cwd_overflow=variables.cwd_overflow):
                 return detail
     return None
 
@@ -712,9 +738,17 @@ def raw_segments_of(text: str) -> list[tuple[Segment, bool]]:
     tokens = lex(text)
     if tokens is not None:
         return split_raw(tokens)
+    first_cont = CONTINUED_HEREDOC.search(text)
+    cont_at = -1 if first_cont is None else first_cont.start()
     found: list[tuple[Segment, bool]] = []
-    for raw in SEGMENT.split(text):
-        chunk_heredoc = HEREDOC_OP.search(raw) is not None
+    start = 0
+    spans = [sep.span() for sep in SEGMENT.finditer(text)]
+    spans.append((len(text), len(text)))
+    for end, next_start in spans:
+        raw = text[start:end]
+        has_cont = start <= cont_at < end
+        start = next_start
+        chunk_heredoc = has_cont or HEREDOC_OP.search(raw) is not None
         part = lex(raw)
         chunk_segments: list[tuple[Segment, bool]] = split_raw(part) if part is not None else []
         if chunk_heredoc and chunk_segments:
@@ -734,50 +768,10 @@ def _same_cwd(left: Cwd, right: Cwd) -> bool:
     return isinstance(left, Place) and isinstance(right, Place) and left.same(right)
 
 
-def _cwd_priority(cwd: Cwd) -> int:
-    """Eviction priority for saved directories: scratch < non-git < git work tree / unknown / missing."""
-    if not isinstance(cwd, Place):
-        return _CWD_HIGH
-    if scratch(cwd):
-        return _CWD_SCRATCH
-    return _CWD_HIGH if work_tree(cwd, "plain") is not None else _CWD_OTHER
-
-
-def _add_cwd(saved: list[Cwd], candidate: Cwd) -> None:
-    """Add `candidate` to bounded `saved`, preserving `saved[0]` and higher-risk directories."""
-    if any(_same_cwd(existing, candidate) for existing in saved):
-        return
-    if len(saved) < MAX_RAW_CWDS:
-        saved.append(candidate)
-        return
-    drop_index = min(range(1, len(saved)), key=lambda i: _cwd_priority(saved[i]))
-    if _cwd_priority(candidate) >= _cwd_priority(saved[drop_index]):
-        del saved[drop_index]
-        saved.append(candidate)
-
-
-def _var_priority(value: str | None) -> int:
-    """Eviction priority for saved variable values: scratch prefixes < other values."""
-    if value is not None and value.startswith(SCRATCH_PREFIXES):
-        return _VAR_SCRATCH
-    return _VAR_HIGH
-
-
-def _add_var(saved_vars: dict[str, list[str | None]], key: str, value: str | None, prior: str | None) -> None:
-    """Record `value` for `key` after a heredoc while keeping the pre-heredoc `prior` at index 0."""
-    values = saved_vars.get(key)
-    if values is None:
-        values = [prior]
-        saved_vars[key] = values
-    if value in values:
-        return
-    if len(values) < MAX_RAW_VARS:
-        values.append(value)
-        return
-    drop_index = min(range(1, len(values)), key=lambda i: _var_priority(values[i]))
-    if _var_priority(value) >= _var_priority(values[drop_index]):
-        del values[drop_index]
-        values.append(value)
+def _add_unique_cwd(cwds: list[Cwd], candidate: Cwd) -> None:
+    """Append `candidate` to `cwds` when no equivalent directory is already present."""
+    if not any(_same_cwd(existing, candidate) for existing in cwds):
+        cwds.append(candidate)
 
 
 @dataclass(slots=True)
@@ -789,53 +783,83 @@ class _RawState:
     saved_cwds: list[Cwd]
     saved_vars: dict[str, list[str | None]]
     seen_heredoc: bool = False
+    cwd_overflow: bool = False
+    var_overflow: set[str] = field(default_factory=set)
 
     def candidate_cwds(self) -> list[Cwd]:
-        """`live_cwd` plus any distinct saved pre-heredoc directories."""
+        """`live_cwd` plus any distinct saved directories."""
         cwds = [self.live_cwd]
-        if self.seen_heredoc:
-            cwds.extend(saved for saved in self.saved_cwds if not _same_cwd(saved, self.live_cwd))
+        cwds.extend(saved for saved in self.saved_cwds if not _same_cwd(saved, self.live_cwd))
         return cwds
+
+    def add_cwd(self, candidate: Cwd) -> None:
+        """Record `candidate` in bounded `saved_cwds`, setting `cwd_overflow` past the cap."""
+        if any(_same_cwd(existing, candidate) for existing in self.saved_cwds):
+            return
+        if len(self.saved_cwds) < MAX_RAW_CWDS:
+            self.saved_cwds.append(candidate)
+        else:
+            self.cwd_overflow = True
+
+    def add_var(self, key: str, value: str | None, prior: str | None) -> None:
+        """Record `value` for `key` in bounded `saved_vars`, recording overflow in `var_overflow`."""
+        values = self.saved_vars.get(key)
+        if values is None:
+            values = [prior]
+            self.saved_vars[key] = values
+        if value in values:
+            return
+        if len(values) < MAX_RAW_VARS:
+            values.append(value)
+        else:
+            self.var_overflow.add(key)
 
     def mark_heredoc(self) -> None:
         """Record that an unparsed `<<`/`<<-` appeared and snapshot `live_cwd`."""
         self.seen_heredoc = True
-        _add_cwd(self.saved_cwds, self.live_cwd)
+        self.add_cwd(self.live_cwd)
 
     def apply_cd(self, words: list[str]) -> None:
-        """Update `live_cwd`, and non-destructively advance `saved_cwds` after a heredoc."""
+        """Update `live_cwd`, preserving `prev_cwd` on unknown `cd` forms and non-destructively
+        advancing `saved_cwds` after a heredoc."""
         prev_live = self.live_cwd
         self.live_cwd = change_directory(words, self.live_cwd, self.live_vars)
-        if not self.seen_heredoc:
-            return
         move = dir_track.cd_move(words)
-        if move.target is None:
-            _add_cwd(self.saved_cwds, None)
+        if not self.seen_heredoc:
+            unknown_form = move.target is None
+            next_saved: list[Cwd] = []
+            if unknown_form and prev_live is not None:
+                _add_unique_cwd(next_saved, prev_live)
+            for saved in self.saved_cwds:
+                moved = change_directory(words, saved, self.live_vars)
+                _add_unique_cwd(next_saved, saved if unknown_form else moved)
+            self.saved_cwds = next_saved
             return
+        if move.target is None:
+            self.add_cwd(None)
+            return
+        src_var = _leading_var(move.target)
+        if src_var is not None and src_var in self.var_overflow:
+            self.cwd_overflow = True
         bases = list(self.saved_cwds)
-        if not any(_same_cwd(existing, prev_live) for existing in bases):
-            bases.append(prev_live)
-        scope = _VarScope(self.live_vars, self.saved_vars)
+        scope = _VarScope(self.live_vars, self.saved_vars, self.var_overflow)
         for binding in var_candidates(move.target, scope):
-            target = expand(move.target, binding)
-            if target is None:
-                _add_cwd(self.saved_cwds, None)
-            elif PurePosixPath(target).is_absolute():
-                _add_cwd(self.saved_cwds, change_directory(words, prev_live, binding))
-            else:
-                for base in bases:
-                    _add_cwd(self.saved_cwds, change_directory(words, base, binding))
+            for base in bases:
+                self.add_cwd(change_directory(words, base, binding))
 
     def apply_assignments(self, words: list[str]) -> None:
         """Update `live_vars`, retaining pre-heredoc values in `saved_vars` after a heredoc."""
-        scope = _VarScope(self.live_vars, self.saved_vars if self.seen_heredoc else None)
         for word in words:
             key, value = word.split("=", 1)
             prior = self.live_vars.get(key)
             expanded_live = expand(value, self.live_vars)
             if self.seen_heredoc:
+                src_var = _leading_var(value)
+                if src_var is not None and src_var in self.var_overflow:
+                    self.var_overflow.add(key)
+                scope = _VarScope(self.live_vars, self.saved_vars)
                 for binding in var_candidates(value, scope):
-                    _add_var(self.saved_vars, key, expand(value, binding), prior)
+                    self.add_var(key, expand(value, binding), prior)
             self.live_vars[key] = expanded_live
 
 
@@ -845,7 +869,12 @@ def raw_scan(segments: list[tuple[Segment, bool]], cwd: Cwd, ignores: Ignores) -
     need_cwd = False
     for segment, has_heredoc in segments:
         words = segment[0]
-        scope = _VarScope(state.live_vars, state.saved_vars if state.seen_heredoc else None)
+        scope = _VarScope(
+            state.live_vars,
+            state.saved_vars if state.seen_heredoc else None,
+            state.var_overflow,
+            state.cwd_overflow,
+        )
         for current_cwd in state.candidate_cwds():
             try:
                 detail = offence(segment, [], current_cwd, scope, ignores)
@@ -880,11 +909,6 @@ def evaluate_raw(command: str, cwd: Cwd) -> Verdict:
     return verdict
 
 
-def has_unparsed_python_heredoc(keywords: str) -> bool:
-    """True when an unparsed command mentions both a `<<`/`<<-` heredoc and a `python` word."""
-    return HEREDOC_OP.search(keywords) is not None and PYTHON_WORD.search(keywords) is not None
-
-
 def evaluate(command: str, segments: list[Segment], bodies: list[str], cwd: Cwd) -> Verdict:
     """Run the two-pass ignore-aware scan on `segments`."""
     ignores = Ignores()
@@ -912,13 +936,7 @@ def check(call: Call) -> Verdict:
     ):
         return PASS
     cwd: Cwd = MISSING if call.cwd is None else place(call.cwd, "plain")
-    extracted = (
-        None
-        if "\\\n" in command
-        and HEREDOC_OP.search(command) is None
-        and HEREDOC_OP.search(keywords) is not None
-        else extract_heredocs(command, placeholder=PLACEHOLDER)
-    )
+    extracted = extract_heredocs(command, placeholder=PLACEHOLDER)
     if extracted is not None:
         text, bodies = extracted
         segments = segments_of(text, {PLACEHOLDER.format(i): i for i in range(len(bodies))})
@@ -926,7 +944,8 @@ def check(call: Call) -> Verdict:
     raw_verdict = evaluate_raw(command, cwd)
     if raw_verdict.decision == "deny":
         return raw_verdict
-    if has_unparsed_python_heredoc(keywords):
+    # `extract_heredocs` returns `None` only when `command` holds `<<` or backslash-continued `<<`.
+    if PYTHON_WORD.search(keywords):
         return Verdict("deny", MESSAGE.format(segment="python heredoc", detail="python heredoc"))
     return raw_verdict
 
@@ -934,17 +953,34 @@ def check(call: Call) -> Verdict:
 def scan(segments: list[Segment], bodies: list[str], cwd: Cwd, ignores: Ignores) -> Verdict:
     """The verdict on the segments of a command, read in order from the working directory `cwd`."""
     # A variable set by a segment of its own persists; `$TMPDIR` is a scratch root.
+    cwds: list[Cwd] = [cwd]
     variables: dict[str, str | None] = {"HOME": HOME, "TMPDIR": TMPDIR}
+    need_cwd = False
     for segment in segments:
         words = segment[0]
-        detail = offence(segment, bodies, cwd, _VarScope(variables), ignores)
-        if detail:
-            shown = " ".join(words + [">" + target for target in segment[1]])
-            return Verdict("deny", MESSAGE.format(segment=shown, detail=detail))
+        scope = _VarScope(variables)
+        for current_cwd in cwds:
+            try:
+                detail = offence(segment, bodies, current_cwd, scope, ignores)
+            except NeedsCwdError:
+                need_cwd = True
+                continue
+            if detail:
+                shown = " ".join(words + [">" + target for target in segment[1]])
+                return Verdict("deny", MESSAGE.format(segment=shown, detail=detail))
         if words and words[0] == "cd":
-            cwd = change_directory(words, cwd, variables)
+            unknown_form = dir_track.cd_move(words).target is None
+            next_cwds: list[Cwd] = []
+            for current_cwd in cwds:
+                moved = change_directory(words, current_cwd, variables)
+                if unknown_form and current_cwd is not None:
+                    _add_unique_cwd(next_cwds, current_cwd)
+                _add_unique_cwd(next_cwds, moved)
+            cwds = next_cwds
         elif words and all(ASSIGNMENT.match(word) for word in words):
             for word in words:
                 key, value = word.split("=", 1)
                 variables[key] = expand(value, variables)
+    if need_cwd and not (ignores.collecting and ignores.pending):
+        raise NeedsCwdError
     return PASS

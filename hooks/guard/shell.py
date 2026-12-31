@@ -97,8 +97,9 @@ HEREDOC = re.compile(
     r"""(?<!<)<<(-?)[ \t]*(?:(['"])([A-Za-z_][A-Za-z0-9_]*)\2|(\\)?([A-Za-z_][A-Za-z0-9_]*))"""
     r"(?=[ \t\n;&|<>()]|$)"
 )
-# Match `<<<` before `<<` so here-strings are distinguished from heredoc operators.
-HEREDOC_OP = re.compile(r"<<<|<<")
+# Match `<<<` before `<<` so here-strings are distinguished from heredoc operators, including
+# backslash-continued `<<` forms.
+HEREDOC_OP = re.compile(r"<<<|<<|<(?:\\\n)+<")
 # UTF-16 surrogate code point bounds, which cannot be encoded as UTF-8.
 SURROGATE_LOW = 0xD800
 SURROGATE_HIGH = 0xDFFF
@@ -697,14 +698,14 @@ def heredoc_quote_end(text: str, index: int) -> int | None:
 
 
 def last_heredoc(command: str) -> int:
-    """The start index of the last `<<` operator in `command` that is not a `<<<` here-string,
-    or -1 when none occurs."""
-    if "<<" not in command:
+    """The last index of the last `<<` or backslash-continued `<<` operator in `command` that is
+    not a `<<<` here-string, or -1 when none occurs."""
+    if "<<" not in command and "\\\n" not in command:
         return -1
     last = -1
     for match in HEREDOC_OP.finditer(command):
-        if match.group() == "<<":
-            last = match.start()
+        if match.group() != "<<<":
+            last = match.end() - 1
     return last
 
 
