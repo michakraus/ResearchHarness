@@ -9913,7 +9913,7 @@ def shell_quote_at_cache_cases(report: Callable[..., None]) -> None:
 
 
 def git_parse_option_cases(report: Callable[..., None]) -> None:
-    """Verify shared git global-option parsing handles `--config-env`, `--super-prefix`, and `--attr-source`."""
+    """Verify git global-option parsing handles `--config-env`, `--super-prefix`, and `--attr-source`."""
     (
         agentbox_worktree,
         contract,
@@ -10303,45 +10303,41 @@ def git_boundary_cases(report: Callable[..., None]) -> None:
     q_bt = [
         idx for idx, _ in git_parse.git_invocations(["git", "-C", shell.Quoted("`/usr/bin/git"), "status"])
     ]
-    q_bt_before = [
-        idx
-        for idx, _ in git_parse.git_invocations(
-            ["git", "-C", shell.Quoted("`/usr/bin/git", quote_at=12), "status"]
-        )
-    ]
-    q_bt_after = [
-        idx
-        for idx, _ in git_parse.git_invocations(
-            ["git", "-C", shell.Quoted("foo`/usr/bin/git", quote_at=3), "status"]
-        )
-    ]
     q_dollar = [
         idx
         for idx, _ in git_parse.git_invocations(
             ["git", "-C", shell.Quoted("x$"), "-C", "/usr/bin/git", "status"]
         )
     ]
-    nv_q_bt = git_no_verify.check(
-        contract.Call("shell", 'echo git -c alias.x=y -C `/usr/bin/gi"t" commit -n -m x`', (), CWD, "main")
-    ).decision
     report(
-        ok=bnd_hit == [0, 2]
-        and bnd_miss == [0]
-        and bt_hit == [0, 2]
-        and q_bt == [0]
-        and q_bt_before == [0, 2]
-        and q_bt_after == [0]
-        and q_dollar == [0]
-        and nv_q_bt == "deny",
+        ok=bnd_hit == [0, 2] and bnd_miss == [0] and bt_hit == [0, 2] and q_bt == [0, 2] and q_dollar == [0],
         line=(
-            f"exp [0,2]/[0]/[0,2]/[0]/[0,2]/[0]/[0]/deny got "
-            f"{bnd_hit}/{bnd_miss}/{bt_hit}/{q_bt}/{q_bt_before}/{q_bt_after}/{q_dollar}/{nv_q_bt}  "
+            f"exp [0,2]/[0]/[0,2]/[0,2]/[0] got {bnd_hit}/{bnd_miss}/{bt_hit}/{q_bt}/{q_dollar}  "
             "[git-bnd  ]  git_invocations boundary stops and Quoted guard"
         ),
     )
-    for command in ("git -C 'dir$' push origin feat", "git -C 'a`b' push origin feat"):
+    for command in (
+        'echo git -c alias.x=y -C `/usr/bin/gi"t" commit -n -m x`',
+        'echo git -c alias.x=y -C ""`/usr/bin/git commit -n -m x`',
+        "echo git -c alias.x=y -C ''`/usr/bin/git commit -n -m x`",
+        'echo git -c alias.x=y -C "foo"`/usr/bin/git commit -n -m x`',
+    ):
+        got = git_no_verify.check(contract.Call("shell", command, (), CWD, "main")).decision
+        report(ok=got == "deny", line=f"exp deny got {got}  [git-bnd  ]  backtick boundary {command!r}")
+    for command in (
+        "git -C 'dir$' push origin feat",
+        "git -C 'a`b' push origin feat",
+        "git -C '`/usr/bin/git' status",
+    ):
         got = git_writes.check(contract.Call("shell", command, (), CWD, "main")).decision
         report(ok=got == "pass", line=f"exp pass got {got}  [git-bnd  ]  quoted boundary {command!r}")
+    nv_q_status = git_no_verify.check(
+        contract.Call("shell", "git -C '`/usr/bin/git' status", (), CWD, "main")
+    ).decision
+    report(
+        ok=nv_q_status == "pass",
+        line=f"exp pass got {nv_q_status}  [git-bnd  ]  git_no_verify quoted backtick status",
+    )
     nv_opt_sub = git_no_verify.check(
         contract.Call("shell", "echo git -c alias.x=y <(-C /usr/bin/git commit -n -m x)", (), CWD, "main")
     ).decision
@@ -10597,6 +10593,10 @@ def gh_flag_parser_cases(report: Callable[..., None]) -> None:
         ("gh pr checks 7 --watch -wi 10", "deny"),
         ("gh pr checks 7 --watch -wi030", "deny"),
         ("gh pr checks 7 --watch -wi30", "pass"),
+        ("gh pr checks 7 --watch -wi" + "9" * 4400, "deny"),
+        ("gh run watch 1 -i " + "9" * 19, "deny"),
+        ("gh run watch 1 -i " + "9" * 18, "pass"),
+        ("gh run watch 1 -i +60", "deny"),
         ("gh pr checks 7 --watch=false", "pass"),
         ("gh pr checks 7 --watch=0", "pass"),
         ("gh pr checks 7 --watch=f", "pass"),
@@ -10612,7 +10612,8 @@ def gh_flag_parser_cases(report: Callable[..., None]) -> None:
         ("gh pr checks 7 -q --watch", "pass"),
     ):
         got = gh_watch_interval.check(contract.Call("shell", command, (), CWD, "main")).decision
-        report(ok=got == want, line=f"exp {want} got {got}  [gh_flags ]  watch {command!r}")
+        label = command if len(command) < 100 else f"{command[:36]}...({len(command)} chars)"
+        report(ok=got == want, line=f"exp {want} got {got}  [gh_flags ]  watch {label!r}")
     pr_stopped = gh_pr_create.repositories(["--", "-R", "own-org/repo"])
     pr_bool_cluster = gh_pr_create.option_values(["-d=false", "-R", "own-org/repo"], "a", "assignee")
     pr_clustered = gh_pr_create.repositories(["-d=false", "-dR=own-org/repo"])

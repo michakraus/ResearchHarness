@@ -12,9 +12,10 @@ last `-i` or `--interval` value before `--`, in each of the forms `-i 60`, `-i60
 `--interval 60`, `--interval=60` and clustered short flags such as `-wi 60` and `-wi60`:
 
   * **No interval**: deny. The reason names `--interval 60`.
-  * **An interval that is not a decimal whole number without leading zeros of at least
-    MIN_INTERVAL seconds**: deny.
-  * **A decimal whole number without leading zeros of at least MIN_INTERVAL seconds**: pass.
+  * **An interval that is not a decimal whole number without leading zeros of at most
+    MAX_INTERVAL_DIGITS digits and at least MIN_INTERVAL seconds**: deny.
+  * **A decimal whole number without leading zeros of at most MAX_INTERVAL_DIGITS digits and at
+    least MIN_INTERVAL seconds**: pass.
 
 The last value counts, because `gh` takes the last one.
 """
@@ -25,6 +26,8 @@ from .shell import Tokens, commands, joined, program, readings
 
 # The shortest refresh interval, in seconds, that a watcher may use.
 MIN_INTERVAL = 30
+# Maximum decimal digits accepted for an interval (avoids `int()`'s string-digit limit).
+MAX_INTERVAL_DIGITS = 18
 # Flags of `gh run watch` and `gh pr checks` that take a value.
 TAKES_VALUE = frozenset({"-i", "--interval", "-R", "--repo", "-q", "--jq", "--json", "-t", "--template"})
 
@@ -55,14 +58,19 @@ def watching(arguments: list[str]) -> bool:
 
 
 def problem(arguments: list[str]) -> str | None:
-    """Why the watcher's interval is refused, or None when it is at least MIN_INTERVAL seconds."""
+    """Why the watcher's interval is refused, or None when the interval is accepted."""
     value = interval(arguments)
     if value is None:
         return "The watcher sets no `--interval`, so it polls at `gh`'s default of 3 or 10 seconds."
-    if not value.isdecimal() or value.startswith("0") or int(value) < MIN_INTERVAL:
+    if (
+        not value.isdecimal()
+        or value.startswith("0")
+        or len(value) > MAX_INTERVAL_DIGITS
+        or int(value) < MIN_INTERVAL
+    ):
         return (
-            f"The interval `{value}` is not a decimal whole number without leading zeros of at least "
-            f"{MIN_INTERVAL} seconds."
+            f"The interval `{value}` is not a decimal whole number without leading zeros of at most "
+            f"{MAX_INTERVAL_DIGITS} digits and at least {MIN_INTERVAL} seconds."
         )
     return None
 

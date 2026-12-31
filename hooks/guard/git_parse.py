@@ -77,8 +77,7 @@ def has_git_selector(env: Mapping[str, str] | None = None) -> bool:
 def _is_boundary(words: Sequence[str], at: int, boundaries: Collection[int]) -> bool:
     """True when `words[at]` starts a shell-substitution or separator boundary."""
     word = words[at]
-    prefix = word[: word.quote_at] if isinstance(word, Quoted) else word
-    return at in boundaries or "`" in prefix or (not isinstance(word, Quoted) and word.endswith("$"))
+    return at in boundaries or "`" in word or (not isinstance(word, Quoted) and word.endswith("$"))
 
 
 def parse_global(words: Sequence[str], start: int = 1) -> ParsedGit:
@@ -213,9 +212,9 @@ def git_invocations(
     (`summarize_global`), so global options and subcommands past a boundary remain visible. A `git`
     word consumed inside an earlier `git` command's global options (such as `git -C git ...`) is
     skipped (`index < covered`), while `covered` stops at any shell-substitution or separator
-    boundary: a word with an unquoted `` ` `` before its first quote, an unquoted word ending in
-    `$`, or an index in `boundaries` marking a word preceded by a subshell, process-substitution,
-    or separator operator.
+    boundary: a word containing `` ` ``, an unquoted word ending in `$`, or an index in
+    `boundaries` marking a word preceded by a subshell, process-substitution, or separator
+    operator.
     """
     size = len(words)
     if not any(program(word) == "git" for word in words):

@@ -14,6 +14,7 @@
   across `gh_api_writes.py`, `gh_pr_create.py`, and `gh_watch_interval.py`, recognising clustered
   short flags (`-wi 60`, `-wi60`, `-dR val`), `--` option termination, Cobra/pflag
   `--watch=false`/`0`/`f`/`F`/`False`/`FALSE` boolean values and rejection of leading-zero octal
-  intervals in `gh_watch_interval.py`, and `gh api -i=` unread handling in `gh_api_writes.py`.
+  and oversized (>18-digit) intervals in `gh_watch_interval.py`, and `gh api -i=` unread handling
+  in `gh_api_writes.py`.
   Include each `Quoted` token's `quote_at` offset in `hooks/guard/shell.py` `commands_of`'s LRU
   cache key so equal strings with distinct quote positions never collide.

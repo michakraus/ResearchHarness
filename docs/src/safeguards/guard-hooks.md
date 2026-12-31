@@ -332,8 +332,8 @@ the last value of `-i` or `--interval` before `--`, in the forms `-i 60`, `-i60`
 
 A watcher with no interval is refused: `gh run watch` then refreshes every 3 seconds and
 `gh pr checks --watch` every 10 seconds. A watcher whose interval is not a decimal whole number
-without leading zeros of at least 30 seconds is refused too (`gh` parses leading-zero numbers as
-octal). The reason tells the agent to add `--interval 60`. Each refresh
+without leading zeros of at most 18 digits and at least 30 seconds is refused too (`gh` parses
+leading-zero numbers as octal). The reason tells the agent to add `--interval 60`. Each refresh
 makes several API calls, and all sessions and agents of one account share one rate limit. A
 watcher on a run of half an hour at the default interval makes thousands of calls and trips
 GitHub's secondary rate limit; after that, the REST Actions endpoints answer 403 for every session
