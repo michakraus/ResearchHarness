@@ -30,17 +30,24 @@ def _parse_short_cluster(
     takes_value: frozenset[str],
     short_switches: frozenset[str] | None,
 ) -> tuple[list[ParsedFlag], int]:
-    """Parse one short-option cluster (`-f`, `-fval`, `-f=val`, `-dR val`, `-fi60`)."""
+    """Parse one short-option cluster (`-f`, `-fval`, `-f=val`, `-dR val`, `-wi60`).
+
+    A bare trailing `=` after a flag (as in `gh api -i=`) is not treated as an attached
+    assignment (`at + 1 < end` and `argument[at] == "="`), so unknown-switch callers observe `=`
+    as an unread short letter and value-taking flags parse bare `-i=` as value `"="`.
+    """
     items: list[ParsedFlag] = []
-    for at, letter in enumerate(argument[1:], start=2):
+    end = len(argument)
+    for position in range(1, end):
+        letter = argument[position]
         flag = f"-{letter}"
-        rest = argument[at:]
-        assigned = len(rest) > 1 and rest.startswith("=")
+        at = position + 1
+        assigned = at + 1 < end and argument[at] == "="
         if flag in takes_value:
             if assigned:
-                value = rest[1:]
-            elif rest:
-                value = rest
+                value = argument[at + 1 :]
+            elif at < end:
+                value = argument[at:]
             else:
                 value = arguments[index] if index < len(arguments) else ""
                 index += 1
@@ -50,7 +57,7 @@ def _parse_short_cluster(
             items.append(ParsedFlag("unread", None, argument, has_value=False))
             break
         if assigned:
-            items.append(ParsedFlag("flag", flag, rest[1:], has_value=True))
+            items.append(ParsedFlag("flag", flag, argument[at + 1 :], has_value=True))
             break
         items.append(ParsedFlag("flag", flag, "", has_value=False))
     return items, index

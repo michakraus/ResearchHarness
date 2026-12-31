@@ -61,7 +61,7 @@ from .git_writes import (
     command_index,
     configuring,
     git,
-    located,
+    located_with_boundaries,
     push_arguments,
     repository_of,
     subcommand,
@@ -414,7 +414,7 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
     command = " ".join(text for _, text in tokens)
     verdicts: list[Verdict] = []
     configured_before = placed_before = False
-    for words, directory in located(tokens, cwd):
+    for words, directory, boundaries in located_with_boundaries(tokens, cwd):
         configured = -1 if configured_before else configuring(words)
         placed = (
             -1
@@ -422,7 +422,7 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
             else next((index for index, word in enumerate(words) if PLACING.match(word)), len(words))
         )
         head = command_index(words)
-        for index, _ in git_invocations(words):
+        for index, _ in git_invocations(words, boundaries=boundaries):
             at, unknown = subcommand(words, index, directory, configured, head=head)
             name = words[at] if at < len(words) else None
             arguments = words[at + 1 :]

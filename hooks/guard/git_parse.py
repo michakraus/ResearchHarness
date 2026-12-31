@@ -1,10 +1,10 @@
 """Shared `git` global-option and environment-selector helpers for shell guards."""
 
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
-from .shell import program
+from .shell import SEPARATORS, Tokens, program
 
 # `git` global options that consume the next word as their value.
 GLOBAL_VALUE = frozenset(
@@ -82,16 +82,72 @@ def parse_global(words: Sequence[str], start: int = 1) -> ParsedGit:
     return ParsedGit(tuple(options), min(index, len(words)), None, elsewhere, tuple(directories))
 
 
-def git_invocations(words: Sequence[str]) -> Iterator[tuple[int, ParsedGit]]:
+def words_with_boundaries(tokens: Tokens) -> tuple[list[str], frozenset[int]]:
+    """Extract words from `tokens`, recording indices preceded by a `(` or separator operator."""
+    words: list[str] = []
+    marks: set[int] = set()
+    after_boundary = False
+    for kind, token in tokens:
+        if kind == "op":
+            if "(" in token or any(char in SEPARATORS for char in token):
+                after_boundary = True
+            continue
+        if after_boundary:
+            marks.add(len(words))
+            after_boundary = False
+        words.append(token)
+    return words, frozenset(marks)
+
+
+def parts_with_boundaries(tokens: Tokens) -> list[tuple[list[str], frozenset[int]]]:
+    """Split `tokens` into top-level word lists, recording indices preceded by `(` operators."""
+    result: list[tuple[list[str], frozenset[int]]] = []
+    current: list[str] = []
+    marks: set[int] = set()
+    after_open = False
+    for kind, token in tokens:
+        if kind == "op":
+            bare = token.replace("(", "").replace(")", "")
+            if bare and set(bare) <= SEPARATORS and current:
+                result.append((current, frozenset(marks)))
+                current = []
+                marks = set()
+                after_open = False
+            if "(" in token:
+                after_open = True
+            continue
+        if after_open:
+            marks.add(len(current))
+            after_open = False
+        current.append(token)
+    if current:
+        result.append((current, frozenset(marks)))
+    return result
+
+
+def git_invocations(
+    words: Sequence[str],
+    *,
+    boundaries: Collection[int] = (),
+) -> Iterator[tuple[int, ParsedGit]]:
     """Yield `(index, parsed)` for each non-overlapping `git` word in `words`.
 
     A `git` word consumed inside an earlier `git` command's global options (such as
-    `git -C git ...`) is skipped (`index < covered`).
+    `git -C git ...`) is skipped (`index < covered`), except across a shell-substitution
+    boundary: a word containing `` ` ``, a word ending in `$`, or an index in `boundaries`
+    marking a word preceded by a subshell, process-substitution, or separator operator.
     """
     covered = -1
     for index, word in enumerate(words):
         if program(word) != "git" or index < covered:
             continue
         parsed = parse_global(words, index + 1)
-        covered = parsed.subcommand_index
+        covered = next(
+            (
+                at
+                for at in range(index + 1, parsed.subcommand_index)
+                if at in boundaries or "`" in words[at] or words[at].endswith("$")
+            ),
+            parsed.subcommand_index,
+        )
         yield index, parsed

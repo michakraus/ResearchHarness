@@ -18,12 +18,14 @@ wildcard is a `:*` that is not at the end of the rule, which Claude Code reports
 `ask` rules of the settings template keep `--delete`, `-d` and `--prune`.
 """
 
+from collections.abc import Collection
+
 from .contract import PASS, Call, Verdict, strongest
 from .git_parse import git_invocations
 from .git_writes import (
     command_index,
     configuring,
-    located,
+    located_with_boundaries,
     may_be_unknown,
     push_option_width,
     subcommand,
@@ -44,7 +46,13 @@ MATCHING = (
 UNREAD = "The check cannot read a command that may hold a `git push` with a deleting refspec."
 
 
-def pushed(words: list[str], directory: str | None = None, *, configured_before: bool = False) -> list[int]:
+def pushed(
+    words: list[str],
+    directory: str | None = None,
+    *,
+    configured_before: bool = False,
+    boundaries: Collection[int] = (),
+) -> list[int]:
     """The index in the part `words` of the first argument after `push` of each `git push` call,
     and after the subcommand of each `git` call whose subcommand the check cannot know
     (`git_writes.subcommand`, which looks up an alias in `directory`, and which reads each call as
@@ -54,7 +62,7 @@ def pushed(words: list[str], directory: str | None = None, *, configured_before:
     found: list[int] = []
     configured = -1 if configured_before else configuring(words)
     head = command_index(words)
-    for index, _ in git_invocations(words):
+    for index, _ in git_invocations(words, boundaries=boundaries):
         at, unknown = subcommand(words, index, directory, configured, head=head)
         if unknown or words[at : at + 1] == ["push"]:
             found.append(min(at + 1, len(words)))
@@ -92,8 +100,8 @@ def deletions(words: list[str]) -> list[str | None]:
 def verdict_of(tokens: Tokens, cwd: str | None = None) -> Verdict:
     """The verdict on one reading of the command, whose working directory is `cwd`."""
     configured_before = False
-    for words, directory in located(tokens, cwd):
-        starts = pushed(words, directory, configured_before=configured_before)
+    for words, directory, boundaries in located_with_boundaries(tokens, cwd):
+        starts = pushed(words, directory, configured_before=configured_before, boundaries=boundaries)
         found = deletions(words) if starts else []
         for start in starts:
             refspec = found[start]

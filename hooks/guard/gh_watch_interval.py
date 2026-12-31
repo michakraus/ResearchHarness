@@ -9,7 +9,7 @@ which the REST Actions endpoints answer 403 for every session of the account.
 The check finds each `gh run watch` call, and each `gh pr checks` call that enables `--watch`, as
 a simple command (`shell.commands`), also after assignments such as `GH_REPO=…`, and reads its
 last `-i` or `--interval` value before `--`, in each of the forms `-i 60`, `-i60`, `-i=60`,
-`--interval 60`, `--interval=60` and clustered short flags such as `-fi 60` and `-fi60`:
+`--interval 60`, `--interval=60` and clustered short flags such as `-wi 60` and `-wi60`:
 
   * **No interval**: deny. The reason names `--interval 60`.
   * **An interval that is not a whole number of at least MIN_INTERVAL seconds**: deny.

@@ -7,12 +7,13 @@
   `sandbox_lift.py`'s narrower `GIT_GLOBAL` allowlist unchanged). Extend inherited `GIT_DIR`,
   `GIT_WORK_TREE`, and `GIT_COMMON_DIR` selector checks (`has_git_selector()`) to `git rm` in
   `rm_scope.py` and to `git worktree remove --force` and `git push --force-with-lease` in
-  `git_writes.py`, and skip overlapping `git` global-option headers (`index < covered`) in
+  `git_writes.py`, and skip overlapping `git` global-option headers (`index < covered`,
+  preserving shell-substitution boundaries) in
   `git_writes.py`, `git_no_verify.py`, `git_push_delete.py`, and `agentbox_worktree.py` without
   gating fail-closed argument inspection on `command_index()`. Add stdlib-only
   `hooks/guard/gh_flags.py` and reuse it across `gh_api_writes.py`, `gh_pr_create.py`, and
-  `gh_watch_interval.py`, recognising clustered short flags (`-fi 60`, `-fi60`, `-dR val`), `--`
-  option termination, Cobra/pflag `--watch=false`/`0`/`f`/`FALSE` boolean values in
+  `gh_watch_interval.py`, recognising clustered short flags (`-wi 60`, `-wi60`, `-dR val`), `--`
+  option termination, Cobra/pflag `--watch=false`/`0`/`f`/`F`/`False`/`FALSE` boolean values in
   `gh_watch_interval.py`, and `gh api -i=` unread handling in `gh_api_writes.py`. Include each
   `Quoted` token's `quote_at` offset in `hooks/guard/shell.py` `commands_of`'s LRU cache key so
   equal strings with distinct quote positions never collide.

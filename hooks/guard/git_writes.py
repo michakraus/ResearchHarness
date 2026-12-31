@@ -98,7 +98,7 @@ rule for these forms and the check answers both ways.
 
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, strongest
@@ -109,6 +109,8 @@ from .git_parse import (
     git_invocations,
     has_git_selector,
     parse_global,
+    parts_with_boundaries,
+    words_with_boundaries,
 )
 from .paths import Place, is_directory, physical_path, place
 from .rm_scope import (
@@ -128,7 +130,7 @@ from .rm_scope import (
     plain_merge,
 )
 from .sandbox_lift import PLAIN
-from .shell import Tokens, command_word, joined, parts, program, readings, unredirected
+from .shell import Tokens, command_word, joined, program, readings, unredirected
 
 # A branch name the check reads; anything else asks.
 BRANCH = re.compile(r"^(?!-)(?!HEAD$)[A-Za-z0-9._/-]+$")
@@ -785,7 +787,11 @@ def subcommand(
 
 
 def writes(
-    words: list[str], directory: str | None = None, *, configured_before: bool = False
+    words: list[str],
+    directory: str | None = None,
+    *,
+    configured_before: bool = False,
+    boundaries: Collection[int] = (),
 ) -> list[tuple[str, int, int]]:
     """(the write, the index of its `git`, the index of its first argument) for each `git` call of
     `words` that holds a write of the check, in order: `cherry-pick`, `merge`, `apply` or `am`;
@@ -804,7 +810,7 @@ def writes(
     configured = -1 if configured_before else configuring(words)
     head = command_index(words)
     found: list[tuple[str, int, int]] = []
-    for index, _ in git_invocations(words):
+    for index, _ in git_invocations(words, boundaries=boundaries):
         at, unknown = subcommand(words, index, directory, configured, head=head)
         name = words[at] if at < len(words) else None
         if unknown:
@@ -869,16 +875,18 @@ def unnamed_target(arguments: list[str]) -> str | None:
     return unnamed_named(positional(arguments))
 
 
-def located(tokens: Tokens, cwd: str | None) -> Iterator[tuple[list[str], str | None]]:
-    """(the words, the working directory) of each part of the command: for a part that holds a
-    `git` word (`is_git`), the directory moved by each `cd` and `pushd` before the part (`moved`);
-    for any other part None, since no check reads its directory. The relative moves since the
-    last part with a `git` word join in one step, so that a long chain of `cd` with no `git` word
-    between them costs a time linear in its length; each part with a `git` word builds the text of
-    its directory again (K266)."""
+def located_with_boundaries(
+    tokens: Tokens, cwd: str | None
+) -> Iterator[tuple[list[str], str | None, frozenset[int]]]:
+    """`(words, directory, boundaries)` for each top-level part of `tokens`.
+
+    For a part that holds a `git` word (`is_git`), `directory` is `cwd` moved by each `cd` and
+    `pushd` before the part (`moved`); for any other part it is `None`. `boundaries` holds word
+    indices immediately preceded by an operator containing `(`.
+    """
     directory = cwd
     pending: list[str] = []
-    for words in parts(unredirected(tokens)):
+    for words, boundaries in parts_with_boundaries(unredirected(tokens)):
         if words[0] in ("cd", "pushd"):
             path = words[1] if len(words) > 1 else "~"
             found = expand(path)
@@ -887,10 +895,21 @@ def located(tokens: Tokens, cwd: str | None) -> Iterator[tuple[list[str], str | 
             else:
                 directory, pending = moved(directory, path), []
         if not any(is_git(word) for word in words):
-            yield words, None
+            yield words, None, boundaries
             continue
         if pending:
             directory, pending = str(PurePosixPath(directory or "/", *pending)), []
+        yield words, directory, boundaries
+
+
+def located(tokens: Tokens, cwd: str | None) -> Iterator[tuple[list[str], str | None]]:
+    """(the words, the working directory) of each part of the command: for a part that holds a
+    `git` word (`is_git`), the directory moved by each `cd` and `pushd` before the part (`moved`);
+    for any other part None, since no check reads its directory. The relative moves since the
+    last part with a `git` word join in one step, so that a long chain of `cd` with no `git` word
+    between them costs a time linear in its length; each part with a `git` word builds the text of
+    its directory again (K266)."""
+    for words, directory, _ in located_with_boundaries(tokens, cwd):
         yield words, directory
 
 
@@ -916,14 +935,16 @@ def push_refusal(tokens: Tokens, cwd: str | None) -> Verdict | None:
             return Verdict("deny", DENY_UNNAMED.format(command=command, unnamed=unnamed))
         return None
 
-    for words, directory in located(tokens, cwd):
+    for words, directory, boundaries in located_with_boundaries(tokens, cwd):
         # Every lease push of the part, also after another write, as in `find -exec`; a part
         # before it that assigns a variable of git configuration, as `export GIT_CONFIG_COUNT=1`
         # does, makes each later subcommand unknown.
         prior = configured_before
         configured_before = configured_before or configuring(words) < len(words)
         pushes: list[tuple[int, int]] = []
-        for kind, git_at, first_arg in writes(words, directory, configured_before=prior):
+        for kind, git_at, first_arg in writes(
+            words, directory, configured_before=prior, boundaries=boundaries
+        ):
             if kind == "push" and (not pushes or git_at >= pushes[-1][1]):
                 pushes.append((git_at, first_arg))
         for index, (git_at, first_arg) in enumerate(pushes):
@@ -945,7 +966,11 @@ def moved_write(tokens: Tokens, cwd: str | None) -> Verdict:
     whose directory a `cd` moved (`located`) can only come from an alias of that directory, or of
     a directory that the check cannot know, as after `cd $X` (`subcommand`), so it is unknown;
     PASS without one."""
-    if not any(writes(part, directory) for part, directory in located(tokens, cwd) if directory != cwd):
+    if not any(
+        writes(part, directory, boundaries=boundaries)
+        for part, directory, boundaries in located_with_boundaries(tokens, cwd)
+        if directory != cwd
+    ):
         return PASS
     return push_refusal(tokens, cwd) or Verdict("ask", UNKNOWN)
 
@@ -988,8 +1013,8 @@ def decide(tokens: Tokens, cwd: str | None) -> Verdict:
     """The verdict on one reading of the command. A redirection's target is no word of a call
     (`unredirected`), but a redirection keeps the call from being alone. A write that only an alias
     of a directory that a `cd` moved to makes (`located`) is unknown and never alone."""
-    words = [text for kind, text in unredirected(tokens) if kind == "word"]
-    found = writes(words, cwd)
+    words, boundaries = words_with_boundaries(unredirected(tokens))
+    found = writes(words, cwd, boundaries=boundaries)
     if not found:
         return moved_write(tokens, cwd)
     write, index, first = found[0]

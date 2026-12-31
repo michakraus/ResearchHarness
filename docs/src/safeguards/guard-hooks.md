@@ -323,11 +323,11 @@ reason to ask the user.
 
 `gh_watch_interval.py` refuses a `gh` watcher that polls the GitHub API faster than once every
 30 seconds, on each shell call of every frontend. A watcher is a `gh run watch` call or a
-`gh pr checks` call that enables `--watch` (ignoring `--watch=false`, `0`, `f` or `FALSE`, and
-stopping option parsing at `--`), as a simple command, also after assignments such as
+`gh pr checks` call that enables `--watch` (ignoring `--watch=false`, `0`, `f`, `F`, `False` or
+`FALSE`, and stopping option parsing at `--`), as a simple command, also after assignments such as
 `GH_REPO=…`. The check reads
 the last value of `-i` or `--interval` before `--`, in the forms `-i 60`, `-i60`, `-i=60`,
-`--interval 60`, `--interval=60` and clustered short flags such as `-fi 60` and `-fi60`, because
+`--interval 60`, `--interval=60` and clustered short flags such as `-wi 60` and `-wi60`, because
 `gh` takes the last one.
 
 A watcher with no interval is refused: `gh run watch` then refreshes every 3 seconds and

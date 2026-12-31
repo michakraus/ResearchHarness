@@ -9368,7 +9368,7 @@ def git_heredoc_cases(report: Callable[..., None]) -> None:
         return orig_subcommand(*args, **kwargs)
 
     with mock.patch.object(git_writes, "subcommand", side_effect=counted_subcommand):
-        header_writes = list(git_writes.writes(header_words, FIXTURE.name))
+        header_writes = git_writes.writes(header_words, FIXTURE.name)
     report(
         ok=len(header_writes) == 1 and sub_calls[0] == 1,
         line=(
@@ -9884,25 +9884,29 @@ def shell_quote_at_cache_cases(report: Callable[..., None]) -> None:
     (shell,) = _import_guard("shell")
     shell.commands_of.cache_clear()
     first = shell.cached_commands((("word", shell.Quoted("~/x", quote_at=0)),))
-    second = shell.cached_commands((("word", shell.Quoted("~/x", quote_at=2)),))
-    third = shell.cached_commands((("word", "~/x"),))
-    fourth = shell.cached_commands((("word", shell.Quoted("~/x", quote_at=0)),))
+    second = shell.cached_commands((("word", shell.Quoted("~/x", quote_at=1)),))
+    third = shell.cached_commands((("word", shell.Quoted("~/x", quote_at=2)),))
+    fourth = shell.cached_commands((("word", "~/x"),))
+    fifth = shell.cached_commands((("word", shell.Quoted("~/x", quote_at=0)),))
     ok = (
         isinstance(first[0].words[0], shell.Quoted)
         and first[0].words[0].quote_at == 0
         and isinstance(second[0].words[0], shell.Quoted)
-        and second[0].words[0].quote_at == 2
-        and not isinstance(third[0].words[0], shell.Quoted)
-        and isinstance(fourth[0].words[0], shell.Quoted)
-        and fourth[0].words[0].quote_at == 0
+        and second[0].words[0].quote_at == 1
+        and isinstance(third[0].words[0], shell.Quoted)
+        and third[0].words[0].quote_at == 2
+        and not isinstance(fourth[0].words[0], shell.Quoted)
+        and isinstance(fifth[0].words[0], shell.Quoted)
+        and fifth[0].words[0].quote_at == 0
     )
     report(
         ok=ok,
         line=(
-            f"exp quote_at 0/2/unquoted/0 got {getattr(first[0].words[0], 'quote_at', None)}/"
+            f"exp quote_at 0/1/2/unquoted/0 got {getattr(first[0].words[0], 'quote_at', None)}/"
             f"{getattr(second[0].words[0], 'quote_at', None)}/"
             f"{getattr(third[0].words[0], 'quote_at', None)}/"
-            f"{getattr(fourth[0].words[0], 'quote_at', None)}  "
+            f"{getattr(fourth[0].words[0], 'quote_at', None)}/"
+            f"{getattr(fifth[0].words[0], 'quote_at', None)}  "
             "[shell    ]  commands_of cache key keeps quote_at distinct"
         ),
     )
@@ -9916,6 +9920,7 @@ def git_parse_option_cases(report: Callable[..., None]) -> None:
         git_archive_output,
         git_no_verify,
         git_parse,
+        git_writes,
         no_blind_stage,
         rm_scope,
         sandbox_semantics,
@@ -9925,6 +9930,7 @@ def git_parse_option_cases(report: Callable[..., None]) -> None:
         "git_archive_output",
         "git_no_verify",
         "git_parse",
+        "git_writes",
         "no_blind_stage",
         "rm_scope",
         "sandbox_semantics",
@@ -9979,15 +9985,38 @@ def git_parse_option_cases(report: Callable[..., None]) -> None:
     )
     c_as_dir = git_no_verify.check(contract.Call("shell", "git -C -c commit -m ok", (), CWD, "main"))
     hp_hit = git_no_verify.hooks_path(["git", "-c", "core.hooksPath=/x", "commit"], 0, 3)
+    hp_dir_miss = not git_no_verify.hooks_path(["git", "-C", "core.hooksPath=/x", "commit"], 0, 3)
     cfg_other = git_no_verify.configures(["git", "-c", "user.name=a", "push"], 0, 3)
     cfg_hp = git_no_verify.configures(["git", "-c", "core.hooksPath=/x", "push"], 0, 3)
+    cfg_dir_miss = not git_no_verify.configures(["git", "-C", "-c", "push"], 0, 3)
     report(
-        ok=c_as_dir.decision == "pass" and hp_hit and cfg_other and not cfg_hp,
+        ok=c_as_dir.decision == "pass"
+        and hp_hit
+        and hp_dir_miss
+        and cfg_other
+        and not cfg_hp
+        and cfg_dir_miss,
         line=(
-            f"exp pass/True/True/False got {c_as_dir.decision}/{hp_hit}/{cfg_other}/{cfg_hp}  "
+            f"exp pass/True/True/True/False/True got {c_as_dir.decision}/{hp_hit}/{hp_dir_miss}/"
+            f"{cfg_other}/{cfg_hp}/{cfg_dir_miss}  "
             "[git_parse]  git_no_verify -C -c, hooks_path, and configures"
         ),
     )
+    for command, want in (
+        ("git --config-env FOO=bar archive -o out.tar HEAD", "deny"),
+        ("git --super-prefix sub/ archive -o out.tar HEAD", "deny"),
+        ("git --config-env FOO=bar archive HEAD", "pass"),
+    ):
+        got = git_archive_output.check(contract.Call("shell", command, (), CWD, "main")).decision
+        report(ok=got == want, line=f"exp {want} got {got}  [git_parse]  git_archive_output {command!r}")
+    for sample in (
+        "git --super-prefix sub/ pus{h,}",
+        "git --config-env FOO=bar pus{h,}",
+    ):
+        found_expanded = git_writes.GIT_EXPANDED.search(sample) is not None
+        report(
+            ok=found_expanded, line=f"exp match got {found_expanded}  [git_parse]  GIT_EXPANDED {sample!r}"
+        )
 
 
 def git_selector_extended_cases(report: Callable[..., None]) -> None:
@@ -10107,6 +10136,48 @@ def git_overlap_header_cases(report: Callable[..., None]) -> None:
             "[git-ovlp ]  git_no_verify single header and wrapped git_push_delete"
         ),
     )
+    dollar_operand = git_writes.writes(
+        ["git", "-C", "$HOME/git", "push", "--force-with-lease", "origin", "feat"], CWD
+    )
+    report(
+        ok=dollar_operand == [("push", 0, 4)],
+        line=f"exp [('push', 0, 4)] got {dollar_operand!r}  [git-ovlp ]  git_writes -C $HOME/git",
+    )
+    for command in (
+        "echo git -c alias.x=y -C `/usr/bin/git commit -n -m x`",
+        "echo git -c alias.x=y -C `foo -C /usr/bin/git commit -n -m x`",
+        "echo git -c alias.x=y -C <(/usr/bin/git commit -n -m x)",
+        "echo git -c alias.x=y -C >(/usr/bin/git commit -n -m x)",
+        "echo git -c alias.x=y -C $( -C /usr/bin/git commit -n -m x)",
+    ):
+        got = git_no_verify.check(contract.Call("shell", command, (), CWD, "main")).decision
+        report(ok=got == "deny", line=f"exp deny got {got}  [git-ovlp ]  nested commit {command!r}")
+    (agentbox_worktree, git_parse, shell) = _import_guard("agentbox_worktree", "git_parse", "shell")
+    direct_dollar = [
+        idx
+        for idx, _ in git_parse.git_invocations(
+            ["echo", "git", "-c", "alias.x=y", "-C", "$", "-C", "/usr/bin/git", "commit", "-n"]
+        )
+    ]
+    wb_words, wb_marks = git_parse.words_with_boundaries(shell.lex("a <(/usr/bin/git b); c", "bash"))
+    pb_parts = git_parse.parts_with_boundaries(shell.lex("cd /a; git -C <(/usr/bin/git b)", "bash"))
+    report(
+        ok=direct_dollar == [1, 7]
+        and wb_words == ["a", "/usr/bin/git", "b", "c"]
+        and wb_marks == frozenset({1, 3})
+        and pb_parts == [(["cd", "/a"], frozenset()), (["git", "-C", "/usr/bin/git", "b"], frozenset({2}))],
+        line=(
+            f"exp [1, 7]/marks{{1,3}}/2 parts got {direct_dollar}/{wb_marks}/{pb_parts!r}  "
+            "[git-ovlp ]  words_with_boundaries, parts_with_boundaries, and trailing $"
+        ),
+    )
+    with mock.patch.dict(os.environ, {"AGENTBOX": "1"}):
+        for command in (
+            "echo git -C ; /usr/bin/git worktree add x",
+            "echo git -C <(/usr/bin/git worktree add x)",
+        ):
+            got = agentbox_worktree.check(contract.Call("shell", command, (), CWD, "main")).decision
+            report(ok=got == "deny", line=f"exp deny got {got}  [git-ovlp ]  agentbox {command!r}")
 
 
 def gh_flag_parser_cases(report: Callable[..., None]) -> None:
@@ -10118,21 +10189,31 @@ def gh_flag_parser_cases(report: Callable[..., None]) -> None:
         (["-fi", "60"], "60"),
         (["-fi60"], "60"),
         (["-fi=60"], "60"),
+        (["-wi", "60"], "60"),
+        (["-wi60"], "60"),
+        (["-i="], "="),
         (["--", "-i", "60"], None),
         (["-R", "org/repo", "--interval=60"], "60"),
         (["-R", "-i", "60"], None),
         (["-i", "60", "-fi", "10"], "10"),
+        (["123", "-" + "x" * 65536, "--interval", "60"], "60"),
     ):
         got = gh_watch_interval.interval(args)
-        report(ok=got == want, line=f"exp {want!r} got {got!r}  [gh_flags ]  interval({args!r})")
+        label = args if len(str(args)) < 80 else f"long-cluster(len={len(args[1])})"
+        report(ok=got == want, line=f"exp {want!r} got {got!r}  [gh_flags ]  interval({label!r})")
     for command, want in (
         ("gh run watch 123 -fi 60", "pass"),
         ("gh run watch 123 -fi60", "pass"),
         ("gh run watch 123 -fi 10", "deny"),
         ("gh run watch 123 -- -i 60", "deny"),
+        ("gh pr checks 7 --watch -wi 60", "pass"),
+        ("gh pr checks 7 --watch -wi60", "pass"),
+        ("gh pr checks 7 --watch -wi 10", "deny"),
         ("gh pr checks 7 --watch=false", "pass"),
         ("gh pr checks 7 --watch=0", "pass"),
         ("gh pr checks 7 --watch=f", "pass"),
+        ("gh pr checks 7 --watch=F", "pass"),
+        ("gh pr checks 7 --watch=False", "pass"),
         ("gh pr checks 7 --watch=FALSE", "pass"),
         ("gh pr checks 7 --watch=true", "deny"),
         ("gh pr checks 7 --watch=1", "deny"),

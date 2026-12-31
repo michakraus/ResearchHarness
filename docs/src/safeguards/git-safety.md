@@ -77,7 +77,8 @@ state and wrong in another:
 Other guards of git and `gh`:
 
 - [The rm check](guard-hooks.md#the-rm-check) asks for a `git rm` outside a worktree, for a
-  `git rm -f` inside one, or when `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited; it
+  `git rm -f` inside one, or when `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited
+  (after denying a relative removal with no `cwd`); it
   asks on `git merge` when `GIT_DIR`, `GIT_WORK_TREE` or
   `GIT_COMMON_DIR` is inherited (after denying a relative merge with no `cwd`), passes a
   `git merge` in a worktree or on a non-default branch of an own-organisation checkout with a
