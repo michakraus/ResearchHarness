@@ -282,7 +282,7 @@ Full mechanisms, remedies, and attributions for `type-or-interface.md`. Search b
   (G verify 2, arbitrator, *Redesign the optimiser package*)
 - **[TI-58]** **one leaf of a tree reset while other state stays shared:** an external edit of one leaf
   zeroed that leaf's moments, but the step counter of the bias correction is one integer for the
-  tree. At `t = 50` the first step of that leaf was scaled by 0.709 in place of 1. Keep the counter
+  tree. After 50 steps, the next step of that leaf was scaled by 0.709 in place of 1. Keep the counter
   per leaf, or state the shared counter in the docstring and test the value that follows from it
   (G verify 2, *Redesign the optimiser package*)
 - **[TI-59]** **a host copy inside a device step:** `allowscalar(false)` permits a bulk `Array(x)`, the
