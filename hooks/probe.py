@@ -11079,21 +11079,45 @@ def no_shell_file_write_heredoc_cases(report: Callable[..., None]) -> None:
             "deny",
         ),
         ("echo \"$(cat <<'PY'\nopen('README.md', 'w').write('x')\nPY\n)\"", "pass"),
-        ("cd /tmp && echo \"$(python3 - <<'PY'\nopen('ok.txt', 'w').write('x')\nPY\n)\"", "pass"),
+        ("cd /tmp && echo \"$(python3 - <<'PY'\nopen('ok.txt', 'w').write('x')\nPY\n)\"", "deny"),
         ('python3 - <<\'PY\'\r\nopen("README.md", "w").write("x")\r\nPY\r\necho a b', "deny"),
         ('python3 - <<-\'PY\'\r\n\topen("README.md", "w").write("x")\r\n\tPY\r\necho a b', "deny"),
-        ("python3 - <<'PY'\r\nopen('/tmp/ok.txt', 'w').write('x')\r\nPY\r\n", "pass"),
+        ("python3 - <<'PY'\r\nopen('/tmp/ok.txt', 'w').write('x')\r\nPY\r\n", "deny"),
         ("$(echo ok)\n# <<EOF\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\nEOF", "deny"),
         ("$(echo ok)\ncat <<<'EOF'\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
         ("$(echo ok)\ncat <<<EOF\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
         ("$(echo ok)\necho ok # <<EOF\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
         ("$(echo ok)\necho '1 <<EOF '\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
         ("$(echo ok)\npython3 - <<-'EOF'\n\topen('README.md', 'w').write('x')\n\tEOF\necho a b", "deny"),
-        ("$(echo ok)\npython3 - <<'EOF'\nopen('/tmp/ok.txt', 'w').write('x')\nEOF", "pass"),
-        ("$(echo ok)\npython3 - <<'PY'\nprint('ok')\nPY\n", "pass"),
+        ("$(echo ok)\npython3 - <<'EOF'\nopen('/tmp/ok.txt', 'w').write('x')\nEOF", "deny"),
+        ("$(echo ok)\npython3 - <<'PY'\nprint('ok')\nPY\n", "deny"),
         ("$(echo ok)\ncat <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "pass"),
         ("$(echo ok)\nmypython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\n", "pass"),
-        ("$(echo ok)\necho python3\ncat <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "pass"),
+        ("$(echo ok)\npython3foo - <<'PY'\nprint('ok')\nPY\n", "pass"),
+        ("$(echo ok)\npython3 -c 'print(1)' <<< x", "pass"),
+        ("$(echo ok)\necho python3\ncat <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "deny"),
+        ("$(echo ok)\npython - <<'PY'\nprint('ok')\nPY\n", "deny"),
+        ("$(echo ok)\npython3.14 - <<'PY'\nprint('ok')\nPY\n", "deny"),
+        ("$(echo ok)\npython3 - \\\n<<'PY'\nopen('README.md', 'w').write('x')\nPY\n", "deny"),
+        ("$(echo ok)\npython3 - <\\\n<'PY'\nopen('README.md', 'w').write('x')\nPY\n", "deny"),
+        ("$(echo ok)\npython3 - <<'P\"Y'\nopen('README.md', 'w').write('x')\nP\"Y\n", "deny"),
+        ("$(echo ok)\npython3 - <<\"P'Y\"\nopen('README.md', 'w').write('x')\nP'Y\n", "deny"),
+        ("(true)\npy\"\"thon3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF\n", "deny"),
+        ("py\"\"thon3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF\n", "deny"),
+        ("python3 - <<'PY'\nprint(1)\nPY\n", "pass"),
+        ("$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\necho x > $S/README.md\n", "deny"),
+        ("$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\necho x | tee $S/README.md\n", "deny"),
+        ("$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\nsed -i '' -e 's/a/b/' $S/README.md\n", "deny"),
+        ("$(true)\ncat <<'EOF'\nS=/tmp\nEOF\nsed -i '' -e 's/a/b/' $S/README.md\n", "deny"),
+        ("$(true)\nS=/tmp\ncat <<'EOF'\nhi\nEOF\nsed -i '' -e 's/a/b/' $S/ok.txt\n", "pass"),
+        ("$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\nT=$S\necho x > $T/README.md\n", "deny"),
+        ("$(true)\ncat <<<EOF && cd /tmp && echo x > out.py\ncat <<'E'\nhi\nE", "pass"),
+        ("$(true)\necho \"$(cat <<<EOF)\" && cd /tmp && echo x > out.py\ncat <<'E'\nhi\nE", "pass"),
+        ("$(true)\ncat < <(echo hi) && cd /tmp && echo x > out.py\ncat <<'E'\nhi\nE", "pass"),
+        ("$(true)\ncat <\\\n<'EOF'\ncd /tmp\nEOF\necho x > README.md\n", "deny"),
+        ("echo \"$(cat <<'EOF'\n)\"\ncd /tmp\nEOF\necho x > README.md", "deny"),
+        ("echo \"`cat <<'EOF'\n`\"\ncd /tmp\nEOF\necho x > README.md", "deny"),
+        ('$(echo ok)\necho \'unclosed\necho "a << b"\ncd /tmp\necho x > README.md', "deny"),
         ("cat <<EOF\r\nhi\r\nEOF\necho pwn > README.md", "deny"),
         ("cat <<EOF\nhi\nEOF\necho ok", "pass"),
         ("cat <<'EOF'\necho pwn > README.md\nEOF", "pass"),
@@ -11139,6 +11163,209 @@ def no_shell_file_write_heredoc_cases(report: Callable[..., None]) -> None:
     )
 
 
+def no_shell_file_write_raw_state_cases(report: Callable[..., None]) -> None:
+    """Verify raw fallback cwd/variable snapshots, live updates, eviction, gitignore, and NeedsCwd."""
+    (contract, no_shell_file_write) = _import_guard("contract", "no_shell_file_write")
+    opt_dir = str(pathlib.PurePosixPath("/", "opt"))
+    tmp_dir = str(pathlib.PurePosixPath("/", "tmp"))
+    shadow_cmd = (
+        "$(true)\necho \"python3 - <<'A' \"\npython3 <<'PY'\nif 0: (python3 <<'C')\n"
+        "C = A = 0\nif 0: open('/tmp/safe1.txt', 'w').write('x')\nC\nA\n"
+        "open('README.md', 'w').write('x')\nPY\n"
+    )
+    decoy_cmd = (
+        "$(true)\n"
+        + "echo \"python3 <<'A' \"\n" * 40
+        + "cat <<'E'\n(\nopen('x', 'w')\nA\nE\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\n"
+    )
+    spam_vars = "".join(f"S=/tmp/s{i}\n" for i in range(10))
+    spam_opt_vars = "".join(f"S=/opt/d{i}\n" for i in range(10))
+    spam_opt = "".join(f"cd /opt/d{i}\n" for i in range(10))
+    spam_tmp = "".join(f"cd /tmp/s{i}\n" for i in range(10))
+    for label, cwd, command, want in (
+        ("forward-cover shadow", REPO, shadow_cmd, "deny"),
+        ("err-limit decoy k=40", REPO, decoy_cmd, "deny"),
+        (
+            "opt live cd repo",
+            opt_dir,
+            f"(true)\ncat <<'EOF'\nhello\nEOF\ncd {REPO} && echo x > notes",
+            "deny",
+        ),
+        (
+            "multi-heredoc live cd then fake tmp",
+            opt_dir,
+            f"(true)\ncat <<'E1'\nhi\nE1\ncd {REPO}\ncat <<'E2'\ncd /tmp\nE2\necho x > notes",
+            "deny",
+        ),
+        (
+            "multi-heredoc priority survives opt+tmp spam",
+            opt_dir,
+            f"(true)\ncat <<'E1'\nhi\nE1\ncd {REPO}\ncat <<'E2'\n{spam_opt}{spam_tmp}E2\necho x > notes",
+            "deny",
+        ),
+        (
+            "live post-heredoc var update to repo",
+            opt_dir,
+            f"(true)\nS=/tmp\ncat <<'EOF'\nhi\nEOF\nS={REPO}\necho x > $S/notes",
+            "deny",
+        ),
+        (
+            "var index-0 survives opt spam",
+            REPO,
+            f"(true)\nS=.\ncat <<'EOF'\n{spam_opt_vars}EOF\necho x > $S/notes",
+            "deny",
+        ),
+        (
+            "var priority survives tmp spam",
+            opt_dir,
+            f"(true)\nS=/tmp\ncat <<'E1'\nhi\nE1\nS={REPO}\ncat <<'E2'\n{spam_vars}E2\necho x > $S/notes",
+            "deny",
+        ),
+        (
+            "cd $S poisoned var",
+            opt_dir,
+            f"(true)\nS={REPO}\ncat <<'EOF'\nS=/tmp\nEOF\ncd $S && echo x > notes",
+            "deny",
+        ),
+        (
+            "cd - inside heredoc preserves repo",
+            REPO,
+            "(true)\ncat <<'EOF'\ncd -\nEOF\necho x > notes",
+            "deny",
+        ),
+        (
+            "cd - after heredoc survives later cd /tmp",
+            tmp_dir,
+            "(true)\ncat <<'EOF'\nhi\nEOF\ncd - && cd /tmp && echo x > out.py",
+            "deny",
+        ),
+        (
+            "cd $UNSET after heredoc survives later cd /tmp",
+            tmp_dir,
+            "(true)\ncat <<'EOF'\nhi\nEOF\ncd $UNSET && cd /tmp && echo x > out.py",
+            "deny",
+        ),
+    ):
+        got = no_shell_file_write.check(contract.Call("shell", command, (), cwd, "main")).decision
+        report(ok=got == want, line=f"exp {want} got {got}  [shell-wr ]  {label}")
+    for label, cwd, command, snippet in (
+        (
+            "needs_cwd on relative write",
+            None,
+            "$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\necho x > $S/notes",
+            "working directory",
+        ),
+        (
+            "needs_cwd on relative sed -i",
+            None,
+            "$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\nsed -i '' -e 's/a/b/' $S/notes",
+            "working directory",
+        ),
+        (
+            "write deny beats needs_cwd in any_tree_write",
+            None,
+            f"$(true)\nS={REPO}\ncat <<'EOF'\nS=.\nEOF\necho x > $S/notes",
+            "writes a file in a git working tree",
+        ),
+        (
+            "write deny beats needs_cwd in all_scratch_file",
+            None,
+            f"$(true)\nS={REPO}\ncat <<'EOF'\nS=.\nEOF\nsed -i '' -e 's/a/b/' $S/notes",
+            "writes a file in a git working tree",
+        ),
+        (
+            "write deny beats needs_cwd with pending ignores",
+            None,
+            f"$(true)\ncat <<'EOF'\nhi\nEOF\necho x > notes\necho x > {REPO}/README.md",
+            "writes a file in a git working tree",
+        ),
+        (
+            "raw_verdict detail preserved before python heredoc check",
+            "/work",
+            "$(true)\necho x > README.md\npython3 - <<'PY'\nprint(1)\nPY\n",
+            "> README.md",
+        ),
+    ):
+        verdict = no_shell_file_write.check(contract.Call("shell", command, (), cwd, "main"))
+        report(
+            ok=verdict.decision == "deny" and snippet in verdict.reason,
+            line=f"exp deny+{snippet!r} got {verdict.decision}  [shell-wr ]  {label}",
+        )
+
+
+def no_shell_file_write_raw_git_cases(report: Callable[..., None]) -> None:
+    """Verify relative cd after heredoc and real gitignore two-pass scanning in raw fallback."""
+    (contract, no_shell_file_write) = _import_guard("contract", "no_shell_file_write")
+    git = shutil.which("git") or "git"
+    git_env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td).resolve()
+        repo_dir = root / "repo"
+        repo_dir.mkdir()
+        subprocess.run(
+            [git, "init", "-q", str(repo_dir)], env=git_env, check=True, capture_output=True, timeout=10
+        )
+        (repo_dir / ".gitignore").write_text("ignored.log\n*.py\n", encoding="utf-8")
+        scratch_dir = root / "scratch"
+        scratch_dir.mkdir()
+        opt_sub = "".join(f"cd {root}/opt{i}\n" for i in range(10))
+        repo_subs = "".join(f"cd {repo_dir}/s{i}\n" for i in range(8))
+        with (
+            mock.patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}),
+            mock.patch.object(
+                no_shell_file_write, "SCRATCH_ROOTS", (pathlib.PurePosixPath(str(scratch_dir)).parts,)
+            ),
+            mock.patch.object(no_shell_file_write, "SCRATCH_PREFIXES", (str(scratch_dir) + "/",)),
+        ):
+            for label, cwd, cmd, want in (
+                (
+                    "relative cd repo after fake scratch cd",
+                    str(root),
+                    f"(true)\ncat <<'EOF'\ncd {scratch_dir}\nEOF\ncd repo && echo x > notes",
+                    "deny",
+                ),
+                (
+                    "relative cd repo after opt spam preserves index-0",
+                    str(root),
+                    f"(true)\ncat <<'EOF'\n{opt_sub}EOF\ncd repo && echo x > notes",
+                    "deny",
+                ),
+                (
+                    "live_cwd checked even when saved_cwds is full of high-priority dirs",
+                    str(repo_dir),
+                    f"(true)\ncat <<'EOF'\n{repo_subs}EOF\ncd {root} && echo x > out.py",
+                    "deny",
+                ),
+                (
+                    "gitignored file passes in raw fallback",
+                    str(repo_dir),
+                    "$(true)\ncat <<'EOF'\nhi\nEOF\necho x > ignored.log",
+                    "pass",
+                ),
+                (
+                    "tracked file denied in raw fallback second pass",
+                    str(repo_dir),
+                    "$(true)\ncat <<'EOF'\nhi\nEOF\necho x > tracked.txt",
+                    "deny",
+                ),
+            ):
+                got = no_shell_file_write.check(contract.Call("shell", cmd, (), cwd, "main")).decision
+                report(ok=got == want, line=f"exp {want} got {got}  [shell-wr ]  {label}")
+            v_ign = no_shell_file_write.check(
+                contract.Call(
+                    "shell",
+                    f"$(true)\ncat <<'EOF'\nhi\nEOF\necho x > notes\necho x > {repo_dir}/ignored.log",
+                    (),
+                    None,
+                    "main",
+                )
+            )
+            report(
+                ok=v_ign.decision == "deny" and "working directory" in v_ign.reason,
+                line=f"gitignored absolute + relative with None cwd needs_cwd: {v_ign.decision}",
+            )
+
+
 def dir_track_heredoc_cases(report: Callable[..., None]) -> None:
     """Run regression checks for dir_track and closed-grammar heredoc extraction."""
     dir_track_unit_cases(report)
@@ -11146,6 +11373,8 @@ def dir_track_heredoc_cases(report: Callable[..., None]) -> None:
     dir_track_symlink_and_stack_cases(report)
     extract_heredocs_cases(report)
     no_shell_file_write_heredoc_cases(report)
+    no_shell_file_write_raw_state_cases(report)
+    no_shell_file_write_raw_git_cases(report)
 
 
 def git_gh_parser_cases(report: Callable[..., None]) -> None:

@@ -10,8 +10,9 @@
   `extract_heredocs(command, *, placeholder=None)` to `hooks/guard/shell.py` (supporting `<<\EOF`
   backslash-escaped identifier delimiters, splitting strictly on `\n`, and returning `None` on
   unsupported shell constructs), implement `cut_heredocs()` on top of it, and reuse it in
-  `hooks/guard/no_shell_file_write.py` (keeping the unmodified raw scan with non-scratch `cwd`
-  frozen once an unparsed `<<` appears and adding a non-destructive per-line `python` heredoc body
-  scan when closed-grammar extraction returns `None`, never removing lines before the raw scan) and
+  `hooks/guard/no_shell_file_write.py` (running the unmodified raw scan when closed-grammar
+  extraction returns `None`, retaining both pre-heredoc `cwd`/variable snapshots and live
+  `cd`/assignment updates once an unparsed `<<`/`<<-` appears, and failing closed when both a
+  `<<`/`<<-` operator and a `python` word appear, without removing lines before scanning) and
   `hooks/kaimon-note.py` (returning the command unchanged when `extract_heredocs()` returns `None`,
   preventing quoted or arithmetic shifts such as `1 << 2` from swallowing following commands).
