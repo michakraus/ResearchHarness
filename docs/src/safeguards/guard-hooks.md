@@ -177,8 +177,8 @@ rm check does: `CD` or `env cd` leaves the directory as it is, and after a `cd` 
 past the end of a sure `cd`'s `&&` list or `if`, or after a `cd` that follows `command` or `time`,
 the check reads the target in both directories. A `pushd` with no operand swaps the top two
 directories. It follows at
-most 4 directories, the one in which each `cd` succeeds among them, and drops the others. Under
-Claude Code a
+most 4 directories; past that, it keeps an unknown directory among the 4 so the check fails
+closed. Under Claude Code a
 `cd` outside the agent's working directories is reset before the next call, so such a command runs
 in the agent's root and leaves a repository in another working tree. Each refusal gives the form
 that works, for example a separate Bash call.
