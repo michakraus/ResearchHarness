@@ -23,6 +23,14 @@ GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXP
     pass under the same conditions for a PUT of `…/pulls/<n>/update-branch`, which merges the base
     branch as `gh pr update-branch` does, and a POST of `…/actions/runs/<id>/force-cancel`, as
     `gh run cancel --force` does, where `<n>` and `<id>` are digits.
+  * **An edit of the title or the body of a pull request in an own organisation**: pass under the
+    same conditions for a PATCH of `…/pulls/<n>`, as `gh pr edit` does, when `title` and `body` are
+    its only fields, the endpoint has no query string (`edits_text`), the whole command is plain
+    text (`sandbox_lift.PLAIN`) and `gh` is the first word of each part that names it
+    (`plain_calls`), so that no expansion, script or wrapper can add a field. The fields are those of
+    the body flags, or of the JSON object of `--input`, which the check reads as a GraphQL query
+    file, and only where the call is the whole command. A PATCH with any other field, such as
+    `state` or `base`, asks.
   * **The rendering of Markdown**: pass for a POST of `markdown` with no `--hostname`, which returns
     HTML and stores nothing.
   * **A Git Data write in an own organisation**: pass for POST to `repos/<owner>/<repo>/git/blobs`,
@@ -44,7 +52,8 @@ GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXP
     another part of the command holds,
     which can write the file before `gh` reads it, a shell output redirection to a file other than
     `/dev/null`, standard input (`-`), a path that names no regular file, a file that is not UTF-8,
-    an `--input` that is no JSON object with a string `query`, and a call with more than one query.
+    an `--input` that is no JSON object with a string `query` or whose path starts with `~` or `=`,
+    which a shell can expand, and a call with more than one query.
   * **Any other write**: ask, so the user sees a prompt. That includes an edit of a comment outside
     an own organisation, because the token can edit other people's comments there.
 
@@ -63,9 +72,10 @@ from typing import cast
 from . import HarnessError
 from .contract import PASS, Call, Verdict, strongest
 from .gh_flags import parse_flags
-from .jsonio import loads
+from .jsonio import JsonValue, loads
 from .no_shell_file_write import split
 from .paths import contents, regular_text
+from .sandbox_lift import PLAIN
 from .shell import Tokens, commands, env_short_option, joined, parts, program, readings, unredirected
 
 # Flags of `gh api` that consume the token after them.
@@ -117,6 +127,14 @@ REVIEW_WRITES = (
     (frozenset({"PUT"}), re.compile(rf"{REPO}/pulls/[0-9]+/update-branch")),
     (frozenset({"POST"}), re.compile(rf"{REPO}/actions/runs/[0-9]+/force-cancel")),
 )
+
+# The edit of a pull request, PATCH only; it passes in an own organisation when it changes no field
+# but PULL_TEXT (`edits_text`). The endpoint also closes, reopens and retargets a pull request.
+PULL = re.compile(rf"{REPO}/pulls/[0-9]+")
+PULL_TEXT = frozenset({"title", "body"})
+# A word that names `gh` (`plain_calls`), in any case: a file system that ignores case, as macOS's
+# does, runs gh for `GH`.
+NAMES_GH = re.compile(r"\bgh\b", re.IGNORECASE)
 
 # The Git Data writes that build a new branch, POST only, with the owner as group 1. An owner and a
 # repository are of the characters that GitHub allows in their names, so that no `%2F` or `..` in
@@ -183,12 +201,13 @@ UNREAD_MESSAGE = (
 
 @dataclass(frozen=True, slots=True)
 class Request:
-    """One `gh api` call: its method, its endpoint, each body field as (flag, `key=value`), the
-    path of its `--input` or None, whether it names a `--hostname`, and the word of one-letter flags
-    that the check cannot read, or None."""
+    """One `gh api` call: its method, its endpoint without a query string, whether it has one, each
+    body field as (flag, `key=value`), the path of its `--input` or None, whether it names a
+    `--hostname`, and the word of one-letter flags that the check cannot read, or None."""
 
     method: str
     endpoint: str
+    queried: bool
     fields: tuple[tuple[str, str], ...]
     input: str | None
     hosted: bool
@@ -219,27 +238,38 @@ def request(arguments: list[str]) -> Request:
             fields.append((item.name, item.value))
     if method is None:
         method = "POST" if fields or source is not None else "GET"
-    endpoint = (endpoint or "").lstrip("/").split("?", 1)[0]
-    return Request(method.upper(), endpoint, tuple(fields), source, hosted, unread)
+    endpoint, mark, _ = (endpoint or "").lstrip("/").partition("?")
+    return Request(method.upper(), endpoint, bool(mark), tuple(fields), source, hosted, unread)
+
+
+def profile_names(key: str) -> frozenset[str]:
+    """The list `key` of the profile, in lower case: the file of `$RESEARCH_HARNESS_PROFILE`, else
+    PROFILE below the home directory. It fails closed: a profile that is missing, cannot be read,
+    is not UTF-8 TOML or holds no such list of strings gives none."""
+    location = os.environ.get("RESEARCH_HARNESS_PROFILE") or str(Path.home() / PROFILE)
+    try:
+        listed = tomllib.loads(contents(location)).get(key)
+    except OSError, UnicodeDecodeError, tomllib.TOMLDecodeError:
+        return frozenset()
+    if not isinstance(listed, list):
+        return frozenset()
+    names = cast("list[object]", listed)
+    if not all(isinstance(name, str) for name in names):
+        return frozenset()
+    return frozenset(name.lower() for name in cast("list[str]", names))
 
 
 @functools.cache
 def own_organisations() -> frozenset[str]:
-    """The `org` list of the profile, in lower case, read once per process: the file of
-    `$RESEARCH_HARNESS_PROFILE`, else PROFILE below the home directory. It fails closed: a profile
-    that is missing, cannot be read, is not UTF-8 TOML or holds no `org` list of strings gives
-    none."""
-    location = os.environ.get("RESEARCH_HARNESS_PROFILE") or str(Path.home() / PROFILE)
-    try:
-        org = tomllib.loads(contents(location)).get("org")
-    except OSError, UnicodeDecodeError, tomllib.TOMLDecodeError:
-        return frozenset()
-    if not isinstance(org, list):
-        return frozenset()
-    names = cast("list[object]", org)
-    if not all(isinstance(name, str) for name in names):
-        return frozenset()
-    return frozenset(name.lower() for name in cast("list[str]", names))
+    """The `org` list of the profile (`profile_names`), read once per process."""
+    return profile_names("org")
+
+
+@functools.cache
+def own_gitlab_groups() -> frozenset[str]:
+    """The `gitlab_org` list of the profile (`profile_names`), each `<host>/<group>`, read once per
+    process. An entry with no `/` is dropped: a host alone would name every group on it."""
+    return frozenset(name for name in profile_names("gitlab_org") if "/" in name)
 
 
 def own_git_write(method: str, endpoint: str, *, hosted: bool) -> bool:
@@ -363,16 +393,38 @@ def file_text(path: str, cwd: str | None, others: tuple[str, ...] | None) -> str
     return regular_text(str(found))
 
 
-def input_query(path: str, cwd: str | None, others: tuple[str, ...] | None) -> str | None:
-    """The string `query` of the JSON object in the file `path` (`file_text`), or None."""
-    text = file_text(path, cwd, others)
+def input_object(path: str, cwd: str | None, others: tuple[str, ...] | None) -> dict[str, JsonValue]:
+    """The JSON object in the file `path` (`file_text`), the word after `--input`, or an empty one when
+    it cannot be read, or when it starts with `~` or `=`: a shell can expand such a word to another
+    path, zsh the one with `=`."""
+    text = None if path.startswith(("~", "=")) else file_text(path, cwd, others)
     if text is None:
-        return None
+        return {}
     try:
-        query = loads(text, where=path).get("query")
+        return loads(text, where=path)
     except HarnessError:
-        return None
+        return {}
+
+
+def input_query(path: str, cwd: str | None, others: tuple[str, ...] | None) -> str | None:
+    """The string `query` of the JSON object in the file `path` (`input_object`), or None."""
+    query = input_object(path, cwd, others).get("query")
     return query if isinstance(query, str) else None
+
+
+def edits_text(call: Request, cwd: str | None, others: tuple[str, ...] | None) -> bool:
+    """Whether the call is a PATCH of a pull request that names a field of PULL_TEXT and no other
+    one: in its body flags, or in the JSON object of its `--input`, read as a query file is, when the
+    call is the whole command: another part can replace the file without naming it, as `cp -R` of a
+    directory does. A call with a query string, or with both kinds of body, for which `gh` sends the
+    flags as a query string, is none."""
+    if call.method != "PATCH" or call.queried or not PULL.fullmatch(call.endpoint):
+        return False
+    if call.input is None:
+        names = {field.partition("=")[0] for _, field in call.fields}
+    else:
+        names = set[str]() if call.fields or others else set(input_object(call.input, cwd, others))
+    return bool(names) and names <= PULL_TEXT
 
 
 def graphql(call: Request, cwd: str | None, others: tuple[str, ...] | None) -> str | None:
@@ -394,10 +446,14 @@ def graphql(call: Request, cwd: str | None, others: tuple[str, ...] | None) -> s
     return "ask"
 
 
-def decide(call: Request, cwd: str | None, others: tuple[str, ...] | None, *, tool: str) -> str | None:
+def decide(
+    call: Request, cwd: str | None, others: tuple[str, ...] | None, *, tool: str, plain: bool
+) -> str | None:
     """None to pass, 'deny', 'ask', 'unread' for a call with a flag that the check cannot read, or
-    'foreign' for a write of REVIEW_WRITES that is no `own_review_write`, before the own Git Data
-    writes (`own_git_write`)."""
+    'foreign' for a write of REVIEW_WRITES or an edit of a pull request's text (`edits_text`) that is
+    no `own_review_write`, before the own Git Data writes (`own_git_write`). `plain` says whether
+    the call is one of `plain_calls`; in any other one, a word such as `$X` or `{-f,state=closed}`
+    can add a field to the edit, so the edit asks."""
     if call.method == "DELETE" or call.unread is not None:
         return "deny" if call.method == "DELETE" else "unread"
     if tool == "glab":
@@ -408,9 +464,10 @@ def decide(call: Request, cwd: str | None, others: tuple[str, ...] | None, *, to
     renders = call.method == "POST" and call.endpoint == "markdown" and not call.hosted
     if renders or call.method in ("GET", "HEAD") or call.endpoint.startswith("search/"):
         return None
-    for methods, pattern in REVIEW_WRITES:
-        if call.method in methods and pattern.fullmatch(call.endpoint):
-            return None if own_review_write(call.endpoint, hosted=call.hosted) else "foreign"
+    if (plain and edits_text(call, cwd, others)) or any(
+        call.method in methods and pattern.fullmatch(call.endpoint) for methods, pattern in REVIEW_WRITES
+    ):
+        return None if own_review_write(call.endpoint, hosted=call.hosted) else "foreign"
     return "ask"
 
 
@@ -432,9 +489,23 @@ def api_arguments(words: list[str], tool: str) -> list[str] | None:
     return None
 
 
-def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
-    """The strongest verdict across the `gh api` and `glab api` parts of `tokens`; a relative path
-    resolves against `cwd` unless a part moves the working directory."""
+def plain_calls(command: str) -> frozenset[tuple[str, ...]]:
+    """The words of each part of `command`, when the command is PLAIN text and `gh` leads every part
+    that names it. A call in the script of `sh -c`, `eval` or `trap`, whose quotes hide an expansion
+    from PLAIN, or behind a program that can add arguments to it, such as `xargs`, leaves none: a
+    plain call beside it can have the same words."""
+    if PLAIN.fullmatch(command) is None:
+        return frozenset()
+    found = [tuple(words) for tokens in readings(command) or [] for words in parts(unredirected(tokens))]
+    if any(words[0] != "gh" and any(NAMES_GH.search(word) for word in words) for words in found):
+        return frozenset()
+    return frozenset(found)
+
+
+def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]]) -> Verdict:
+    """The strongest verdict across the `gh api` and `glab api` parts of `tokens`, a reading of a
+    command whose plain calls are `plain` (`plain_calls`); a relative path resolves against `cwd`
+    unless a part moves the working directory."""
     found_parts = commands(tokens)
     if any(program(words[0]) in MOVES for words in found_parts):
         cwd = None
@@ -452,7 +523,7 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
             if redirects_to_file
             else tuple(word for at, part in enumerate(found_parts) if at != index for word in part)
         )
-        found = decide(api, cwd, others, tool=tool)
+        found = decide(api, cwd, others, tool=tool, plain=tuple(words) in plain)
         if found == "ask" and own_git_write(api.method, api.endpoint, hosted=api.hosted):
             found = None
         if found == "deny":
@@ -467,7 +538,8 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
             verdict = Verdict(
                 "ask",
                 f"gh api {api.method} {api.endpoint} writes outside the review and comment endpoints and "
-                "the few other writes that pass, such as the update of a pull request's branch.",
+                "the few other writes that pass, such as the update of a pull request's branch, or an edit "
+                "of only its title and body in a plain `gh` command.",
             )
         else:
             verdict = PASS
@@ -515,4 +587,5 @@ def check(call: Call) -> Verdict:
             "Fix the shell syntax before retrying.",
         )
     cwd = None if any(env_may_move(tokens) for tokens in found) else call.cwd
-    return strongest(verdict_of(tokens, cwd) for tokens in found)
+    plain = plain_calls(command)
+    return strongest(verdict_of(tokens, cwd, plain) for tokens in found)

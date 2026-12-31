@@ -225,6 +225,27 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api --method PATCH repos/Own-User/r/issues/comments/5 -f body=x"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/other-org/r/pulls/comments/5 -f body=x"}}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 -f state=closed"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r.jl/pulls/3 -F body=@pr.md --jq .html_url"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api --method PATCH repos/Own-User/r/pulls/3 -f title=t --raw-field body=b"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 --input @@FIXTURE@@/gh/pull-text.json"}, "cwd": "@@CWD@@"}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 --input @@FIXTURE@@/gh/pull-state.json"}, "cwd": "@@CWD@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 --input @@FIXTURE@@/gh/pull-empty.json"}, "cwd": "@@CWD@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 --input @@FIXTURE@@/gh/not-json.json"}, "cwd": "@@CWD@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 --input @@FIXTURE@@/gh/pull-text.json -f state=closed"}, "cwd": "@@CWD@@"}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 --input -"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 -f body=b -f state=closed"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 -f body=b -f base=other"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 -f body=b $X"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 -f body=b {-f,state=closed}"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 -f body=b --jq {.a,-f,state=closed}"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 -f body=$B"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 -f 'title=Cost of $x' -f 'body=a\n\n{b,c} d'"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH 'repos/own-org/r/pulls/3?state=closed' -f body=b"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/other-org/r/pulls/3 -f body=b"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api --hostname h.example -X PATCH repos/own-org/r/pulls/3 -f body=b"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/../pulls/3 -f body=b"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/issues/3 -f body=b"}}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PUT repos/own-org/r/issues/comments/5 -f body=x"}}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X PATCH repos/own-org/r/issues/comments/5/reactions -f content=x"}}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api repos/own-org/r.jl/pulls -f title=t -f head=topic -f base=main -F body=@pr.md --jq .html_url"}}, "decision": "pass"}
@@ -1663,6 +1684,19 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api graphql -F query=@@@FIXTURE@@/gh/read.graphql --jq .data | head -5"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cp @@FIXTURE@@/gh/merge.graphql @@FIXTURE@@/gh/read.graphql && gh api graphql -F query=@@@FIXTURE@@/gh/read.graphql"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cp @@FIXTURE@@/gh/merge.json @@FIXTURE@@/gh/reply.json && gh api graphql --input @@FIXTURE@@/gh/reply.json"}, "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 --input pull-text.json"}, "cwd": "@@FIXTURE@@/gh", "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cp pull-state.json pull-text.json && gh api -X PATCH repos/own-org/r/pulls/3 --input pull-text.json"}, "cwd": "@@FIXTURE@@/gh", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "cp -R replacement/. . && gh api -X PATCH repos/own-org/r/pulls/3 --input pull-text.json"}, "cwd": "@@FIXTURE@@/gh", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh run download 3 && gh api -X PATCH repos/own-org/r/pulls/3 --input pull-text.json"}, "cwd": "@@FIXTURE@@/gh", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 --input ~/pull-text.json"}, "cwd": "@@FIXTURE@@/gh", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 --input =ls"}, "cwd": "@@FIXTURE@@/gh", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api graphql --input ~/reply.json"}, "cwd": "@@FIXTURE@@/gh", "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 -f body=b 2>&1 | head -5"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "sh -c 'gh api -X PATCH repos/own-org/r/pulls/3 -f body=b $X'"}, "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "eval 'gh api -X PATCH repos/own-org/r/pulls/3 -f body=b {-f,state=closed}'"}, "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo '-f state=closed' | xargs gh api -X PATCH repos/own-org/r/pulls/3 -f body=b"}, "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo '-f state=closed' | xargs gh api -X PATCH repos/own-org/r/pulls/3 -f body=b; gh api -X PATCH repos/own-org/r/pulls/3 -f body=b"}, "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo '-f state=closed' | xargs GH api -X PATCH repos/own-org/r/pulls/3 -f body=b; GH api -X PATCH repos/own-org/r/pulls/3 -f body=b"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cd @@FIXTURE@@/gh && gh api graphql -F query=@read.graphql"}, "cwd": "@@FIXTURE@@/gh", "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api graphql -F query=@read.graphql"}, "cwd": "@@FIXTURE@@/gh", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api graphql --input @@FIXTURE@@/gh/reply.json"}, "decision": "pass"}

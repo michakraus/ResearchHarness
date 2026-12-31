@@ -74,11 +74,11 @@ Every subcommand that reads the profile checks it first. An unknown key, a table
 stop the subcommand with exit status 2. The message names the file, the key and, except for an
 unknown key, the type that the key takes. An `org` entry that is no GitHub account name (letters,
 digits and single hyphens, 1 to 39 characters, not starting or ending with a hyphen) stops it too,
-and the message names the entry. The retired keys `extra_domain`, `opencode_providers` and
-`omp_providers` stop it too, and the message names the file that replaces each. A `develop` at the
-top level stops it as well, and the message says to move the line into
-[`[setup]`](#the-setup-table). `doctor` reports each of these as a FAIL of its `profile` check,
-which quotes the message.
+as does a `gitlab_org` entry that is no `<host>/<group>`, and the message names the entry. The
+retired keys `extra_domain`, `opencode_providers` and `omp_providers` stop it too, and the message
+names the file that replaces each. A `develop` at the top level stops it as well, and the message
+says to move the line into [`[setup]`](#the-setup-table). `doctor` reports each of these as a FAIL
+of its `profile` check, which quotes the message.
 
 | key | what it holds | read by |
 |:--|:--|:--|
@@ -93,6 +93,7 @@ which quotes the message.
 | `lean_project` | the root directory of the Lean 4 project that `lean-lsp-mcp` serves. Optional: with the component `lean` and this key set, `harness install` registers the `lean-lsp` MCP server in each chosen frontend | `install` |
 | `cuda_memory_limit` | the most CUDA device memory that CUDA.jl allocates in one Julia process of [Kaimon](components/other.md#kaimon-plist) on this machine: a number with one of the units `KiB`, `MiB`, `GiB`, `kB`, `MB` and `GB`, such as `80GiB`, or `0` for no limit; any other value stops the subcommand. Linux only: no plist sets it. Optional: without it, `0` | `render` of `systemd/kaimon.service`; `setup`, which renders that unit |
 | `org` | the GitHub accounts and organisations where a [session](concepts.md#session) can open and comment on a pull request or an issue with no prompt | `install` and `settings`, in the settings template; `leaks`, which also searches for each of them |
+| `gitlab_org` | the GitLab groups and personal namespaces whose checkouts count as your own for a local `git merge`, each as `<host>/<group>`, such as `git.example.org/example-group`; a group includes its subgroups. Optional: without it, none | the [git write check](safeguards/guard-hooks.md#the-git-write-check) and the [rm check](safeguards/guard-hooks.md#the-rm-check) |
 | `repository_roots` | the directories that hold the repositories of the [research tree](concepts.md#research-tree) | `leaks`, which searches for the name of each directory below them |
 | `docs_exceptions` | the repositories that keep a documentation workflow of their own. Optional: without it, none | `workflows`; `ci-protection`, through `githooks/verify-workflows.jl` |
 | `docs_additions` | the repositories that add steps to the canonical documentation workflow. Optional: without it, none | `workflows`; `ci-protection`, through `githooks/verify-workflows.jl` |

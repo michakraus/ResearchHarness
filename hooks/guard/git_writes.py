@@ -21,10 +21,12 @@ reads the state of the repository with `git` in the resolved target directory.
     own organisation. Otherwise ask.
   * **`git [-C <dir>] merge`**: allow when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
     inherited and the target repository lies in a worktree, or when its `origin` is a GitHub
-    repository of an own organisation and either its current branch is known and not in
-    `known_defaults(repo)` (requiring a readable `refs/remotes/origin/HEAD`), or the merge is
-    `--abort` alone or uses only options in `SAFE_MERGE_FLAGS` before `--` with at least one of
-    `--ff-only` or `--no-edit`. Otherwise ask.
+    repository of an own organisation or a repository of an own GitLab group (`own_merge_origin`)
+    and either its current branch is known and not in `known_defaults(repo)` (requiring a readable
+    `refs/remotes/origin/HEAD`), or the merge is `--abort` alone, uses only options in
+    `SAFE_MERGE_FLAGS` before `--` with at least one of `--ff-only` or `--no-edit`, or merges
+    `origin/main` or `origin/master` alone with `-m <message>` and only such options
+    (`upstream_merge`). Otherwise ask.
   * **`git [-C <dir>] apply`**: allow when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
     inherited, the target repository lies in a worktree or has an own-organisation `origin`, and no
     unsafe option appears anywhere in the arguments (including after `--`): `-3` (alone or in a
@@ -87,8 +89,9 @@ it can run an alias that writes (`unread_alias`). Without them it passes, as Jul
 `git -C $dir log` or a path below `.worktrees/` do.
 
 The own organisations are the `org` list of the profile, as `gh_api_writes.own_organisations` reads
-it. Each `git` runs with `core.fsmonitor` off, so that `git status` starts no monitor program that
-a repository's configuration names; a clean filter of the repository can still run. It runs with
+it, and the own GitLab groups, which only a merge reads, its `gitlab_org` list. Each `git` runs
+with `core.fsmonitor` off, so that `git status` starts no monitor program that a repository's
+configuration names; a clean filter of the repository can still run. It runs with
 `--no-optional-locks`, so that `git status` takes no index lock from a `git` of another session.
 
 A permission rule cannot state this: it sees neither the working directory nor the worktree's
@@ -129,6 +132,7 @@ from .rm_scope import (
     git_directory,
     git_read as git,
     known_defaults,
+    own_merge_origin,
     own_origin,
     plain_merge,
 )
@@ -568,10 +572,12 @@ def merge(arguments: list[str], target: Place) -> Verdict:
     if in_worktree(target):
         return Verdict("allow", "A merge in a worktree.")
     directory = target.text()
-    if not own_origin(directory):
+    if not own_merge_origin(directory):
         return Verdict("ask", "`git merge` outside a worktree and outside a checkout of an own organisation.")
     if plain_merge(arguments):
-        return Verdict("allow", "A plain fast-forward, no-edit or abort merge in an own organisation.")
+        return Verdict(
+            "allow", "A plain fast-forward, no-edit, upstream or abort merge in an own organisation."
+        )
     branch = current_branch(directory)
     defaults = known_defaults(directory)
     if branch is not None and defaults is not None and branch not in defaults:
