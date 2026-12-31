@@ -84,4 +84,4 @@ for full mechanisms and remedies.
 - [RF-79] Regex passed via `awk -v` unescapes `\(` in gawk; pass via `ENVIRON["re"]`
 - [RF-80] Identifier with underscores as bare text in a generated table turns italic in Julia's `Markdown`
 - [RF-81] Commit of a run is read after the run, not at its start
-- [RF-82] `awk '{…; exit}'` or `head` on a pipe under `pipefail` fails with 141 on correct input
+- [RF-82] `awk '{…; exit}'` or `head` on a pipe under `pipefail` gives 141 if the writer still writes

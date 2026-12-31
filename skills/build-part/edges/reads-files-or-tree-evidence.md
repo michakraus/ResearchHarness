@@ -275,6 +275,7 @@ Full mechanisms, remedies, and attributions for `reads-files-or-tree.md`. Search
   results that it did not produce. Read the commit and the state of the tree before the first
   computation (V1c, a kinetic package)
 - **[RF-82]** a reader that stops early on a pipe in a script with `set -o pipefail`: `git show … | awk '{
-  print; exit }'` ends `git show` with SIGPIPE when the file is longer than the pipe's buffer, and
-  the script exits with 141 on correct input. Let the reader take the whole input, such as
-  `awk '!n++'` (E1b, the spec's check script)
+  print; exit }'` ends `git show` with SIGPIPE when `git show` still writes after `awk` exits, and
+  the script then exits with 141 on correct input. A file of many short lines, longer than the
+  pipe's buffer, does it; a short file does not, so a test on a short file passes. Let the reader
+  take the whole input, such as `awk '!n++'` (E1b, the spec's check script)
