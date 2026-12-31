@@ -542,6 +542,20 @@ def plain_calls(command: str) -> frozenset[tuple[str, ...]]:
     return frozenset(found)
 
 
+def quoted_commands(tokens: Tokens) -> list[list[str]]:
+    """The `commands` of `tokens`, with the quotes that `expands` reads: `commands` ends a command at
+    the first backtick of a word, also a quoted one, and gives the text before it as a plain `str`,
+    so the `*` of the body '*a* `b`' would read as an unquoted glob."""
+    cut = {
+        word.split("`", 1)[0]: word.quote_at for _, word in tokens if isinstance(word, Quoted) and "`" in word
+    }
+    found = commands(tokens)
+    for words in found:
+        if not isinstance(words[-1], Quoted) and words[-1] in cut:
+            words[-1] = Quoted(words[-1], cut[words[-1]])
+    return found
+
+
 def expands(arguments: list[str], pattern: re.Pattern[str]) -> bool:
     """Whether `pattern` matches in the text before the first quote or escape of one of the words, or
     in a whole word with none. A `$` right before a quote is no expansion: it opens `$'…'`. It does not
@@ -574,7 +588,7 @@ def run_by(words: list[str]) -> list[list[str]]:
         return found
     if lead == "parallel":
         read = readings(" ".join(words[1:]), nested=True) or []
-        texts = [words, *(command for tokens in read for command in commands(tokens))]
+        texts = [words, *(command for tokens in read for command in quoted_commands(tokens))]
         return [
             text[at:]
             for text in texts
@@ -624,7 +638,7 @@ def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]
     command whose plain calls are `plain` (`plain_calls`); a relative path resolves against `cwd`
     unless a part moves the working directory. A call that `find` or `parallel` runs (`run_by`) reads
     no file: `-execdir` moves it, and another `-exec` can write the file."""
-    found_parts = commands(tokens)
+    found_parts = quoted_commands(tokens)
     if any(program(words[0]) in MOVES for words in found_parts):
         cwd = None
     redirects_to_file = any(kind == "op" and ">" in word for kind, word in tokens) and any(

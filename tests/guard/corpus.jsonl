@@ -1721,6 +1721,8 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/pulls/3/comments -f body='a `b` c' -X DELETE"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/pulls/3/comments -f body='a `b` c' {-X,DELETE}"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/pulls/3/comments -f body='a `{b,c}` $d' --jq .html_url"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/pulls/3/comments -f body='**Bug** in [a](b): is `c` $d?'"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/pulls/3/comments -f body='**Bug** in [a](b): is `c` d?' $X"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/pulls/3/comments -f body=\"a \\`b\\` c\""}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/pulls/3/comments -f body=\"$(cat b.md)\" --jq '.[0] | {id,url}'"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "eval 'gh api -X PATCH repos/own-org/r/pulls/3 -f body=b {-f,state=closed}'"}, "decision": "ask"}
