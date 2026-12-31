@@ -820,19 +820,23 @@ class _RawState:
         self.add_cwd(self.live_cwd)
 
     def apply_cd(self, words: list[str]) -> None:
-        """Update `live_cwd`, preserving `prev_cwd` on unknown `cd` forms and non-destructively
-        advancing `saved_cwds` after a heredoc."""
+        """Update `live_cwd`, preserving `prev_cwd` on unknown or dialect-flagged `cd` forms and
+        non-destructively advancing `saved_cwds` after a heredoc."""
         prev_live = self.live_cwd
         self.live_cwd = change_directory(words, self.live_cwd, self.live_vars)
         move = dir_track.cd_move(words)
         if not self.seen_heredoc:
-            unknown_form = move.target is None
+            keep_prev = move.target is None or move.dialect_flag
             next_saved: list[Cwd] = []
-            if unknown_form and prev_live is not None:
+            if keep_prev:
                 _add_unique_cwd(next_saved, prev_live)
             for saved in self.saved_cwds:
-                moved = change_directory(words, saved, self.live_vars)
-                _add_unique_cwd(next_saved, saved if unknown_form else moved)
+                if keep_prev:
+                    _add_unique_cwd(next_saved, saved)
+                _add_unique_cwd(next_saved, change_directory(words, saved, self.live_vars))
+            if len(next_saved) > MAX_RAW_CWDS:
+                self.cwd_overflow = True
+                next_saved = next_saved[:MAX_RAW_CWDS]
             self.saved_cwds = next_saved
             return
         if move.target is None:
@@ -954,11 +958,12 @@ def scan(segments: list[Segment], bodies: list[str], cwd: Cwd, ignores: Ignores)
     """The verdict on the segments of a command, read in order from the working directory `cwd`."""
     # A variable set by a segment of its own persists; `$TMPDIR` is a scratch root.
     cwds: list[Cwd] = [cwd]
+    cwd_overflow = False
     variables: dict[str, str | None] = {"HOME": HOME, "TMPDIR": TMPDIR}
     need_cwd = False
     for segment in segments:
         words = segment[0]
-        scope = _VarScope(variables)
+        scope = _VarScope(variables, cwd_overflow=cwd_overflow)
         for current_cwd in cwds:
             try:
                 detail = offence(segment, bodies, current_cwd, scope, ignores)
@@ -969,13 +974,17 @@ def scan(segments: list[Segment], bodies: list[str], cwd: Cwd, ignores: Ignores)
                 shown = " ".join(words + [">" + target for target in segment[1]])
                 return Verdict("deny", MESSAGE.format(segment=shown, detail=detail))
         if words and words[0] == "cd":
-            unknown_form = dir_track.cd_move(words).target is None
+            move = dir_track.cd_move(words)
+            keep_prev = move.target is None or move.dialect_flag
             next_cwds: list[Cwd] = []
             for current_cwd in cwds:
                 moved = change_directory(words, current_cwd, variables)
-                if unknown_form and current_cwd is not None:
+                if keep_prev:
                     _add_unique_cwd(next_cwds, current_cwd)
                 _add_unique_cwd(next_cwds, moved)
+            if len(next_cwds) > MAX_RAW_CWDS:
+                cwd_overflow = True
+                next_cwds = next_cwds[:MAX_RAW_CWDS]
             cwds = next_cwds
         elif words and all(ASSIGNMENT.match(word) for word in words):
             for word in words:

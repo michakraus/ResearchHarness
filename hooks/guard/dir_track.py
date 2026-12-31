@@ -12,6 +12,8 @@ from typing import Literal
 
 from .paths import Place, place
 
+# POSIX `cd` short option letters supported across bash, dash, and zsh.
+POSIX_CD_FLAGS = frozenset("LP")
 # Supported `cd` short option letters across POSIX, bash, and zsh.
 CD_FLAGS = frozenset("LPe@qs")
 
@@ -20,11 +22,12 @@ type StackKind = Literal["push", "swap", "pop", "drop", "unknown"]
 
 @dataclass(frozen=True, slots=True)
 class CdMove:
-    """Parsed `cd` target directory and explicit `-L` / `-P` symlink mode flags."""
+    """Parsed `cd` target directory, explicit `-L` / `-P` mode flags, and dialect-flag marker."""
 
     target: str | None
     logical: bool = False
     physical: bool = False
+    dialect_flag: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,13 +41,15 @@ class StackMove:
 def cd_move_args(arguments: Sequence[str]) -> CdMove:
     """Parse `cd` arguments without the leading `cd` word.
 
-    Returns `CdMove("~", logical=..., physical=...)` with no positional operands,
+    Returns `CdMove("~", logical=..., physical=..., dialect_flag=...)` with no positional operands,
     `CdMove(None)` on `-`, unknown flags, two or more positional operands (zsh `cd old new`),
     or unescaped `+<n>` stack indices before `--`. The last of `-L` or `-P` decides `logical`
-    and `physical`; neither leaves both `False`.
+    and `physical`; neither leaves both `False`. `dialect_flag` is `True` when any flag outside
+    `POSIX_CD_FLAGS` (`-e`, `-@`, `-q`, `-s`) is present.
     """
     logical = False
     physical = False
+    dialect_flag = False
     index = 0
     saw_end = False
     while index < len(arguments):
@@ -58,6 +63,8 @@ def cd_move_args(arguments: Sequence[str]) -> CdMove:
         flags = word[1:]
         if not flags or any(flag not in CD_FLAGS for flag in flags):
             return CdMove(None)
+        if any(flag not in POSIX_CD_FLAGS for flag in flags):
+            dialect_flag = True
         for flag in flags:
             if flag == "L":
                 logical, physical = True, False
@@ -66,13 +73,13 @@ def cd_move_args(arguments: Sequence[str]) -> CdMove:
         index += 1
     positionals = arguments[index:]
     if not positionals:
-        return CdMove("~", logical=logical, physical=physical)
+        return CdMove("~", logical=logical, physical=physical, dialect_flag=dialect_flag)
     if len(positionals) > 1:
         return CdMove(None)
     target = positionals[0]
     if target == "-" or (not saw_end and target.startswith("+") and target[1:].isdigit()):
         return CdMove(None)
-    return CdMove(target, logical=logical, physical=physical)
+    return CdMove(target, logical=logical, physical=physical, dialect_flag=dialect_flag)
 
 
 def cd_move(words: Sequence[str]) -> CdMove:

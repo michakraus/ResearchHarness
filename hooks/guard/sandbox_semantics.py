@@ -351,7 +351,7 @@ def moved_by(
         move = dir_track.cd_move_args(arguments)
         if move.target is None:
             return distinct([None, *cwds]) if either else [None]
-        return moved(cwds, move.target, either=either, logical=move.logical)
+        return moved(cwds, move.target, either=either or move.dialect_flag, logical=move.logical)
     stack_move = (
         dir_track.pushd_move_args(arguments) if head == "pushd" else dir_track.popd_move_args(arguments)
     )

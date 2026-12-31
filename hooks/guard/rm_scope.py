@@ -462,6 +462,7 @@ def moved_to(simple: Simple, cwds: list[Cwd], *, sure: bool) -> list[Cwd]:
     if simple.runs == "child":
         return cwds
     moved = [change_directory(simple.words, cwd) for cwd in cwds]
+    sure = sure and not dir_track.cd_move(simple.words).dialect_flag
     return distinct(moved if sure else [*moved, *cwds])
 
 

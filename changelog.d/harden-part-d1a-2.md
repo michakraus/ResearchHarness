@@ -3,7 +3,9 @@
   `cd_target()`, `pushd_move()`, `popd_move()`, and `resolve_real()`) and reuse it across
   `rm_scope.py`, `no_shell_file_write.py`, `sandbox_semantics.py`, and `git_writes.py`, resolving
   `cd` flags (`-L`, `-P`, `-e`, `-@`, `-q`, `-s`, clusters, and `--`), `pushd --`, and `popd -n`
-  (preserving physical `real`-mode resolution for explicit `cd -P` and retaining the prior
+  (preserving physical `real`-mode resolution for explicit `cd -P`, retaining the prior directory
+  alongside the moved target on dialect-dependent `cd` flags `-e`, `-@`, `-q`, and `-s` across
+  `no_shell_file_write.py`, `rm_scope.py`, and `sandbox_semantics.py`, retaining the prior
   directory alongside `None` on unknown `cd` forms in `no_shell_file_write.py`, and retaining a
   persistent unknown-stack sentinel on stack invalidation in `sandbox_semantics.py`), failing
   closed (`None`) on `cd -`, `cd -- -`, unknown flags, two-argument zsh `cd old new`, and `cd -L`
