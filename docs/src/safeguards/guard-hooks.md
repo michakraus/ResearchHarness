@@ -808,9 +808,10 @@ cannot list it. So the guard lists `~/.ssh`, and the listing gives one of three 
   `agentbox <frontend>`.
 
 One sandbox other than `agentbox` counts: Claude Code's own, in two sessions. In the Code tab of
-the Claude desktop app, `CLAUDE_CODE_ENTRYPOINT` is `claude-desktop`, and the check passes when
-`~/.claude/settings.json` holds `sandbox.enabled` as `true`. In a session that `claudex` starts,
-the check passes when two conditions hold:
+the Claude desktop app, `CLAUDE_CODE_ENTRYPOINT` is `claude-desktop` or `claude-desktop-3p`
+(Developer Mode with an API key), and the check passes when `~/.claude/settings.json` holds
+`sandbox.enabled` as `true`. In a session that `claudex` starts, the check passes when two
+conditions hold:
 
 - `CLAUDE_CONFIG_DIR` is an absolute path that resolves to `~/.config/claudex`. A relative path is
   refused, because Claude Code resolves it against a working directory that the guard does not

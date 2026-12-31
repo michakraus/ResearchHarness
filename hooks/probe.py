@@ -5833,13 +5833,14 @@ def omp_cases():
     # The launcher check: in a home whose `.ssh` the guard can list, a call that the corpus passes is
     # refused on macOS, also with the entrypoint and the settings of Claude Code's Code tab, which
     # count for Claude Code alone.
-    got = omp_reply(opened, ("bash", status), extra={"CLAUDE_CODE_ENTRYPOINT": "claude-desktop"})
     expected, reason = ("deny", LAUNCHER_OUTSIDE) if MAC else ("pass", "")
-    report(
-        ok=got.decision == expected and reason in got.reason,
-        line=f"exp {expected} got {got.decision}  [omp-guard]  a readable .ssh, the Code tab's settings: "
-        f"bash {status}: {got.reason[:70]!r}",
-    )
+    for entrypoint in ("claude-desktop", "claude-desktop-3p"):
+        got = omp_reply(opened, ("bash", status), extra={"CLAUDE_CODE_ENTRYPOINT": entrypoint})
+        report(
+            ok=got.decision == expected and reason in got.reason,
+            line=f"exp {expected} got {got.decision}  [omp-guard]  a readable .ssh, the Code tab's "
+            f"settings ({entrypoint}): bash {status}: {got.reason[:70]!r}",
+        )
     # The check runs before the guard reads its path list: a list that holds no list of strings under
     # `ask` gives the launcher's reason.
     got = omp_reply(opened_unusable, ("bash", status), drop=LAUNCHER_ENV)
@@ -6302,12 +6303,18 @@ def oc_cases():
     # refused on macOS, also with the entrypoint and the settings of Claude Code's Code tab, which
     # count for Claude Code alone.
     status = oc_event("git status")
-    got = reply(opened, status, extra={"CLAUDE_CODE_ENTRYPOINT": "claude-desktop"})
     expected, reason = ("deny", LAUNCHER_OUTSIDE) if MAC else ("pass", "")
+    got = reply(opened, status, extra={"CLAUDE_CODE_ENTRYPOINT": "claude-desktop"})
     report(
         ok=got.decision == expected and reason in got.reason,
         line=f"exp {expected} got {got.decision}  [oc-guards]  a readable .ssh, the Code tab's settings: "
         f"shell git status: {got.reason[:70]!r}",
+    )
+    got_3p = reply(opened, status, extra={"CLAUDE_CODE_ENTRYPOINT": "claude-desktop-3p"})
+    report(
+        ok=got_3p.decision == expected and reason in got_3p.reason,
+        line=f"exp {expected} got {got_3p.decision}  [oc-guards]  a readable .ssh, the Code tab's settings "
+        f"(claude-desktop-3p): shell git status: {got_3p.reason[:70]!r}",
     )
     # The check runs before the guard reads its path lists: a local list that is no JSON gives the
     # launcher's reason.
@@ -8436,6 +8443,7 @@ def launcher_cases(report: Callable[..., None]) -> None:
     bash = json.dumps({"tool_name": "Bash", "tool_input": {"command": "true"}, "cwd": CWD}).encode("utf-8")
     read = json.dumps({"tool_name": "Read", "tool_input": {"file_path": CWD + "probe.py"}, "cwd": CWD})
     desktop = "claude-desktop"
+    desktop_3p = "claude-desktop-3p"
     corpus_pass = ("pass", "")
     for label, home, entry, data, on_mac, elsewhere in (
         ("a readable .ssh: Bash", opened, None, bash, ("deny", LAUNCHER_OUTSIDE), corpus_pass),
@@ -8457,6 +8465,15 @@ def launcher_cases(report: Callable[..., None]) -> None:
         ),
         ("no .ssh: Bash", missing, None, bash, ("deny", LAUNCHER_UNKNOWN), corpus_pass),
         ("the Code tab, sandbox.enabled true: Bash", on, desktop, bash, corpus_pass, corpus_pass),
+        ("the Code tab (3p), sandbox.enabled true: Bash", on, desktop_3p, bash, corpus_pass, corpus_pass),
+        (
+            "the Code tab (3p), sandbox.enabled true: Read",
+            on,
+            desktop_3p,
+            read.encode("utf-8"),
+            corpus_pass,
+            corpus_pass,
+        ),
         (
             "the Code tab, sandbox.enabled false: Bash",
             off,
@@ -8466,9 +8483,25 @@ def launcher_cases(report: Callable[..., None]) -> None:
             corpus_pass,
         ),
         (
+            "the Code tab (3p), sandbox.enabled false: Bash",
+            off,
+            desktop_3p,
+            bash,
+            ("deny", LAUNCHER_OUTSIDE),
+            corpus_pass,
+        ),
+        (
             "the Code tab, no settings file: Bash",
             opened,
             desktop,
+            bash,
+            ("deny", LAUNCHER_OUTSIDE),
+            corpus_pass,
+        ),
+        (
+            "the Code tab (3p), no settings file: Bash",
+            opened,
+            desktop_3p,
             bash,
             ("deny", LAUNCHER_OUTSIDE),
             corpus_pass,
@@ -8560,10 +8593,23 @@ def launcher_cases(report: Callable[..., None]) -> None:
         ("claude", no_sandbox, {"CLAUDE_CODE_ENTRYPOINT": desktop}, "darwin", "deny", LAUNCHER_OUTSIDE),
         ("claude", not_utf8, {"CLAUDE_CODE_ENTRYPOINT": desktop}, "darwin", "deny", LAUNCHER_OUTSIDE),
         ("claude", opened, {"CLAUDE_CODE_ENTRYPOINT": desktop}, "darwin", "deny", LAUNCHER_OUTSIDE),
+        ("claude", on, {"CLAUDE_CODE_ENTRYPOINT": desktop_3p}, "darwin", "pass", ""),
+        ("claude", off, {"CLAUDE_CODE_ENTRYPOINT": desktop_3p}, "darwin", "deny", LAUNCHER_OUTSIDE),
+        ("claude", opened, {"CLAUDE_CODE_ENTRYPOINT": desktop_3p}, "darwin", "deny", LAUNCHER_OUTSIDE),
         ("claude", on, {"CLAUDE_CODE_ENTRYPOINT": "cli"}, "darwin", "deny", LAUNCHER_OUTSIDE),
-        ("claude", on, {"CLAUDE_CODE_ENTRYPOINT": desktop + "-3p"}, "darwin", "deny", LAUNCHER_OUTSIDE),
+        ("claude", on, {"CLAUDE_CODE_ENTRYPOINT": desktop + "-other"}, "darwin", "deny", LAUNCHER_OUTSIDE),
+        (
+            "claude",
+            on,
+            {"CLAUDE_CODE_ENTRYPOINT": desktop_3p + "-extra"},
+            "darwin",
+            "deny",
+            LAUNCHER_OUTSIDE,
+        ),
         ("opencode", on, {"CLAUDE_CODE_ENTRYPOINT": desktop}, "darwin", "deny", "this OpenCode session"),
+        ("opencode", on, {"CLAUDE_CODE_ENTRYPOINT": desktop_3p}, "darwin", "deny", "this OpenCode session"),
         ("omp", on, {"CLAUDE_CODE_ENTRYPOINT": desktop}, "darwin", "deny", "agentbox omp"),
+        ("omp", on, {"CLAUDE_CODE_ENTRYPOINT": desktop_3p}, "darwin", "deny", "agentbox omp"),
     ):
         verdict = launcher.outside(frontend, home, environ, platform)
         settings = pathlib.Path(home, ".claude", "settings.json")

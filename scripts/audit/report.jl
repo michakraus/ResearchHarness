@@ -222,7 +222,7 @@ function main(dir)
     # A headless sdk-cli session is a skill-trigger test, never a dispatcher.
     dispatch = filter(
         r ->
-            r["agent_type"] in ("main:claude-desktop", "main:cli") &&
+            r["agent_type"] in ("main:claude-desktop", "main:claude-desktop-3p", "main:cli") &&
             any(s -> s in ("build-part", "build-reviewed"), split(r["skills"], ';')),
         runs,
     )
