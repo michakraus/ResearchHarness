@@ -429,16 +429,19 @@ def in_worktree(cwd: Cwd) -> bool:
     return cwd is not None and below(cwd, WORKTREES)
 
 
-def move_directory(target: str, cwd: Cwd, *, logical: bool = False) -> Cwd:
-    """Resolve one directory target from `cwd` in `real` mode, preserving `Missing`."""
-    expanded = expand(target)
-    if expanded is None:
-        return None
+def _resolve_expanded(expanded: str, cwd: Cwd, *, logical: bool = False) -> Cwd:
+    """Resolve an already-expanded directory target from `cwd` in `real` mode, preserving `Missing`."""
     if PurePosixPath(expanded).is_absolute():
         return dir_track.resolve_real(None, expanded, logical=logical)
     if cwd is None or isinstance(cwd, Missing):
         return cwd
     return dir_track.resolve_real(cwd, expanded, logical=logical)
+
+
+def move_directory(target: str, cwd: Cwd, *, logical: bool = False) -> Cwd:
+    """Resolve one directory target from `cwd` in `real` mode, preserving `Missing`."""
+    expanded = expand(target)
+    return None if expanded is None else _resolve_expanded(expanded, cwd, logical=logical)
 
 
 def change_directory(words: list[str], cwd: Cwd) -> Cwd:
@@ -495,7 +498,7 @@ def moved_by(simple: Simple, cwds: list[Cwd], stack: list[list[Cwd]], *, sure: b
             stack.append(cwds)
         else:
             stack.clear()
-        moved = [move_directory(move.target, cwd) for cwd in cwds]
+        moved = [_resolve_expanded(target, cwd) for cwd in cwds]
         result = distinct(moved if sure else [*moved, *cwds])
     else:
         # Indexed forms, expansions and options can change both cwd and the stack.

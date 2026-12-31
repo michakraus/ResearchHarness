@@ -20,10 +20,11 @@ type StackKind = Literal["push", "swap", "pop", "drop", "unknown"]
 
 @dataclass(frozen=True, slots=True)
 class CdMove:
-    """Parsed `cd` target directory and whether `-L` (logical symlink mode) is active."""
+    """Parsed `cd` target directory and explicit `-L` / `-P` symlink mode flags."""
 
     target: str | None
     logical: bool = False
+    physical: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,11 +38,13 @@ class StackMove:
 def cd_move_args(arguments: Sequence[str]) -> CdMove:
     """Parse `cd` arguments without the leading `cd` word.
 
-    Returns `CdMove("~", logical)` with no positional operands, `CdMove(None, False)` on `-`,
-    unknown flags, two or more positional operands (zsh `cd old new`), or unescaped `+<n>` stack
-    indices before `--`. The last of `-L` or `-P` decides `logical`; neither defaults to `False`.
+    Returns `CdMove("~", logical=..., physical=...)` with no positional operands,
+    `CdMove(None)` on `-`, unknown flags, two or more positional operands (zsh `cd old new`),
+    or unescaped `+<n>` stack indices before `--`. The last of `-L` or `-P` decides `logical`
+    and `physical`; neither leaves both `False`.
     """
     logical = False
+    physical = False
     index = 0
     saw_end = False
     while index < len(arguments):
@@ -57,19 +60,19 @@ def cd_move_args(arguments: Sequence[str]) -> CdMove:
             return CdMove(None)
         for flag in flags:
             if flag == "L":
-                logical = True
+                logical, physical = True, False
             elif flag == "P":
-                logical = False
+                logical, physical = False, True
         index += 1
     positionals = arguments[index:]
     if not positionals:
-        return CdMove("~", logical=logical)
+        return CdMove("~", logical=logical, physical=physical)
     if len(positionals) > 1:
         return CdMove(None)
     target = positionals[0]
     if target == "-" or (not saw_end and target.startswith("+") and target[1:].isdigit()):
         return CdMove(None)
-    return CdMove(target, logical=logical)
+    return CdMove(target, logical=logical, physical=physical)
 
 
 def cd_move(words: Sequence[str]) -> CdMove:
@@ -89,17 +92,15 @@ def resolve_real(cwd: Place | None, target: str, *, logical: bool) -> Place | No
     whenever `plain` and `real` disagree.
     """
     if PurePosixPath(target).is_absolute():
-        real = place(target, "real")
-        if not logical:
-            return real
-        dest = place(target, "plain")
-        return real if dest.same(real) else None
-    if cwd is None:
+        base = None
+    elif cwd is None:
         return None
-    real = cwd.go(target, "real")
+    else:
+        base = cwd
+    real = place(target, "real") if base is None else base.go(target, "real")
     if not logical:
         return real
-    dest = cwd.go(target, "plain")
+    dest = place(target, "plain") if base is None else base.go(target, "plain")
     return real if dest.same(real) else None
 
 

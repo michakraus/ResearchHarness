@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from guard import HarnessError
 from guard.jsonio import loads
 from guard.kaimon_session import live_keys, live_sentence
-from guard.shell import SEPARATORS, extract_heredocs, lex
+from guard.shell import OPERATOR, SEPARATORS, extract_heredocs, lex
 
 # The options of `julia` whose value is code to run.
 CODE = frozenset({"-e", "-E", "--eval", "--print"})
@@ -120,10 +120,111 @@ NOTE = (
 )
 
 
+# Advisory fallback heredoc delimiter matcher used only when `extract_heredocs` returns None.
+FALLBACK_HEREDOC = re.compile(
+    r"""(?<!<)<<(-?)[ \t]*(?:(['"])([A-Za-z0-9_.-]+)\2|(\\)?([A-Za-z_][A-Za-z0-9_.-]*))"""
+    r"(?=[ \t\r\n;&|<>()]|$)"
+)
+
+
+def _skip_quote(text: str, index: int) -> int:
+    """Advance past a single, ANSI-C, or double quote (supporting nested `$(...)` in double quotes)."""
+    length = len(text)
+    if text[index] == "'":
+        end = text.find("'", index + 1)
+        return length if end < 0 else end + 1
+    if text.startswith("$'", index):
+        index += 2
+        while index < length and text[index] != "'":
+            index += 2 if text[index] == "\\" and index + 1 < length else 1
+        return length if index >= length else index + 1
+    index += 2 if text[index] == "$" else 1
+    while index < length and text[index] != '"':
+        if text[index] == "\\":
+            index = min(index + 2, length)
+        elif text.startswith("$(", index):
+            index = _skip_cmdsub(text, index + 2)
+        else:
+            index += 1
+    return length if index >= length else index + 1
+
+
+def _skip_cmdsub(text: str, index: int) -> int:
+    """Advance past the body of `$(...)` starting right after `$(`."""
+    length = len(text)
+    depth = 1
+    while index < length and depth > 0:
+        char = text[index]
+        if char in "'\"" or text.startswith(("$'", '$"'), index):
+            index = _skip_quote(text, index)
+        elif char == "\\":
+            index = min(index + 2, length)
+        else:
+            depth += (char == "(") - (char == ")")
+            index += 1
+    return index
+
+
+def _skip_bodies(text: str, index: int, pending: list[tuple[bool, str]]) -> int:
+    """Skip queued heredoc bodies strictly on `\\n`, allowing trailing `\\r` on closing lines."""
+    length = len(text)
+    for tabs, delimiter in pending:
+        while index < length:
+            end = text.find("\n", index)
+            line = text[index:] if end < 0 else text[index:end]
+            index = length if end < 0 else end + 1
+            content = line.lstrip("\t") if tabs else line
+            if content.removesuffix("\r") == delimiter:
+                break
+    return index
+
+
+def _strip_heredoc_bodies(text: str) -> str:
+    """Best-effort quote- and comment-aware heredoc body stripper for advisory `kaimon-note`."""
+    if "<<" not in text:
+        return text
+    out: list[str] = []
+    pending: list[tuple[bool, str]] = []
+    length = len(text)
+    start = index = 0
+    in_word = False
+    while index < length:
+        char = text[index]
+        if char == "\n" and pending:
+            out.append(text[start : index + 1])
+            start = index = _skip_bodies(text, index + 1, pending)
+            pending.clear()
+            in_word = False
+            continue
+        if char == "#" and not in_word:
+            end = text.find("\n", index)
+            index = length if end < 0 else end
+            continue
+        if char in "'\"" or text.startswith(("$'", '$"'), index):
+            index, in_word = _skip_quote(text, index), True
+            continue
+        if char == "\\":
+            index, in_word = min(index + 2, length), True
+            continue
+        if text.startswith("<<", index):
+            match = FALLBACK_HEREDOC.match(text, index)
+            if match is not None:
+                delimiter = match[3] if match[3] is not None else match[5]
+                pending.append((match[1] == "-", delimiter))
+                index, in_word = match.end(), True
+                continue
+            index, in_word = index + 2, False
+            continue
+        index += 1
+        in_word = char not in OPERATOR and char not in " \t\r"
+    out.append(text[start:])
+    return "".join(out)
+
+
 def without_heredocs(text: str) -> str:
-    """`text` without the body and the closing line of each confirmed here-document."""
+    """`text` without the body and the closing line of each here-document."""
     extracted = extract_heredocs(text)
-    return text if extracted is None else extracted[0]
+    return _strip_heredoc_bodies(text) if extracted is None else extracted[0]
 
 
 @dataclass

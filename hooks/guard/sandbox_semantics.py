@@ -296,6 +296,11 @@ def moved(
     return distinct([*found, *cwds] if either else found)
 
 
+def _invalidate_stack(stack: list[list[Place | None]]) -> None:
+    """Replace `stack` with a persistent unknown-stack sentinel so later `popd` fails closed."""
+    stack[:] = [[None]]
+
+
 def stack_moved(
     move: dir_track.StackMove,
     cwds: list[Place | None],
@@ -305,26 +310,26 @@ def stack_moved(
 ) -> list[Place | None]:
     """Apply a parsed `pushd` or `popd` move to `cwds` and `stack`."""
     if move.kind == "drop":
-        stack.clear()
+        _invalidate_stack(stack)
         return cwds
     if move.kind == "pop" and not stack:
         return cwds
     if move.kind in ("pop", "swap"):
         unknown: list[Place | None] = [None]
-        top = stack.pop() if stack else unknown
+        top = stack.pop() if stack and (len(stack) > 1 or stack[0] != unknown) else unknown
         if either:
-            stack.clear()
+            _invalidate_stack(stack)
             return distinct([*top, *cwds])
         if move.kind == "swap":
             stack.append(cwds)
         return top
     if move.kind == "push" and move.target is not None:
         if either:
-            stack.clear()
+            _invalidate_stack(stack)
         else:
             stack.append(cwds)
         return moved(cwds, move.target, either=either)
-    stack.clear()
+    _invalidate_stack(stack)
     return distinct([None, *cwds]) if either else [None]
 
 
@@ -340,7 +345,8 @@ def moved_by(
     (`moved`), with the stack of `pushd` in `stack`. A `pushd` with no operand swaps the top two
     directories of the stack, which cannot be known with no `pushd` before it in the command; a
     `popd` returns to the top one, or leaves the directories as they are when the stack is empty;
-    `popd -n` clears the stack without changing directories. Unknown forms fail closed to `None`."""
+    `popd -n` invalidates the tracked stack without changing directories so a later `popd` fails
+    closed. Unknown forms fail closed to `None`."""
     if head == "cd":
         move = dir_track.cd_move_args(arguments)
         if move.target is None:
