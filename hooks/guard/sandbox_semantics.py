@@ -26,7 +26,7 @@ import os
 import re
 from pathlib import Path
 
-from . import git_parse
+from . import dir_track, git_parse
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .git_parse import parse_global
 from .paths import Place, place, work_tree
@@ -286,11 +286,51 @@ def path_screened(heads: list[Head]) -> tuple[str, str] | None:
     return None
 
 
-def moved(cwds: list[Place | None], target: str, *, either: bool) -> list[Place | None]:
+def moved(
+    cwds: list[Place | None], target: str, *, either: bool, logical: bool = False
+) -> list[Place | None]:
     """The directories after a `cd` or `pushd` to `target` from each of `cwds`; with `either`,
     also `cwds` themselves (`distinct`)."""
-    found = [None if cwd is None else cwd.go(expanded(target), "real") for cwd in cwds]
+    resolved = expanded(target)
+    found = [dir_track.resolve_real(cwd, resolved, logical=logical) for cwd in cwds]
     return distinct([*found, *cwds] if either else found)
+
+
+def _invalidate_stack(stack: list[list[Place | None]]) -> None:
+    """Replace `stack` with a persistent unknown-stack sentinel so later `popd` fails closed."""
+    stack[:] = [[None]]
+
+
+def stack_moved(
+    move: dir_track.StackMove,
+    cwds: list[Place | None],
+    stack: list[list[Place | None]],
+    *,
+    either: bool,
+) -> list[Place | None]:
+    """Apply a parsed `pushd` or `popd` move to `cwds` and `stack`."""
+    if move.kind == "drop":
+        _invalidate_stack(stack)
+        return cwds
+    if move.kind == "pop" and not stack:
+        return cwds
+    if move.kind in ("pop", "swap"):
+        unknown: list[Place | None] = [None]
+        top = stack.pop() if stack and (len(stack) > 1 or stack[0] != unknown) else unknown
+        if either:
+            _invalidate_stack(stack)
+            return distinct([*top, *cwds])
+        if move.kind == "swap":
+            stack.append(cwds)
+        return top
+    if move.kind == "push" and move.target is not None:
+        if either:
+            _invalidate_stack(stack)
+        else:
+            stack.append(cwds)
+        return moved(cwds, move.target, either=either)
+    _invalidate_stack(stack)
+    return distinct([None, *cwds]) if either else [None]
 
 
 def moved_by(
@@ -304,30 +344,31 @@ def moved_by(
     """The directories after the `cd`, `pushd` or `popd` `head` with `arguments` from `cwds`
     (`moved`), with the stack of `pushd` in `stack`. A `pushd` with no operand swaps the top two
     directories of the stack, which cannot be known with no `pushd` before it in the command; a
-    `popd` returns to the top one, or leaves the directories as they are. A `cd` with no operand
-    leaves them as they are too."""
-    if head == "popd":
-        return stack.pop() if stack else cwds
-    if head == "pushd" and not arguments:
-        unknown: list[Place | None] = [None]
-        top = stack.pop() if stack else unknown
-        stack.append(cwds)
-        return distinct([*top, *cwds]) if either else top
-    if not arguments:
-        return cwds
-    if head == "pushd":
-        stack.append(cwds)
-    return moved(cwds, arguments[0], either=either)
+    `popd` returns to the top one, or leaves the directories as they are when the stack is empty;
+    `popd -n` invalidates the tracked stack without changing directories so a later `popd` fails
+    closed. Unknown forms fail closed to `None`."""
+    if head == "cd":
+        move = dir_track.cd_move_args(arguments)
+        if move.target is None:
+            return distinct([None, *cwds]) if either else [None]
+        return moved(cwds, move.target, either=either or move.dialect_flag, logical=move.logical)
+    stack_move = (
+        dir_track.pushd_move_args(arguments) if head == "pushd" else dir_track.popd_move_args(arguments)
+    )
+    return stack_moved(stack_move, cwds, stack, either=either)
 
 
 def distinct(cwds: list[Place | None]) -> list[Place | None]:
-    """Each directory of `cwds` once, at most DIRECTORIES, the first ones kept; a moved directory
-    comes first, so the directory in which each `cd` succeeded is always kept."""
+    """Each directory of `cwds` once, at most DIRECTORIES; exceeding the cap retains `None`
+    so the caller fails closed rather than silently dropping a possible directory."""
     kept: list[Place | None] = []
     for cwd in cwds:
         if not any(cwd is other or (cwd and other and cwd.same(other)) for other in kept):
             kept.append(cwd)
-    return kept[:DIRECTORIES]
+    if len(kept) <= DIRECTORIES:
+        return kept
+    trimmed = kept[:DIRECTORIES]
+    return trimmed if None in trimmed else [*kept[: DIRECTORIES - 1], None]
 
 
 def in_work_tree(

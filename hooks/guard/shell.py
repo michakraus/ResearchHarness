@@ -93,9 +93,13 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 # `{ cmd; }`, `if cmd; then cmd; fi`, `while cmd; do cmd; done`.
 RESERVED = frozenset({"!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done"})
 # The delimiter must be a whole word, so an unsupported suffix cannot change where the body ends.
-HEREDOC = re.compile(r"""<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2(?=[ \t\n;&|<>()]|$)""")
-# Match `<<<` before `<<` so here-strings are distinguished from heredoc operators.
-HEREDOC_OP = re.compile(r"<<<|<<")
+HEREDOC = re.compile(
+    r"""(?<!<)<<(-?)[ \t]*(?:(['"])([A-Za-z_][A-Za-z0-9_]*)\2|(\\)?([A-Za-z_][A-Za-z0-9_]*))"""
+    r"(?=[ \t\n;&|<>()]|$)"
+)
+# Match `<<<` before `<<` so here-strings are distinguished from heredoc operators, including
+# backslash-continued `<<` forms.
+HEREDOC_OP = re.compile(r"<<<|<<|<(?:\\\n)+<")
 # UTF-16 surrogate code point bounds, which cannot be encoded as UTF-8.
 SURROGATE_LOW = 0xD800
 SURROGATE_HIGH = 0xDFFF
@@ -659,8 +663,11 @@ def scripts(tokens: Tokens, depth: int = DEPTH) -> tuple[Tokens, bool]:
     return (tuple(result) if spliced else tokens), limited
 
 
-def heredoc_end(text: str, index: int, delimiter: str, *, tabs: bool, expands: bool) -> int | None:
-    """The index after a complete body, or None when the boundary is uncertain."""
+def heredoc_body(
+    text: str, index: int, delimiter: str, *, tabs: bool, expands: bool
+) -> tuple[int, str] | None:
+    """(index after a complete body, body text without trailing newline), or None when uncertain."""
+    lines: list[str] = []
     while index < len(text):
         end = text.find("\n", index)
         line = text[index:] if end < 0 else text[index:end]
@@ -668,8 +675,10 @@ def heredoc_end(text: str, index: int, delimiter: str, *, tabs: bool, expands: b
         if expands and line.endswith("\\"):
             return None
         index = len(text) if end < 0 else end + 1
-        if (line.lstrip("\t") if tabs else line) == delimiter:
-            return index
+        content = line.lstrip("\t") if tabs else line
+        if content == delimiter:
+            return index, "\n".join(lines)
+        lines.append(content)
     return None
 
 
@@ -689,67 +698,106 @@ def heredoc_quote_end(text: str, index: int) -> int | None:
 
 
 def last_heredoc(command: str) -> int:
-    """The start index of the last `<<` operator in `command` that is not a `<<<` here-string,
-    or -1 when none occurs."""
-    if "<<" not in command:
+    """The last index of the last `<<` or backslash-continued `<<` operator in `command` that is
+    not a `<<<` here-string, or -1 when none occurs."""
+    if "<<" not in command and "\\\n" not in command:
         return -1
     last = -1
     for match in HEREDOC_OP.finditer(command):
-        if match.group() == "<<":
-            last = match.start()
+        if match.group() != "<<<":
+            last = match.end() - 1
     return last
 
 
-def cut_heredocs(command: str) -> str | None:
-    """Remove only confirmed heredoc bodies. None means the boundaries could not be established."""
+def match_heredoc(command: str, index: int) -> tuple[bool, bool, str, int] | None:
+    """Parse one `<<` delimiter at `index`: `(tabs, expands, delimiter, end)`, or None."""
+    match = HEREDOC.match(command, index)
+    if match is None:
+        return None
+    delimiter = match[3] if match[3] is not None else match[5]
+    return match[1] == "-", match[2] is None and match[4] is None, delimiter, match.end()
+
+
+def read_heredocs(
+    command: str, index: int, pending: list[tuple[bool, bool, str]], bodies: list[str]
+) -> int | None:
+    """Consume all `pending` heredoc bodies starting at `index`, appending each to `bodies`."""
+    for tabs, expands, delimiter in pending:
+        found = heredoc_body(command, index, delimiter, tabs=tabs, expands=expands)
+        if found is None:
+            return None
+        index, body = found
+        bodies.append(body)
+    return index
+
+
+def skip_heredoc_atom(command: str, index: int, *, in_word: bool) -> tuple[int, bool] | None:
+    """Advance past a comment, quote, here-string, backslash escape, or ordinary char; None on error."""
+    char = command[index]
+    if char == "#" and not in_word:
+        end = command.find("\n", index)
+        return (len(command) if end < 0 else end), in_word
+    if char in "'\"" or command.startswith(("$'", '$"'), index):
+        end = heredoc_quote_end(command, index)
+        return None if end is None else (end, True)
+    if command.startswith("<<<", index):
+        return index + 3, False
+    if char == "\\":
+        return index + 2, True
+    return index + 1, char not in OPERATOR and char not in " \t"
+
+
+def extract_heredocs(command: str, *, placeholder: str | None = None) -> tuple[str, list[str]] | None:
+    """Remove only confirmed heredoc bodies and return `(cleaned, bodies)`.
+
+    Returns `None` when heredoc boundaries cannot be established under the closed grammar.
+    When `placeholder` is given, each confirmed `<<...` operator and delimiter is replaced with
+    `"<< " + placeholder.format(i)` in order.
+    """
     last = last_heredoc(command)
     kept: list[str] = []
-    pending: list[re.Match[str]] = []
+    bodies: list[str] = []
+    pending: list[tuple[bool, bool, str]] = []
     start = index = 0
     in_word = False
     while index <= last or pending:
         char = command[index : index + 1]
         if char == "\n" and pending:
             kept.append(command[start : index + 1])
-            index += 1
-            for match in pending:
-                end = heredoc_end(command, index, match[3], tabs=match[1] == "-", expands=not match[2])
-                if end is None:
-                    return None
-                index = end
-            start, in_word = index, False
+            after = read_heredocs(command, index + 1, pending, bodies)
+            if after is None:
+                return None
+            start = index = after
+            in_word = False
             pending.clear()
             continue
         if not char or command.startswith(("\\\n", "${", "$(", "$["), index) or char in "`([":
             # This scanner does not parse nested shell grammars, arithmetic, or joined operators.
             return None
-        if char == "#" and not in_word:
-            end = command.find("\n", index)
-            index = len(command) if end < 0 else end
-            continue
-        if char in "'\"" or command.startswith(("$'", '$"'), index):
-            end = heredoc_quote_end(command, index)
-            if end is None:
+        if command.startswith("<<", index) and not command.startswith("<<<", index):
+            parsed = match_heredoc(command, index)
+            if parsed is None:
                 return None
-            index, in_word = end, True
+            tabs, expands, delimiter, match_end = parsed
+            if placeholder is not None:
+                kept.append(command[start:index])
+                kept.append("<< " + placeholder.format(len(bodies) + len(pending)))
+                start = match_end
+            pending.append((tabs, expands, delimiter))
+            index, in_word = match_end, True
             continue
-        if command.startswith("<<<", index):
-            index, in_word = index + 3, False
-            continue
-        if command.startswith("<<", index):
-            match = HEREDOC.match(command, index)
-            if match is None:
-                return None
-            pending.append(match)
-            index, in_word = match.end(), True
-            continue
-        if char == "\\":
-            index, in_word = index + 2, True
-            continue
-        index += 1
-        in_word = char not in OPERATOR and char not in " \t"
+        stepped = skip_heredoc_atom(command, index, in_word=in_word)
+        if stepped is None:
+            return None
+        index, in_word = stepped
     kept.append(command[start:])
-    return "".join(kept)
+    return "".join(kept), bodies
+
+
+def cut_heredocs(command: str) -> str | None:
+    """Remove only confirmed heredoc bodies. None means the boundaries could not be established."""
+    found = extract_heredocs(command)
+    return None if found is None else found[0]
 
 
 def readings(text: str, *, nested: bool = False) -> list[Tokens] | None:

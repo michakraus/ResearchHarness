@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from guard import HarnessError
 from guard.jsonio import loads
 from guard.kaimon_session import live_keys, live_sentence
-from guard.shell import SEPARATORS, lex
+from guard.shell import SEPARATORS, extract_heredocs, lex
 
 # The options of `julia` whose value is code to run.
 CODE = frozenset({"-e", "-E", "--eval", "--print"})
@@ -111,8 +111,6 @@ HARNESS_PATHS = ("/Harness/", ".githooks/")
 TEST_NAMES = ("runtests.jl", "make.jl")
 TEST_SUFFIX = "-test.jl"
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-# The start of a here-document: `<<` or `<<-`, not `<<<`, and its delimiter, quoted or bare.
-HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z0-9_.-]+))")
 
 NOTE = (
     "Note: this `julia` call starts a fresh process and loads its packages again. A warm Kaimon "
@@ -123,21 +121,9 @@ NOTE = (
 
 
 def without_heredocs(text: str) -> str:
-    """`text` without the body and the closing line of each here-document."""
-    kept: list[str] = []
-    pending: list[tuple[bool, str]] = []
-    for line in text.split("\n"):
-        if pending:
-            strip, delimiter = pending[0]
-            if (line.lstrip("\t") if strip else line) == delimiter:
-                pending.pop(0)
-            continue
-        kept.append(line)
-        pending = [
-            (found.group(1) == "-", next(g for g in found.groups()[1:] if g is not None))
-            for found in HEREDOC.finditer(line)
-        ]
-    return "\n".join(kept)
+    """`text` without the body and the closing line of each confirmed here-document."""
+    extracted = extract_heredocs(text)
+    return text if extracted is None else extracted[0]
 
 
 @dataclass

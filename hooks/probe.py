@@ -10745,6 +10745,1217 @@ def gh_flag_parser_cases(report: Callable[..., None]) -> None:
     )
 
 
+def dir_track_unit_cases(report: Callable[..., None]) -> None:
+    """Verify shared cd, pushd, popd parsing and real-mode logical symlink handling in dir_track."""
+    (dir_track, paths) = _import_guard("dir_track", "paths")
+    for words, want_target, want_logical, want_physical, want_dialect in (
+        (["cd"], "~", False, False, False),
+        (["cd", "--"], "~", False, False, False),
+        (["cd", "-L"], "~", True, False, False),
+        (["cd", "-P"], "~", False, True, False),
+        (["cd", "-q"], "~", False, False, True),
+        (["cd", "/repo"], "/repo", False, False, False),
+        (["cd", "--", "/repo"], "/repo", False, False, False),
+        (["cd", "-P", "/repo"], "/repo", False, True, False),
+        (["cd", "-L", "/repo"], "/repo", True, False, False),
+        (["cd", "-LP", "--", "/repo"], "/repo", False, True, False),
+        (["cd", "-PL", "--", "/repo"], "/repo", True, False, False),
+        (["cd", "-Pe", "/repo"], "/repo", False, True, True),
+        (["cd", "-Le", "/repo"], "/repo", True, False, True),
+        (["cd", "-e", "/repo"], "/repo", False, False, True),
+        (["cd", "-@", "/repo"], "/repo", False, False, True),
+        (["cd", "-q", "/repo"], "/repo", False, False, True),
+        (["cd", "-s", "/repo"], "/repo", False, False, True),
+        (["cd", "-q", "-s", "-@", "/repo"], "/repo", False, False, True),
+        (["cd", "--", "-P"], "-P", False, False, False),
+        (["cd", "--", "-q"], "-q", False, False, False),
+        (["cd", "--", "--"], "--", False, False, False),
+        (["cd", "--", "+1"], "+1", False, False, False),
+        (["cd", "-"], None, False, False, False),
+        (["cd", "--", "-"], None, False, False, False),
+        (["cd", "-P", "-"], None, False, False, False),
+        (["cd", "-Z", "/repo"], None, False, False, False),
+        (["cd", "--bad", "/repo"], None, False, False, False),
+        (["cd", "-1"], None, False, False, False),
+        (["cd", "+1"], None, False, False, False),
+        (["cd", "old", "new"], None, False, False, False),
+        (["cd", "--", "a", "b"], None, False, False, False),
+        ([], None, False, False, False),
+    ):
+        move = dir_track.cd_move(words)
+        target = dir_track.cd_target(words)
+        report(
+            ok=(
+                move.target == want_target
+                and move.logical is want_logical
+                and move.physical is want_physical
+                and move.dialect_flag is want_dialect
+                and target == want_target
+            ),
+            line=(
+                f"exp ({want_target!r}, {want_logical}, {want_physical}, {want_dialect}) "
+                f"got ({move.target!r}, {move.logical}, {move.physical}, {move.dialect_flag})  "
+                f"[dir_track]  cd_move({words!r})"
+            ),
+        )
+    for words, want_kind, want_target in (
+        (["pushd"], "swap", None),
+        (["pushd", "--"], "swap", None),
+        (["pushd", "/repo"], "push", "/repo"),
+        (["pushd", "--", "/repo"], "push", "/repo"),
+        (["pushd", "--", "-n"], "push", "-n"),
+        (["pushd", "--", "+1"], "push", "+1"),
+        (["pushd", "-"], "unknown", None),
+        (["pushd", "--", "-"], "unknown", None),
+        (["pushd", "+1"], "unknown", None),
+        (["pushd", "-n", "."], "unknown", None),
+        (["pushd", "a", "b"], "unknown", None),
+        (["pushd", "--", "a", "b"], "unknown", None),
+        (["pushd", ""], "unknown", None),
+    ):
+        got = dir_track.pushd_move(words)
+        report(
+            ok=got.kind == want_kind and got.target == want_target,
+            line=(
+                f"exp ({want_kind!r}, {want_target!r}) got ({got.kind!r}, {got.target!r})  "
+                f"[dir_track]  pushd_move({words!r})"
+            ),
+        )
+    for words, want_kind in (
+        (["popd"], "pop"),
+        (["popd", "--"], "pop"),
+        (["popd", "-n"], "drop"),
+        (["popd", "-n", "--"], "drop"),
+        (["popd", "+1"], "unknown"),
+        (["popd", "-1"], "unknown"),
+        (["popd", "foo"], "unknown"),
+        (["popd", "-n", "+1"], "unknown"),
+    ):
+        got = dir_track.popd_move(words)
+        report(
+            ok=got.kind == want_kind and got.target is None,
+            line=f"exp {want_kind!r} got {got.kind!r}  [dir_track]  popd_move({words!r})",
+        )
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td).resolve()
+        sub = root / "a" / "b"
+        sub.mkdir(parents=True)
+        (root / "link").symlink_to(sub)
+        base = paths.place(str(root), "real")
+        logical_link = dir_track.resolve_real(base, "link/..", logical=True)
+        physical_link = dir_track.resolve_real(base, "link/..", logical=False)
+        logical_plain = dir_track.resolve_real(base, "a/b/..", logical=True)
+        rel_none = dir_track.resolve_real(None, "a", logical=False)
+        abs_plain = dir_track.resolve_real(None, str(root / "a"), logical=True)
+        abs_link = dir_track.resolve_real(None, str(root / "link"), logical=True)
+        glob_targets = ("a*", "a?", "a[bc]", f"{root}/*", f"{root}/?", f"{root}/[a]")
+        glob_none = all(
+            dir_track.resolve_real(base, target, logical=logical) is None
+            for target in glob_targets
+            for logical in (False, True)
+        )
+        report(
+            ok=(
+                logical_link is None
+                and physical_link is not None
+                and physical_link.text() == str(root / "a")
+                and logical_plain is not None
+                and logical_plain.text() == str(root / "a")
+                and rel_none is None
+                and abs_plain is not None
+                and abs_plain.text() == str(root / "a")
+                and abs_link is None
+            ),
+            line="[dir_track]  resolve_real logical symlink fail-closed and plain/physical success",
+        )
+        report(
+            ok=glob_none,
+            line="[dir_track]  resolve_real returns None on unresolved glob metacharacters (* ? [)",
+        )
+
+
+def dir_track_consumer_cases(report: Callable[..., None]) -> None:
+    """Verify rm_scope, no_shell_file_write, sandbox_semantics, and git_writes use dir_track."""
+    (contract, git_writes, no_shell_file_write, paths, rm_scope, sandbox_semantics, shell) = _import_guard(
+        "contract",
+        "git_writes",
+        "no_shell_file_write",
+        "paths",
+        "rm_scope",
+        "sandbox_semantics",
+        "shell",
+    )
+    home = str(pathlib.Path.home())
+    scratch = f"{home}/Research/.scratch/t"
+    base = rm_scope.place(scratch, "real")
+    expected_home = rm_scope.place(home, "real").head
+    rm_dd = rm_scope.change_directory(["cd", "--", home], base)
+    rm_p = rm_scope.change_directory(["cd", "-P", home], base)
+    rm_lp = rm_scope.change_directory(["cd", "-LP", "--", home], base)
+    rm_two = rm_scope.change_directory(["cd", "old", "new"], base)
+    rm_dash = rm_scope.change_directory(["cd", "-"], base)
+    rm_dd_dash = rm_scope.change_directory(["cd", "--", "-"], base)
+    rm_bad = rm_scope.change_directory(["cd", "-Z", home], base)
+    rm_missing = rm_scope.change_directory(["cd", "--", "sub"], rm_scope.MISSING)
+    rm_deny = rm_scope.check(contract.Call("shell", f"cd -- {home} && rm -rf target", (), scratch, "main"))
+    rm_pushd_dd = rm_scope.check(
+        contract.Call("shell", f"pushd -- {home} && rm -rf target", (), scratch, "main")
+    )
+    report(
+        ok=(
+            rm_dd is not None
+            and not isinstance(rm_dd, rm_scope.Missing)
+            and rm_dd.head == expected_home
+            and rm_p is not None
+            and not isinstance(rm_p, rm_scope.Missing)
+            and rm_p.head == expected_home
+            and rm_lp is not None
+            and not isinstance(rm_lp, rm_scope.Missing)
+            and rm_lp.head == expected_home
+            and rm_two is None
+            and rm_dash is None
+            and rm_dd_dash is None
+            and rm_bad is None
+            and rm_missing is rm_scope.MISSING
+            and rm_deny.decision == "deny"
+            and rm_pushd_dd.decision == "deny"
+        ),
+        line="[dir_track]  rm_scope cd --/-P/-LP/old new/-/bad flag and pushd --",
+    )
+    p_start = paths.place("/work", "plain")
+    nsw_dd = no_shell_file_write.change_directory(["cd", "--", "/repo"], p_start, {})
+    nsw_p = no_shell_file_write.change_directory(["cd", "-P", "/repo"], p_start, {})
+    nsw_two = no_shell_file_write.change_directory(["cd", "old", "new"], p_start, {})
+    nsw_bad = no_shell_file_write.change_directory(["cd", "-Z", "/repo"], p_start, {})
+    nsw_var = no_shell_file_write.change_directory(["cd", "--", "$S"], p_start, {"S": "/repo"})
+    report(
+        ok=(
+            isinstance(nsw_dd, paths.Place)
+            and nsw_dd.text() == "/repo"
+            and isinstance(nsw_p, paths.Place)
+            and nsw_p.text() == "/repo"
+            and nsw_two is None
+            and nsw_bad is None
+            and isinstance(nsw_var, paths.Place)
+            and nsw_var.text() == "/repo"
+        ),
+        line="[dir_track]  no_shell_file_write cd --/-P/old new/-Z/$var",
+    )
+    r_start = paths.place("/work", "real")
+    sb_dd = sandbox_semantics.moved_by("cd", ["--", "/repo"], [r_start], [], either=False)
+    sb_p = sandbox_semantics.moved_by("cd", ["-P", "/repo"], [r_start], [], either=False)
+    sb_two = sandbox_semantics.moved_by("cd", ["old", "new"], [r_start], [], either=False)
+    sb_stack: list[list[Any]] = []
+    sb_push = sandbox_semantics.moved_by("pushd", ["--", "/repo"], [r_start], sb_stack, either=False)
+    sb_drop = sandbox_semantics.moved_by("popd", ["-n"], sb_push, sb_stack, either=False)
+    sb_after_drop = sandbox_semantics.moved_by("popd", [], sb_drop, sb_stack, either=False)
+    sb_bad_pop = sandbox_semantics.moved_by("popd", ["+1"], sb_drop, [], either=False)
+    sb_bad_push = sandbox_semantics.moved_by("pushd", ["-n", "."], [r_start], [], either=False)
+    sb_pop_one = sandbox_semantics.moved_by(
+        "popd", [], [paths.place("/var", "real")], [[r_start]], either=False
+    )
+    report(
+        ok=(
+            sb_dd[0] is not None
+            and sb_dd[0].text() == "/repo"
+            and sb_p[0] is not None
+            and sb_p[0].text() == "/repo"
+            and sb_two == [None]
+            and sb_push[0] is not None
+            and sb_push[0].text() == "/repo"
+            and sb_drop == sb_push
+            and sb_after_drop == [None]
+            and sb_stack == [[None]]
+            and sb_bad_pop == [None]
+            and sb_bad_push == [None]
+            and sb_pop_one == [r_start]
+        ),
+        line="[dir_track]  sandbox_semantics cd --/-P/old new and pushd/popd",
+    )
+    for command, want_locs in (
+        ("cd -- /repo && git status", ["/repo"]),
+        ("cd -P /repo && git status", ["/repo"]),
+        ("cd old new && git status", [None]),
+        ("cd -Z /repo && git status", [None]),
+        ("pushd -- /repo && git status", ["/repo"]),
+        ("pushd -n . && git status", [None]),
+        ("pushd && git status", [None]),
+        ("cd sub && popd && git status", [None]),
+        ("cd sub && popd -n && git status", [None]),
+        ("cd a && cd b && git status", ["/work/a/b"]),
+    ):
+        toks = shell.lex(command, "bash")
+        locs = (
+            [d for w, d, _ in git_writes.located_with_boundaries(toks, "/work") if "git" in w]
+            if toks is not None
+            else []
+        )
+        report(
+            ok=locs == want_locs,
+            line=f"exp {want_locs!r} got {locs!r}  [dir_track]  git_writes {command!r}",
+        )
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td).resolve()
+        sub = root / "a" / "b"
+        sub.mkdir(parents=True)
+        (root / "link").symlink_to(sub)
+        root_place = paths.place(str(root), "real")
+        rm_l = rm_scope.change_directory(["cd", "-L", "link/.."], root_place)
+        rm_p_link = rm_scope.change_directory(["cd", "-P", "link/.."], root_place)
+        sb_l = sandbox_semantics.moved_by("cd", ["-L", "link/.."], [root_place], [], either=False)
+        sb_p_link = sandbox_semantics.moved_by("cd", ["-P", "link/.."], [root_place], [], either=False)
+        report(
+            ok=(
+                rm_l is None
+                and rm_p_link is not None
+                and not isinstance(rm_p_link, rm_scope.Missing)
+                and rm_p_link.text() == str(root / "a")
+                and sb_l == [None]
+                and sb_p_link[0] is not None
+                and sb_p_link[0].text() == str(root / "a")
+            ),
+            line="[dir_track]  cd -L symlink fail-closed in rm_scope and sandbox_semantics",
+        )
+
+
+def dir_track_symlink_and_stack_cases(report: Callable[..., None]) -> None:
+    """Verify cd -P physical resolution and pushd/popd stack invalidation edge cases."""
+    (contract, no_shell_file_write, paths, rm_scope, sandbox_semantics) = _import_guard(
+        "contract", "no_shell_file_write", "paths", "rm_scope", "sandbox_semantics"
+    )
+    home = str(pathlib.Path.home())
+    scratch = f"{home}/Research/.scratch/t"
+    for cmd, want in (
+        ("pushd /tmp/a && pushd /tmp/b && popd -n && popd && rm -rf target", "ask"),
+        ("pushd /tmp/a* && rm -rf target", "ask"),
+        (f"cd -- {scratch}/* && rm -rf target", "ask"),
+        (f"cd -- {scratch}/? && rm -rf target", "ask"),
+        (f"cd -- {scratch}/[a] && rm -rf target", "ask"),
+        (f"cd -P {scratch} && rm -rf target", "pass"),
+    ):
+        got = rm_scope.check(contract.Call("shell", cmd, (), scratch, "main")).decision
+        report(ok=got == want, line=f"exp {want} got {got}  [dir_track]  rm_scope {cmd!r}")
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td).resolve()
+        repo_dir = root / "repo"
+        (repo_dir / ".git").mkdir(parents=True)
+        sub_dir = repo_dir / "hooks"
+        sub_dir.mkdir()
+        work_dir = root / "work"
+        work_dir.mkdir()
+        link = work_dir / "link"
+        link.symlink_to(sub_dir)
+        for cmd, cwd, want in (
+            ("pushd /tmp && pushd /var && popd -n && popd && git init", str(repo_dir), "deny"),
+            (
+                "pushd /tmp && pushd /var && popd -n && pushd /dev && popd && popd && git init",
+                str(repo_dir),
+                "deny",
+            ),
+            ("pushd /tmp && popd -n && git init", str(repo_dir), "pass"),
+            ("pushd /tmp && pushd /var; popd && git init", str(repo_dir), "deny"),
+            ("popd && git init", scratch, "pass"),
+            ("pushd /var && popd && git init", scratch, "pass"),
+            (f"cd -- {scratch}/* && git init child", str(repo_dir), "deny"),
+            (f"cd -- {scratch}/? && git init child", str(repo_dir), "deny"),
+            (f"cd -- {scratch}/[a] && git init child", str(repo_dir), "deny"),
+            ("cd -P /tmp && git init child", str(repo_dir), "pass"),
+        ):
+            got = sandbox_semantics.work_tree_check(contract.Call("shell", cmd, (), cwd, "main")).decision
+            report(ok=got == want, line=f"exp {want} got {got}  [dir_track]  sandbox_semantics {cmd!r}")
+        work_place = paths.place(str(work_dir), "plain")
+        p_phys = no_shell_file_write.change_directory(["cd", "-P", f"{work_dir}/link/.."], work_place, {})
+        p_rel = no_shell_file_write.change_directory(["cd", "-P", "link/.."], work_place, {})
+        p_plain = no_shell_file_write.change_directory(["cd", f"{work_dir}/link/.."], work_place, {})
+        p_log = no_shell_file_write.change_directory(["cd", "-L", f"{work_dir}/link/.."], work_place, {})
+        report(
+            ok=(
+                isinstance(p_phys, paths.Place)
+                and p_phys.text() == str(repo_dir)
+                and isinstance(p_rel, paths.Place)
+                and p_rel.text() == str(repo_dir)
+                and isinstance(p_plain, paths.Place)
+                and p_plain.text() == str(work_dir)
+                and isinstance(p_log, paths.Place)
+                and p_log.text() == str(work_dir)
+            ),
+            line="[dir_track]  no_shell_file_write cd -P real vs plain symlink resolution",
+        )
+        with (
+            mock.patch.object(no_shell_file_write, "SCRATCH_ROOTS", ()),
+            mock.patch.object(no_shell_file_write, "SCRATCH_PREFIXES", ()),
+        ):
+            for cmd, want in (
+                (f"cd -P {work_dir}/link/.. && echo x > notes", "deny"),
+                (f"cd {work_dir}/link && cd -P .. && echo x > notes", "deny"),
+                (f"cd {work_dir}/link/.. && echo x > notes", "pass"),
+            ):
+                got = no_shell_file_write.check(
+                    contract.Call("shell", cmd, (), str(work_dir), "main")
+                ).decision
+                report(ok=got == want, line=f"exp {want} got {got}  [dir_track]  cd -P {cmd!r}")
+        got_tmp = no_shell_file_write.check(
+            contract.Call("shell", "cd -P /tmp && echo x > a.py", (), str(work_dir), "main")
+        ).decision
+        report(ok=got_tmp == "pass", line=f"exp pass got {got_tmp}  [dir_track]  cd -P /tmp scratch")
+
+
+def extract_heredocs_cases(report: Callable[..., None]) -> None:
+    """Verify shell.extract_heredocs closed-grammar parsing, placeholders, and refusals."""
+    (shell,) = _import_guard("shell")
+    cases_list: tuple[tuple[str, str | None, tuple[str, list[str]] | None], ...] = (
+        ("cat <<EOF\nhi\nEOF\necho ok", "__heredoc_{}__", ("cat << __heredoc_0__\necho ok", ["hi"])),
+        ("cat <<EOF\nhi\nEOF\necho ok", None, ("cat <<EOF\necho ok", ["hi"])),
+        (
+            "cat <<A <<B\nx\nA\ny\nB\necho ok",
+            "__heredoc_{}__",
+            ("cat << __heredoc_0__ << __heredoc_1__\necho ok", ["x", "y"]),
+        ),
+        ("cat <<-EOF\n\thi\n\tEOF\necho ok", "__heredoc_{}__", ("cat << __heredoc_0__\necho ok", ["hi"])),
+        (
+            "cat <<\\EOF\nline\\\nEOF\necho ok",
+            "__heredoc_{}__",
+            ("cat << __heredoc_0__\necho ok", ["line\\"]),
+        ),
+        ("# <<EOF\necho ok\nEOF", "__heredoc_{}__", ("# <<EOF\necho ok\nEOF", [])),
+        ("# a\rb\ncat <<EOF\nhi\nEOF", None, ("# a\rb\ncat <<EOF\n", ["hi"])),
+        ("# a\r(\ncat <<EOF\nhi\nEOF", None, ("# a\r(\ncat <<EOF\n", ["hi"])),
+        ("echo a#<<EOF\nhi\nEOF", "__heredoc_{}__", ("echo a#<< __heredoc_0__\n", ["hi"])),
+        ("julia -e 'println(1 << 2)'\njulia a.jl", None, ("julia -e 'println(1 << 2)'\njulia a.jl", [])),
+        ("cat <<EOF\r\nhi\r\nEOF", None, None),
+        ("cat <<EOF\nhi\vEOF", None, None),
+        ("cat <<EOF\nhi\fEOF", None, None),
+        ("cat <<EOF\nhi\u2028EOF", None, None),
+        ("$(echo ok)\ncat <<EOF\nhi\nEOF", None, None),
+        ("$[1+1]\ncat <<EOF\nhi\nEOF", None, None),
+        ("${a}\ncat <<EOF\nhi\nEOF", None, None),
+        ("(true)\ncat <<EOF\nhi\nEOF", None, None),
+        ("[ -n x ] && cat <<EOF\nhi\nEOF", None, None),
+        ("`true`\ncat <<EOF\nhi\nEOF", None, None),
+        ("echo a\\\nb\ncat <<EOF\nhi\nEOF", None, None),
+        ('cat <<"E\\OF"\nhi\nEOF', None, None),
+        ('cat <<"$EOF"\nhi\nEOF', None, None),
+        ("cat <<'EOF'x\nhi\nEOFx", None, None),
+        ("cat <<EOF\nhi", None, None),
+        ("echo 'open\ncat <<EOF\nhi\nEOF", None, None),
+        ("cat <<EOF\nline\\\nEOF", None, None),
+        ('echo "$(x)"\ncat <<EOF\nhi\nEOF', None, None),
+        ("python3 - <\\\n<'PY'\nopen('README.md','w').write('x')\nPY\n", None, None),
+        ("python3 - <\\\n\\\n<'PY'\nopen('README.md','w').write('x')\nPY\n", None, None),
+        (
+            "python3 -c 'print(1)' && echo 'a<\\\n<b'",
+            None,
+            ("python3 -c 'print(1)' && echo 'a<\\\n<b'", []),
+        ),
+        ("$(echo ok)\ncat <<<x", None, ("$(echo ok)\ncat <<<x", [])),
+    )
+    for command, placeholder, want in cases_list:
+        got = shell.extract_heredocs(command, placeholder=placeholder)
+        report(
+            ok=got == want,
+            line=f"exp {want!r} got {got!r}  [heredoc  ]  extract_heredocs({command!r})",
+        )
+
+
+def no_shell_file_write_heredoc_cases(report: Callable[..., None]) -> None:
+    """Verify no_shell_file_write closed-grammar heredocs and non-destructive fallback."""
+    (contract, no_shell_file_write) = _import_guard("contract", "no_shell_file_write")
+    work = "/work"
+    for command, want in (
+        ("# <<EOF\necho pwn > README.md\nEOF", "deny"),
+        ("$(echo ok)\n# <<EOF\necho pwn > README.md\nEOF", "deny"),
+        ("$(echo ok)\necho ok # <<EOF\necho pwn > README.md\nEOF", "deny"),
+        ("$(echo ok)\necho '1 <<EOF '\necho pwn > README.md\nEOF", "deny"),
+        ("$(echo ok)\ncat <<'EOF'\necho pwn > README.md\nEOF", "deny"),
+        ("(true)\ncat <<'EOF'\ncd /tmp\nEOF\necho x > README.md", "deny"),
+        ("$(echo ok)\ncat <<'EOF'\ncd /tmp\nEOF\necho x > README.md", "deny"),
+        ("$(echo ok)\ncat <<'EOF'\nit's\ncd /tmp\nEOF\necho x > README.md", "deny"),
+        ("$(echo ok)\ncat <<'EOF' 'unclosed\ncd /tmp\nEOF\necho x > README.md", "deny"),
+        ("$(echo ok)\npython3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "deny"),
+        ('$(echo ok)\necho \'a\n\' && python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n', "deny"),
+        (
+            '$(echo ok)\necho "a\n" && python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n',
+            "deny",
+        ),
+        (
+            '$(echo ok)\necho "a\n" && echo "b" && python3 - <<\'PY\'\n'
+            'open("README.md", "w").write("x")\nPY\n',
+            "deny",
+        ),
+        ("$(echo ok)\necho $'a\nb' && python3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
+        ("echo \"$(echo 'a\"b')\" && python3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
+        ('echo "$(echo "a"; python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n)"', "deny"),
+        ("echo \"$(python3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\n)\"", "deny"),
+        ('echo "$(cd /tmp)" && python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n', "deny"),
+        ("echo \"$(python3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\n)\" && cd /tmp", "deny"),
+        ('echo $((1<<EOF)) && python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n', "deny"),
+        ('EOF=1; ((1<<EOF)); python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n', "deny"),
+        ('((echo hi); python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n)', "deny"),
+        ('echo $(( $(python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n) + 1 ))', "deny"),
+        ('echo "$(( $(python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n) + 1 ))"', "deny"),
+        ('echo $(( `python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n` ))', "deny"),
+        ("$(echo ok)\npython3 - <<'0'\nopen('README.md', 'w').write('x')\n0\necho a b", "deny"),
+        ("$(echo ok)\npython3 - <<'1EOF'\nopen('README.md', 'w').write('x')\n1EOF\necho a b", "deny"),
+        ("$(echo ok)\npython3 - <<'A:B'\nopen('README.md', 'w').write('x')\nA:B\necho a b", "deny"),
+        ("$(echo ok)\npython3 - <<''\nopen('README.md', 'w').write('x')\n\necho a b", "deny"),
+        (
+            "$(echo ok)\ncat <<'A'; python3 - <<'PY'\nnot python!\nA\n"
+            "open('README.md', 'w').write('x')\nPY\n",
+            "deny",
+        ),
+        (
+            "$(echo ok)\npython3 - <<'PY'\np = 'README.md'\n# python3 - <<'PY'\n"
+            "open(p, 'w').write('x')\nPY\n",
+            "deny",
+        ),
+        ("echo \"$(cat <<'PY'\nopen('README.md', 'w').write('x')\nPY\n)\"", "pass"),
+        ("cd /tmp && echo \"$(python3 - <<'PY'\nopen('ok.txt', 'w').write('x')\nPY\n)\"", "deny"),
+        ('python3 - <<\'PY\'\r\nopen("README.md", "w").write("x")\r\nPY\r\necho a b', "deny"),
+        ('python3 - <<-\'PY\'\r\n\topen("README.md", "w").write("x")\r\n\tPY\r\necho a b', "deny"),
+        ("python3 - <<'PY'\r\nopen('/tmp/ok.txt', 'w').write('x')\r\nPY\r\n", "deny"),
+        ("$(echo ok)\n# <<EOF\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\nEOF", "deny"),
+        ("$(echo ok)\ncat <<<'EOF'\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
+        ("$(echo ok)\ncat <<<EOF\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
+        ("$(echo ok)\necho ok # <<EOF\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
+        ("$(echo ok)\necho '1 <<EOF '\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
+        ("$(echo ok)\npython3 - <<-'EOF'\n\topen('README.md', 'w').write('x')\n\tEOF\necho a b", "deny"),
+        ("$(echo ok)\npython3 - <<'EOF'\nopen('/tmp/ok.txt', 'w').write('x')\nEOF", "deny"),
+        ("$(echo ok)\npython3 - <<'PY'\nprint('ok')\nPY\n", "deny"),
+        ("$(echo ok)\ncat <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "pass"),
+        ("$(echo ok)\nmypython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\n", "pass"),
+        ("$(echo ok)\npython3foo - <<'PY'\nprint('ok')\nPY\n", "pass"),
+        ("$(echo ok)\npython3 -c 'print(1)' <<< x", "pass"),
+        ("$(echo ok)\necho python3\ncat <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "deny"),
+        ("$(echo ok)\npython - <<'PY'\nprint('ok')\nPY\n", "deny"),
+        ("$(echo ok)\npython3.14 - <<'PY'\nprint('ok')\nPY\n", "deny"),
+        ("$(echo ok)\npython3 - \\\n<<'PY'\nopen('README.md', 'w').write('x')\nPY\n", "deny"),
+        ("$(echo ok)\npython3 - <\\\n<'PY'\nopen('README.md', 'w').write('x')\nPY\n", "deny"),
+        ("$(echo ok)\npython3 - <<'P\"Y'\nopen('README.md', 'w').write('x')\nP\"Y\n", "deny"),
+        ("$(echo ok)\npython3 - <<\"P'Y\"\nopen('README.md', 'w').write('x')\nP'Y\n", "deny"),
+        ("(true)\npy\"\"thon3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF\n", "deny"),
+        ("py\"\"thon3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF\n", "deny"),
+        ("(true)\nPYTHON3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "deny"),
+        ("(true)\nPYTHON3 - <<'EOF'\nopen('README.md', 'w').write('>')\nEOF", "deny"),
+        ("PYTHON3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "deny"),
+        ("(true)\nMYPYTHON3 - <<'EOF'\nprint(1)\nEOF", "pass"),
+        ("python3 - <<'PY'\nprint(1)\nPY\n", "pass"),
+        ("python3 -c 'print(1)' && echo 'a<\\\n<b'", "pass"),
+        ("$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\necho x > $S/README.md\n", "deny"),
+        ("$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\necho x | tee $S/README.md\n", "deny"),
+        ("$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\nsed -i '' -e 's/a/b/' $S/README.md\n", "deny"),
+        ("$(true)\ncat <<'EOF'\nS=/tmp\nEOF\nsed -i '' -e 's/a/b/' $S/README.md\n", "deny"),
+        ("$(true)\nS=/tmp\ncat <<'EOF'\nhi\nEOF\nsed -i '' -e 's/a/b/' $S/ok.txt\n", "pass"),
+        ("$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\nT=$S\necho x > $T/README.md\n", "deny"),
+        ("$(true)\ncat <<<EOF && cd /tmp && echo x > out.py\ncat <<'E'\nhi\nE", "pass"),
+        ("$(true)\necho \"$(cat <<<EOF)\" && cd /tmp && echo x > out.py\ncat <<'E'\nhi\nE", "pass"),
+        ("$(true)\ncat < <(echo hi) && cd /tmp && echo x > out.py\ncat <<'E'\nhi\nE", "pass"),
+        ("$(true)\ncat <\\\n<'EOF'\ncd /tmp\nEOF\necho x > README.md\n", "deny"),
+        ("echo \"$(cat <<'EOF'\n)\"\ncd /tmp\nEOF\necho x > README.md", "deny"),
+        ("echo \"`cat <<'EOF'\n`\"\ncd /tmp\nEOF\necho x > README.md", "deny"),
+        ('$(echo ok)\necho \'unclosed\necho "a << b"\ncd /tmp\necho x > README.md', "deny"),
+        ("cat <<EOF\r\nhi\r\nEOF\necho pwn > README.md", "deny"),
+        ("cat <<EOF\nhi\nEOF\necho ok", "pass"),
+        ("cat <<'EOF'\necho pwn > README.md\nEOF", "pass"),
+    ):
+        got = no_shell_file_write.check(contract.Call("shell", command, (), work, "main")).decision
+        report(
+            ok=got == want,
+            line=f"exp {want} got {got}  [shell-wr ]  {command!r}",
+        )
+    tmp_cwd = str(pathlib.PurePosixPath("/", "tmp"))
+    for command, want in (
+        ("$(echo ok)\ncd /tmp && cat <<'EOF'\ncd /work\nEOF\necho x > README.md", "deny"),
+        ("cd /tmp && echo $((1<<EOF)) && cd /work && echo x > README.md", "deny"),
+        ("cd -; echo x > notes", "pass"),
+        ("cd -; echo x > out.py", "deny"),
+    ):
+        got = no_shell_file_write.check(contract.Call("shell", command, (), tmp_cwd, "main")).decision
+        report(
+            ok=got == want,
+            line=f"exp {want} got {got}  [shell-wr ]  from /tmp {command!r}",
+        )
+    with tempfile.TemporaryDirectory() as td:
+        real_repo = pathlib.Path(td).resolve() / "repo"
+        (real_repo / ".git").mkdir(parents=True)
+        (real_repo / "hooks").mkdir()
+        # Leading `//` keeps the temp fixture outside `/tmp/` and `/var/folders/` scratch prefixes
+        # while still resolving to the same `.git` directory on macOS and Linux.
+        repo = "/" + str(real_repo)
+        for command, want in (
+            ("cd old new; echo x > notes", "deny"),
+            ("cd -Z; echo x > notes", "deny"),
+            ("cd -; echo x > notes", "deny"),
+            ("cd old new; cd /tmp; echo x > out.py", "pass"),
+            ("cd old new; cd hooks; echo x > notes", "deny"),
+            ("cd $W && echo x > out.log", "pass"),
+            ("$(true)\ncd $W && echo x > out.log\ncat <<'E'\nhi\nE", "pass"),
+            ("$(true)\ncd -Z\ncat <<'E'\nhi\nE\necho x > notes", "deny"),
+            ("$(true)\ncd -Z\necho x > notes\ncat <<'E'\nhi\nE", "deny"),
+            ("$(true)\ncd -Z\ncd hooks\ncat <<'E'\nhi\nE\necho x > notes", "deny"),
+            ("$(true)\ncd -Z\ncd -\ncat <<'E'\nhi\nE\necho x > notes", "deny"),
+            ("$(true)\ncd -Z\ncd /tmp\ncat <<'E'\nhi\nE\necho x > out.py", "pass"),
+            ("$(true)\ncd /tmp <<'EOF'\nhi\nEOF\necho x > notes", "deny"),
+        ):
+            got = no_shell_file_write.check(contract.Call("shell", command, (), repo, "main")).decision
+            report(
+                ok=got == want,
+                line=f"exp {want} got {got}  [shell-wr ]  from repo {command!r}",
+            )
+    kn = load_module("kaimon_note_heredoc_check", KAIMON_NOTE)
+    s_shift = kn.without_heredocs("julia -e 'println(1 << 2)'\njulia script.jl")
+    s_group_shift = kn.without_heredocs("(true)\njulia -e 'println(1 << 2)'\njulia script.jl")
+    s_group_comment = kn.without_heredocs("(true)\n# <<EOF\njulia script.jl\nEOF")
+    s_arith = kn.without_heredocs("echo $((1 << EOF))\njulia script.jl")
+    s_arith_cmd = kn.without_heredocs("((1<<EOF))\njulia script.jl")
+    s_group_arith = kn.without_heredocs("(true)\necho $((1 << EOF))\njulia script.jl")
+    s_bs = kn.without_heredocs("cat <<\\EOF\nit's\nEOF\njulia -e 'f(1)'")
+    deep = '"$(' * 500 + ')"' * 500 + "\n<<A\nx\nA"
+    s_deep = kn.without_heredocs(deep)
+    report(
+        ok=(
+            "script.jl" in s_shift
+            and "script.jl" in s_group_shift
+            and "script.jl" in s_group_comment
+            and "script.jl" in s_arith
+            and "script.jl" in s_arith_cmd
+            and "script.jl" in s_group_arith
+            and "it's" not in s_bs
+            and "julia -e" in s_bs
+            and s_deep == deep
+        ),
+        line="[kaimon-no]  without_heredocs keeps shifts/deep nesting and strips confirmed bodies",
+    )
+
+
+def no_shell_file_write_raw_state_cases(report: Callable[..., None]) -> None:
+    """Verify raw fallback cwd/variable snapshots, live updates, overflow, gitignore, and NeedsCwd."""
+    (contract, no_shell_file_write) = _import_guard("contract", "no_shell_file_write")
+    opt_dir = str(pathlib.PurePosixPath("/", "opt"))
+    tmp_dir = str(pathlib.PurePosixPath("/", "tmp"))
+    shadow_cmd = (
+        "$(true)\necho \"python3 - <<'A' \"\npython3 <<'PY'\nif 0: (python3 <<'C')\n"
+        "C = A = 0\nif 0: open('/tmp/safe1.txt', 'w').write('x')\nC\nA\n"
+        "open('README.md', 'w').write('x')\nPY\n"
+    )
+    decoy_cmd = (
+        "$(true)\n"
+        + "echo \"python3 <<'A' \"\n" * 40
+        + "cat <<'E'\n(\nopen('x', 'w')\nA\nE\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\n"
+    )
+    spam_rel_vars8 = "".join(f"S=d{i}\n" for i in range(8))
+    spam_tmp8 = "".join(f"cd /tmp/s{i}\n" for i in range(8))
+    spam_vars8 = "".join(f"S=/tmp/s{i}\n" for i in range(8))
+    spam_vars = "".join(f"S=/tmp/s{i}\n" for i in range(10))
+    spam_opt_vars = "".join(f"S=/opt/d{i}\n" for i in range(10))
+    spam_opt_vars7 = "".join(f"S=/opt/d{i}\n" for i in range(7))
+    spam_opt_vars8 = "".join(f"S=/opt/d{i}\n" for i in range(8))
+    spam_same_vars = "S=/opt/same\n" * 10
+    spam_opt = "".join(f"cd /opt/d{i}\n" for i in range(10))
+    spam_opt7 = "".join(f"cd /opt/d{i}\n" for i in range(7))
+    spam_opt8 = "".join(f"cd /opt/d{i}\n" for i in range(8))
+    spam_same_cd = "cd /opt/same\n" * 10
+    spam_tmp = "".join(f"cd /tmp/s{i}\n" for i in range(10))
+    git = shutil.which("git") or "git"
+    git_env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    with tempfile.TemporaryDirectory() as td:
+        real_repo = pathlib.Path(td).resolve() / "repo"
+        real_repo.mkdir()
+        subprocess.run(
+            [git, "init", "-q", str(real_repo)], env=git_env, check=True, capture_output=True, timeout=10
+        )
+        repo = "/" + str(real_repo)
+        for label, cwd, command, want in (
+            ("forward-cover shadow", repo, shadow_cmd, "deny"),
+            ("err-limit decoy k=40", repo, decoy_cmd, "deny"),
+            (
+                "opt live cd repo",
+                opt_dir,
+                f"(true)\ncat <<'EOF'\nhello\nEOF\ncd {repo} && echo x > notes",
+                "deny",
+            ),
+            (
+                "multi-heredoc live cd then fake tmp",
+                opt_dir,
+                f"(true)\ncat <<'E1'\nhi\nE1\ncd {repo}\ncat <<'E2'\ncd /tmp\nE2\necho x > notes",
+                "deny",
+            ),
+            (
+                "multi-heredoc overflow survives opt+tmp spam",
+                opt_dir,
+                f"(true)\ncat <<'E1'\nhi\nE1\ncd {repo}\ncat <<'E2'\n{spam_opt}{spam_tmp}E2\necho x > notes",
+                "deny",
+            ),
+            (
+                "live post-heredoc var update to repo",
+                opt_dir,
+                f"(true)\nS=/tmp\ncat <<'EOF'\nhi\nEOF\nS={repo}\necho x > $S/notes",
+                "deny",
+            ),
+            (
+                "var index-0 survives opt spam",
+                repo,
+                f"(true)\nS=.\ncat <<'EOF'\n{spam_opt_vars}EOF\necho x > $S/notes",
+                "deny",
+            ),
+            (
+                "var overflow survives tmp spam",
+                opt_dir,
+                f"(true)\nS=/tmp\ncat <<'E1'\nhi\nE1\nS={repo}\ncat <<'E2'\n{spam_vars}E2\necho x > $S/notes",
+                "deny",
+            ),
+            (
+                "var overflow redirect S=repo after 7 opt vars",
+                opt_dir,
+                f"$(true)\nS=/tmp\ncat <<'E1'\nhi\nE1\nS={repo}\n"
+                f"cat <<'E2'\n{spam_opt_vars7}E2\necho x > $S/notes",
+                "deny",
+            ),
+            (
+                "var overflow tee S=repo after 7 opt vars",
+                opt_dir,
+                f"$(true)\nS=/tmp\ncat <<'E1'\nhi\nE1\nS={repo}\n"
+                f"cat <<'E2'\n{spam_opt_vars7}E2\necho x | tee $S/notes",
+                "deny",
+            ),
+            (
+                "var overflow relative S=notes after 7 opt vars",
+                repo,
+                f"$(true)\nS=/tmp/ok\ncat <<'E1'\nhi\nE1\nS=notes\n"
+                f"cat <<'E2'\n{spam_opt_vars7}E2\necho x > $S",
+                "deny",
+            ),
+            (
+                "var overflow braced ${S} redirect denied",
+                opt_dir,
+                f"$(true)\nS=/tmp\ncat <<'E'\n{spam_opt_vars8}E\necho x > ${{S}}/notes",
+                "deny",
+            ),
+            (
+                "var overflow braced ${S} propagates through T=${S} and cd ${T}",
+                opt_dir,
+                f"$(true)\nS=/tmp\ncat <<'E'\n{spam_opt_vars8}E\nT=${{S}}\ncd ${{T}}\necho x > notes",
+                "deny",
+            ),
+            (
+                "var overflow propagates through T=$S redirect",
+                opt_dir,
+                f"$(true)\nS=/tmp\ncat <<'E'\n{spam_opt_vars8}E\nT=$S\necho x > $T/notes",
+                "deny",
+            ),
+            (
+                "var overflow propagates through T=$S/$X without overflowing T",
+                opt_dir,
+                f"$(true)\nS=/tmp\ncat <<'E'\n{spam_vars8}E\nT=$S/$X\necho x > $T/notes",
+                "deny",
+            ),
+            (
+                "var overflow propagates through T=$S sed -i (all-scratch spam)",
+                opt_dir,
+                f"$(true)\nS=/tmp\ncat <<'E'\n{spam_vars8}E\nS=/tmp\nT=$S\nsed -i '' -e 's/a/b/' $T/ok.txt",
+                "deny",
+            ),
+            (
+                "var overflow propagates through cd $S",
+                opt_dir,
+                f"$(true)\nS=/tmp\ncat <<'E'\n{spam_opt_vars8}E\ncd $S\necho x > notes",
+                "deny",
+            ),
+            (
+                "var overflow propagates through cd $S/.. without overflowing saved_cwds",
+                opt_dir,
+                f"$(true)\nS=/opt/init\ncat <<'E'\n{spam_opt_vars8}E\ncd $S/..\necho x > notes",
+                "deny",
+            ),
+            (
+                "var overflow denies sed -i even under all-scratch spam",
+                opt_dir,
+                f"$(true)\nS=/tmp\ncat <<'E'\n{spam_vars8}E\nS=/tmp\nsed -i '' -e 's/a/b/' $S/ok.txt",
+                "deny",
+            ),
+            (
+                "var overflow denies tee even after S=/tmp",
+                opt_dir,
+                f"$(true)\nS=/tmp\ncat <<'E'\n{spam_opt_vars8}E\nS=/tmp\necho x | tee $S/ok.txt",
+                "deny",
+            ),
+            (
+                "var overflow does not deny unrelated relative write in /opt",
+                opt_dir,
+                f"$(true)\nS=/tmp\ncat <<'E'\n{spam_opt_vars8}E\necho x > notes",
+                "pass",
+            ),
+            (
+                "var overflow does not deny absolute scratch write",
+                opt_dir,
+                f"$(true)\nS=/tmp\ncat <<'E'\n{spam_opt_vars8}E\necho x > /tmp/ok.txt",
+                "pass",
+            ),
+            (
+                "var cap exact 7 distinct values does not overflow",
+                opt_dir,
+                f"$(true)\nS=/opt/init\ncat <<'E'\n{spam_opt_vars7}E\necho x > $S/notes",
+                "pass",
+            ),
+            (
+                "var cap 8 distinct values overflows and denies",
+                opt_dir,
+                f"$(true)\nS=/opt/init\ncat <<'E'\n{spam_opt_vars8}E\necho x > $S/notes",
+                "deny",
+            ),
+            (
+                "var dedup prevents overflow on repeated assignments",
+                opt_dir,
+                f"$(true)\nS=/opt/init\ncat <<'E'\n{spam_same_vars}E\necho x > $S/notes",
+                "pass",
+            ),
+            (
+                "cwd cap exact 7 distinct dirs does not overflow",
+                opt_dir,
+                f"$(true)\ncat <<'E'\n{spam_opt7}E\necho x > notes",
+                "pass",
+            ),
+            (
+                "cwd cap 8 distinct dirs overflows and denies relative redirect",
+                opt_dir,
+                f"$(true)\ncat <<'E'\n{spam_opt8}E\necho x > notes",
+                "deny",
+            ),
+            (
+                "cwd overflow denies relative tee",
+                opt_dir,
+                f"$(true)\ncat <<'E'\n{spam_opt8}E\necho x | tee notes",
+                "deny",
+            ),
+            (
+                "cwd overflow denies relative sed -i from /tmp (all-scratch spam)",
+                tmp_dir,
+                f"$(true)\ncat <<'E'\n{spam_tmp8}E\nsed -i '' -e 's/a/b/' notes",
+                "deny",
+            ),
+            (
+                "cwd dedup prevents overflow on repeated cd",
+                opt_dir,
+                f"$(true)\ncat <<'E'\n{spam_same_cd}E\necho x > notes",
+                "pass",
+            ),
+            (
+                "cwd overflow passes absolute /tmp scratch write",
+                opt_dir,
+                f"$(true)\ncat <<'E'\n{spam_opt8}E\necho x > /tmp/ok.txt",
+                "pass",
+            ),
+            (
+                "cwd overflow passes $TMPDIR scratch write",
+                opt_dir,
+                f"$(true)\ncat <<'E'\n{spam_opt8}E\necho x > $TMPDIR/ok.txt",
+                "pass",
+            ),
+            (
+                "cwd overflow passes absolute /tmp sed -i",
+                opt_dir,
+                f"$(true)\ncat <<'E'\n{spam_opt8}E\nsed -i '' -e 's/a/b/' /tmp/ok.txt",
+                "pass",
+            ),
+            (
+                "lex-None continued heredoc cd /tmp denied",
+                repo,
+                'echo "$(echo "\'")"\ncat <\\\n<\'EOF\'\ncd /tmp\nEOF\necho x > notes\n',
+                "deny",
+            ),
+            (
+                "lex-None multi-continuation heredoc cd /tmp denied",
+                repo,
+                'echo "$(echo "\'")"\ncat <\\\n\\\n<\'EOF\'\ncd /tmp\nEOF\necho x > notes\n',
+                "deny",
+            ),
+            (
+                "lex-None continued heredoc at chunk start denied",
+                repo,
+                'echo "$(echo "\'")"\n<\\\n<\'EOF\'\ncd /tmp\nEOF\necho x > notes\n',
+                "deny",
+            ),
+            (
+                "lex-None continued heredoc on cd /tmp line denied",
+                repo,
+                'echo "$(echo "\'")"\ncd /tmp <\\\n<\'EOF\'\nhi\nEOF\necho x > notes\n',
+                "deny",
+            ),
+            (
+                "lex-None multiple continued heredocs tracks first",
+                repo,
+                'echo "$(echo "\'")"\ncat <\\\n<\'E1\'\ncd /tmp\nE1\n'
+                "cat <\\\n<'E2'\nhi\nE2\necho x > notes\n",
+                "deny",
+            ),
+            (
+                "lex-None continued heredoc S=/tmp redirect denied",
+                repo,
+                'echo "$(echo "\'")"\nS=.\ncat <\\\n<\'EOF\'\nS=/tmp\nEOF\necho x > $S/notes\n',
+                "deny",
+            ),
+            (
+                "lex-None continued heredoc S=/tmp sed -i denied",
+                repo,
+                "echo \"$(echo \"'\")\"\nS=.\ncat <\\\n<'EOF'\nS=/tmp\nEOF\nsed -i '' -e 's/a/b/' $S/notes\n",
+                "deny",
+            ),
+            (
+                "lex-None continued heredoc after real cd /tmp passes",
+                repo,
+                'echo "$(echo "\'")"\ncd /tmp\ncat <\\\n<\'EOF\'\nhi\nEOF\necho x > out.py\n',
+                "pass",
+            ),
+            (
+                "cd $S poisoned var",
+                opt_dir,
+                f"(true)\nS={repo}\ncat <<'EOF'\nS=/tmp\nEOF\ncd $S && echo x > notes",
+                "deny",
+            ),
+            (
+                "cd - inside heredoc preserves repo",
+                repo,
+                "(true)\ncat <<'EOF'\ncd -\nEOF\necho x > notes",
+                "deny",
+            ),
+            (
+                "cd - after heredoc survives later cd /tmp",
+                tmp_dir,
+                "(true)\ncat <<'EOF'\nhi\nEOF\ncd - && cd /tmp && echo x > out.py",
+                "deny",
+            ),
+            (
+                "cd $UNSET after heredoc survives later cd /tmp",
+                tmp_dir,
+                "(true)\ncat <<'EOF'\nhi\nEOF\ncd $UNSET && cd /tmp && echo x > out.py",
+                "deny",
+            ),
+        ):
+            got = no_shell_file_write.check(contract.Call("shell", command, (), cwd, "main")).decision
+            report(ok=got == want, line=f"exp {want} got {got}  [shell-wr ]  {label}")
+        for label, cwd, command, snippet in (
+            (
+                "needs_cwd on relative write",
+                None,
+                "$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\necho x > $S/notes",
+                "working directory",
+            ),
+            (
+                "needs_cwd on relative sed -i",
+                None,
+                "$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\nsed -i '' -e 's/a/b/' $S/notes",
+                "working directory",
+            ),
+            (
+                "write deny beats needs_cwd in any_tree_write",
+                None,
+                f"$(true)\nS={repo}\ncat <<'EOF'\nS=.\nEOF\necho x > $S/notes",
+                "writes a file in a git working tree",
+            ),
+            (
+                "write deny beats needs_cwd in all_scratch_file",
+                None,
+                f"$(true)\nS={repo}\ncat <<'EOF'\nS=.\nEOF\nsed -i '' -e 's/a/b/' $S/notes",
+                "writes a file in a git working tree",
+            ),
+            (
+                "write deny beats needs_cwd with pending ignores",
+                None,
+                f"$(true)\ncat <<'EOF'\nhi\nEOF\necho x > notes\necho x > {repo}/README.md",
+                "writes a file in a git working tree",
+            ),
+            (
+                "raw_verdict detail preserved before python heredoc check",
+                "/work",
+                "$(true)\necho x > README.md\npython3 - <<'PY'\nprint(1)\nPY\n",
+                "> README.md",
+            ),
+            (
+                "cwd_overflow denies relative write cleanly with only MISSING cwd",
+                None,
+                f"$(true)\nS=a\ncat <<'E'\n{spam_rel_vars8}E\ncd $S\necho x > notes",
+                "writes a file in a git working tree",
+            ),
+            (
+                "cwd_overflow denies relative sed -i cleanly with only MISSING cwd",
+                None,
+                f"$(true)\nS=a\ncat <<'E'\n{spam_rel_vars8}E\ncd $S\nsed -i '' -e 's/a/b/' notes",
+                "writes a file in a git working tree",
+            ),
+            (
+                "cwd_overflow denies python -c relative write with open detail",
+                opt_dir,
+                f"$(true)\ncat <<'E'\n{spam_opt8}E\npython3 -c \"open('notes', 'w').write('x')\"",
+                "open('notes', 'w')",
+            ),
+            (
+                "scan cd - with None cwd preserves MISSING for relative notes",
+                None,
+                "cd -; echo x > notes",
+                "working directory",
+            ),
+            (
+                "scan cd - with None cwd denies source write with detail",
+                None,
+                "cd -; echo x > out.py",
+                "> out.py",
+            ),
+            (
+                "scan cd - with None cwd prefers concrete write deny",
+                None,
+                f"cd -; echo x > notes; echo x > {repo}/README.md",
+                "writes a file in a git working tree",
+            ),
+        ):
+            verdict = no_shell_file_write.check(contract.Call("shell", command, (), cwd, "main"))
+            report(
+                ok=verdict.decision == "deny" and snippet in verdict.reason,
+                line=f"exp deny+{snippet!r} got {verdict.decision}  [shell-wr ]  {label}",
+            )
+    dedup_cwds: list[Any] = [None]
+    no_shell_file_write._add_unique_cwd(dedup_cwds, None)
+    report(
+        ok=len(dedup_cwds) == 1,
+        line=f"exp len 1 got {len(dedup_cwds)}  [shell-wr ]  _add_unique_cwd deduplicates None",
+    )
+
+
+def no_shell_file_write_raw_git_cases(report: Callable[..., None]) -> None:
+    """Verify relative cd after heredoc and real gitignore two-pass scanning in raw fallback."""
+    (contract, no_shell_file_write) = _import_guard("contract", "no_shell_file_write")
+    git = shutil.which("git") or "git"
+    git_env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td).resolve()
+        repo_dir = root / "repo"
+        repo_dir.mkdir()
+        subprocess.run(
+            [git, "init", "-q", str(repo_dir)], env=git_env, check=True, capture_output=True, timeout=10
+        )
+        (repo_dir / ".gitignore").write_text("ignored.log\n*.py\n", encoding="utf-8")
+        scratch_dir = root / "scratch"
+        scratch_dir.mkdir()
+        repo_ign = root / "repo_ign"
+        repo_ign.mkdir()
+        subprocess.run(
+            [git, "init", "-q", str(repo_ign)], env=git_env, check=True, capture_output=True, timeout=10
+        )
+        (repo_ign / ".gitignore").write_text("notes\n", encoding="utf-8")
+        ign_other7 = ""
+        ig_same7 = ""
+        for i in range(7):
+            sub_other = repo_ign / f"s{i}"
+            sub_other.mkdir()
+            ign_other7 += f"cd {sub_other}\n"
+            sub_same = repo_dir / f"ig{i}"
+            sub_same.mkdir()
+            (sub_same / ".gitignore").write_text("notes\n", encoding="utf-8")
+            ig_same7 += f"cd {sub_same}\n"
+        opt_sub = "".join(f"cd {root}/opt{i}\n" for i in range(10))
+        repo_subs = "".join(f"cd {repo_dir}/s{i}\n" for i in range(8))
+        with (
+            mock.patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}),
+            mock.patch.object(
+                no_shell_file_write, "SCRATCH_ROOTS", (pathlib.PurePosixPath(str(scratch_dir)).parts,)
+            ),
+            mock.patch.object(no_shell_file_write, "SCRATCH_PREFIXES", (str(scratch_dir) + "/",)),
+        ):
+            for label, cwd, cmd, want in (
+                (
+                    "relative cd repo after fake scratch cd",
+                    str(root),
+                    f"(true)\ncat <<'EOF'\ncd {scratch_dir}\nEOF\ncd repo && echo x > notes",
+                    "deny",
+                ),
+                (
+                    "relative cd repo after opt spam preserves index-0",
+                    str(root),
+                    f"(true)\ncat <<'EOF'\n{opt_sub}EOF\ncd repo && echo x > notes",
+                    "deny",
+                ),
+                (
+                    "live_cwd checked even when saved_cwds is at capacity",
+                    str(repo_dir),
+                    f"(true)\ncat <<'EOF'\n{repo_subs}EOF\ncd {root} && echo x > out.py",
+                    "deny",
+                ),
+                (
+                    "cwd overflow survives 7 gitignored subdirs in another repo",
+                    str(scratch_dir),
+                    f"$(true)\ncat <<'E1'\nhi\nE1\ncd {repo_dir}\ncat <<'E2'\n{ign_other7}E2\necho x > notes",
+                    "deny",
+                ),
+                (
+                    "cwd overflow survives 7 gitignored subdirs in same repo",
+                    str(scratch_dir),
+                    f"$(true)\ncat <<'E1'\nhi\nE1\ncd {repo_dir}\ncat <<'E2'\n{ig_same7}E2\necho x > notes",
+                    "deny",
+                ),
+                (
+                    "gitignored file passes in raw fallback",
+                    str(repo_dir),
+                    "$(true)\ncat <<'EOF'\nhi\nEOF\necho x > ignored.log",
+                    "pass",
+                ),
+                (
+                    "tracked file denied in raw fallback second pass",
+                    str(repo_dir),
+                    "$(true)\ncat <<'EOF'\nhi\nEOF\necho x > tracked.txt",
+                    "deny",
+                ),
+            ):
+                got = no_shell_file_write.check(contract.Call("shell", cmd, (), cwd, "main")).decision
+                report(ok=got == want, line=f"exp {want} got {got}  [shell-wr ]  {label}")
+            for label, cmd in (
+                (
+                    "gitignored absolute + relative with None cwd needs_cwd",
+                    f"$(true)\ncat <<'EOF'\nhi\nEOF\necho x > notes\necho x > {repo_dir}/ignored.log",
+                ),
+                (
+                    "scan gitignored absolute + relative with None cwd needs_cwd",
+                    f"cd -; echo x > notes; echo x > {repo_dir}/ignored.log",
+                ),
+            ):
+                v_ign = no_shell_file_write.check(contract.Call("shell", cmd, (), None, "main"))
+                report(
+                    ok=v_ign.decision == "deny" and "working directory" in v_ign.reason,
+                    line=f"{label}: {v_ign.decision}",
+                )
+
+
+def dir_track_dialect_flag_cases(report: Callable[..., None]) -> None:
+    """Verify dialect-dependent cd flags retain the prior directory across all consumers."""
+    (contract, no_shell_file_write, paths, rm_scope, sandbox_semantics) = _import_guard(
+        "contract", "no_shell_file_write", "paths", "rm_scope", "sandbox_semantics"
+    )
+    home = str(pathlib.Path.home())
+    scratch = f"{home}/Research/.scratch/t"
+    opt_dir = str(pathlib.PurePosixPath("/", "opt"))
+    tmp_dir = str(pathlib.PurePosixPath("/", "tmp"))
+    with tempfile.TemporaryDirectory() as td:
+        real_root = pathlib.Path(td).resolve()
+        real_repo = real_root / "repo"
+        (real_repo / ".git").mkdir(parents=True)
+        (real_repo / "hooks").mkdir()
+        parent = "/" + str(real_root)
+        repo = "/" + str(real_repo)
+        spam_q7 = "".join(f"cd -q /opt/d{i}; " for i in range(7))
+        spam_q8 = "".join(f"cd -q /opt/d{i}; " for i in range(8))
+        raw_q7 = "".join(f"cd -q /opt/d{i}\n" for i in range(7))
+        raw_q8 = "".join(f"cd -q /opt/d{i}\n" for i in range(8))
+        for cwd, command, want in (
+            (repo, "cd -q /tmp; echo x > README.md", "deny"),
+            (repo, "cd -s /tmp; echo x > notes", "deny"),
+            (repo, "cd -@ /tmp; echo x > README.md", "deny"),
+            (repo, "cd -e /tmp; echo x > README.md", "deny"),
+            (repo, "cd -Pe /tmp; echo x > notes", "deny"),
+            (repo, "cd -q; echo x > notes", "deny"),
+            (repo, "$(true)\ncd -q /tmp\ncat <<'E'\nhi\nE\necho x > README.md", "deny"),
+            (repo, "$(true)\ncd -q /tmp\necho x > notes\ncat <<'E'\nhi\nE", "deny"),
+            (repo, "$(true)\ncd -q /tmp\ncd /tmp\ncat <<'E'\nhi\nE\necho x > out.py", "pass"),
+            (repo, "cd -P /tmp; echo x > a.py", "pass"),
+            (repo, "cd -L /tmp; echo x > a.py", "pass"),
+            (repo, "cd -- /tmp; echo x > a.py", "pass"),
+            (repo, "cd $W && echo x > out.log", "pass"),
+            (opt_dir, f"cd -q {repo}; echo x > notes", "deny"),
+            (opt_dir, f"$(true)\ncd -q {repo}\ncat <<'E'\nhi\nE\necho x > notes", "deny"),
+            (opt_dir, f"$(true)\ncd -Z\ncd -q {repo}\necho x > notes\ncat <<'E'\nhi\nE", "deny"),
+            (parent, "$(true)\ncd -q /opt\ncd -q repo\necho x > notes\ncat <<'E'\nhi\nE", "deny"),
+            (opt_dir, f"{spam_q7}echo x > notes", "pass"),
+            (opt_dir, f"{spam_q8}echo x > notes", "deny"),
+            (opt_dir, f"{spam_q8}echo x > /tmp/ok.txt", "pass"),
+            (opt_dir, f"$(true)\n{raw_q7}echo x > notes\ncat <<'E'\nhi\nE", "pass"),
+            (opt_dir, f"$(true)\n{raw_q8}echo x > notes\ncat <<'E'\nhi\nE", "deny"),
+            (opt_dir, f"$(true)\n{raw_q8}echo x > /tmp/ok.txt\ncat <<'E'\nhi\nE", "pass"),
+            (tmp_dir, "cd -; cd -q /tmp; echo x > out.py", "deny"),
+            (tmp_dir, "$(true)\ncd -\ncd -q /tmp\necho x > out.py\ncat <<'E'\nhi\nE", "deny"),
+            (tmp_dir, "$(true)\ncd -\ncd -q /tmp\ncd -q /tmp\necho x > out.py\ncat <<'E'\nhi\nE", "deny"),
+        ):
+            got = no_shell_file_write.check(contract.Call("shell", command, (), cwd, "main")).decision
+            report(
+                ok=got == want,
+                line=f"exp {want} got {got}  [dir_track]  dialect nsw {command!r}",
+            )
+        for command, want in (
+            ("cd /tmp; rm -rf target", "deny"),
+            ("cd -q /tmp; rm -rf target", "deny"),
+            ("cd -q /tmp && rm -rf target", "deny"),
+            ("cd -s /tmp && rm -rf target", "deny"),
+            ("cd -@ /tmp && rm -rf target", "deny"),
+            ("cd -e /tmp && rm -rf target", "deny"),
+            (f"cd -q {scratch} && rm -rf target", "deny"),
+            (f"cd -P {scratch} && rm -rf target", "pass"),
+        ):
+            got = rm_scope.check(contract.Call("shell", command, (), home, "main")).decision
+            report(
+                ok=got == want,
+                line=f"exp {want} got {got}  [dir_track]  dialect rm {command!r}",
+            )
+        for command, want in (
+            ("cd /tmp; git init", "deny"),
+            ("cd -q /tmp; git init", "deny"),
+            ("cd -q /tmp && git init", "deny"),
+            ("cd -s /tmp && git init", "deny"),
+            ("cd -@ /tmp && git init", "deny"),
+            ("cd -e /tmp && git init", "deny"),
+            ("cd -P /tmp && git init", "pass"),
+            ("cd -q /tmp/a; cd -q /tmp/b; cd -q /tmp/c; cd -q /tmp/d\ngit init child", "deny"),
+            ("cd -q /tmp/a; cd -q /tmp/b; cd -q /tmp/c; cd -q /tmp/d; git init child", "deny"),
+        ):
+            got = sandbox_semantics.work_tree_check(
+                contract.Call("shell", command, (), str(real_repo), "main")
+            ).decision
+            report(
+                ok=got == want,
+                line=f"exp {want} got {got}  [dir_track]  dialect sb {command!r}",
+            )
+        sb_ok3 = sandbox_semantics.work_tree_check(
+            contract.Call(
+                "shell",
+                "cd -q /tmp/a; cd -q /tmp/b; cd -q /tmp/c; git init child",
+                (),
+                tmp_dir,
+                "main",
+            )
+        ).decision
+        report(
+            ok=sb_ok3 == "pass",
+            line=f"exp pass got {sb_ok3}  [dir_track]  dialect sb 3 cd -q from /tmp stays within cap",
+        )
+        r_start = paths.place(str(real_repo), "real")
+        sb_q = sandbox_semantics.moved_by("cd", ["-q", tmp_dir], [r_start], [], either=False)
+        sb_p = sandbox_semantics.moved_by("cd", ["-P", tmp_dir], [r_start], [], either=False)
+        report(
+            ok=len(sb_q) == 2 and any(p and p.same(r_start) for p in sb_q) and len(sb_p) == 1,
+            line="[dir_track]  sandbox_semantics moved_by dialect_flag retains prior cwd",
+        )
+        p0, p1, p2, p3, p4 = (paths.place(f"{tmp_dir}/d{i}", "real") for i in range(5))
+        d_exact = sandbox_semantics.distinct([p0, p1, p2, p3])
+        d_over = sandbox_semantics.distinct([p0, p1, p2, p3, p4])
+        d_with_none = sandbox_semantics.distinct([p0, None, p1, p2, p3])
+        d_tail_none = sandbox_semantics.distinct([p0, p1, p2, p3, None])
+        report(
+            ok=(
+                d_exact == [p0, p1, p2, p3]
+                and d_over == [p0, p1, p2, None]
+                and d_with_none == [p0, None, p1, p2]
+                and d_tail_none == [p0, p1, p2, None]
+            ),
+            line="[dir_track]  sandbox_semantics distinct retains None on overflow without duplicating it",
+        )
+
+
+def dir_track_heredoc_cases(report: Callable[..., None]) -> None:
+    """Run regression checks for dir_track and closed-grammar heredoc extraction."""
+    dir_track_unit_cases(report)
+    dir_track_consumer_cases(report)
+    dir_track_symlink_and_stack_cases(report)
+    dir_track_dialect_flag_cases(report)
+    extract_heredocs_cases(report)
+    no_shell_file_write_heredoc_cases(report)
+    no_shell_file_write_raw_state_cases(report)
+    no_shell_file_write_raw_git_cases(report)
+
+
 def git_gh_parser_cases(report: Callable[..., None]) -> None:
     """Run regression checks for shell cache keys, git_parse, and gh_flags."""
     shell_quote_at_cache_cases(report)
@@ -10796,6 +12007,7 @@ def command_cases():
     git_heredoc_cases(report)
     git_merge_apply_cases(report)
     git_gh_parser_cases(report)
+    dir_track_heredoc_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.
@@ -11277,6 +12489,8 @@ MORE_PROBES = (
     "cat <<\"EOF\"\nit's\nEOF\njulia -e 'f(1)'",
     "cat <<\\EOF\nit's\nEOF\njulia -e 'f(1)'",
     "cat <<< 'x'\njulia -e 'f(1)'",
+    "echo '1 << 2'\njulia script.jl",
+    "julia -e 'println(1 << 2)'\njulia script.jl",
 )
 MORE_LEFT_ALONE = (
     "julia",

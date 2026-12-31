@@ -105,6 +105,7 @@ from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from . import dir_track
 from .contract import PASS, Call, Verdict, strongest
 from .git_parse import (
     ALIAS_CONFIG,
@@ -1022,20 +1023,32 @@ def located_with_boundaries(
 ) -> Iterator[tuple[list[str], str | None, frozenset[int]]]:
     """`(words, directory, boundaries)` for each top-level part of `tokens`.
 
-    For a part that holds a `git` word (`is_git`), `directory` is `cwd` moved by each `cd` and
-    `pushd` before the part (`moved`); for any other part it is `None`. `boundaries` holds word
-    indices immediately preceded by an operator containing `(`.
+    For a part that holds a `git` word (`is_git`), `directory` is `cwd` moved by each `cd`,
+    `pushd`, and `popd` before the part (`moved`, failing closed to `None` on unknown `cd`/`pushd`
+    or any `popd`); for any other part it is `None`. `boundaries` holds word indices immediately
+    preceded by an operator containing `(`.
     """
     directory = cwd
     pending: list[str] = []
     for words, boundaries in parts_with_boundaries(unredirected(tokens)):
-        if words[0] in ("cd", "pushd"):
-            path = words[1] if len(words) > 1 else "~"
-            found = expand(path)
-            if found is not None and not found.startswith("/") and directory is not None:
-                pending.append(found)
+        head = words[0]
+        if head in ("cd", "pushd", "popd"):
+            path: str | None
+            if head == "cd":
+                path = dir_track.cd_target(words)
+            elif head == "pushd":
+                move = dir_track.pushd_move(words)
+                path = move.target if move.kind == "push" else None
             else:
-                directory, pending = moved(directory, path), []
+                path = None
+            if path is None:
+                directory, pending = None, []
+            else:
+                found = expand(path)
+                if found is not None and not found.startswith("/") and directory is not None:
+                    pending.append(found)
+                else:
+                    directory, pending = moved(directory, path), []
         if not any(is_git(word) for word in words):
             yield words, None, boundaries
             continue
@@ -1046,11 +1059,11 @@ def located_with_boundaries(
 
 def located(tokens: Tokens, cwd: str | None) -> Iterator[tuple[list[str], str | None]]:
     """(the words, the working directory) of each part of the command: for a part that holds a
-    `git` word (`is_git`), the directory moved by each `cd` and `pushd` before the part (`moved`);
-    for any other part None, since no check reads its directory. The relative moves since the
-    last part with a `git` word join in one step, so that a long chain of `cd` with no `git` word
-    between them costs a time linear in its length; each part with a `git` word builds the text of
-    its directory again (K266)."""
+    `git` word (`is_git`), the directory moved by each `cd`, `pushd` and `popd` before the part
+    (`moved`); for any other part None, since no check reads its directory. The relative moves since
+    the last part with a `git` word join in one step, so that a long chain of `cd` with no `git`
+    word between them costs a time linear in its length; each part with a `git` word builds the text
+    of its directory again (K266)."""
     for words, directory, _ in located_with_boundaries(tokens, cwd):
         yield words, directory
 
