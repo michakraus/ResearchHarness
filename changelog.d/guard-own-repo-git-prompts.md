@@ -11,7 +11,9 @@
   `body` are its only fields.** `gh pr edit` is allowed but can fail on a GitHub error about classic
   projects, and the REST call that an agent makes instead asked each time. A PATCH that closes,
   reopens or retargets a pull request still asks, and so does one in a command that is not plain
-  text, such as `-f body=$B`: write a long body to a file and pass `-F body=@<path>`.
+  text, such as `-f body=$B` or a title with a character outside ASCII, or one that `gh` does not
+  lead, as in `sh -c` or behind `xargs`: write such a body to a file and pass `-F body=@<path>`.
 - **A remote URL with a `?`, `#` or `\` before an `@` no longer counts as an own GitHub repository.**
   Such a character can end the host, so `https://<other host>?@github.com/<org>/<repo>` could name
-  another host. A merge, a cherry-pick, a patch and a lease push with such an `origin` ask.
+  another host. With such an `origin`, a lease push asks, and so do a merge, a cherry-pick and a
+  patch outside a worktree.

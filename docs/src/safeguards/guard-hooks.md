@@ -260,9 +260,11 @@ fields, so an agent can edit a pull request where `gh pr edit` fails. The fields
 body flags, or of the JSON object in the file of `--input`, which the check reads as it reads a
 query file (below). A PATCH with another field, such as `state` or `base`, with a query string in
 the endpoint, or with both body flags and `--input` asks. So does one in a command that is not
-plain text, by the rule of [the git write check](#the-git-write-check), because the shell can
-expand a word such as `$X` or `{-f,state=closed}` into another field. A merge and the dismissal of a
-review still ask.
+plain text, because the shell can expand a word such as `$X` or `{-f,state=closed}` into another
+field. Plain text holds no character outside ASCII, no redirection but `2>&1`, no `$`, backtick,
+backslash or `!` outside single quotes, and no brace, glob or newline outside quotes. `gh` must also
+be the first word of each part of the command that names it: a PATCH in the script of `sh -c` or
+`eval`, or behind `env` or `xargs`, asks. A merge and the dismissal of a review still ask.
 
 The check reads a GraphQL query where `gh` reads it: the text of `-f query=…`, which `gh` sends as
 it is; the file of `-F query=@<path>`; and the string `query` of the JSON object in the file of

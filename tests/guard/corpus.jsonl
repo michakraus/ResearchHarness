@@ -1685,6 +1685,11 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "cp @@FIXTURE@@/gh/merge.graphql @@FIXTURE@@/gh/read.graphql && gh api graphql -F query=@@@FIXTURE@@/gh/read.graphql"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cp @@FIXTURE@@/gh/merge.json @@FIXTURE@@/gh/reply.json && gh api graphql --input @@FIXTURE@@/gh/reply.json"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cp @@FIXTURE@@/gh/pull-state.json @@FIXTURE@@/gh/pull-text.json && gh api -X PATCH repos/own-org/r/pulls/3 --input @@FIXTURE@@/gh/pull-text.json"}, "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api -X PATCH repos/own-org/r/pulls/3 -f body=b 2>&1 | head -5"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "sh -c 'gh api -X PATCH repos/own-org/r/pulls/3 -f body=b $X'"}, "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "eval 'gh api -X PATCH repos/own-org/r/pulls/3 -f body=b {-f,state=closed}'"}, "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo '-f state=closed' | xargs gh api -X PATCH repos/own-org/r/pulls/3 -f body=b"}, "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "echo '-f state=closed' | xargs gh api -X PATCH repos/own-org/r/pulls/3 -f body=b; gh api -X PATCH repos/own-org/r/pulls/3 -f body=b"}, "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "cd @@FIXTURE@@/gh && gh api graphql -F query=@read.graphql"}, "cwd": "@@FIXTURE@@/gh", "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api graphql -F query=@read.graphql"}, "cwd": "@@FIXTURE@@/gh", "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api graphql --input @@FIXTURE@@/gh/reply.json"}, "decision": "pass"}

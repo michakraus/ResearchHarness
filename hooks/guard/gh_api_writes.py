@@ -25,10 +25,11 @@ GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXP
     `gh run cancel --force` does, where `<n>` and `<id>` are digits.
   * **An edit of the title or the body of a pull request in an own organisation**: pass under the
     same conditions for a PATCH of `…/pulls/<n>`, as `gh pr edit` does, when `title` and `body` are
-    its only fields, the endpoint has no query string (`edits_text`) and the whole command is plain
-    text (`sandbox_lift.PLAIN`), so that no expansion can add a field. The fields are those of the
-    body flags, or of the JSON object of `--input`, which the check reads as a GraphQL query file. A
-    PATCH with any other field, such as `state` or `base`, asks.
+    its only fields, the endpoint has no query string (`edits_text`), the whole command is plain
+    text (`sandbox_lift.PLAIN`) and `gh` is the first word of each part that names it
+    (`plain_calls`), so that no expansion, script or wrapper can add a field. The fields are those of
+    the body flags, or of the JSON object of `--input`, which the check reads as a GraphQL query
+    file. A PATCH with any other field, such as `state` or `base`, asks.
   * **The rendering of Markdown**: pass for a POST of `markdown` with no `--hostname`, which returns
     HTML and stores nothing.
   * **A Git Data write in an own organisation**: pass for POST to `repos/<owner>/<repo>/git/blobs`,
@@ -129,6 +130,7 @@ REVIEW_WRITES = (
 # but PULL_TEXT (`edits_text`). The endpoint also closes, reopens and retargets a pull request.
 PULL = re.compile(rf"{REPO}/pulls/[0-9]+")
 PULL_TEXT = frozenset({"title", "body"})
+NAMES_GH = re.compile(r"\bgh\b")
 
 # The Git Data writes that build a new branch, POST only, with the owner as group 1. An owner and a
 # repository are of the characters that GitHub allows in their names, so that no `%2F` or `..` in
@@ -443,8 +445,8 @@ def decide(
     """None to pass, 'deny', 'ask', 'unread' for a call with a flag that the check cannot read, or
     'foreign' for a write of REVIEW_WRITES or an edit of a pull request's text (`edits_text`) that is
     no `own_review_write`, before the own Git Data writes (`own_git_write`). `plain` says whether
-    the command is PLAIN text; without it, a word such as `$X` or `{-f,state=closed}` can add a field
-    to the edit, so the edit asks."""
+    the call is one of `plain_calls`; in any other one, a word such as `$X` or `{-f,state=closed}`
+    can add a field to the edit, so the edit asks."""
     if call.method == "DELETE" or call.unread is not None:
         return "deny" if call.method == "DELETE" else "unread"
     if tool == "glab":
@@ -480,10 +482,23 @@ def api_arguments(words: list[str], tool: str) -> list[str] | None:
     return None
 
 
-def verdict_of(tokens: Tokens, cwd: str | None, *, plain: bool) -> Verdict:
+def plain_calls(command: str) -> frozenset[tuple[str, ...]]:
+    """The words of each part of `command`, when the command is PLAIN text and `gh` leads every part
+    that names it. A call in the script of `sh -c`, `eval` or `trap`, whose quotes hide an expansion
+    from PLAIN, or behind a program that can add arguments to it, such as `xargs`, leaves none: a
+    plain call beside it can have the same words."""
+    if PLAIN.fullmatch(command) is None:
+        return frozenset()
+    found = [tuple(words) for tokens in readings(command) or [] for words in parts(unredirected(tokens))]
+    if any(words[0] != "gh" and any(NAMES_GH.search(word) for word in words) for words in found):
+        return frozenset()
+    return frozenset(found)
+
+
+def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]]) -> Verdict:
     """The strongest verdict across the `gh api` and `glab api` parts of `tokens`, a reading of a
-    command that is PLAIN text or not (`plain`); a relative path resolves against `cwd` unless a
-    part moves the working directory."""
+    command whose plain calls are `plain` (`plain_calls`); a relative path resolves against `cwd`
+    unless a part moves the working directory."""
     found_parts = commands(tokens)
     if any(program(words[0]) in MOVES for words in found_parts):
         cwd = None
@@ -501,7 +516,7 @@ def verdict_of(tokens: Tokens, cwd: str | None, *, plain: bool) -> Verdict:
             if redirects_to_file
             else tuple(word for at, part in enumerate(found_parts) if at != index for word in part)
         )
-        found = decide(api, cwd, others, tool=tool, plain=plain)
+        found = decide(api, cwd, others, tool=tool, plain=tuple(words) in plain)
         if found == "ask" and own_git_write(api.method, api.endpoint, hosted=api.hosted):
             found = None
         if found == "deny":
@@ -516,7 +531,8 @@ def verdict_of(tokens: Tokens, cwd: str | None, *, plain: bool) -> Verdict:
             verdict = Verdict(
                 "ask",
                 f"gh api {api.method} {api.endpoint} writes outside the review and comment endpoints and "
-                "the few other writes that pass, such as the update of a pull request's branch.",
+                "the few other writes that pass, such as the update of a pull request's branch, or an edit "
+                "of only its title and body in a plain `gh` command.",
             )
         else:
             verdict = PASS
@@ -564,5 +580,5 @@ def check(call: Call) -> Verdict:
             "Fix the shell syntax before retrying.",
         )
     cwd = None if any(env_may_move(tokens) for tokens in found) else call.cwd
-    plain = PLAIN.fullmatch(command) is not None
-    return strongest(verdict_of(tokens, cwd, plain=plain) for tokens in found)
+    plain = plain_calls(command)
+    return strongest(verdict_of(tokens, cwd, plain) for tokens in found)

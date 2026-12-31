@@ -76,9 +76,9 @@ unknown key, the type that the key takes. An `org` entry that is no GitHub accou
 digits and single hyphens, 1 to 39 characters, not starting or ending with a hyphen) stops it too,
 as does a `gitlab_org` entry that is no `<host>/<group>`, and the message names the entry. The
 retired keys `extra_domain`, `opencode_providers` and `omp_providers` stop it too, and the message
-names the file that replaces each. A `develop` at the top level stops it as well, and the message says to move the line into
-[`[setup]`](#the-setup-table). `doctor` reports each of these as a FAIL of its `profile` check,
-which quotes the message.
+names the file that replaces each. A `develop` at the top level stops it as well, and the message
+says to move the line into [`[setup]`](#the-setup-table). `doctor` reports each of these as a FAIL
+of its `profile` check, which quotes the message.
 
 | key | what it holds | read by |
 |:--|:--|:--|
