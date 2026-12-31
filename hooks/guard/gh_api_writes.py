@@ -25,7 +25,8 @@ GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXP
     `gh run cancel --force` does, where `<n>` and `<id>` are digits.
   * **An edit of the title or the body of a pull request in an own organisation**: pass under the
     same conditions for a PATCH of `…/pulls/<n>`, as `gh pr edit` does, when `title` and `body` are
-    its only fields and the endpoint has no query string (`edits_text`). The fields are those of the
+    its only fields, the endpoint has no query string (`edits_text`) and the whole command is plain
+    text (`sandbox_lift.PLAIN`), so that no expansion can add a field. The fields are those of the
     body flags, or of the JSON object of `--input`, which the check reads as a GraphQL query file. A
     PATCH with any other field, such as `state` or `base`, asks.
   * **The rendering of Markdown**: pass for a POST of `markdown` with no `--hostname`, which returns
@@ -71,6 +72,7 @@ from .gh_flags import parse_flags
 from .jsonio import JsonValue, loads
 from .no_shell_file_write import split
 from .paths import contents, regular_text
+from .sandbox_lift import PLAIN
 from .shell import Tokens, commands, env_short_option, joined, parts, program, readings, unredirected
 
 # Flags of `gh api` that consume the token after them.
@@ -260,8 +262,8 @@ def own_organisations() -> frozenset[str]:
 @functools.cache
 def own_gitlab_groups() -> frozenset[str]:
     """The `gitlab_org` list of the profile (`profile_names`), each `<host>/<group>`, read once per
-    process."""
-    return profile_names("gitlab_org")
+    process. An entry with no `/` is dropped: a host alone would name every group on it."""
+    return frozenset(name for name in profile_names("gitlab_org") if "/" in name)
 
 
 def own_git_write(method: str, endpoint: str, *, hosted: bool) -> bool:
@@ -435,10 +437,14 @@ def graphql(call: Request, cwd: str | None, others: tuple[str, ...] | None) -> s
     return "ask"
 
 
-def decide(call: Request, cwd: str | None, others: tuple[str, ...] | None, *, tool: str) -> str | None:
+def decide(
+    call: Request, cwd: str | None, others: tuple[str, ...] | None, *, tool: str, plain: bool
+) -> str | None:
     """None to pass, 'deny', 'ask', 'unread' for a call with a flag that the check cannot read, or
     'foreign' for a write of REVIEW_WRITES or an edit of a pull request's text (`edits_text`) that is
-    no `own_review_write`, before the own Git Data writes (`own_git_write`)."""
+    no `own_review_write`, before the own Git Data writes (`own_git_write`). `plain` says whether
+    the command is PLAIN text; without it, a word such as `$X` or `{-f,state=closed}` can add a field
+    to the edit, so the edit asks."""
     if call.method == "DELETE" or call.unread is not None:
         return "deny" if call.method == "DELETE" else "unread"
     if tool == "glab":
@@ -449,7 +455,7 @@ def decide(call: Request, cwd: str | None, others: tuple[str, ...] | None, *, to
     renders = call.method == "POST" and call.endpoint == "markdown" and not call.hosted
     if renders or call.method in ("GET", "HEAD") or call.endpoint.startswith("search/"):
         return None
-    if edits_text(call, cwd, others) or any(
+    if (plain and edits_text(call, cwd, others)) or any(
         call.method in methods and pattern.fullmatch(call.endpoint) for methods, pattern in REVIEW_WRITES
     ):
         return None if own_review_write(call.endpoint, hosted=call.hosted) else "foreign"
@@ -474,9 +480,10 @@ def api_arguments(words: list[str], tool: str) -> list[str] | None:
     return None
 
 
-def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
-    """The strongest verdict across the `gh api` and `glab api` parts of `tokens`; a relative path
-    resolves against `cwd` unless a part moves the working directory."""
+def verdict_of(tokens: Tokens, cwd: str | None, *, plain: bool) -> Verdict:
+    """The strongest verdict across the `gh api` and `glab api` parts of `tokens`, a reading of a
+    command that is PLAIN text or not (`plain`); a relative path resolves against `cwd` unless a
+    part moves the working directory."""
     found_parts = commands(tokens)
     if any(program(words[0]) in MOVES for words in found_parts):
         cwd = None
@@ -494,7 +501,7 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
             if redirects_to_file
             else tuple(word for at, part in enumerate(found_parts) if at != index for word in part)
         )
-        found = decide(api, cwd, others, tool=tool)
+        found = decide(api, cwd, others, tool=tool, plain=plain)
         if found == "ask" and own_git_write(api.method, api.endpoint, hosted=api.hosted):
             found = None
         if found == "deny":
@@ -557,4 +564,5 @@ def check(call: Call) -> Verdict:
             "Fix the shell syntax before retrying.",
         )
     cwd = None if any(env_may_move(tokens) for tokens in found) else call.cwd
-    return strongest(verdict_of(tokens, cwd) for tokens in found)
+    plain = PLAIN.fullmatch(command) is not None
+    return strongest(verdict_of(tokens, cwd, plain=plain) for tokens in found)

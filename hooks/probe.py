@@ -238,8 +238,9 @@ def claudex_home(
 
 
 # The profile of each fixture home, whose `org` list the `gh api` check reads: an own organisation
-# and an own account. The merge check also reads its `gitlab_org` list. A record's `profile` names another file in place of it, through
-# `RESEARCH_HARNESS_PROFILE`: one of PROFILES below the fixture's `profiles/`, or a missing one.
+# and an own account. The merge check also reads its `gitlab_org` list. A record's `profile` names
+# another file in place of it, through `RESEARCH_HARNESS_PROFILE`: one of PROFILES below the
+# fixture's `profiles/`, or a missing one.
 OWN_PROFILE = 'org = ["own-org", "own-user"]\ngitlab_org = ["git.example.org/own-group"]\n'
 PROFILES = {
     "not-toml.toml": b"org = [\n",
@@ -9873,6 +9874,11 @@ def own_gitlab_cases(gh_api_writes: Any, rm_scope: Any, report: Callable[..., No
         ("https://git.example.org/other/own-group/r.git", False),
         (f"https://evil.example/{group}/r.git", False),
         (f"https://{group}@evil.example/r.git", False),
+        ("https://user@github.com/own-org/r.git", True),
+        ("https://evil.example?@github.com/own-org/r.git", False),
+        (f"https://evil.example?@{group}/r.git", False),
+        (f"https://evil.example#@{group}/r.git", False),
+        (f"https://evil.example\\@{group}/r.git", False),
         (f"http://{group}/r.git", False),
         (f"https://{group}/r.git\nhttps://git.example.org/other/r.git", False),
         ("", False),
@@ -9880,6 +9886,7 @@ def own_gitlab_cases(gh_api_writes: Any, rm_scope: Any, report: Callable[..., No
     profiles = (
         ('gitlab_org = ["git.example.org/own-group"]\n', {"git.example.org/own-group"}),
         ('gitlab_org = "git.example.org/own-group"\n', set[str]()),
+        ('gitlab_org = ["git.example.org"]\n', set[str]()),
         ('org = ["own-org"]\n', set[str]()),
     )
     with tempfile.TemporaryDirectory() as directory:

@@ -29,8 +29,10 @@ asks (TOO_MANY_BODIES).
     own-organisation checkout with a readable `refs/remotes/origin/HEAD` (`known_defaults`). When
     `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the environment, always ask
     (after checking for a missing `cwd` on a relative merge). Elsewhere, or aimed at another
-    repository by `--git-dir` or `--work-tree`, ask, except for `--abort` alone or a merge whose
-    every option before `--` is in `SAFE_MERGE_FLAGS` and includes `--ff-only` or `--no-edit`.
+    repository by `--git-dir` or `--work-tree`, ask, except for `--abort` alone, a merge whose
+    every option before `--` is in `SAFE_MERGE_FLAGS` and includes `--ff-only` or `--no-edit`, or a
+    merge of `origin/main` or `origin/master` alone with `-m <message>` (`upstream_merge`). A
+    checkout of an own GitLab group counts as an own-organisation one (`own_merge_origin`).
 
 Git's directory is the working directory, moved by each `-C <dir>` of the command as a `cd` moves
 it (`git_directory`), so `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`.
@@ -99,14 +101,15 @@ TAKES_VALUE = git_parse.GLOBAL_VALUE
 ELSEWHERE = git_parse.ELSEWHERE
 ENV_REPO_SELECTORS = git_parse.ENV_REPO_SELECTORS
 GIT_TIMEOUT = 5
+# A remote on GitHub, with no `?`, `#` or `\` before an `@`, which can end the host there.
 GITHUB_ORIGIN = re.compile(
-    r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
+    r"^(?:https://(?:[^@/?#\\]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
     r"([A-Za-z0-9-]+)/[A-Za-z0-9._-]+?(?:\.git)?/?$"
 )
 # The host and the path of a remote on any host, with no `%` and no segment `.` or `..`, so that the
-# path names the group that the server reads.
+# path names the group that the server reads, and with the user part of GITHUB_ORIGIN.
 HOST_ORIGIN = re.compile(
-    r"^(?:https://(?:[^@/]+@)?(?P<web>[A-Za-z0-9.-]+)/|ssh://git@(?P<ssh>[A-Za-z0-9.-]+)/|git@(?P<scp>[A-Za-z0-9.-]+):)"
+    r"^(?:https://(?:[^@/?#\\]+@)?(?P<web>[A-Za-z0-9.-]+)/|ssh://git@(?P<ssh>[A-Za-z0-9.-]+)/|git@(?P<scp>[A-Za-z0-9.-]+):)"
     r"(?P<path>(?:(?!\.\.?/)[A-Za-z0-9._-]+/)+(?!\.\.?/?$)[A-Za-z0-9._-]+)/?$"
 )
 DEFAULT_BRANCHES = frozenset({"main", "master"})

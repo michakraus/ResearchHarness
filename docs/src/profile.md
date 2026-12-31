@@ -74,9 +74,9 @@ Every subcommand that reads the profile checks it first. An unknown key, a table
 stop the subcommand with exit status 2. The message names the file, the key and, except for an
 unknown key, the type that the key takes. An `org` entry that is no GitHub account name (letters,
 digits and single hyphens, 1 to 39 characters, not starting or ending with a hyphen) stops it too,
-and the message names the entry, and so does a `gitlab_org` entry that is no `<host>/<group>`. The retired keys `extra_domain`, `opencode_providers` and
-`omp_providers` stop it too, and the message names the file that replaces each. A `develop` at the
-top level stops it as well, and the message says to move the line into
+as does a `gitlab_org` entry that is no `<host>/<group>`, and the message names the entry. The
+retired keys `extra_domain`, `opencode_providers` and `omp_providers` stop it too, and the message
+names the file that replaces each. A `develop` at the top level stops it as well, and the message says to move the line into
 [`[setup]`](#the-setup-table). `doctor` reports each of these as a FAIL of its `profile` check,
 which quotes the message.
 

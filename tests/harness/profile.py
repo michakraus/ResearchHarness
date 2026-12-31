@@ -1495,7 +1495,7 @@ def schema_cases() -> tuple[int, int]:
         for entry in ("git.example.org/a", "Git.example.org/a_b/c.d"):
             got = loaded(profile_text(gitlab_org=json.dumps([entry])))
             check(
-                isinstance(got, Profile) and got.gitlab_org == (entry,) and get(got, "gitlab_org") == entry,
+                isinstance(got, Profile) and got.gitlab_org == (entry,) and get(got, "gitlab_org") == [entry],
                 f"the `gitlab_org` entry {entry!r} loads -> {getattr(got, 'gitlab_org', got)}",
             )
         # A `claude_remote` that is no https:// or git@ URL is refused, naming it.
