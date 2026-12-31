@@ -36,7 +36,17 @@ from pathlib import Path, PurePosixPath
 from . import dir_track
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .paths import Place, place, work_tree
-from .shell import HEREDOC, SEGMENT, Tokens, command_word, extract_heredocs, joined, lex, program
+from .shell import (
+    HEREDOC,
+    OPERATOR,
+    SEGMENT,
+    Tokens,
+    command_word,
+    extract_heredocs,
+    joined,
+    lex,
+    program,
+)
 
 # The redirection at the end of an operator run; what comes before it is a separator: `)>` closes
 # a subshell and redirects it. `<` forms read, and are kept only to find the heredoc placeholder
@@ -162,6 +172,57 @@ def cut_heredocs(command: str) -> tuple[str, list[str]]:
     return (command, []) if extracted is None else extracted
 
 
+def _skip_candidate_quote(line: str, index: int) -> int:
+    """Return the index after a quote opening at `index` on `line`, or `len(line)` if unclosed."""
+    length = len(line)
+    if line[index] == "'":
+        end = line.find("'", index + 1)
+        return length if end < 0 else end + 1
+    delimiter = "'" if line.startswith("$'", index) else '"'
+    index += 2 if line[index] == "$" else 1
+    while index < length and line[index] != delimiter:
+        index += 2 if line[index] == "\\" and index + 1 < length else 1
+    return length if index >= length else index + 1
+
+
+def _mark_candidate_line(line: str, pending: list[tuple[bool, str]], bodies: list[list[str]]) -> str:
+    """Replace unquoted, non-comment candidate `<<` delimiters on `line` with placeholders."""
+    out: list[str] = []
+    start = index = 0
+    length = len(line)
+    in_word = False
+    while index < length:
+        char = line[index]
+        if char == "#" and not in_word:
+            break
+        if char in "'\"" or line.startswith(("$'", '$"'), index):
+            index, in_word = _skip_candidate_quote(line, index), True
+            continue
+        if char == "\\":
+            index, in_word = min(index + 2, length), True
+            continue
+        if line.startswith("<<<", index):
+            index, in_word = index + 3, False
+            continue
+        if line.startswith("<<", index):
+            match = HEREDOC.match(line, index)
+            if match is not None:
+                delimiter = match[3] if match[3] is not None else match[5]
+                pending.append((match[1] == "-", delimiter))
+                bodies.append([])
+                out.append(line[start:index])
+                out.append("<< " + PLACEHOLDER.format(len(bodies) - 1))
+                start = index = match.end()
+                in_word = True
+                continue
+            index, in_word = index + 2, False
+            continue
+        index += 1
+        in_word = char not in OPERATOR and char not in " \t"
+    out.append(line[start:])
+    return "".join(out)
+
+
 def candidate_heredocs(command: str) -> tuple[str, list[str]]:
     """Non-destructively extract candidate heredoc bodies using strict `\\n` splitting."""
     kept: list[str] = []
@@ -176,17 +237,7 @@ def candidate_heredocs(command: str) -> tuple[str, list[str]]:
             else:
                 bodies[len(bodies) - len(pending)].append(content)
             continue
-        if line.lstrip(" \t").startswith("#"):
-            kept.append(line)
-            continue
-
-        def mark(match: re.Match[str]) -> str:
-            delimiter = match[3] if match[3] is not None else match[5]
-            pending.append((match[1] == "-", delimiter))
-            bodies.append([])
-            return "<< " + PLACEHOLDER.format(len(bodies) - 1)
-
-        kept.append(HEREDOC.sub(mark, line))
+        kept.append(_mark_candidate_line(line, pending, bodies))
     return "\n".join(kept), ["\n".join(body) for body in bodies]
 
 

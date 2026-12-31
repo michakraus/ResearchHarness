@@ -94,7 +94,8 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 RESERVED = frozenset({"!", "{", "}", "if", "then", "elif", "else", "fi", "while", "until", "do", "done"})
 # The delimiter must be a whole word, so an unsupported suffix cannot change where the body ends.
 HEREDOC = re.compile(
-    r"""<<(-?)[ \t]*(?:(['"])([A-Za-z_][A-Za-z0-9_]*)\2|(\\)?([A-Za-z_][A-Za-z0-9_]*))(?=[ \t\n;&|<>()]|$)"""
+    r"""(?<!<)<<(-?)[ \t]*(?:(['"])([A-Za-z_][A-Za-z0-9_]*)\2|(\\)?([A-Za-z_][A-Za-z0-9_]*))"""
+    r"(?=[ \t\n;&|<>()]|$)"
 )
 # Match `<<<` before `<<` so here-strings are distinguished from heredoc operators.
 HEREDOC_OP = re.compile(r"<<<|<<")
