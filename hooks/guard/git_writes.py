@@ -99,6 +99,7 @@ rule for these forms and the check answers both ways.
 import re
 import sys
 from collections.abc import Collection, Iterator
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, strongest
@@ -106,6 +107,7 @@ from .git_parse import (
     CONFIGURING,
     GLOBAL_VALUE,
     INHERITED_SELECTOR,
+    ParsedGit,
     git_invocations,
     has_git_selector,
     parse_global,
@@ -743,29 +745,47 @@ def command_index(words: list[str]) -> int:
     return -1 if found is None else found
 
 
+@dataclass(frozen=True, slots=True)
+class PartContext:
+    """Per-part working directory, first git-config assignment index, and command-word index."""
+
+    directory: str | None = None
+    configured: int | None = None
+    head: int | None = None
+
+
 def subcommand(
     words: list[str],
     index: int,
-    directory: str | None = None,
-    configured: int | None = None,
+    directory: str | PartContext | None = None,
     *,
     head: int | None = None,
+    parsed: ParsedGit | None = None,
 ) -> tuple[int, bool]:
     """(the index of the subcommand, whether the check cannot know it) of the `git` call at
     `index` of `words`. The subcommand follows the global options, as `git` reads them. It is
-    unknown when its word holds a character by which the shell expands it (EXPANSIONS), as
-    `pus{h,}` or `${x}push` do; when a `-c` or `--config-env` option defines an alias or adds a
-    config include; when a word before `index` assigns a variable of git configuration
-    (`configuring`, which `configured` gives when the caller has it); and, given `head`, the index
-    of the command word of `words`
-    (`command_index`), when the subcommand is a name that is no builtin and that the configuration of
-    the repository of the call, in `directory`, makes an alias that can run a write
-    (`alias_writes`). Where that repository cannot be known, as after `cd $X`, a name that git
-    can read as an alias (ALIAS_NAME) is unknown when the `git` is the command word of `words`; a
-    `git` among the arguments of another command, as in `grep -r git src`, is none. A loop over
-    the `git` calls of a long part finds `head` once, so that it reads the leading assignments of
+    unknown when global-option scanning stops early at a shell-substitution or separator boundary
+    (`parsed.subcommand is None` before the end of `words`); when its word holds a character by
+    which the shell expands it (EXPANSIONS), as `pus{h,}` or `${x}push` do; when a `-c` or
+    `--config-env` option defines an alias or adds a config include; when a word before `index`
+    assigns a variable of git configuration (`configuring`, which `PartContext.configured` gives
+    when the caller has it); and, given `head` (or `PartContext.head`), the index of the command
+    word of `words` (`command_index`), when the subcommand is a name that is no builtin and that
+    the configuration of the repository of the call, in `directory`, makes an alias that can run a
+    write (`alias_writes`). Where that repository cannot be known, as after `cd $X`, a name that
+    git can read as an alias (ALIAS_NAME) is unknown when the `git` is the command word of `words`;
+    a `git` among the arguments of another command, as in `grep -r git src`, is none. A loop over
+    the `git` calls of a long part passes a `PartContext` so it reads the leading assignments of
     the part once."""
-    parsed = parse_global(words, index + 1)
+    if isinstance(directory, PartContext):
+        work_dir = directory.directory
+        configured = directory.configured
+        part_head = directory.head if head is None else head
+    else:
+        work_dir = directory
+        configured = None
+        part_head = head
+    parsed = parse_global(words, index + 1) if parsed is None else parsed
     at = parsed.subcommand_index
     alias = any(
         option.name in CONFIGURING and ALIAS_CONFIG.match(option.value or "") is not None
@@ -773,16 +793,16 @@ def subcommand(
     )
     if at >= len(words):
         return at, alias
-    name = words[at]
-    if alias or not EXPANSIONS.isdisjoint(name):
+    if parsed.subcommand is None or alias or not EXPANSIONS.isdisjoint(words[at]):
         return at, True
     if (configuring(words[:index]) if configured is None else configured) < index:
         return at, True
-    if head is None or name in BUILTINS:
+    name = words[at]
+    if part_head is None or name in BUILTINS:
         return at, False
-    repository = repository_of(words[index:at], directory)
+    repository = repository_of(words[index:at], work_dir)
     if repository is None:
-        return at, head == index and ALIAS_NAME.fullmatch(name) is not None
+        return at, part_head == index and ALIAS_NAME.fullmatch(name) is not None
     return at, alias_writes(repository, name)
 
 
@@ -807,11 +827,10 @@ def writes(
     options = [index for index, word in enumerate(words) if word.startswith("-")]
     last_option = options[-1] if options else -1
     last_lease = next((index for index in reversed(options) if lease_option(words[index])), -1)
-    configured = -1 if configured_before else configuring(words)
-    head = command_index(words)
+    context = PartContext(directory, -1 if configured_before else configuring(words), command_index(words))
     found: list[tuple[str, int, int]] = []
-    for index, _ in git_invocations(words, boundaries=boundaries):
-        at, unknown = subcommand(words, index, directory, configured, head=head)
+    for index, parsed in git_invocations(words, boundaries=boundaries):
+        at, unknown = subcommand(words, index, context, parsed=parsed)
         name = words[at] if at < len(words) else None
         if unknown:
             found.append(("push" if last_lease > at else "cherry-pick", index, at + 1))
@@ -1022,7 +1041,13 @@ def decide(tokens: Tokens, cwd: str | None) -> Verdict:
     refusal = push_refusal(tokens, cwd)
     if refusal is not None:
         return refusal
-    sub_at, unknown = subcommand(words, index, cwd, head=command_index(words))
+    sub_at, unknown = subcommand(
+        words,
+        index,
+        cwd,
+        head=command_index(words),
+        parsed=parse_global(words, index + 1, boundaries=boundaries),
+    )
     if unknown or write == "am":
         return Verdict("ask", UNKNOWN if unknown else "`git am` always requires approval.")
     single = len(words) == len(tokens) and index == 0 and words[0] == "git"

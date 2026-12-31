@@ -33,8 +33,9 @@ def _parse_short_cluster(
     """Parse one short-option cluster (`-f`, `-fval`, `-f=val`, `-dR val`, `-wi60`).
 
     A bare trailing `=` after a flag (as in `gh api -i=`) is not treated as an attached
-    assignment (`at + 1 < end` and `argument[at] == "="`), so unknown-switch callers observe `=`
-    as an unread short letter and value-taking flags parse bare `-i=` as value `"="`.
+    assignment (`at + 1 < end` and `argument[at] == "="`), so unknown-switch callers observe
+    `ParsedFlag("unread", None, argument)` (for example `"-i="`) and value-taking flags parse
+    bare `-i=` as value `"="`.
     """
     items: list[ParsedFlag] = []
     end = len(argument)

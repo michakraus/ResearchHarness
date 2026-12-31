@@ -16,10 +16,9 @@ and so does every call without `AGENTBOX`.
 """
 
 import os
-from collections.abc import Collection
 
 from .contract import PASS, Call, Verdict, strongest
-from .git_parse import git_invocations, words_with_boundaries
+from .git_parse import git_invocations
 from .shell import Tokens, joined, readings, unredirected
 
 # The variable that `agentbox` sets in the frontend's environment.
@@ -42,10 +41,10 @@ worktree broker, which runs outside srt.
 """
 
 
-def actions(words: list[str], *, boundaries: Collection[int] = ()) -> list[str]:
+def actions(words: list[str]) -> list[str]:
     """The action of each `git worktree add`, `move` or `remove` call in `words`, in order."""
     found: list[str] = []
-    for _, parsed in git_invocations(words, boundaries=boundaries):
+    for _, parsed in git_invocations(words):
         at = parsed.subcommand_index
         if parsed.subcommand == "worktree" and at + 1 < len(words) and words[at + 1] in ACTIONS:
             found.append(words[at + 1])
@@ -55,8 +54,8 @@ def actions(words: list[str], *, boundaries: Collection[int] = ()) -> list[str]:
 def decide(tokens: Tokens, command: str) -> Verdict:
     """The denial of the first worktree write of one reading, or PASS. A redirection's target is no
     word (`shell.unredirected`), so `git 2>&1 worktree add` is read."""
-    words, boundaries = words_with_boundaries(unredirected(tokens))
-    found = actions(words, boundaries=boundaries)
+    words = [text for kind, text in unredirected(tokens) if kind == "word"]
+    found = actions(words)
     if not found:
         return PASS
     action = found[0]

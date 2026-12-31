@@ -55,9 +55,10 @@ nor the commits that a push carries.
 import re
 
 from .contract import PASS, Call, Verdict, strongest
-from .git_parse import CONFIGURING, git_invocations, parse_global
+from .git_parse import CONFIGURING, ParsedGit, git_invocations, parse_global
 from .git_writes import (
     EXPANSIONS,
+    PartContext,
     command_index,
     configuring,
     git,
@@ -134,22 +135,22 @@ def is_no_verify(word: str) -> bool:
     return word.startswith(SHORTEST) and NO_VERIFY.startswith(word)
 
 
-def hooks_path(words: list[str], index: int, at: int) -> bool:
+def hooks_path(words: list[str], index: int, at: int, *, parsed: ParsedGit | None = None) -> bool:
     """Whether a `-c` or `--config-env` among the global options `words[index + 1 : at]` of the
     `git` at `index` sets `core.hooksPath`."""
+    options = parse_global(words[index + 1 : at], 0).options if parsed is None else parsed.options
     return any(
-        option.name in CONFIGURING and HOOKS_PATH.match(option.value or "") is not None
-        for option in parse_global(words[:at], index + 1).options
+        option.name in CONFIGURING and HOOKS_PATH.match(option.value or "") is not None for option in options
     )
 
 
-def configures(words: list[str], index: int, at: int) -> bool:
+def configures(words: list[str], index: int, at: int, *, parsed: ParsedGit | None = None) -> bool:
     """Whether a `-c` or `--config-env` among the global options `words[index + 1 : at]` of the
     `git` at `index` sets a configuration value other than `core.hooksPath`: the `git` of the
     check does not read it."""
+    options = parse_global(words[index + 1 : at], 0).options if parsed is None else parsed.options
     return any(
-        option.name in CONFIGURING and HOOKS_PATH.match(option.value or "") is None
-        for option in parse_global(words[:at], index + 1).options
+        option.name in CONFIGURING and HOOKS_PATH.match(option.value or "") is None for option in options
     )
 
 
@@ -421,23 +422,33 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
             if placed_before
             else next((index for index, word in enumerate(words) if PLACING.match(word)), len(words))
         )
-        head = command_index(words)
-        for index, _ in git_invocations(words, boundaries=boundaries):
-            at, unknown = subcommand(words, index, directory, configured, head=head)
+        last_no_verify = next(
+            (index for index in range(len(words) - 1, -1, -1) if is_no_verify(words[index])),
+            -1,
+        )
+        context = PartContext(directory, configured, command_index(words))
+        for index, parsed in git_invocations(words, boundaries=boundaries):
+            at, unknown = subcommand(words, index, context, parsed=parsed)
             name = words[at] if at < len(words) else None
-            arguments = words[at + 1 :]
-            hooks = hooks_path(words, index, at)
+            hooks = hooks_path(words, index, at, parsed=parsed)
             if unknown:
-                flag = "-c core.hooksPath" if hooks else push_flag(arguments)
+                flag = (
+                    "-c core.hooksPath"
+                    if hooks
+                    else (push_flag(words[at + 1 :]) if last_no_verify > at else None)
+                )
                 if flag is not None:
                     verdicts.append(Verdict("deny", UNKNOWN.format(command=command, flag=flag)))
             elif name == "commit":
-                flag = "-c core.hooksPath" if hooks else commit_flag(arguments)
+                flag = "-c core.hooksPath" if hooks else commit_flag(words[at + 1 :])
                 if flag is not None:
                     verdicts.append(Verdict("deny", COMMIT.format(command=command, flag=flag)))
             elif name == "push":
-                flag = "-c core.hooksPath" if hooks else push_flag(arguments)
-                if flag is not None and configures(words, index, at):
+                arguments = words[at + 1 :]
+                flag = (
+                    "-c core.hooksPath" if hooks else (push_flag(arguments) if last_no_verify > at else None)
+                )
+                if flag is not None and configures(words, index, at, parsed=parsed):
                     why = "A `-c` or `--config-env` sets configuration that the check does not read."
                     verdicts.append(Verdict("deny", PUSH.format(command=command, flag=flag, why=why)))
                 elif flag is not None:

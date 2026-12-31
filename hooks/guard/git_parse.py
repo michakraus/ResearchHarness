@@ -4,7 +4,7 @@ import os
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
-from .shell import SEPARATORS, Tokens, program
+from .shell import REDIRECTION, SEPARATORS, Quoted, Tokens, program
 
 # `git` global options that consume the next word as their value.
 GLOBAL_VALUE = frozenset(
@@ -56,13 +56,31 @@ def has_git_selector(env: Mapping[str, str] | None = None) -> bool:
     return any(name in source for name in ENV_REPO_SELECTORS)
 
 
-def parse_global(words: Sequence[str], start: int = 1) -> ParsedGit:
-    """Walk global options of a `git` invocation from `start` up to its subcommand."""
+def _is_boundary(words: Sequence[str], at: int, boundaries: Collection[int]) -> bool:
+    """True when `words[at]` starts a shell-substitution or separator boundary."""
+    word = words[at]
+    return at in boundaries or (not isinstance(word, Quoted) and ("`" in word or word.endswith("$")))
+
+
+def parse_global(
+    words: Sequence[str],
+    start: int = 1,
+    *,
+    boundaries: Collection[int] = (),
+) -> ParsedGit:
+    """Walk global options of a `git` invocation from `start` up to its subcommand.
+
+    Scanning stops before any boundary word (an index in `boundaries`, or an unquoted word
+    containing `` ` `` or ending in `$`) before consuming either that word or a `GLOBAL_VALUE`
+    option's operand, returning `subcommand=None` with `subcommand_index` set to the stop index.
+    """
     options: list[GlobalOption] = []
     elsewhere = False
     directories: list[str] = []
     index = start
     while index < len(words):
+        if _is_boundary(words, index, boundaries):
+            return ParsedGit(tuple(options), index, None, elsewhere, tuple(directories))
         word = words[index]
         if not word.startswith("-"):
             return ParsedGit(tuple(options), index, word, elsewhere, tuple(directories))
@@ -70,6 +88,8 @@ def parse_global(words: Sequence[str], start: int = 1) -> ParsedGit:
         if name in ELSEWHERE:
             elsewhere = True
         if word in GLOBAL_VALUE:
+            if index + 1 < len(words) and _is_boundary(words, index + 1, boundaries):
+                return ParsedGit(tuple(options), index + 1, None, elsewhere, tuple(directories))
             value: str | None = words[index + 1] if index + 1 < len(words) else ""
             if word == "-C" and index + 1 < len(words):
                 directories.append(words[index + 1])
@@ -89,7 +109,9 @@ def words_with_boundaries(tokens: Tokens) -> tuple[list[str], frozenset[int]]:
     after_boundary = False
     for kind, token in tokens:
         if kind == "op":
-            if "(" in token or any(char in SEPARATORS for char in token):
+            if "(" in token or (
+                REDIRECTION.fullmatch(token) is None and any(char in SEPARATORS for char in token)
+            ):
                 after_boundary = True
             continue
         if after_boundary:
@@ -133,21 +155,15 @@ def git_invocations(
     """Yield `(index, parsed)` for each non-overlapping `git` word in `words`.
 
     A `git` word consumed inside an earlier `git` command's global options (such as
-    `git -C git ...`) is skipped (`index < covered`), except across a shell-substitution
-    boundary: a word containing `` ` ``, a word ending in `$`, or an index in `boundaries`
-    marking a word preceded by a subshell, process-substitution, or separator operator.
+    `git -C git ...`) is skipped (`index < covered`), while `parse_global` stops at any
+    shell-substitution or separator boundary: an unquoted word containing `` ` ``, an unquoted
+    word ending in `$`, or an index in `boundaries` marking a word preceded by a subshell,
+    process-substitution, or separator operator.
     """
     covered = -1
     for index, word in enumerate(words):
         if program(word) != "git" or index < covered:
             continue
-        parsed = parse_global(words, index + 1)
-        covered = next(
-            (
-                at
-                for at in range(index + 1, parsed.subcommand_index)
-                if at in boundaries or "`" in words[at] or words[at].endswith("$")
-            ),
-            parsed.subcommand_index,
-        )
+        parsed = parse_global(words, index + 1, boundaries=boundaries)
+        covered = parsed.subcommand_index
         yield index, parsed
