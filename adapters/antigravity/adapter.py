@@ -112,7 +112,8 @@ template's order:
                          `**/X` among them, has no form in Antigravity and is dropped
   WebFetch(domain:X)     read_url(X), execute_url(X) and download_url(X) for each allow host, and
                          only read_url(X) and download_url(X) for each fetch host of
-                         settings/network.toml and its overlay
+                         settings/network.toml and its overlay; a host with a denied descendant in
+                         portless `deny` gets only read_url(X)
   mcp__kaimon__<tool>    mcp(kaimon/<tool>), after the other rules of its list; in `deny`, after
                          the denies below
   sandbox.excludedCommands
