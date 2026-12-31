@@ -83,7 +83,7 @@ tagged with its rule, and exits 1 if there is any.
   `test-layout.jl --check`, `verify-workflows.jl`, the CI workflows and `harness ci-protection`
   judge both keys.
 - **A job of `test` and `test-other` runs only the groups that it names, so a device group
-  leaves the required macOS jobs.** The file then names the repository's device workflow,
+  leaves the macOS jobs, which are optional.** The file then names the repository's device workflow,
   `workflows = ["Metal.yml"]` (which runs on every pull request and every merge group, with no job
   gated on `if: github.event_name == 'pull_request'`), and `harness ci-protection` requires its
   jobs.

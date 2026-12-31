@@ -340,6 +340,12 @@ The force-push is denied, so a branch whose history the fix rewrites goes to a n
 **A round passes only when CI and CodeRabbit are read.** The rule holds for every part with a draft.
 After the push of the round, background the one waiter of the pull request, the `gh pr checks` call
 of step 7. In each round:
+- **The jobs that count.** Every CI job of the head counts, except a macOS or Windows job that is no
+  required check. Wait for no such job, before `gh pr ready` either, and fail no round for it; where
+  one has failed, note it in the round's record. A required macOS job, such as a job of `Metal.yml`,
+  counts. This call lists the required checks, also those that have not reported:
+  `gh api repos/<owner>/<repo>/rules/branches/<default branch> --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context'`.
+  *Every CI job* and *a failed CI job* in this skill mean the jobs that count.
 - **CI.** List the runs with `gh run list -R <owner>/<repo> --commit <head>`. Where no run started
   for the head, start each workflow that runs on a pull request:
   `gh workflow run <workflow> -R <owner>/<repo> --ref <branch>`. Read each job with
@@ -365,7 +371,7 @@ of step 7. In each round:
   never reviewed waits for one reset of the limit, 60 minutes at most. After that the finish goes on,
   and you tell the finish builder to write into the body that no CodeRabbit review took place.
 - **The end of the wait.** The round goes on without a review when 30 minutes have passed since the
-  last CI job of the head ended, or since the push where the repository runs no CI, or when
+  last CI job that counts ended, or since the push where the repository runs no CI, or when
   CodeRabbit answers with the limit. A limit notice counts only when its `updated_at` is later than
   your last request, or than the push where you sent none, because CodeRabbit edits one comment in
   place. Read it with
@@ -375,8 +381,9 @@ of step 7. In each round:
   round's record, and do not fail the round for it.
 - **The wake-up.** No notification arrives when one of these waits ends, so set one timer with the
   scheduler of your frontend, in Claude Code a one-shot `CronCreate`: at the end of the 10 minutes
-  for a run of the pull request, at the end of the wait after CI, at the N minutes of the limit, or
-  at the end of the longest wait before the finish. Set none while the critics or the suite still run
+  for a run of the pull request, 10 minutes after you read the jobs while one that counts is missing
+  or still runs, at the end of the wait after CI, at the N minutes of the limit, or at the end of the
+  longest wait before the finish. Set none while the critics or the suite still run
   past that time, because their return wakes you. In a frontend with no scheduler, each wait ends
   when the critics, the suite and CI have returned, with the same record or state. Never wait
   with a background `sleep`.
@@ -587,7 +594,11 @@ them; outside those, ask the user first and file nothing until approved):
 
 Then, before the merge, each CodeRabbit comment has an answer. After the push of each round, and
 after the builder reports `PR open`, background
-`gh pr checks <NN> -R <owner>/<repo> --watch --interval 60`, the one waiter of the pull request. A
+`gh pr checks <NN> -R <owner>/<repo> --required --watch --interval 60`, the one waiter of the pull
+request. It watches only the required checks that have reported, and returns while others are missing.
+When it returns, read the jobs, and set the timer of *The wake-up* where a job that counts is missing
+or still runs. Where the default branch requires no check, leave out `--required`; where a macOS or
+Windows job runs there too, set that timer in place of the waiter. A
 pull request that CodeRabbit has never reviewed has nothing to answer. Read the comments with GET
 calls, each as a Bash call of its own:
 

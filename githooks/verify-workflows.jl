@@ -27,9 +27,10 @@
 #      other repository. The content of dependents.toml is not checked here: `harness dependents`
 #      writes it from the census and reports a stale copy.
 #   2. CI.yml parses, declares `merge_group` under `on:`, and the names of its jobs `test`,
-#      `test-other` and `doctest` are exactly the strings that harness ci-protection requires,
-#      filled in from the values of each matrix row. A rename here silently invalidates branch
-#      protection in every repository, so it is asserted against a literal rather than derived.
+#      `test-other` and `doctest` are the canonical ones. harness ci-protection requires the
+#      checks of `test` and `doctest`, with the values of each matrix row filled in. A rename there
+#      silently invalidates branch protection in every repository, so the names are asserted
+#      against a literal rather than derived.
 #   3. No Register.yml, no register.yml, no Documentation.yml, no Documentation.yaml, no
 #      CompatHelper.yml, in the working tree and on the default branch. Register.yml is removed on
 #      purpose (dispatching it uses up a version number); the Documentation
@@ -47,7 +48,7 @@
 #      of CI.yml writes the matrix rows from the file: one test job per group, or with
 #      `split = false` one per matrix entry, and with `once` some groups on Ubuntu with `1` alone
 #      on a pull request, a merge group and a push to a branch. harness ci-protection requires the
-#      check of each row of a pull request or a merge group, so a group file that does not match
+#      check of each Ubuntu row of a pull request or a merge group, so a group file that does not match
 #      the suite splits it wrong. The list that this script prints for a repository follows `split`
 #      and `once`, and it prints none for a group file that this check refuses.
 #      Each extra workflow that the file names in `workflows`, such as Metal.yml, exists in
@@ -74,21 +75,18 @@ const PROFILE = TOML.parsefile(
 
 const QUIET = "--quiet" in ARGS
 
-# Job names. These are the required status checks, modulo the matrix expansion below. The test job
-# ends its name with ` - <group>` for a group of test/ci-groups.toml, and only for one.
+# Job names. The required status checks are these, modulo the matrix expansion below. The test jobs
+# end their name with ` - <group>` for a group of test/ci-groups.toml, and only for one.
 const TEST_JOB_NAME = "Julia \${{ matrix.version }} - \${{ matrix.os }} - \${{ matrix.arch }}\${{ matrix.group && format(' - {0}', matrix.group) || '' }}"
 const DOCTEST_JOB_NAME = "Doctests - \${{ matrix.os }}"
 
-# The Julia checks that CI.yml reports on every pull request and merge group: `test` on Ubuntu with
-# `min` and `1`, and `test-other` on macOS and Windows with `1`. `min` on macOS and Windows runs on
-# no pull request, merge group or push to a branch, so it is no required check. The same list as
+# The required Julia checks: `test` on Ubuntu with `min` and `1`, which CI.yml reports on every pull
+# request and merge group. `test-other`, on macOS and Windows, is optional. The same list as
 # REQUIRED_CHECKS of lib/harness/protection.py, which a case of `harness test` compares with what
 # this prints.
 const JULIA_CHECKS = [
     "Julia min - ubuntu-latest - default",
     "Julia 1 - ubuntu-latest - default",
-    "Julia 1 - macOS-latest - default",
-    "Julia 1 - windows-latest - default",
 ]
 
 "The Julia check of the one entry that runs the groups of `once` on a pull request, a merge group or a push to a branch."
@@ -98,10 +96,10 @@ const ONCE_CHECK = "Julia 1 - ubuntu-latest - default"
     required_checks(groups = nothing; split = true, once = String[])
 
 The required checks of a repository with the test groups `groups`, or with none for `nothing`:
-the contexts of the rows that CI.yml's `groups` job writes for a pull request or a merge group,
-and the doctest check. With `split`, each Julia check comes once per group that its entry runs,
-every group on `ONCE_CHECK` and the groups outside `once` elsewhere; with `split = false`, once
-with no group.
+the contexts of the Ubuntu rows that CI.yml's `groups` job writes for a pull request or a merge
+group, and the doctest check. With `split`, each Julia check comes once per group that its entry
+runs, every group on `ONCE_CHECK` and the groups outside `once` on `min`; with `split = false`,
+once with no group.
 """
 function required_checks(groups = nothing; split = true, once = String[])
     julia = if groups === nothing || !split

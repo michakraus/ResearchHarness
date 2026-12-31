@@ -262,10 +262,6 @@ GROUPED_CHECKS = [
     "Julia min - ubuntu-latest - default - long",
     "Julia 1 - ubuntu-latest - default - core",
     "Julia 1 - ubuntu-latest - default - long",
-    "Julia 1 - macOS-latest - default - core",
-    "Julia 1 - macOS-latest - default - long",
-    "Julia 1 - windows-latest - default - core",
-    "Julia 1 - windows-latest - default - long",
     "Doctests - ubuntu-latest",
 ]
 
@@ -277,10 +273,6 @@ ONCE_CHECKS = [
     "Julia 1 - ubuntu-latest - default - core",
     "Julia 1 - ubuntu-latest - default - slow",
     "Julia 1 - ubuntu-latest - default - long",
-    "Julia 1 - macOS-latest - default - core",
-    "Julia 1 - macOS-latest - default - slow",
-    "Julia 1 - windows-latest - default - core",
-    "Julia 1 - windows-latest - default - slow",
     "Doctests - ubuntu-latest",
 ]
 
@@ -750,6 +742,14 @@ GROUP_TERM = "${{ matrix.group && format(' - {0}', matrix.group) || '' }}"
 # The checks of CI.yml that no ruleset requires: the `groups` job and the `static` job.
 UNREQUIRED = ["Static checks", "Test groups"]
 
+# The checks of `test-other` on a pull request or a merge group, which no ruleset requires either.
+OPTIONAL = ["Julia 1 - macOS-latest - default", "Julia 1 - windows-latest - default"]
+
+
+def optional(*groups: str) -> list[str]:
+    """OPTIONAL once per group of `groups`."""
+    return [f"{c} - {g}" for c in OPTIONAL for g in groups]
+
 
 def expansion_budget_cases() -> tuple[int, int]:
     """Each job fits alone, but their combined work (including an overlay) exceeds the budget."""
@@ -778,10 +778,11 @@ def template_cases() -> tuple[int, int]:
     outputs of the `groups` job; and with the rows that the script of that job writes for one event
     filled in as the `include` of `test` and `test-other`, and the group term of a name read as the
     group's suffix, the contexts that the event reports. A pull request or a merge group reports
-    `Test groups`, `Static checks` and REQUIRED_CHECKS, or GROUPED_CHECKS with the groups `core`
-    and `long`, and for each group file the two and the list of `required_checks`; the weekly run
-    adds `min` on macOS and Windows. `workflow_checks` lists a job whose `if:` names a pull request
-    on every event, so `Static checks` is in the weekly list too. Neither of the two is required."""
+    `Test groups`, `Static checks`, the OPTIONAL checks of macOS and Windows and REQUIRED_CHECKS, or
+    GROUPED_CHECKS with the groups `core` and `long`, and for each group file the unrequired ones
+    and the list of `required_checks`; the weekly run adds `min` on macOS and Windows.
+    `workflow_checks` lists a job whose `if:` names a pull request on every event, so `Static
+    checks` is in the weekly list too."""
     ci = REPO / "githooks" / "workflows" / "CI.yml"
     text = ci.read_text()
     pr = ("pull_request", "refs/pull/1/merge")
@@ -819,44 +820,50 @@ def template_cases() -> tuple[int, int]:
         cases: list[tuple[str, str, list[str] | str]] = [
             ("CI.yml as it is is refused", text, "job test: the matrix is not a table of lists"),
             (
-                "CI.yml on a pull request reports UNREQUIRED and REQUIRED_CHECKS",
+                "CI.yml on a pull request reports UNREQUIRED, OPTIONAL and REQUIRED_CHECKS",
                 filled(scratch, None, pr)[0],
-                sorted([*REQUIRED_CHECKS, *UNREQUIRED]),
+                sorted([*REQUIRED_CHECKS, *OPTIONAL, *UNREQUIRED]),
             ),
             (
-                "CI.yml on a merge_group reports UNREQUIRED and REQUIRED_CHECKS",
+                "CI.yml on a merge_group reports UNREQUIRED, OPTIONAL and REQUIRED_CHECKS",
                 filled(scratch, None, merge)[0],
-                sorted([*REQUIRED_CHECKS, *UNREQUIRED]),
+                sorted([*REQUIRED_CHECKS, *OPTIONAL, *UNREQUIRED]),
             ),
             (
-                "CI.yml on a pull request with the groups core and long reports UNREQUIRED and "
-                "GROUPED_CHECKS",
+                "CI.yml on a pull request with the groups core and long reports UNREQUIRED, OPTIONAL "
+                "and GROUPED_CHECKS",
                 filled(scratch, two, pr)[0],
-                sorted([*GROUPED_CHECKS, *UNREQUIRED]),
+                sorted([*GROUPED_CHECKS, *optional("core", "long"), *UNREQUIRED]),
             ),
             (
-                "CI.yml on a merge_group with the groups core and long reports UNREQUIRED and GROUPED_CHECKS",
+                "CI.yml on a merge_group with the groups core and long reports UNREQUIRED, OPTIONAL "
+                "and GROUPED_CHECKS",
                 filled(scratch, two, merge)[0],
-                sorted([*GROUPED_CHECKS, *UNREQUIRED]),
+                sorted([*GROUPED_CHECKS, *optional("core", "long"), *UNREQUIRED]),
             ),
             (
                 "CI.yml on a weekly run adds min on macOS and Windows",
                 filled(scratch, None, weekly_run)[0],
-                sorted([*REQUIRED_CHECKS, *UNREQUIRED, *weekly]),
+                sorted([*REQUIRED_CHECKS, *OPTIONAL, *UNREQUIRED, *weekly]),
             ),
         ]
-        for label, groups_file in (
-            ('once = ["long"]', three + 'once = ["long"]\n'),
-            ("split = false", three + "split = false\n"),
-            ('split = false and once = ["slow", "long"]', three + 'split = false\nonce = ["slow", "long"]\n'),
+        for label, groups_file, others in (
+            ('once = ["long"]', three + 'once = ["long"]\n', optional("core", "slow")),
+            ("split = false", three + "split = false\n", OPTIONAL),
+            (
+                'split = false and once = ["slow", "long"]',
+                three + 'split = false\nonce = ["slow", "long"]\n',
+                OPTIONAL,
+            ),
         ):
             for event_label, event in (("pull request", pr), ("merge_group", merge)):
                 body, repo = filled(scratch, groups_file, event)
                 cases.append(
                     (
-                        f"CI.yml on a {event_label} with {label} reports UNREQUIRED and required_checks",
+                        f"CI.yml on a {event_label} with {label} reports UNREQUIRED, OPTIONAL and "
+                        "required_checks",
                         body,
-                        sorted([*required_checks(repo), *UNREQUIRED]),
+                        sorted([*required_checks(repo), *others, *UNREQUIRED]),
                     )
                 )
         path = scratch / "CI.yml"
