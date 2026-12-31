@@ -82,3 +82,6 @@ for full mechanisms and remedies.
 - [RF-77] `finally` `unlink` on directory raises and masks original exception from `try`
 - [RF-78] Recovery instructions for `git worktree repair` omit `prune`/`gc` destroying admin entry
 - [RF-79] Regex passed via `awk -v` unescapes `\(` in gawk; pass via `ENVIRON["re"]`
+- [RF-80] Identifier with underscores as bare text in a generated table turns italic in Julia's `Markdown`
+- [RF-81] Commit of a run is read after the run, not at its start
+- [RF-82] `awk '{…; exit}'` or `head` on a pipe under `pipefail` gives 141 if the writer still writes

@@ -121,3 +121,24 @@ apply inside the clause's range; `1e±8` applies when no range is stated (see `.
 - [NM-116] Uniform-mesh guard removal trips graded mesh
 - [NM-117] Reused lifted gradient amplifies `Float32` err
 - [NM-118] Step-length cache repeats on rescaled dir
+- [NM-119] Condition on a flow tested at initial data only
+- [NM-120] Caller's array checked by count, not shape
+- [NM-121] Test reads its scale or time from tested code
+- [NM-122] Grid-point tolerance used at quadrature nodes
+- [NM-123] Caller's function mutates vector it is given
+- [NM-124] Best fit from one start taken as the minimum
+- [NM-125] Path round-off grows with refinement
+- [NM-126] Refinement starts at its cap or stops on alias
+- [NM-127] Time-dependent code tested autonomous only
+- [NM-128] Highest mode taken as Nyquist on an odd grid
+- [NM-129] "Each law" loop skips the law with own method
+- [NM-130] Drift from data the scheme does not start at
+- [NM-131] Verdict rule tested on complete tables only
+- [NM-132] Per-time tolerance on steps of unequal length
+- [NM-133] Divide-and-conquer `svd` throws, finite input
+- [NM-134] Zero coefficient times overflowed square
+- [NM-135] Max over parts; bad value also trips mean
+- [NM-136] Warm-up at one size; size selects the method
+- [NM-137] Change since start read from restarted run
+- [NM-138] Rule tested directly, its caller untested
+- [NM-139] Two scales share one value in a fixture
