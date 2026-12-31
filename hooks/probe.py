@@ -9913,13 +9913,14 @@ def shell_quote_at_cache_cases(report: Callable[..., None]) -> None:
 
 
 def git_parse_option_cases(report: Callable[..., None]) -> None:
-    """Verify shared git global-option parsing handles `--config-env` and `--super-prefix`."""
+    """Verify shared git global-option parsing handles `--config-env`, `--super-prefix`, and `--attr-source`."""
     (
         agentbox_worktree,
         contract,
         git_archive_output,
         git_no_verify,
         git_parse,
+        git_push_delete,
         git_writes,
         no_blind_stage,
         rm_scope,
@@ -9930,12 +9931,13 @@ def git_parse_option_cases(report: Callable[..., None]) -> None:
         "git_archive_output",
         "git_no_verify",
         "git_parse",
+        "git_push_delete",
         "git_writes",
         "no_blind_stage",
         "rm_scope",
         "sandbox_semantics",
     )
-    expected_flags = {"--config-env", "--super-prefix"}
+    expected_flags = {"--config-env", "--super-prefix", "--attr-source"}
     report(
         ok=expected_flags <= git_parse.GLOBAL_VALUE
         and rm_scope.TAKES_VALUE is git_parse.GLOBAL_VALUE
@@ -9947,10 +9949,21 @@ def git_parse_option_cases(report: Callable[..., None]) -> None:
     for command, want in (
         ("git --config-env FOO=bar add -A", "deny"),
         ("git --super-prefix sub/ add -A", "deny"),
+        ("git --attr-source HEAD add -A", "deny"),
         ("git --config-env FOO=bar status", "pass"),
     ):
         got = no_blind_stage.check(contract.Call("shell", command, (), CWD, "main")).decision
         report(ok=got == want, line=f"exp {want} got {got}  [git_parse]  no_blind_stage {command!r}")
+    attr_nv = git_no_verify.check(
+        contract.Call("shell", "git --attr-source HEAD commit --no-verify -m x", (), CWD, "main")
+    ).decision
+    attr_del = git_push_delete.check(
+        contract.Call("shell", "git --attr-source HEAD push origin :b", (), CWD, "main")
+    ).decision
+    report(
+        ok=attr_nv == "deny" and attr_del == "ask",
+        line=f"exp deny/ask got {attr_nv}/{attr_del}  [git_parse]  --attr-source commit/push guards",
+    )
     for args, want in (
         (["--config-env", "FOO=bar", "commit"], "commit"),
         (["--super-prefix", "sub/", "init"], "init"),
@@ -10290,16 +10303,39 @@ def git_boundary_cases(report: Callable[..., None]) -> None:
     q_bt = [
         idx for idx, _ in git_parse.git_invocations(["git", "-C", shell.Quoted("`/usr/bin/git"), "status"])
     ]
+    q_bt_before = [
+        idx
+        for idx, _ in git_parse.git_invocations(
+            ["git", "-C", shell.Quoted("`/usr/bin/git", quote_at=12), "status"]
+        )
+    ]
+    q_bt_after = [
+        idx
+        for idx, _ in git_parse.git_invocations(
+            ["git", "-C", shell.Quoted("foo`/usr/bin/git", quote_at=3), "status"]
+        )
+    ]
     q_dollar = [
         idx
         for idx, _ in git_parse.git_invocations(
             ["git", "-C", shell.Quoted("x$"), "-C", "/usr/bin/git", "status"]
         )
     ]
+    nv_q_bt = git_no_verify.check(
+        contract.Call("shell", 'echo git -c alias.x=y -C `/usr/bin/gi"t" commit -n -m x`', (), CWD, "main")
+    ).decision
     report(
-        ok=bnd_hit == [0, 2] and bnd_miss == [0] and bt_hit == [0, 2] and q_bt == [0] and q_dollar == [0],
+        ok=bnd_hit == [0, 2]
+        and bnd_miss == [0]
+        and bt_hit == [0, 2]
+        and q_bt == [0]
+        and q_bt_before == [0, 2]
+        and q_bt_after == [0]
+        and q_dollar == [0]
+        and nv_q_bt == "deny",
         line=(
-            f"exp [0,2]/[0]/[0,2]/[0]/[0] got {bnd_hit}/{bnd_miss}/{bt_hit}/{q_bt}/{q_dollar}  "
+            f"exp [0,2]/[0]/[0,2]/[0]/[0,2]/[0]/[0]/deny got "
+            f"{bnd_hit}/{bnd_miss}/{bt_hit}/{q_bt}/{q_bt_before}/{q_bt_after}/{q_dollar}/{nv_q_bt}  "
             "[git-bnd  ]  git_invocations boundary stops and Quoted guard"
         ),
     )
@@ -10451,9 +10487,7 @@ def git_scaling_cases(report: Callable[..., None]) -> None:
         nv_p = git_no_verify.verdict_of(tuple(("word", w) for w in chain_push), CWD).decision
         nv_c = git_no_verify.verdict_of(tuple(("word", w) for w in chain_commit), CWD).decision
         nv_u = git_no_verify.verdict_of(tuple(("word", w) for w in chain_unk), CWD).decision
-        nv_cfg = git_no_verify.verdict_of(
-            shell.lex("git -c user.name=a push --no-verify", "bash"), CWD
-        ).decision
+        nv_cfg = git_no_verify.verdict_of(shell.lex("git -c user.name=a push --no-verify", "bash"), CWD)
         with mock.patch.object(
             git_no_verify, "push_verdict", side_effect=counted(lambda *_a: contract.PASS, pv_calls)
         ):
@@ -10469,6 +10503,9 @@ def git_scaling_cases(report: Callable[..., None]) -> None:
     nv_proc = git_no_verify.check(contract.Call("shell", nv_p_cmd, (), CWD, "main")).decision
     with mock.patch.object(git_writes, "alias_writes", return_value=False):
         my_v = git_writes.check(contract.Call("shell", my_cmd, (), CWD, "main")).decision
+    nv_cfg_ok = (
+        nv_cfg.decision == "deny" and "sets configuration that the check does not read" in nv_cfg.reason
+    )
     report(
         ok=len(parse_calls) == 0
         and len(pf_calls) == 0
@@ -10478,17 +10515,49 @@ def git_scaling_cases(report: Callable[..., None]) -> None:
         and nv_p == "deny"
         and nv_c == "pass"
         and nv_u == "deny"
-        and nv_cfg == "deny"
+        and nv_cfg_ok
         and nv_dedup == "pass"
         and bool(rel_writes)
         and nv_d == "deny"
         and nv_proc == "deny"
         and my_v == "pass",
         line=(
-            f"exp 0/0/0/0/2/deny/pass/deny/deny/pass/fc/deny/deny/pass got "
+            f"exp 0/0/0/0/2/deny/pass/deny/cfg/pass/fc/deny/deny/pass got "
             f"{len(parse_calls)}/{len(pf_calls)}/{len(cf_calls)}/{len(repo_calls)}/{len(pv_calls)}/"
-            f"{nv_p}/{nv_c}/{nv_u}/{nv_cfg}/{nv_dedup}/{len(rel_writes)}/{nv_d}/{nv_proc}/{my_v}  "
+            f"{nv_p}/{nv_c}/{nv_u}/{nv_cfg_ok}/{nv_dedup}/{len(rel_writes)}/{nv_d}/{nv_proc}/{my_v}  "
             "[git-dp   ]  O(N) DP call counts and scaling"
+        ),
+    )
+
+
+def git_no_verify_dp_edge_cases(report: Callable[..., None]) -> None:
+    """Verify `git_no_verify` tail-alias clamping and `OverBudget` repository fallback."""
+    contract, git_no_verify, git_writes = _import_guard("contract", "git_no_verify", "git_writes")
+    tail_alias = git_no_verify.verdict_of(
+        (("word", "git"), ("word", "-c"), ("word", "alias.p=push")), CWD
+    ).decision
+    rel_push = ["echo", *(["git", "-C", "x", "-C"] * 40), "git", "push", "--no-verify"]
+    rel_bounds = frozenset(range(3, len(rel_push) - 3, 4))
+    seen_repos: list[object] = []
+    rel_ctx = git_writes.PartContext(
+        CWD,
+        len(rel_push),
+        git_writes.command_index(rel_push),
+        git_writes.RepositoryResolver(rel_push, CWD),
+    )
+
+    def record_push(_cmd: str, _flag: str, _args: list[str], repo: object) -> Any:
+        seen_repos.append(repo)
+        return contract.PASS
+
+    with mock.patch.object(git_no_verify, "push_verdict", side_effect=record_push):
+        rel_nv = git_no_verify._part_verdict(" ".join(rel_push), rel_push, rel_ctx, rel_bounds, len(rel_push))
+    repos_valid = None in seen_repos and all(repo is None or isinstance(repo, str) for repo in seen_repos)
+    report(
+        ok=tail_alias == "pass" and rel_nv.decision == "pass" and repos_valid,
+        line=(
+            f"exp pass/pass/True got {tail_alias}/{rel_nv.decision}/{repos_valid}  "
+            "[git-dp   ]  git_no_verify tail alias and OverBudget repository fallback"
         ),
     )
 
@@ -10518,10 +10587,16 @@ def gh_flag_parser_cases(report: Callable[..., None]) -> None:
         ("gh run watch 123 -fi 60", "pass"),
         ("gh run watch 123 -fi60", "pass"),
         ("gh run watch 123 -fi 10", "deny"),
+        ("gh run watch 1 -i 030", "deny"),
+        ("gh run watch 1 -wi030", "deny"),
+        ("gh run watch 1 -wi30", "pass"),
+        ("gh run watch 1 --interval 060", "deny"),
         ("gh run watch 123 -- -i 60", "deny"),
         ("gh pr checks 7 --watch -wi 60", "pass"),
         ("gh pr checks 7 --watch -wi60", "pass"),
         ("gh pr checks 7 --watch -wi 10", "deny"),
+        ("gh pr checks 7 --watch -wi030", "deny"),
+        ("gh pr checks 7 --watch -wi30", "pass"),
         ("gh pr checks 7 --watch=false", "pass"),
         ("gh pr checks 7 --watch=0", "pass"),
         ("gh pr checks 7 --watch=f", "pass"),
@@ -10586,6 +10661,7 @@ def git_gh_parser_cases(report: Callable[..., None]) -> None:
     git_boundary_cases(report)
     git_linear_dp_cases(report)
     git_scaling_cases(report)
+    git_no_verify_dp_edge_cases(report)
     gh_flag_parser_cases(report)
 
 

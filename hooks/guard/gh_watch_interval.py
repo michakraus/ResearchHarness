@@ -12,8 +12,9 @@ last `-i` or `--interval` value before `--`, in each of the forms `-i 60`, `-i60
 `--interval 60`, `--interval=60` and clustered short flags such as `-wi 60` and `-wi60`:
 
   * **No interval**: deny. The reason names `--interval 60`.
-  * **An interval that is not a whole number of at least MIN_INTERVAL seconds**: deny.
-  * **An interval of at least MIN_INTERVAL seconds**: pass.
+  * **An interval that is not a decimal whole number without leading zeros of at least
+    MIN_INTERVAL seconds**: deny.
+  * **A decimal whole number without leading zeros of at least MIN_INTERVAL seconds**: pass.
 
 The last value counts, because `gh` takes the last one.
 """
@@ -58,8 +59,11 @@ def problem(arguments: list[str]) -> str | None:
     value = interval(arguments)
     if value is None:
         return "The watcher sets no `--interval`, so it polls at `gh`'s default of 3 or 10 seconds."
-    if not value.isdecimal() or int(value) < MIN_INTERVAL:
-        return f"The interval `{value}` is not a whole number of at least {MIN_INTERVAL} seconds."
+    if not value.isdecimal() or value.startswith("0") or int(value) < MIN_INTERVAL:
+        return (
+            f"The interval `{value}` is not a decimal whole number without leading zeros of at least "
+            f"{MIN_INTERVAL} seconds."
+        )
     return None
 
 
