@@ -625,3 +625,65 @@ Full mechanisms, remedies, and attributions for `numerical-method.md`. Search by
   points come again under other step lengths, and up to three were evaluated twice. Decide in the
   spec whether "no repeated evaluation" means per step length or per point, and probe a direction
   that is shortened after a non-finite value and then rejected (B round 1b, the optimiser package)
+- **[NM-119]** **a condition on a flow that is tested at the initial data only:** the solution can leave the
+  condition later. Test it along the run, or state the time up to which it holds (C1b, a package of
+  PDE integrators)
+- **[NM-120]** **an array of the caller that is checked by its count and not by its form:** another shape with
+  the same number of entries passes the check. Compare the size in each dimension (V1a, a kinetic
+  package)
+- **[NM-121]** **a test that reads a scale or a time back from the code under test:** a wrong value there moves
+  the expected result with it. Write the value into the test, or compute it from the inputs (O1a, a
+  package of nonlinear integrators)
+- **[NM-122]** **a tolerance rule for grid points that is applied to quadrature nodes:** the two sets have
+  different spacing and round-off. Derive the rule for the points that it is used on (N2a, a package
+  of PDE integrators)
+- **[NM-123]** **a vector that a caller's function gets at every step and can change:** the write reaches the
+  state of the method. Pass a copy or document the ownership, and test with a function that writes
+  into its argument (C1c, a package of PDE integrators)
+- **[NM-124]** **a best fit from one start that is taken as the smallest distance to a nonlinear set:** the
+  fit can stop in a local minimum, and a ratio to it is then too small. Use several starts, one of
+  them the state of the run, and call the result a bound (C1c, a package of PDE integrators)
+- **[NM-125]** **round-off of a path that grows with its refinement:** a finer path adds more terms, so the
+  error rises again below some step. Decide the floor in the spec, and test one refinement past it
+  (V1b, a kinetic package)
+- **[NM-126]** **a refinement loop whose start equals its cap, or which stops on two values that agree by
+  aliasing:** the first runs no refinement and reports success, the second stops at a wrong value.
+  Test a start at the cap, and an input that aliases on the first two levels (V1b, a kinetic package)
+- **[NM-127]** **time-dependent code that is tested on autonomous problems only:** a stage evaluated at the
+  wrong time changes nothing there. Include one problem whose right-hand side depends on time (O1b, a
+  package of nonlinear integrators)
+- **[NM-128]** **the highest mode of a grid treated as the Nyquist mode when the number of points is odd:** an
+  odd grid has no Nyquist mode. Test an odd and an even size (V1c, a kinetic package)
+- **[NM-129]** **a test that loops over "each law" and leaves out the one law with a method of its own:** the
+  special method is the one that most needs the test. Build the list from the code, or assert its
+  length (C1c-2, a package of PDE integrators)
+- **[NM-130]** **a drift measured from data that the scheme does not start from:** the error of the initial
+  projection is then counted as drift. Take the initial discrete state as the reference, and give
+  the projection error its own column (C1c-2, a package of PDE integrators)
+- **[NM-131]** **a verdict rule that is tested on complete tables only:** a missing, failed or unconverged
+  row takes another path through the rule. Test it with each kind of incomplete table (V3a, a kinetic
+  package)
+- **[NM-132]** **a tolerance per unit of time that is applied to steps of unequal length:** the last or a
+  shortened step gets another tolerance than was meant. Test a run whose final time is no multiple
+  of the step (V3a, a kinetic package)
+- **[NM-133]** **an `svd` with divide and conquer that throws on a finite matrix:** the default algorithm can
+  fail to converge where the one with QR iteration does not. Decide the fallback in the spec, or let
+  the error name the matrix (V3a, a kinetic package)
+- **[NM-134]** **a zero coefficient times an overflowed square:** `0 * Inf` is `NaN`, although the term is
+  absent. Skip a term whose coefficient is zero, or scale before the square, and test the zero
+  coefficient at the end of the range (O1c, a package of test problems)
+- **[NM-135]** **a test of a maximum over parts whose bad value also moves the mean:** a mutant that takes the
+  mean in place of the maximum still fails the limit and is not seen. Choose a bad part that leaves
+  the mean inside the limit (N2c, a package of PDE integrators)
+- **[NM-136]** **a warm-up run at one size where the size of the problem selects the compiled method:** the
+  number of colours of a sparse Jacobian sets ForwardDiff's chunk size, which is part of a type, so
+  a timed run at another size compiles. For one method of 17 cells this was 6.8 s. Warm up each
+  timed size, and record the compile time of each timed row (N2c, a package of PDE integrators)
+- **[NM-137]** **a change since the start that is measured by a run restarted at each output time:** each
+  restart resets the reference, so the change over the whole run is lost. Carry the initial value
+  through the restarts, and test a run with two output times (E1a, a kinetic package)
+- **[NM-138]** **a rule that is tested by direct calls, while the function that passes it its values has no
+  test:** swapped or wrong columns go unseen. Test the table function on a fixture whose answer is
+  known (E1a, a kinetic package)
+- **[NM-139]** **two error scales with the same value in a fixture:** a mutant that uses one for the other
+  survives. Give each scale of a fixture its own value (E1a, a kinetic package)
