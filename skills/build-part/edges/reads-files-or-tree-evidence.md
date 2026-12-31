@@ -279,3 +279,9 @@ Full mechanisms, remedies, and attributions for `reads-files-or-tree.md`. Search
   the script then exits with 141 on correct input. A file of many short lines, longer than the
   pipe's buffer, does it; a short file does not, so a test on a short file passes. Let the reader
   take the whole input, such as `awk '!n++'` (E1b, the spec's check script)
+- **[RF-83]** **a page that states the selection rule of a source table from the label of its rows:** a row
+  `smallest` reads as the smallest count of all paths, but a path that reaches the level at its last
+  size alone counts only where no other path reaches the level. The numbers are right and the
+  sentence is false, so a check of the page against the table passes. Read the rule in the script
+  that writes the table, and search the full table for a row that the stated rule would choose
+  instead (E1b round 1, a page that compares two packages)

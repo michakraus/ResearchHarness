@@ -85,3 +85,4 @@ for full mechanisms and remedies.
 - [RF-80] Identifier with underscores as bare text in a generated table turns italic in Julia's `Markdown`
 - [RF-81] Commit of a run is read after the run, not at its start
 - [RF-82] `awk '{…; exit}'` or `head` on a pipe under `pipefail` gives 141 if the writer still writes
+- [RF-83] Page states a source table's selection rule from its label, not from the script that wrote it

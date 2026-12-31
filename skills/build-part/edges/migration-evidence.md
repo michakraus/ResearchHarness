@@ -454,3 +454,9 @@ Full mechanisms, remedies, and attributions for `migration.md`. Search by ID (`[
 - **[MG-100]** **a phrase check of a rule text whose phrase leaves out the condition or the verb:** an exchange
   of two routes, or a reversed verb, keeps the phrase and passes. Take the phrase from the condition
   to the outcome (B round 1 and verify 3, *Find defects before the pull request opens*)
+- **[MG-101]** **a raised floor of a test dependency that needs a newer release of a direct dependency of the
+  package:** `test/Project.toml` requires a release of a problem package that needs version 0.21.11
+  of an equations package, while the root `Project.toml` still allows 0.21.9. The ordinary
+  suite resolves to the newest versions and passes; only the Downgrade job, which resolves both
+  projects to their floors together, fails. Read the `[compat]` of the new floor and compare each
+  shared dependency with the root's floor, before the push (O1d, a package of nonlinear integrators)
