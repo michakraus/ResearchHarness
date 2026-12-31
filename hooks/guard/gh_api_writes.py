@@ -130,7 +130,9 @@ REVIEW_WRITES = (
 # but PULL_TEXT (`edits_text`). The endpoint also closes, reopens and retargets a pull request.
 PULL = re.compile(rf"{REPO}/pulls/[0-9]+")
 PULL_TEXT = frozenset({"title", "body"})
-NAMES_GH = re.compile(r"\bgh\b")
+# A word that names `gh` (`plain_calls`), in any case: a file system that ignores case, as macOS's
+# does, runs gh for `GH`.
+NAMES_GH = re.compile(r"\bgh\b", re.IGNORECASE)
 
 # The Git Data writes that build a new branch, POST only, with the owner as group 1. An owner and a
 # repository are of the characters that GitHub allows in their names, so that no `%2F` or `..` in
