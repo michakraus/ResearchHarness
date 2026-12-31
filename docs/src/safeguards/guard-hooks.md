@@ -253,8 +253,14 @@ Two more writes pass in a repository of an own organisation, under the same cond
 `…/pulls/<n>/update-branch`, which merges the base branch into the pull request as
 `gh pr update-branch` does, and a POST of `…/actions/runs/<id>/force-cancel`, as
 `gh run cancel --force` does. `<n>` and `<id>` must be digits. A POST of `markdown` passes with no
-`--hostname`: GitHub returns the text as HTML and stores nothing. A merge, a PATCH of a pull
-request and the dismissal of a review still ask.
+`--hostname`: GitHub returns the text as HTML and stores nothing.
+
+A PATCH of `…/pulls/<n>` passes under the same conditions when `title` and `body` are its only
+fields, so an agent can edit a pull request where `gh pr edit` fails. The fields are those of the
+body flags, or of the JSON object in the file of `--input`, which the check reads as it reads a
+query file (below). A PATCH with another field, such as `state` or `base`, with a query string in
+the endpoint, or with both body flags and `--input` asks. A merge and the dismissal of a review
+still ask.
 
 The check reads a GraphQL query where `gh` reads it: the text of `-f query=…`, which `gh` sends as
 it is; the file of `-F query=@<path>`; and the string `query` of the JSON object in the file of
@@ -494,10 +500,12 @@ whenever `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the envi
 checking for a missing `cwd` on a relative merge, which denies). Otherwise, a `git merge` in a
 worktree or on a non-default branch of an own-organisation checkout with a readable
 `refs/remotes/origin/HEAD` passes: the merge is local, and `git reset --hard ORIG_HEAD` undoes it.
-Elsewhere, or with `--git-dir` or `--work-tree`, it gets `ask`, except `--abort` alone or a merge
+Elsewhere, or with `--git-dir` or `--work-tree`, it gets `ask`, except `--abort` alone, a merge
 whose every option before `--` is in `SAFE_MERGE_FLAGS` (`--ff-only`, `--no-edit`, `-q`,
 `--quiet`, `-v`, `--verbose`, `--stat`, `--no-stat`, `--summary`, `--progress`, `--no-progress`,
-`--log`, `--no-log`) and includes `--ff-only` or `--no-edit`. The git write check then
+`--log`, `--no-log`) and includes `--ff-only` or `--no-edit`, or a merge of `origin/main` or
+`origin/master` alone with `-m <message>` and no option outside `SAFE_MERGE_FLAGS`. For a merge, a
+checkout of an own GitLab group counts as one of an own organisation. The git write check then
 decides whether the repository lies in a worktree or an own organisation. A command that holds
 `rm` or `merge` and that it cannot read gets `ask`.
 
@@ -538,10 +546,12 @@ rules for these forms, and the check answers both ways.
   checkout whose `origin` is a GitHub repository of an own organisation. Otherwise ask.
 - `git [-C <dir>] merge`: allow when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
   inherited and the target repository lies in a worktree, or when its `origin` is a GitHub
-  repository of an own organisation and either its current branch is known and not a default
-  branch (`main`, `master` or the target of a readable `refs/remotes/origin/HEAD`; an unreadable
-  `origin/HEAD` asks), or the merge is `--abort` alone or uses only options in `SAFE_MERGE_FLAGS`
-  before `--` with at least one of `--ff-only` or `--no-edit`. Otherwise ask.
+  repository of an own organisation or a repository of an own GitLab group and either its current
+  branch is known and not a default branch (`main`, `master` or the target of a readable
+  `refs/remotes/origin/HEAD`; an unreadable `origin/HEAD` asks), or the merge is `--abort` alone,
+  uses only options in `SAFE_MERGE_FLAGS` before `--` with at least one of `--ff-only` or
+  `--no-edit`, or merges `origin/main` or `origin/master` alone with `-m <message>` and only such
+  options. Otherwise ask.
 - `git [-C <dir>] apply`: allow when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
   inherited, the target repository lies in a worktree or has an own-organisation `origin`, and no
   unsafe option appears anywhere in the arguments (including after `--`): `-3` (alone or in a
@@ -599,7 +609,9 @@ with any option counts as forced, because `git` reads `-ff` and a prefix of `--f
 plain `--force` push gets no decision from the check; the `deny` rules of the settings refuse it.
 The check reads the state with `git` in the resolved repository directory, with `core.fsmonitor`
 off. When `git` fails or cannot run, the call asks. The own organisations are the `org` list of the
-profile, as the `gh api` check reads it.
+profile, as the `gh api` check reads it. The own GitLab groups are its `gitlab_org` list, each as
+`<host>/<group>`, with their subgroups; only the merge reads it, so a cherry-pick, a patch and a
+lease push in a GitLab checkout ask.
 
 A quote in a heredoc body can hide the lines after the heredoc from the shell's reading of the
 command, as the `'` of `it's` hides the push in `cat <<EOF`, a body `it's`, `EOF`, a push line

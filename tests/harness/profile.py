@@ -1344,6 +1344,7 @@ def _schema_defaults_cases(
         "lean_project": "",
         "cuda_memory_limit": "0",
         "setup": Setup(),
+        "gitlab_org": (),
         "docs_exceptions": (),
         "docs_additions": (),
         "protected_dir": (),
@@ -1476,6 +1477,26 @@ def schema_cases() -> tuple[int, int]:
             check(
                 isinstance(got, Profile) and got.org == (entry,),
                 f"the `org` entry {entry!r} loads -> {getattr(got, 'org', got)}",
+            )
+        # A `gitlab_org` entry that is no `<host>/<group>` is refused, naming the entry.
+        for entry in (
+            "group",
+            "https://git.example.org/a",
+            "git.example.org/",
+            "git.example.org/a/",
+            "g.e/../a",
+            "",
+        ):
+            got = loaded(profile_text(gitlab_org=json.dumps([entry])))
+            check(
+                refused(got, "profile.toml", "gitlab_org", "<host>/<group>") and repr(entry) in str(got),
+                f"the `gitlab_org` entry {entry!r} is refused, naming it -> {got}",
+            )
+        for entry in ("git.example.org/a", "Git.example.org/a_b/c.d"):
+            got = loaded(profile_text(gitlab_org=json.dumps([entry])))
+            check(
+                isinstance(got, Profile) and got.gitlab_org == (entry,) and get(got, "gitlab_org") == entry,
+                f"the `gitlab_org` entry {entry!r} loads -> {getattr(got, 'gitlab_org', got)}",
             )
         # A `claude_remote` that is no https:// or git@ URL is refused, naming it.
         for url in ("http://example.invalid/c.git", "/srv/claude.git", "file:///srv/c.git", "", "https:/x"):
