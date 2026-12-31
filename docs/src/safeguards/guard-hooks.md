@@ -255,6 +255,24 @@ Two more writes pass in a repository of an own organisation, under the same cond
 `gh run cancel --force` does. `<n>` and `<id>` must be digits. A POST of `markdown` passes with no
 `--hostname`: GitHub returns the text as HTML and stores nothing.
 
+A call that would pass asks when an unquoted expansion can add a flag that the check does not see,
+as `{-X,DELETE}` adds a method. In a review, a comment or another write of the two paragraphs above,
+except the Markdown POST, that is any unquoted `$`, backtick, `{`, `*`, `?` or `[`, also in the value of
+a flag: the shell can split `-f body=$B` into more words. Quote the value, as in `-f body="$B"`, or
+write the body to a file and pass `-F body=@<path>`. A body in quotes can hold any of these characters.
+In any other `gh api` or `glab api` call, only a word that starts with an unquoted brace list asks. A
+variable in a read passes, as in `gh api repos/$r/pulls`, although `$r` could hold a flag, because such reads are
+common. The check reads each word up to its first quote or escape, so it does not see an expansion
+after a quote in the same word, as in `""{-X,DELETE}`. It also does not see a flag after an unquoted
+`$(…)` in a read, as in `gh api repos/$(cat r)/pulls -X DELETE`, or the words that `xargs` adds.
+
+The check also reads a call that `find` runs with `-exec`, `-execdir`, `-ok` or `-okdir`, and one that
+`parallel` runs, also when the command of `parallel` is one quoted word. It puts each input after `:::`
+where `parallel` puts it: in place of `{}`, after a command with no `{}`, or as the command itself. It does
+not read the inputs of a file (`::::`) or of standard input. Such a call asks when it needs a query
+file or an `--input` file that the check would have to read. The check does not see a call behind
+another program that runs a command, such as `fd -x` or `watch`.
+
 A PATCH of `…/pulls/<n>` passes under the same conditions when `title` and `body` are its only
 fields, so an agent can edit a pull request where `gh pr edit` fails. The fields are those of the
 body flags, or of the JSON object in the file of `--input`, which the check reads as it reads a

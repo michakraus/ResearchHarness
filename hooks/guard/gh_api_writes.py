@@ -6,6 +6,15 @@ The check finds each `gh api` and `glab api` call as a simple command of its own
 method the way `gh` does: `-X`/`--method` when given, else POST when a body flag is present, else
 GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXPUT` are `-i -X PUT`
 (`gh_flags.parse_flags`); one with a letter that the check does not know asks, unless the call is a DELETE.
+It also finds a call that `find` runs with `-exec`, `-execdir`, `-ok` or `-okdir`, or that `parallel`
+runs (`run_by`). Such a call reads no file, so a query file or an `--input` that it needs asks.
+
+An unquoted expansion can add a flag that the check does not see, such as the method of
+`{-X,DELETE}` (`expands`). So a call that would pass asks when it is a review or comment write of
+the list below and one of its words holds an unquoted `$`, backtick, `{`, `*`, `?` or `[`, or when it
+is any other call and one of its words starts with an unquoted brace list. In a read, a `$X` passes: reads
+with a variable in the endpoint are common. The check reads each word up to its first quote or
+escape, so an expansion after a quote in the same word passes.
 
   * **GET, HEAD, `search/…`**: pass. The search API has no write.
   * **DELETE, from `gh api` or `glab api`**: deny.
@@ -64,6 +73,7 @@ also catches a review post. The decision needs the method and the endpoint toget
 import functools
 import os
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -76,7 +86,20 @@ from .jsonio import JsonValue, loads
 from .no_shell_file_write import split
 from .paths import contents, regular_text
 from .sandbox_lift import PLAIN
-from .shell import Tokens, commands, env_short_option, joined, parts, program, readings, unredirected
+from .shell import (
+    Quoted,
+    Tokens,
+    Wrapper,
+    after_wrapper,
+    command_word,
+    commands,
+    env_short_option,
+    joined,
+    parts,
+    program,
+    readings,
+    unredirected,
+)
 
 # Flags of `gh api` that consume the token after them.
 TAKES_VALUE = frozenset(
@@ -165,7 +188,37 @@ LEXEME_START = re.compile(r'["#]')
 LINE_END = re.compile(r"[\r\n]")
 NAME = re.compile(r"[_A-Za-z][_0-9A-Za-z]*")
 
+# What the shell can expand to more words in the unquoted text of a word (`expands`): a parameter, a
+# command substitution, a brace list and a glob.
+EXPANSION = re.compile(r"[$`{*?\[]")
+# A brace list that starts a word, as `{-X,DELETE}`, which can give a flag; `{owner}` and the `{}` of
+# `xargs -I{}` are none.
+BRACES = re.compile(r"^\{[^}]*(?:,|\.\.)")
+
 TOOLS = ("gh", "glab")
+# The options of `find` that run the words after them as a command.
+FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+# The options of `parallel` that take the next word as their value.
+PARALLEL = Wrapper(
+    frozenset(
+        {"-a", "-C", "-d", "-E", "-I", "-j", "-L", "-N", "-n", "-P", "-S", "-s"}
+        | {"--arg-file", "--arg-sep", "--arg-file-sep", "--basefile", "--bf", "--block", "--block-size"}
+        | {"--colsep", "--compress-program", "--delay", "--delimiter", "--env", "--filter", "--halt"}
+        | {"--halt-on-error", "--header", "--id", "--jobs", "--joblog", "--limit", "--load", "--max-args"}
+        | {"--max-chars", "--max-procs", "--max-replace-args", "--memfree", "--memsuspend", "--nice"}
+        | {"--procs", "--profile", "--recend", "--recstart", "--results", "--retries", "--return", "--rpl"}
+        | {"--semaphore-name", "--semaphore-timeout", "--sshdelay", "--sshlogin", "--sshloginfile"}
+        | {"--tagstring", "--tempdir", "--timeout", "--tmpdir", "--tmpl", "--transferfile", "--trc", "--trim"}
+        | {"--wd", "--workdir"}
+    )
+)
+# The words of `parallel` that start a source of inputs: a list on the command line, or files.
+LISTED = frozenset({":::", ":::+"})
+INPUTS = LISTED | {"::::", "::::+"}
+# A replacement string of `parallel`, as `{}`, `{.}`, `{/}`, `{1}` or `{#}`; the `{owner}` of `gh` is none.
+PLACE = re.compile(r"\{(?:-?[0-9]+)?(?:/\.|//|/|\.|#|%)?\}")
+# The character that stands for a backtick while `commands` reads a call whole (`quoted_commands`).
+TICK = "\ue000"
 # Cobra finds the subcommand using the root's flags, before it parses the API flags.
 SHORT_FLAG_LENGTH = len("-X")
 ROOT_SWITCHES = {
@@ -191,6 +244,12 @@ FOREIGN_MESSAGE = (
     "gh api {method} {endpoint} is a write that passes only in a repository of an own organisation, "
     "and the check reads no such repository in it: an owner outside the `org` list of the profile, an "
     "owner or a repository that is no plain name, such as a {{owner}} placeholder, or a --hostname."
+)
+
+EXPANSION_MESSAGE = (
+    "{tool} api {endpoint} holds an unquoted expansion, such as $X, $(…), a glob or {{-X,DELETE}}, which "
+    'can add a flag that the check does not see: quote it, as in -f body="$B", or pass a body as '
+    "-F body=@<file>."
 )
 
 UNREAD_MESSAGE = (
@@ -280,6 +339,13 @@ def own_git_write(method: str, endpoint: str, *, hosted: bool) -> bool:
         and not hosted
         and found is not None
         and found.group(1).lower() in own_organisations()
+    )
+
+
+def reviews(call: Request) -> bool:
+    """Whether the call is a write of REVIEW_WRITES, in any repository."""
+    return any(
+        call.method in methods and pattern.fullmatch(call.endpoint) for methods, pattern in REVIEW_WRITES
     )
 
 
@@ -464,9 +530,7 @@ def decide(
     renders = call.method == "POST" and call.endpoint == "markdown" and not call.hosted
     if renders or call.method in ("GET", "HEAD") or call.endpoint.startswith("search/"):
         return None
-    if (plain and edits_text(call, cwd, others)) or any(
-        call.method in methods and pattern.fullmatch(call.endpoint) for methods, pattern in REVIEW_WRITES
-    ):
+    if (plain and edits_text(call, cwd, others)) or reviews(call):
         return None if own_review_write(call.endpoint, hosted=call.hosted) else "foreign"
     return "ask"
 
@@ -502,11 +566,162 @@ def plain_calls(command: str) -> frozenset[tuple[str, ...]]:
     return frozenset(found)
 
 
+def quoted_commands(tokens: Tokens) -> list[list[str]]:
+    """The `commands` of `tokens`, each with its words after a backtick and with the quotes that
+    `expands` reads: `commands` ends a command at the first backtick of a word, also a quoted one, as
+    in the body 'a `b` c', and gives the text before it as a plain `str`. The text between two
+    backticks stays a command of its own. The cut command stays as well, with its quotes, when a
+    backtick is unquoted or has no partner in its word: the words after it can be those of the
+    substitution, as the `-X GET` of ``-f a=`b -X GET` ``."""
+    found = commands(tokens)
+    if not any("`" in word for _, word in tokens):
+        return found
+    for held in commands(tuple((kind, swapped(word, "`", TICK)) for kind, word in tokens)):
+        words = [swapped(word, TICK, "`") for word in held]
+        at = next((at for at, word in enumerate(words) if "`" in word), 0)
+        text = words[at].split("`", 1)[0]
+        cut = [*words[:at], text] if text else words[:at]
+        if at == 0 or cut not in found:
+            continue
+        ticked = [word for word in words if "`" in word]
+        whole = all(
+            isinstance(word, Quoted) and word.index("`") >= word.quote_at and word.count("`") % 2 == 0
+            for word in ticked
+        )
+        if text and isinstance(words[at], Quoted):
+            cut[-1] = Quoted(text, cast("Quoted", words[at]).quote_at)
+        place = found.index(cut)
+        found[place : place + 1] = [words] if whole else [cut, words]
+    return found
+
+
+def swapped(word: str, old: str, new: str) -> str:
+    """`word` with the character `new` for each `old`, and with the quotes of a `Quoted` word."""
+    if old not in word:
+        return word
+    text = word.replace(old, new)
+    return Quoted(text, word.quote_at) if isinstance(word, Quoted) else text
+
+
+def expands(arguments: list[str], pattern: re.Pattern[str]) -> bool:
+    """Whether `pattern` matches in the text before the first quote or escape of one of the words, or
+    in a whole word with none. A `$` right before a quote is no expansion: it opens `$'…'`. It does not
+    see an expansion after a quote in the same word."""
+    return any(
+        pattern.search(word[: word.quote_at].removesuffix("$") if isinstance(word, Quoted) else word)
+        for word in arguments
+    )
+
+
+def run_by(words: list[str]) -> list[list[str]]:
+    """The commands that the simple command `words` runs, from the command word of each on, when it is
+    a `find` or a `parallel` (`jobs`): the words after each option of FIND_RUNS up to its `;`, or, for
+    `-exec` and `-execdir`, up to a `+` right after `{}`; any other `+` is an argument."""
+    lead = program(words[0])
+    if lead == "find":
+        found: list[list[str]] = []
+        at = 1
+        while at < len(words):
+            if words[at] not in FIND_RUNS:
+                at += 1
+                continue
+            gathers = words[at] in ("-exec", "-execdir")
+            end = next(
+                (
+                    stop
+                    for stop in range(at + 1, len(words))
+                    if words[stop] == ";" or (gathers and words[stop - 1 : stop + 1] == ["{}", "+"])
+                ),
+                len(words),
+            )
+            inner = words[at + 1 : end]
+            start = command_word(inner)
+            if start is not None:
+                found.append(inner[start:])
+            at = end
+        return found
+    return jobs(words) if lead == "parallel" else []
+
+
+def jobs(words: list[str]) -> list[list[str]]:
+    """The commands that the `parallel` command `words` runs, each as its words are and as the shell
+    that `parallel` starts reads them, since its command can be one quoted word. The words before the
+    first of INPUTS are the options and the template. Each input after `:::` takes the place of the
+    replacement strings of the template (PLACE), or follows a template with none, or is the command
+    when there is no template. With more than one source, the inputs follow the template together,
+    and a replacement string stays. The inputs of a file (`::::`) are not read."""
+    split_at = next((at for at, word in enumerate(words) if word in INPUTS), len(words))
+    start = after_wrapper(words, 0, PARALLEL) or split_at
+    template = words[start:split_at]
+    sources = [word for word in words[split_at:] if word in INPUTS]
+    given = [word for word in words[split_at:] if word not in INPUTS] if set(sources) <= LISTED else []
+    placed = any(PLACE.search(word) for word in template)
+    lines: list[tuple[list[str], str]] = []
+    if not template:
+        texts = given if len(sources) == 1 else [" ".join(given)]
+        lines = [([], text) for text in dict.fromkeys(texts)]
+    elif placed and len(sources) == 1:
+        for value in dict.fromkeys(given):
+            # A template that is only `{}` runs the input itself.
+            quote = value if template == ["{}"] else shlex.quote(value)
+            line = PLACE.sub(lambda _, quote=quote: quote, " ".join(template))
+            lines.append(([PLACE.sub(lambda _, value=value: value, word) for word in template], line))
+    elif given and not placed:
+        added = [[value] for value in dict.fromkeys(given)] if len(sources) == 1 else [given]
+        lines = [([*template, *more], " ".join([*template, *map(shlex.quote, more)])) for more in added]
+    if not lines:
+        lines = [(template, " ".join(template))]
+    found: list[list[str]] = []
+    for plain_words, line in lines:
+        if (at := command_word(plain_words)) is not None:
+            found.append(plain_words[at:])
+        read = readings(line, nested=True) or []
+        found.extend(command for tokens in read for command in quoted_commands(tokens))
+    return found
+
+
+def verdict_on(
+    words: list[str], cwd: str | None, others: tuple[str, ...] | None, plain: frozenset[tuple[str, ...]]
+) -> Verdict:
+    """The verdict on one simple command, PASS when it is no `gh api` or `glab api` call; `others` as
+    in `file_text`."""
+    tool = program(words[0])
+    if tool not in TOOLS or (arguments := api_arguments(words, tool)) is None:
+        return PASS
+    api = request(arguments)
+    found = decide(api, cwd, others, tool=tool, plain=tuple(words) in plain)
+    if found == "ask" and own_git_write(api.method, api.endpoint, hosted=api.hosted):
+        found = None
+    if found is None and expands(arguments, EXPANSION if reviews(api) else BRACES):
+        found = "expands"
+    if found == "deny":
+        verdict = Verdict("deny", DELETE_MESSAGE.format(tool=tool, endpoint=api.endpoint))
+    elif found == "unread":
+        verdict = Verdict("ask", UNREAD_MESSAGE.format(tool=tool, flags=api.unread))
+    elif found == "ask" and api.endpoint == "graphql":
+        verdict = Verdict("ask", GRAPHQL_MESSAGE)
+    elif found == "foreign":
+        verdict = Verdict("ask", FOREIGN_MESSAGE.format(method=api.method, endpoint=api.endpoint))
+    elif found == "expands":
+        verdict = Verdict("ask", EXPANSION_MESSAGE.format(tool=tool, endpoint=api.endpoint))
+    elif found == "ask":
+        verdict = Verdict(
+            "ask",
+            f"gh api {api.method} {api.endpoint} writes outside the review and comment endpoints and "
+            "the few other writes that pass, such as the update of a pull request's branch, or an edit "
+            "of only its title and body in a plain `gh` command.",
+        )
+    else:
+        verdict = PASS
+    return verdict
+
+
 def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]]) -> Verdict:
-    """The strongest verdict across the `gh api` and `glab api` parts of `tokens`, a reading of a
+    """The strongest verdict across the `gh api` and `glab api` calls of `tokens`, a reading of a
     command whose plain calls are `plain` (`plain_calls`); a relative path resolves against `cwd`
-    unless a part moves the working directory."""
-    found_parts = commands(tokens)
+    unless a part moves the working directory. A call that `find` or `parallel` runs (`run_by`) reads
+    no file: `-execdir` moves it, and another `-exec` can write the file."""
+    found_parts = quoted_commands(tokens)
     if any(program(words[0]) in MOVES for words in found_parts):
         cwd = None
     redirects_to_file = any(kind == "op" and ">" in word for kind, word in tokens) and any(
@@ -514,36 +729,15 @@ def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]
     )
     best = PASS
     for index, words in enumerate(found_parts):
-        tool = program(words[0])
-        if tool not in TOOLS or (arguments := api_arguments(words, tool)) is None:
-            continue
-        api = request(arguments)
-        others = (
-            None
-            if redirects_to_file
-            else tuple(word for at, part in enumerate(found_parts) if at != index for word in part)
-        )
-        found = decide(api, cwd, others, tool=tool, plain=tuple(words) in plain)
-        if found == "ask" and own_git_write(api.method, api.endpoint, hosted=api.hosted):
-            found = None
-        if found == "deny":
-            verdict = Verdict("deny", DELETE_MESSAGE.format(tool=tool, endpoint=api.endpoint))
-        elif found == "unread":
-            verdict = Verdict("ask", UNREAD_MESSAGE.format(tool=tool, flags=api.unread))
-        elif found == "ask" and api.endpoint == "graphql":
-            verdict = Verdict("ask", GRAPHQL_MESSAGE)
-        elif found == "foreign":
-            verdict = Verdict("ask", FOREIGN_MESSAGE.format(method=api.method, endpoint=api.endpoint))
-        elif found == "ask":
-            verdict = Verdict(
-                "ask",
-                f"gh api {api.method} {api.endpoint} writes outside the review and comment endpoints and "
-                "the few other writes that pass, such as the update of a pull request's branch, or an edit "
-                "of only its title and body in a plain `gh` command.",
+        if program(words[0]) in TOOLS:
+            others = (
+                None
+                if redirects_to_file
+                else tuple(word for at, part in enumerate(found_parts) if at != index for word in part)
             )
+            best = strongest((best, verdict_on(words, cwd, others, plain)))
         else:
-            verdict = PASS
-        best = strongest((best, verdict))
+            best = strongest((best, *(verdict_on(inner, None, None, plain) for inner in run_by(words))))
         if best.decision == "deny":
             return best
     return best
