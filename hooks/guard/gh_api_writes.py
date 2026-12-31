@@ -6,6 +6,15 @@ The check finds each `gh api` and `glab api` call as a simple command of its own
 method the way `gh` does: `-X`/`--method` when given, else POST when a body flag is present, else
 GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXPUT` are `-i -X PUT`
 (`gh_flags.parse_flags`); one with a letter that the check does not know asks, unless the call is a DELETE.
+It also finds a call that `find` runs with `-exec`, `-execdir`, `-ok` or `-okdir`, or that `parallel`
+runs (`run_by`). Such a call reads no file, so a query file or an `--input` that it needs asks.
+
+An unquoted expansion can add a flag that the check does not see, such as the method of
+`{-X,DELETE}` (`expands`). So a call that would pass asks when it is a review or comment write of
+the list below and one of its words holds an unquoted `$`, backtick, `{`, `*`, `?` or `[`, or when it
+is any other call and one of its words starts with an unquoted brace list. In a read, a `$X` passes: reads
+with a variable in the endpoint are common. The check reads each word up to its first quote or
+escape, so an expansion after a quote in the same word passes.
 
   * **GET, HEAD, `search/…`**: pass. The search API has no write.
   * **DELETE, from `gh api` or `glab api`**: deny.
@@ -76,7 +85,18 @@ from .jsonio import JsonValue, loads
 from .no_shell_file_write import split
 from .paths import contents, regular_text
 from .sandbox_lift import PLAIN
-from .shell import Tokens, commands, env_short_option, joined, parts, program, readings, unredirected
+from .shell import (
+    Quoted,
+    Tokens,
+    command_word,
+    commands,
+    env_short_option,
+    joined,
+    parts,
+    program,
+    readings,
+    unredirected,
+)
 
 # Flags of `gh api` that consume the token after them.
 TAKES_VALUE = frozenset(
@@ -165,7 +185,16 @@ LEXEME_START = re.compile(r'["#]')
 LINE_END = re.compile(r"[\r\n]")
 NAME = re.compile(r"[_A-Za-z][_0-9A-Za-z]*")
 
+# What the shell can expand to more words in the unquoted text of a word (`expands`): a parameter, a
+# command substitution, a brace list and a glob.
+EXPANSION = re.compile(r"[$`{*?\[]")
+# A brace list that starts a word, as `{-X,DELETE}`, which can give a flag; `{owner}` and the `{}` of
+# `xargs -I{}` are none.
+BRACES = re.compile(r"^\{[^}]*(?:,|\.\.)")
+
 TOOLS = ("gh", "glab")
+# The options of `find` that run the words after them as a command.
+FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 # Cobra finds the subcommand using the root's flags, before it parses the API flags.
 SHORT_FLAG_LENGTH = len("-X")
 ROOT_SWITCHES = {
@@ -191,6 +220,12 @@ FOREIGN_MESSAGE = (
     "gh api {method} {endpoint} is a write that passes only in a repository of an own organisation, "
     "and the check reads no such repository in it: an owner outside the `org` list of the profile, an "
     "owner or a repository that is no plain name, such as a {{owner}} placeholder, or a --hostname."
+)
+
+EXPANSION_MESSAGE = (
+    "{tool} api {endpoint} holds an unquoted expansion, such as $X, $(…), a glob or {{-X,DELETE}}, which "
+    'can add a flag that the check does not see: quote it, as in -f body="$B", or pass a body as '
+    "-F body=@<file>."
 )
 
 UNREAD_MESSAGE = (
@@ -280,6 +315,13 @@ def own_git_write(method: str, endpoint: str, *, hosted: bool) -> bool:
         and not hosted
         and found is not None
         and found.group(1).lower() in own_organisations()
+    )
+
+
+def reviews(call: Request) -> bool:
+    """Whether the call is a write of REVIEW_WRITES, in any repository."""
+    return any(
+        call.method in methods and pattern.fullmatch(call.endpoint) for methods, pattern in REVIEW_WRITES
     )
 
 
@@ -464,9 +506,7 @@ def decide(
     renders = call.method == "POST" and call.endpoint == "markdown" and not call.hosted
     if renders or call.method in ("GET", "HEAD") or call.endpoint.startswith("search/"):
         return None
-    if (plain and edits_text(call, cwd, others)) or any(
-        call.method in methods and pattern.fullmatch(call.endpoint) for methods, pattern in REVIEW_WRITES
-    ):
+    if (plain and edits_text(call, cwd, others)) or reviews(call):
         return None if own_review_write(call.endpoint, hosted=call.hosted) else "foreign"
     return "ask"
 
@@ -502,48 +542,113 @@ def plain_calls(command: str) -> frozenset[tuple[str, ...]]:
     return frozenset(found)
 
 
+def expands(arguments: list[str], pattern: re.Pattern[str]) -> bool:
+    """Whether `pattern` matches in the text before the first quote or escape of one of the words, or
+    in a whole word with none. A `$` right before a quote is no expansion: it opens `$'…'`. It does not
+    see an expansion after a quote in the same word."""
+    return any(
+        pattern.search(word[: word.quote_at].removesuffix("$") if isinstance(word, Quoted) else word)
+        for word in arguments
+    )
+
+
+def run_by(words: list[str]) -> list[list[str]]:
+    """The commands that the simple command `words` runs, when it is a `find` or a `parallel`: the
+    words after each option of FIND_RUNS up to its `;` or `+`, from the command word on, or the words
+    of `parallel` from the first `gh` or `glab` on, as they are and as the shell that `parallel`
+    starts reads them, since its command can be one quoted word."""
+    lead = program(words[0])
+    if lead == "find":
+        found: list[list[str]] = []
+        at = 1
+        while at < len(words):
+            if words[at] not in FIND_RUNS:
+                at += 1
+                continue
+            end = next((stop for stop in range(at + 1, len(words)) if words[stop] in (";", "+")), len(words))
+            inner = words[at + 1 : end]
+            start = command_word(inner)
+            if start is not None:
+                found.append(inner[start:])
+            at = end
+        return found
+    if lead == "parallel":
+        read = readings(" ".join(words[1:]), nested=True) or []
+        texts = [words, *(command for tokens in read for command in commands(tokens))]
+        return [
+            text[at:]
+            for text in texts
+            if (at := next((at for at, word in enumerate(text) if program(word) in TOOLS), None)) is not None
+        ]
+    return []
+
+
+def verdict_on(
+    words: list[str], cwd: str | None, others: tuple[str, ...] | None, plain: frozenset[tuple[str, ...]]
+) -> Verdict:
+    """The verdict on one simple command, PASS when it is no `gh api` or `glab api` call; `others` as
+    in `file_text`."""
+    tool = program(words[0])
+    if tool not in TOOLS or (arguments := api_arguments(words, tool)) is None:
+        return PASS
+    api = request(arguments)
+    found = decide(api, cwd, others, tool=tool, plain=tuple(words) in plain)
+    if found == "ask" and own_git_write(api.method, api.endpoint, hosted=api.hosted):
+        found = None
+    if found is None and expands(arguments, EXPANSION if reviews(api) else BRACES):
+        found = "expands"
+    if found == "deny":
+        verdict = Verdict("deny", DELETE_MESSAGE.format(tool=tool, endpoint=api.endpoint))
+    elif found == "unread":
+        verdict = Verdict("ask", UNREAD_MESSAGE.format(tool=tool, flags=api.unread))
+    elif found == "ask" and api.endpoint == "graphql":
+        verdict = Verdict("ask", GRAPHQL_MESSAGE)
+    elif found == "foreign":
+        verdict = Verdict("ask", FOREIGN_MESSAGE.format(method=api.method, endpoint=api.endpoint))
+    elif found == "expands":
+        verdict = Verdict("ask", EXPANSION_MESSAGE.format(tool=tool, endpoint=api.endpoint))
+    elif found == "ask":
+        verdict = Verdict(
+            "ask",
+            f"gh api {api.method} {api.endpoint} writes outside the review and comment endpoints and "
+            "the few other writes that pass, such as the update of a pull request's branch, or an edit "
+            "of only its title and body in a plain `gh` command.",
+        )
+    else:
+        verdict = PASS
+    return verdict
+
+
 def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]]) -> Verdict:
-    """The strongest verdict across the `gh api` and `glab api` parts of `tokens`, a reading of a
+    """The strongest verdict across the `gh api` and `glab api` calls of `tokens`, a reading of a
     command whose plain calls are `plain` (`plain_calls`); a relative path resolves against `cwd`
-    unless a part moves the working directory."""
+    unless a part moves the working directory. A call that `find` or `parallel` runs (`run_by`) reads
+    no file: `-execdir` moves it, and another `-exec` can write the file."""
     found_parts = commands(tokens)
     if any(program(words[0]) in MOVES for words in found_parts):
         cwd = None
     redirects_to_file = any(kind == "op" and ">" in word for kind, word in tokens) and any(
         target != "/dev/null" for _, targets, _ in split(tokens, {}) for target in targets
     )
+    # `commands` ends a command at a backtick, also a quoted one, as in the body 'a `b` c', so a part
+    # that holds one is read whole as well, with the flags after it.
+    whole_parts = parts(unredirected(tokens))
+    ticked = [
+        (whole_parts, index, words[start:])
+        for index, words in enumerate(whole_parts)
+        if any("`" in word for word in words) and (start := command_word(words)) is not None
+    ]
     best = PASS
-    for index, words in enumerate(found_parts):
-        tool = program(words[0])
-        if tool not in TOOLS or (arguments := api_arguments(words, tool)) is None:
-            continue
-        api = request(arguments)
-        others = (
-            None
-            if redirects_to_file
-            else tuple(word for at, part in enumerate(found_parts) if at != index for word in part)
-        )
-        found = decide(api, cwd, others, tool=tool, plain=tuple(words) in plain)
-        if found == "ask" and own_git_write(api.method, api.endpoint, hosted=api.hosted):
-            found = None
-        if found == "deny":
-            verdict = Verdict("deny", DELETE_MESSAGE.format(tool=tool, endpoint=api.endpoint))
-        elif found == "unread":
-            verdict = Verdict("ask", UNREAD_MESSAGE.format(tool=tool, flags=api.unread))
-        elif found == "ask" and api.endpoint == "graphql":
-            verdict = Verdict("ask", GRAPHQL_MESSAGE)
-        elif found == "foreign":
-            verdict = Verdict("ask", FOREIGN_MESSAGE.format(method=api.method, endpoint=api.endpoint))
-        elif found == "ask":
-            verdict = Verdict(
-                "ask",
-                f"gh api {api.method} {api.endpoint} writes outside the review and comment endpoints and "
-                "the few other writes that pass, such as the update of a pull request's branch, or an edit "
-                "of only its title and body in a plain `gh` command.",
+    for siblings, index, words in [*((found_parts, *found) for found in enumerate(found_parts)), *ticked]:
+        if program(words[0]) in TOOLS:
+            others = (
+                None
+                if redirects_to_file
+                else tuple(word for at, part in enumerate(siblings) if at != index for word in part)
             )
+            best = strongest((best, verdict_on(words, cwd, others, plain)))
         else:
-            verdict = PASS
-        best = strongest((best, verdict))
+            best = strongest((best, *(verdict_on(inner, None, None, plain) for inner in run_by(words))))
         if best.decision == "deny":
             return best
     return best
