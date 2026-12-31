@@ -102,3 +102,4 @@ Short triggers; search `migration-evidence.md` by ID for full mechanisms and rem
 - [MG-98] Migration census stale after concurrent `origin/main` merges
 - [MG-99] Process rule duplicated across passages drifts on single edit
 - [MG-100] Rule phrase check omits condition or verb, letting swap pass
+- [MG-101] `test/` floor raise needs a package floor raise; root and test floors conflict

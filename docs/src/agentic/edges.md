@@ -24,10 +24,10 @@ critic probes at ordinary magnitudes and at `1e±8`.
 | a part that predicts what another tool reads or does | `PT` | `edges/predicts-tool.md` | `edges/predicts-tool-evidence.md` | 64 |
 | a numerical method | `NM` | `edges/numerical-method.md` | `edges/numerical-method-evidence.md` | 139 |
 | a type or an interface | `TI` | `edges/type-or-interface.md` | `edges/type-or-interface-evidence.md` | 55 |
-| a tool that reads files or a tree | `RF` | `edges/reads-files-or-tree.md` | `edges/reads-files-or-tree-evidence.md` | 82 |
+| a tool that reads files or a tree | `RF` | `edges/reads-files-or-tree.md` | `edges/reads-files-or-tree-evidence.md` | 83 |
 | a step that runs a user's script | `US` | `edges/runs-user-script.md` | `edges/runs-user-script-evidence.md` | 20 |
 | a lint cleanup | `LC` | `edges/lint-cleanup.md` | `edges/lint-cleanup-evidence.md` | 5 |
-| a migration of tests or of text | `MG` | `edges/migration.md` | `edges/migration-evidence.md` | 100 |
+| a migration of tests or of text | `MG` | `edges/migration.md` | `edges/migration-evidence.md` | 101 |
 | a port of formal proofs | `FP` | `edges/formal-proofs.md` | `edges/formal-proofs-evidence.md` | 3 |
 
 Each checklist bullet carries a kind-prefixed ID (`- [NM-03] ...`) and a short trigger that an
