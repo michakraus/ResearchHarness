@@ -259,10 +259,13 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api repos/own-org/r/pulls/comments/5 {-X,DELETE}"}}, "decision": "ask"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api repos/{owner}/{repo}/pulls/3 --jq .title"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "echo repos/o/r | xargs -I{} gh api {}"}}, "decision": "pass"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "find . -exec gh api -X PATCH repos/own-org/r/pulls/3 -f state=closed +"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "find . -exec gh api -X PATCH repos/own-org/r/pulls/3 -f state=closed {} +"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "find . -exec gh api repos/o/r --jq + -X DELETE \\;"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "find . -exec gh api -X DELETE repos/o/r/issues/comments/5 --template + -X GET \\;"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "find . -ok gh api repos/o/r --jq {} + -X DELETE \\;"}}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "find . -name x -exec gh api -X DELETE repos/own-org/r/pulls/3 \\;"}}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "find . -exec true ';' -execdir env A=1 gh api -X DELETE repos/own-org/r/pulls/3 ';'"}}, "decision": "deny"}
-{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "find . -exec gh api -X DELETE repos/own-org/r/pulls/3 + -exec gh api -X GET repos/own-org/r/pulls/3 +"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "find . -exec gh api -X DELETE repos/own-org/r/pulls/3 {} + -exec gh api -X GET repos/own-org/r/pulls/3 {} +"}}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "find . -exec gh api repos/own-org/r/pulls/3/comments -f body=x ';'"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "find . -name gh -exec ls api {} +"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "find . -name q.graphql -execdir gh api graphql -F query=@q.graphql ';'"}}, "decision": "ask"}
@@ -271,6 +274,13 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel 'gh api -X DELETE repos/o/r/git/refs/heads/{}' ::: a b"}}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel glab api -X DELETE projects/{} ::: 1"}}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api repos/o/r/pulls/{} ::: 1 2"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api repos/o/r/pulls/{} ::: 1 --method=DELETE"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api -X {} repos/o/r ::: GET DELETE"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api repos/o/r ::: -XDELETE -XGET"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel ::: 'gh api -X DELETE repos/o/r'"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel ::: 'gh api' ::: '-X DELETE repos/o/r'"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel echo gh api -X DELETE repos/o/r ::: a"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel --jobs 4 -k env A=1 gh api -X DELETE repos/o/r/{} ::: a"}}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api repos/own-org/r.jl/pulls -f title=t -f head=topic -f base=main -F body=@pr.md --jq .html_url"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X POST repos/own-org/r/issues -f title=t -F body=@issue.md"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api repos/other-org/r/pulls -f title=t -f head=topic -f base=main"}}, "decision": "ask"}
@@ -1723,6 +1733,11 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/pulls/3/comments -f body='a `{b,c}` $d' --jq .html_url"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/pulls/3/comments -f body='**Bug** in [a](b): is `c` $d?'"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/pulls/3/comments -f body='**Bug** in [a](b): is `c` d?' $X"}, "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/issues/3/comments -f body='*Bug* `b`'; gh api user -X GET -f body=*Bug*' `c`'"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api user -X GET -f 'body=*Bug* `c`'; gh api repos/own-org/r/issues/3/comments -f body=*Bug*' `b`'"}, "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/issues/3/comments -f body=$B -f note='a `b`' -X GET"}, "decision": "pass"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api -X PATCH repos/own-org/r -f a=`b -X GET`"}, "decision": "ask"}
+{"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r -f a=`gh api -X DELETE repos/own-org/x` -X GET"}, "decision": "deny"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/pulls/3/comments -f body=\"a \\`b\\` c\""}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "gh api repos/own-org/r/pulls/3/comments -f body=\"$(cat b.md)\" --jq '.[0] | {id,url}'"}, "decision": "pass"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "eval 'gh api -X PATCH repos/own-org/r/pulls/3 -f body=b {-f,state=closed}'"}, "decision": "ask"}

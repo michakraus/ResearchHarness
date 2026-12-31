@@ -73,6 +73,7 @@ also catches a review post. The decision needs the method and the endpoint toget
 import functools
 import os
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -88,6 +89,8 @@ from .sandbox_lift import PLAIN
 from .shell import (
     Quoted,
     Tokens,
+    Wrapper,
+    after_wrapper,
     command_word,
     commands,
     env_short_option,
@@ -195,6 +198,27 @@ BRACES = re.compile(r"^\{[^}]*(?:,|\.\.)")
 TOOLS = ("gh", "glab")
 # The options of `find` that run the words after them as a command.
 FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+# The options of `parallel` that take the next word as their value.
+PARALLEL = Wrapper(
+    frozenset(
+        {"-a", "-C", "-d", "-E", "-I", "-j", "-L", "-N", "-n", "-P", "-S", "-s"}
+        | {"--arg-file", "--arg-sep", "--arg-file-sep", "--basefile", "--bf", "--block", "--block-size"}
+        | {"--colsep", "--compress-program", "--delay", "--delimiter", "--env", "--filter", "--halt"}
+        | {"--halt-on-error", "--header", "--id", "--jobs", "--joblog", "--limit", "--load", "--max-args"}
+        | {"--max-chars", "--max-procs", "--max-replace-args", "--memfree", "--memsuspend", "--nice"}
+        | {"--procs", "--profile", "--recend", "--recstart", "--results", "--retries", "--return", "--rpl"}
+        | {"--semaphore-name", "--semaphore-timeout", "--sshdelay", "--sshlogin", "--sshloginfile"}
+        | {"--tagstring", "--tempdir", "--timeout", "--tmpdir", "--tmpl", "--transferfile", "--trc", "--trim"}
+        | {"--wd", "--workdir"}
+    )
+)
+# The words of `parallel` that start a source of inputs: a list on the command line, or files.
+LISTED = frozenset({":::", ":::+"})
+INPUTS = LISTED | {"::::", "::::+"}
+# A replacement string of `parallel`, as `{}`, `{.}`, `{/}`, `{1}` or `{#}`; the `{owner}` of `gh` is none.
+PLACE = re.compile(r"\{(?:-?[0-9]+)?(?:/\.|//|/|\.|#|%)?\}")
+# The character that stands for a backtick while `commands` reads a call whole (`quoted_commands`).
+TICK = "\ue000"
 # Cobra finds the subcommand using the root's flags, before it parses the API flags.
 SHORT_FLAG_LENGTH = len("-X")
 ROOT_SWITCHES = {
@@ -543,17 +567,40 @@ def plain_calls(command: str) -> frozenset[tuple[str, ...]]:
 
 
 def quoted_commands(tokens: Tokens) -> list[list[str]]:
-    """The `commands` of `tokens`, with the quotes that `expands` reads: `commands` ends a command at
-    the first backtick of a word, also a quoted one, and gives the text before it as a plain `str`,
-    so the `*` of the body '*a* `b`' would read as an unquoted glob."""
-    cut = {
-        word.split("`", 1)[0]: word.quote_at for _, word in tokens if isinstance(word, Quoted) and "`" in word
-    }
+    """The `commands` of `tokens`, each with its words after a backtick and with the quotes that
+    `expands` reads: `commands` ends a command at the first backtick of a word, also a quoted one, as
+    in the body 'a `b` c', and gives the text before it as a plain `str`. The text between two
+    backticks stays a command of its own. The cut command stays as well, with its quotes, when a
+    backtick is unquoted or has no partner in its word: the words after it can be those of the
+    substitution, as the `-X GET` of ``-f a=`b -X GET` ``."""
     found = commands(tokens)
-    for words in found:
-        if not isinstance(words[-1], Quoted) and words[-1] in cut:
-            words[-1] = Quoted(words[-1], cut[words[-1]])
+    if not any("`" in word for _, word in tokens):
+        return found
+    for held in commands(tuple((kind, swapped(word, "`", TICK)) for kind, word in tokens)):
+        words = [swapped(word, TICK, "`") for word in held]
+        at = next((at for at, word in enumerate(words) if "`" in word), 0)
+        text = words[at].split("`", 1)[0]
+        cut = [*words[:at], text] if text else words[:at]
+        if at == 0 or cut not in found:
+            continue
+        ticked = [word for word in words if "`" in word]
+        whole = all(
+            isinstance(word, Quoted) and word.index("`") >= word.quote_at and word.count("`") % 2 == 0
+            for word in ticked
+        )
+        if text and isinstance(words[at], Quoted):
+            cut[-1] = Quoted(text, cast("Quoted", words[at]).quote_at)
+        place = found.index(cut)
+        found[place : place + 1] = [words] if whole else [cut, words]
     return found
+
+
+def swapped(word: str, old: str, new: str) -> str:
+    """`word` with the character `new` for each `old`, and with the quotes of a `Quoted` word."""
+    if old not in word:
+        return word
+    text = word.replace(old, new)
+    return Quoted(text, word.quote_at) if isinstance(word, Quoted) else text
 
 
 def expands(arguments: list[str], pattern: re.Pattern[str]) -> bool:
@@ -567,10 +614,9 @@ def expands(arguments: list[str], pattern: re.Pattern[str]) -> bool:
 
 
 def run_by(words: list[str]) -> list[list[str]]:
-    """The commands that the simple command `words` runs, when it is a `find` or a `parallel`: the
-    words after each option of FIND_RUNS up to its `;` or `+`, from the command word on, or the words
-    of `parallel` from the first `gh` or `glab` on, as they are and as the shell that `parallel`
-    starts reads them, since its command can be one quoted word."""
+    """The commands that the simple command `words` runs, from the command word of each on, when it is
+    a `find` or a `parallel` (`jobs`): the words after each option of FIND_RUNS up to its `;`, or, for
+    `-exec` and `-execdir`, up to a `+` right after `{}`; any other `+` is an argument."""
     lead = program(words[0])
     if lead == "find":
         found: list[list[str]] = []
@@ -579,22 +625,59 @@ def run_by(words: list[str]) -> list[list[str]]:
             if words[at] not in FIND_RUNS:
                 at += 1
                 continue
-            end = next((stop for stop in range(at + 1, len(words)) if words[stop] in (";", "+")), len(words))
+            gathers = words[at] in ("-exec", "-execdir")
+            end = next(
+                (
+                    stop
+                    for stop in range(at + 1, len(words))
+                    if words[stop] == ";" or (gathers and words[stop - 1 : stop + 1] == ["{}", "+"])
+                ),
+                len(words),
+            )
             inner = words[at + 1 : end]
             start = command_word(inner)
             if start is not None:
                 found.append(inner[start:])
             at = end
         return found
-    if lead == "parallel":
-        read = readings(" ".join(words[1:]), nested=True) or []
-        texts = [words, *(command for tokens in read for command in quoted_commands(tokens))]
-        return [
-            text[at:]
-            for text in texts
-            if (at := next((at for at, word in enumerate(text) if program(word) in TOOLS), None)) is not None
-        ]
-    return []
+    return jobs(words) if lead == "parallel" else []
+
+
+def jobs(words: list[str]) -> list[list[str]]:
+    """The commands that the `parallel` command `words` runs, each as its words are and as the shell
+    that `parallel` starts reads them, since its command can be one quoted word. The words before the
+    first of INPUTS are the options and the template. Each input after `:::` takes the place of the
+    replacement strings of the template (PLACE), or follows a template with none, or is the command
+    when there is no template. With more than one source, the inputs follow the template together,
+    and a replacement string stays. The inputs of a file (`::::`) are not read."""
+    split_at = next((at for at, word in enumerate(words) if word in INPUTS), len(words))
+    start = after_wrapper(words, 0, PARALLEL) or split_at
+    template = words[start:split_at]
+    sources = [word for word in words[split_at:] if word in INPUTS]
+    given = [word for word in words[split_at:] if word not in INPUTS] if set(sources) <= LISTED else []
+    placed = any(PLACE.search(word) for word in template)
+    lines: list[tuple[list[str], str]] = []
+    if not template:
+        texts = given if len(sources) == 1 else [" ".join(given)]
+        lines = [([], text) for text in dict.fromkeys(texts)]
+    elif placed and len(sources) == 1:
+        for value in dict.fromkeys(given):
+            # A template that is only `{}` runs the input itself.
+            quote = value if template == ["{}"] else shlex.quote(value)
+            line = PLACE.sub(lambda _, quote=quote: quote, " ".join(template))
+            lines.append(([PLACE.sub(lambda _, value=value: value, word) for word in template], line))
+    elif given and not placed:
+        added = [[value] for value in dict.fromkeys(given)] if len(sources) == 1 else [given]
+        lines = [([*template, *more], " ".join([*template, *map(shlex.quote, more)])) for more in added]
+    if not lines:
+        lines = [(template, " ".join(template))]
+    found: list[list[str]] = []
+    for plain_words, line in lines:
+        if (at := command_word(plain_words)) is not None:
+            found.append(plain_words[at:])
+        read = readings(line, nested=True) or []
+        found.extend(command for tokens in read for command in quoted_commands(tokens))
+    return found
 
 
 def verdict_on(
@@ -644,21 +727,13 @@ def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]
     redirects_to_file = any(kind == "op" and ">" in word for kind, word in tokens) and any(
         target != "/dev/null" for _, targets, _ in split(tokens, {}) for target in targets
     )
-    # `commands` ends a command at a backtick, also a quoted one, as in the body 'a `b` c', so a part
-    # that holds one is read whole as well, with the flags after it.
-    whole_parts = parts(unredirected(tokens))
-    ticked = [
-        (whole_parts, index, words[start:])
-        for index, words in enumerate(whole_parts)
-        if any("`" in word for word in words) and (start := command_word(words)) is not None
-    ]
     best = PASS
-    for siblings, index, words in [*((found_parts, *found) for found in enumerate(found_parts)), *ticked]:
+    for index, words in enumerate(found_parts):
         if program(words[0]) in TOOLS:
             others = (
                 None
                 if redirects_to_file
-                else tuple(word for at, part in enumerate(siblings) if at != index for word in part)
+                else tuple(word for at, part in enumerate(found_parts) if at != index for word in part)
             )
             best = strongest((best, verdict_on(words, cwd, others, plain)))
         else:

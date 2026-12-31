@@ -267,7 +267,9 @@ after a quote in the same word, as in `""{-X,DELETE}`. It also does not see a fl
 `$(…)` in a read, as in `gh api repos/$(cat r)/pulls -X DELETE`, or the words that `xargs` adds.
 
 The check also reads a call that `find` runs with `-exec`, `-execdir`, `-ok` or `-okdir`, and one that
-`parallel` runs, also when the command of `parallel` is one quoted word. Such a call asks when it needs a query
+`parallel` runs, also when the command of `parallel` is one quoted word. It puts each input after `:::`
+where `parallel` puts it: in place of `{}`, after a command with no `{}`, or as the command itself. It does
+not read the inputs of a file (`::::`) or of standard input. Such a call asks when it needs a query
 file or an `--input` file that the check would have to read. The check does not see a call behind
 another program that runs a command, such as `fd -x` or `watch`.
 
