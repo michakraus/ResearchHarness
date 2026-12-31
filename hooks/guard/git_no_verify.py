@@ -55,16 +55,18 @@ nor the commits that a push carries.
 import re
 
 from .contract import PASS, Call, Verdict, strongest
-from .git_parse import CONFIGURING, ParsedGit, git_invocations, parse_global
+from .git_parse import CONFIGURING, HOOKS_PATH, GitSummary, git_invocations, parse_global
 from .git_writes import (
     EXPANSIONS,
+    OverBudget,
     PartContext,
+    RepositoryResolver,
     command_index,
     configuring,
     git,
     located_with_boundaries,
     push_arguments,
-    repository_of,
+    push_option_width,
     subcommand,
 )
 from .shell import Tokens, joined, readings
@@ -99,8 +101,6 @@ COMMIT_VALUED = (
 # attached (`-S<key>`, `-u<mode>`), so that the rest of the cluster is the value.
 COMMIT_SHORT_VALUED = frozenset("mFCct")
 COMMIT_SHORT_ATTACHED = frozenset("Su")
-# A `-c` or `--config-env` value that sets the hooks' directory.
-HOOKS_PATH = re.compile(r"core\.hookspath=", re.IGNORECASE)
 # An assignment of a variable that moves the repository of `git`, also as the operand of `export`.
 PLACING = re.compile(r"GIT_(?:DIR|WORK_TREE|COMMON_DIR)=")
 # The paths of the pushed commits that a reason names.
@@ -135,23 +135,52 @@ def is_no_verify(word: str) -> bool:
     return word.startswith(SHORTEST) and NO_VERIFY.startswith(word)
 
 
-def hooks_path(words: list[str], index: int, at: int, *, parsed: ParsedGit | None = None) -> bool:
+def hooks_path(words: list[str], index: int, at: int, *, parsed: GitSummary | None = None) -> bool:
     """Whether a `-c` or `--config-env` among the global options `words[index + 1 : at]` of the
     `git` at `index` sets `core.hooksPath`."""
-    options = parse_global(words[index + 1 : at], 0).options if parsed is None else parsed.options
+    if parsed is not None:
+        return parsed.has_hooks_path
+    options = parse_global(words[index + 1 : at], 0).options
     return any(
         option.name in CONFIGURING and HOOKS_PATH.match(option.value or "") is not None for option in options
     )
 
 
-def configures(words: list[str], index: int, at: int, *, parsed: ParsedGit | None = None) -> bool:
+def configures(words: list[str], index: int, at: int, *, parsed: GitSummary | None = None) -> bool:
     """Whether a `-c` or `--config-env` among the global options `words[index + 1 : at]` of the
     `git` at `index` sets a configuration value other than `core.hooksPath`: the `git` of the
     check does not read it."""
-    options = parse_global(words[index + 1 : at], 0).options if parsed is None else parsed.options
+    if parsed is not None:
+        return parsed.has_other_config
+    options = parse_global(words[index + 1 : at], 0).options
     return any(
         option.name in CONFIGURING and HOOKS_PATH.match(option.value or "") is None for option in options
     )
+
+
+def _commit_option_step(argument: str) -> tuple[str | None, int]:
+    """Classify one `git commit` argument as `(skip_flag, width)`; `width == 0` stops at `--`."""
+    if argument == "--":
+        return None, 0
+    if argument.startswith("--"):
+        name, equals, _ = argument.partition("=")
+        if is_no_verify(name):
+            return argument, 1
+        valued = (
+            not equals and len(name) > len("--") and any(option.startswith(name) for option in COMMIT_VALUED)
+        )
+        return None, 2 if valued else 1
+    width = 1
+    if argument.startswith("-") and argument != "-":
+        for at, letter in enumerate(argument[1:], start=2):
+            if letter == "n":
+                return argument, 1
+            if letter in COMMIT_SHORT_VALUED:
+                width = 2 if at == len(argument) else 1
+                break
+            if letter in COMMIT_SHORT_ATTACHED:
+                break
+    return None, width
 
 
 def commit_flag(arguments: list[str]) -> str | None:
@@ -160,38 +189,51 @@ def commit_flag(arguments: list[str]) -> str | None:
     COMMIT_SHORT_VALUED or COMMIT_SHORT_ATTACHED, is no option."""
     index = 0
     while index < len(arguments):
-        argument = arguments[index]
-        index += 1
-        if argument == "--":
+        flag, width = _commit_option_step(arguments[index])
+        if flag is not None:
+            return flag
+        if not width:
             return None
-        if argument.startswith("--"):
-            name, equals, _ = argument.partition("=")
-            if is_no_verify(name):
-                return argument
-            if (
-                not equals
-                and len(name) > len("--")
-                and any(option.startswith(name) for option in COMMIT_VALUED)
-            ):
-                index += 1
-            continue
-        if not argument.startswith("-") or argument == "-":
-            continue
-        for at, letter in enumerate(argument[1:], start=2):
-            if letter == "n":
-                return argument
-            if letter in COMMIT_SHORT_VALUED:
-                index += 1 if at == len(argument) else 0
-                break
-            if letter in COMMIT_SHORT_ATTACHED:
-                break
+        index += width
     return None
+
+
+def commit_flags(words: list[str]) -> list[str | None]:
+    """For each possible argument start, the first hook-skipping option of `git commit`, or None."""
+    size = len(words)
+    found: list[str | None] = [None] * (size + 2)
+    for index in range(size - 1, -1, -1):
+        flag, width = _commit_option_step(words[index])
+        if flag is not None:
+            found[index] = flag
+        elif width:
+            found[index] = found[index + width]
+        else:
+            found[index] = None
+    return found[: size + 1]
 
 
 def push_flag(arguments: list[str]) -> str | None:
     """The option of `git push <arguments>` that skips the hook, or None."""
     options, _ = push_arguments(arguments)
     return next((option for option in options if is_no_verify(option)), None)
+
+
+def push_flags(words: list[str]) -> list[str | None]:
+    """For each possible argument start, the first `--no-verify` option of `git push`, or None."""
+    size = len(words)
+    found: list[str | None] = [None] * (size + 2)
+    for index in range(size - 1, -1, -1):
+        word = words[index]
+        if word == "--":
+            found[index] = None
+            continue
+        width = push_option_width(word)
+        if width:
+            found[index] = word if is_no_verify(word) else found[index + width]
+        else:
+            found[index] = found[index + 1]
+    return found[: size + 1]
 
 
 def push_tracking(directory: str) -> str | None:
@@ -410,10 +452,70 @@ def push_verdict(command: str, flag: str, arguments: list[str], directory: str |
     return Verdict("deny", PUSH.format(command=command, flag=flag, why=why))
 
 
+class _FlagTables:
+    """Lazy O(N) suffix flag tables for one part of a command."""
+
+    __slots__ = ("_commit", "_push", "_words")
+
+    def __init__(self, words: list[str]) -> None:
+        self._words = words
+        self._push: list[str | None] | None = None
+        self._commit: list[str | None] | None = None
+
+    def push(self, start: int) -> str | None:
+        if self._push is None:
+            self._push = push_flags(self._words)
+        return self._push[start]
+
+    def commit(self, start: int) -> str | None:
+        if self._commit is None:
+            self._commit = commit_flags(self._words)
+        return self._commit[start]
+
+
+def _part_verdict(
+    command: str,
+    words: list[str],
+    context: PartContext,
+    boundaries: frozenset[int],
+    placed: int,
+) -> Verdict:
+    """The strongest verdict on the `git` calls of one part of the command."""
+    tables = _FlagTables(words)
+    passed_pushes: set[tuple[int, str | None]] = set()
+    for index, parsed in git_invocations(words, boundaries=boundaries):
+        at, unknown = subcommand(words, index, context, parsed=parsed)
+        name = words[at] if at < len(words) else None
+        arg_start = min(at + 1, len(words))
+        hooks = hooks_path(words, index, at, parsed=parsed)
+        if unknown:
+            flag = "-c core.hooksPath" if hooks else tables.push(arg_start)
+            if flag is not None:
+                return Verdict("deny", UNKNOWN.format(command=command, flag=flag))
+        elif name == "commit":
+            flag = "-c core.hooksPath" if hooks else tables.commit(arg_start)
+            if flag is not None:
+                return Verdict("deny", COMMIT.format(command=command, flag=flag))
+        elif name == "push":
+            flag = "-c core.hooksPath" if hooks else tables.push(arg_start)
+            if flag is not None and configures(words, index, at, parsed=parsed):
+                why = "A `-c` or `--config-env` sets configuration that the check does not read."
+                return Verdict("deny", PUSH.format(command=command, flag=flag, why=why))
+            if flag is not None:
+                resolved = None if placed < index else context.repository(words, index, at)
+                repository = None if isinstance(resolved, OverBudget) else resolved
+                key = (at, repository)
+                if key not in passed_pushes:
+                    verdict = push_verdict(command, flag, words[arg_start:], repository)
+                    if verdict.decision == "deny":
+                        return verdict
+                    passed_pushes.add(key)
+    return PASS
+
+
 def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
     """The strongest verdict on the `git` calls of one reading of the command."""
     command = " ".join(text for _, text in tokens)
-    verdicts: list[Verdict] = []
     configured_before = placed_before = False
     for words, directory, boundaries in located_with_boundaries(tokens, cwd):
         configured = -1 if configured_before else configuring(words)
@@ -422,41 +524,14 @@ def verdict_of(tokens: Tokens, cwd: str | None) -> Verdict:
             if placed_before
             else next((index for index, word in enumerate(words) if PLACING.match(word)), len(words))
         )
-        last_no_verify = next(
-            (index for index in range(len(words) - 1, -1, -1) if is_no_verify(words[index])),
-            -1,
-        )
-        context = PartContext(directory, configured, command_index(words))
-        for index, parsed in git_invocations(words, boundaries=boundaries):
-            at, unknown = subcommand(words, index, context, parsed=parsed)
-            name = words[at] if at < len(words) else None
-            hooks = hooks_path(words, index, at, parsed=parsed)
-            if unknown:
-                flag = (
-                    "-c core.hooksPath"
-                    if hooks
-                    else (push_flag(words[at + 1 :]) if last_no_verify > at else None)
-                )
-                if flag is not None:
-                    verdicts.append(Verdict("deny", UNKNOWN.format(command=command, flag=flag)))
-            elif name == "commit":
-                flag = "-c core.hooksPath" if hooks else commit_flag(words[at + 1 :])
-                if flag is not None:
-                    verdicts.append(Verdict("deny", COMMIT.format(command=command, flag=flag)))
-            elif name == "push":
-                arguments = words[at + 1 :]
-                flag = (
-                    "-c core.hooksPath" if hooks else (push_flag(arguments) if last_no_verify > at else None)
-                )
-                if flag is not None and configures(words, index, at, parsed=parsed):
-                    why = "A `-c` or `--config-env` sets configuration that the check does not read."
-                    verdicts.append(Verdict("deny", PUSH.format(command=command, flag=flag, why=why)))
-                elif flag is not None:
-                    repository = None if placed < index else repository_of(words[index:at], directory)
-                    verdicts.append(push_verdict(command, flag, arguments, repository))
+        repos = RepositoryResolver(words, directory)
+        context = PartContext(directory, configured, command_index(words), repos)
+        verdict = _part_verdict(command, words, context, boundaries, placed)
+        if verdict.decision == "deny":
+            return verdict
         configured_before = configured_before or configuring(words) < len(words)
         placed_before = placed_before or placed < len(words)
-    return strongest(verdicts)
+    return PASS
 
 
 def check(call: Call) -> Verdict:

@@ -10126,13 +10126,18 @@ def git_overlap_header_cases(report: Callable[..., None]) -> None:
 
     with mock.patch.object(git_no_verify, "subcommand", side_effect=counted_sub):
         nv_verdict = git_no_verify.check(contract.Call("shell", "git -C git commit -n -m x", (), CWD, "main"))
+        nv_ok = git_no_verify.check(contract.Call("shell", "git -C git commit -m ok", (), CWD, "main"))
     del_verdict = git_push_delete.check(
         contract.Call("shell", "env FOO=1 git -C git push origin :feat", (), CWD, "main")
     )
     report(
-        ok=nv_verdict.decision == "deny" and nv_calls[0] == 1 and del_verdict.decision == "ask",
+        ok=nv_verdict.decision == "deny"
+        and nv_ok.decision == "pass"
+        and nv_calls[0] == 2
+        and del_verdict.decision == "ask",
         line=(
-            f"exp deny/1/ask got {nv_verdict.decision}/{nv_calls[0]}/{del_verdict.decision}  "
+            f"exp deny/pass/2/ask got {nv_verdict.decision}/{nv_ok.decision}/"
+            f"{nv_calls[0]}/{del_verdict.decision}  "
             "[git-ovlp ]  git_no_verify single header and wrapped git_push_delete"
         ),
     )
@@ -10173,34 +10178,129 @@ def git_overlap_header_cases(report: Callable[..., None]) -> None:
     )
 
 
+def git_non_truncating_cases(report: Callable[..., None]) -> None:
+    """Verify `parse_global` and `summarize_global` keep options and subcommands past `$`/`\\``/`<(`."""
+    (
+        agentbox_worktree,
+        contract,
+        git_archive_output,
+        git_no_verify,
+        git_parse,
+        git_writes,
+        no_blind_stage,
+        rm_scope,
+        sandbox_semantics,
+    ) = _import_guard(
+        "agentbox_worktree",
+        "contract",
+        "git_archive_output",
+        "git_no_verify",
+        "git_parse",
+        "git_writes",
+        "no_blind_stage",
+        "rm_scope",
+        "sandbox_semantics",
+    )
+    wt = R + "/.worktrees/Own-pushed"
+    worktrees = pathlib.Path(R, ".worktrees").resolve().parts
+    env = {**CLEAN, "HOME": HOME, "AGENTBOX": "1", "GIT_DIR": FIXTURE.name + "/evil"}
+    with (
+        mock.patch.dict(os.environ, env, clear=True),
+        mock.patch.object(rm_scope, "WORKTREES", worktrees),
+        mock.patch.object(rm_scope, "HOME", HOME),
+    ):
+        guard_checks = (
+            ("nbs_dollar", no_blind_stage, "git -C /a$ add -A", CWD, "deny"),
+            ("arch_dollar", git_archive_output, "git -C /a$ archive -o out.tar HEAD", CWD, "deny"),
+            ("rm_dollar_gitdir", rm_scope, "git -C /a$ rm README.md", wt, "ask"),
+            ("rm_gitdir_opt_dollar", rm_scope, "git --git-dir=/a$ rm README.md", wt, "ask"),
+            ("ab_bt", agentbox_worktree, "git -C `pwd` worktree add x", CWD, "deny"),
+            ("ab_dollar", agentbox_worktree, "git -C /a$ worktree add x", CWD, "deny"),
+            ("nv_proc_commit", git_no_verify, "git -C <(true) commit -n -m x", CWD, "deny"),
+            ("nv_proc_hp", git_no_verify, "git -C <(true) -c core.hooksPath=/evil commit -m x", CWD, "deny"),
+            ("nv_bt_commit", git_no_verify, "git -C `pwd` commit -n -m x", CWD, "deny"),
+            ("nv_bt_hp", git_no_verify, "git -C `pwd` -c core.hooksPath=/evil commit -m x", CWD, "deny"),
+            ("nv_dollar_commit", git_no_verify, "git -C /a$ commit -n -m x", CWD, "deny"),
+            ("nv_hp_bt", git_no_verify, "git -c core.hooksPath=`id` commit -m x", CWD, "deny"),
+            (
+                "nv_cfgenv_eq_dollar",
+                git_no_verify,
+                "git --config-env=core.hooksPath=HOOK$ commit -m x",
+                CWD,
+                "deny",
+            ),
+            (
+                "nv_cfgenv_sp_dollar",
+                git_no_verify,
+                "git --config-env core.hooksPath=HOOK$ commit -m x",
+                CWD,
+                "deny",
+            ),
+            ("nv_hp_bt_push", git_no_verify, "git -c core.hooksPath=`id` push origin feat", CWD, "deny"),
+        )
+        for label, mod, command, cwd_arg, want in guard_checks:
+            got = mod.check(contract.Call("shell", command, (), cwd_arg, "main")).decision
+            report(ok=got == want, line=f"exp {want} got {got}  [git-ntrc ]  {label}: {command!r}")
+    sbox_bt = sandbox_semantics.git_subcommand(["-C", "`pwd`", "commit"])
+    sbox_dollar = sandbox_semantics.git_subcommand(["-C", "/a$", "commit"])
+    repo_bt = git_writes.repository_of(["git", "-C", "`pwd`", "--git-dir=/other", "push"], "/work")
+    report(
+        ok=sbox_bt == "commit" and sbox_dollar == "commit" and repo_bt == "/other",
+        line=(
+            f"exp commit/commit//other got {sbox_bt!r}/{sbox_dollar!r}/{repo_bt!r}  "
+            "[git-ntrc ]  sandbox_semantics and repository_of non-truncating parse_global"
+        ),
+    )
+    fwd = ["git", "-c", "alias.p=push", "-c", "core.hooksPath=/x", "--git-dir=/y", "-c", "u.n=a", "status"]
+    rev = ["git", "-P", "--git-dir=/y", "-c", "core.hooksPath=/x", "-c", "alias.p=push", "status"]
+    s_fwd = git_parse.summarize_global(fwd)[1]
+    s_rev = git_parse.summarize_global(rev)[1]
+    s_none = git_parse.summarize_global(["git", "-C", "/a", "status"])[1]
+    report(
+        ok=s_fwd.subcommand == "status"
+        and s_fwd.subcommand_index == 8
+        and s_fwd.has_alias
+        and s_fwd.has_hooks_path
+        and s_fwd.has_other_config
+        and s_fwd.elsewhere
+        and s_rev.subcommand == "status"
+        and s_rev.subcommand_index == 7
+        and s_rev.has_alias
+        and s_rev.has_hooks_path
+        and s_rev.has_other_config
+        and s_rev.elsewhere
+        and not (s_none.has_alias or s_none.has_hooks_path or s_none.has_other_config or s_none.elsewhere),
+        line=(
+            f"exp full summary flags on fwd/rev got {s_fwd!r} / {s_rev!r}  "
+            "[git-ntrc ]  summarize_global DP propagation"
+        ),
+    )
+
+
 def git_boundary_cases(report: Callable[..., None]) -> None:
-    """Verify boundary stops in parse_global, single-pass parsed reuse, and boundaries forwarding."""
+    """Verify `git_invocations` boundary stops, `Quoted` handling, and boundaries forwarding."""
     contract, git_no_verify, git_parse, git_push_delete, git_writes, shell = _import_guard(
         "contract", "git_no_verify", "git_parse", "git_push_delete", "git_writes", "shell"
     )
-    at_bound = git_parse.parse_global(
-        ["git", "-C", "x", "-C", "/usr/bin/git", "commit"], 1, boundaries=frozenset({4})
-    )
-    opt_bound = git_parse.parse_global(
-        ["git", "-c", "alias.x=y", "-C", "/usr/bin/git", "commit"], 1, boundaries=frozenset({3})
-    )
-    bt_bound = git_parse.parse_global(["git", "-C", "`/usr/bin/git", "commit"], 1)
-    q_dollar = git_parse.parse_global(["git", "-C", shell.Quoted("dir$"), "push"], 1)
-    q_bt = git_parse.parse_global(["git", "-C", shell.Quoted("a`b"), "push"], 1)
+    bnd_hit = [
+        idx for idx, _ in git_parse.git_invocations(["git", "-C", "/usr/bin/git", "status"], boundaries={2})
+    ]
+    bnd_miss = [idx for idx, _ in git_parse.git_invocations(["git", "-C", "/usr/bin/git", "status"])]
+    bt_hit = [idx for idx, _ in git_parse.git_invocations(["git", "-C", "`/usr/bin/git", "status"])]
+    q_bt = [
+        idx for idx, _ in git_parse.git_invocations(["git", "-C", shell.Quoted("`/usr/bin/git"), "status"])
+    ]
+    q_dollar = [
+        idx
+        for idx, _ in git_parse.git_invocations(
+            ["git", "-C", shell.Quoted("x$"), "-C", "/usr/bin/git", "status"]
+        )
+    ]
     report(
-        ok=at_bound.subcommand_index == 4
-        and at_bound.subcommand is None
-        and opt_bound.subcommand_index == 3
-        and opt_bound.subcommand is None
-        and bt_bound.options == ()
-        and bt_bound.subcommand_index == 2
-        and bt_bound.subcommand is None
-        and q_dollar.subcommand == "push"
-        and q_bt.subcommand == "push",
+        ok=bnd_hit == [0, 2] and bnd_miss == [0] and bt_hit == [0, 2] and q_bt == [0] and q_dollar == [0],
         line=(
-            f"exp 4/3/2/push/push got {at_bound.subcommand_index}/{opt_bound.subcommand_index}/"
-            f"{bt_bound.subcommand_index}/{q_dollar.subcommand!r}/{q_bt.subcommand!r}  "
-            "[git-bnd  ]  parse_global boundary and Quoted handling"
+            f"exp [0,2]/[0]/[0,2]/[0]/[0] got {bnd_hit}/{bnd_miss}/{bt_hit}/{q_bt}/{q_dollar}  "
+            "[git-bnd  ]  git_invocations boundary stops and Quoted guard"
         ),
     )
     for command in ("git -C 'dir$' push origin feat", "git -C 'a`b' push origin feat"):
@@ -10209,93 +10309,186 @@ def git_boundary_cases(report: Callable[..., None]) -> None:
     nv_opt_sub = git_no_verify.check(
         contract.Call("shell", "echo git -c alias.x=y <(-C /usr/bin/git commit -n -m x)", (), CWD, "main")
     ).decision
-    sub_words = ["git", "-C", "$", "-c", "alias.p=push", "p"]
-    sub_none = git_writes.subcommand(sub_words, 0, CWD, head=0, parsed=git_parse.parse_global(sub_words, 1))
     sub_end = git_writes.subcommand(["git", "-C", "/a"], 0, CWD, head=0)
+    sub_alias_end = git_writes.subcommand(["git", "-c", "alias.p=push"], 0, CWD, head=0)
     wb_redir = git_parse.words_with_boundaries(shell.lex("a &>/dev/null git", "bash"))
     wb_append = git_parse.words_with_boundaries(shell.lex("a &>>/dev/null git", "bash"))
     report(
         ok=nv_opt_sub == "deny"
-        and sub_none == (2, True)
         and sub_end == (3, False)
+        and sub_alias_end == (3, True)
         and wb_redir == (["a", "/dev/null", "git"], frozenset())
         and wb_append == (["a", "/dev/null", "git"], frozenset()),
         line=(
-            f"exp deny/(2, True)/(3, False)/empty got {nv_opt_sub}/{sub_none}/{sub_end}/"
-            f"{wb_redir[1]}/{wb_append[1]}  [git-bnd  ]  subcommand fail-closed and &> redirection"
+            f"exp deny/(3,False)/(3,True)/empty got {nv_opt_sub}/{sub_end}/{sub_alias_end}/"
+            f"{wb_redir[1]}/{wb_append[1]}  [git-bnd  ]  subcommand tail and &> redirection"
         ),
     )
-    rep_words = ["git", "-C", "$", "-C"] * 4
-    rep_tokens = tuple(("word", word) for word in rep_words)
-    orig_parse = git_parse.parse_global
-    calls: list[int] = []
-
-    def counted_parse(*args: Any, **kwargs: Any) -> Any:
-        calls.append(1)
-        return orig_parse(*args, **kwargs)
-
-    with (
-        mock.patch.object(git_parse, "parse_global", side_effect=counted_parse),
-        mock.patch.object(git_writes, "parse_global", side_effect=counted_parse),
-        mock.patch.object(git_no_verify, "parse_global", side_effect=counted_parse),
-    ):
-        calls.clear()
-        git_writes.writes(rep_words, CWD)
-        writes_calls = len(calls)
-        calls.clear()
-        git_no_verify.verdict_of(rep_tokens, CWD)
-        nv_parse_calls = len(calls)
-        calls.clear()
-        git_push_delete.pushed(rep_words, CWD)
-        pd_calls = len(calls)
-        calls.clear()
-        nv_cfg_push = git_no_verify.verdict_of(
-            shell.lex("git -c user.name=a push --no-verify", "bash"), CWD
+    cfg_words = ["echo", "git", "-C", "GIT_CONFIG_GLOBAL=/evil", "-C", "/usr/bin/git", "myalias"]
+    with mock.patch.object(git_writes, "alias_writes", return_value=False):
+        w_bnd = git_writes.writes(cfg_words, CWD, boundaries=frozenset({3}))
+        w_nobnd = git_writes.writes(cfg_words, CWD)
+        pd_bnd = git_push_delete.check(
+            contract.Call(
+                "shell",
+                "echo git -C <(GIT_CONFIG_GLOBAL=/evil -C /usr/bin/git myalias origin :feat)",
+                (),
+                CWD,
+                "main",
+            )
         ).decision
-        nv_cfg_calls = len(calls)
-    nv_unk_push = git_no_verify.check(
-        contract.Call("shell", "git -c alias.p=push p --no-verify", (), CWD, "main")
-    ).decision
+        pr_cmd = (
+            "echo git -C <(GIT_CONFIG_GLOBAL=/evil -C /usr/bin/git myalias --force-with-lease origin main)"
+        )
+        pr_bnd = git_writes.push_refusal(shell.lex(pr_cmd, "bash"), CWD)
+        mw_bnd = git_writes.moved_write(
+            shell.lex(
+                f"cd {FIXTURE.name}/other && echo git -C <(GIT_CONFIG_GLOBAL=/evil -C /usr/bin/git myalias)",
+                "bash",
+            ),
+            CWD,
+        ).decision
     ctx_cfg = git_writes.writes(["git", "p"], CWD, configured_before=True)
     ctx_head = git_writes.writes(["git", "myalias"], None)
     report(
-        ok=writes_calls == 4
-        and nv_parse_calls == 4
-        and pd_calls == 4
-        and nv_cfg_push == "deny"
-        and nv_cfg_calls == 1
-        and nv_unk_push == "deny"
-        and ctx_cfg == [("cherry-pick", 0, 2)]
-        and ctx_head == [("cherry-pick", 0, 2)],
-        line=(
-            f"exp 4/4/4/deny/1/deny/2-writes got {writes_calls}/{nv_parse_calls}/{pd_calls}/"
-            f"{nv_cfg_push}/{nv_cfg_calls}/{nv_unk_push}/{ctx_cfg}/{ctx_head}  "
-            "[git-bnd  ]  single parse_global pass, PartContext, and --no-verify boundary"
-        ),
-    )
-    pd_bnd = git_push_delete.check(
-        contract.Call("shell", "echo git -C <(foo) /usr/bin/git status :", (), CWD, "main")
-    ).decision
-    pr_bnd = git_writes.push_refusal(
-        shell.lex("echo git -C <(foo) /usr/bin/git status --force-with-lease origin main", "bash"), CWD
-    )
-    mw_bnd = git_writes.moved_write(
-        shell.lex("cd /tmp/other && echo git -C <(true) /usr/bin/git status", "bash"), CWD
-    ).decision
-    dec_bnd = git_writes.check(
-        contract.Call("shell", "echo git -C <(true) /usr/bin/git push origin feat", (), CWD, "main")
-    )
-    report(
-        ok=pd_bnd == "ask"
+        ok=w_bnd == [("cherry-pick", 5, 7)]
+        and w_nobnd == []
+        and pd_bnd == "ask"
         and pr_bnd is not None
         and pr_bnd.decision == "deny"
         and mw_bnd == "ask"
-        and dec_bnd.decision == "ask"
-        and dec_bnd.reason == git_writes.UNKNOWN,
+        and ctx_cfg == [("cherry-pick", 0, 2)]
+        and ctx_head == [("cherry-pick", 0, 2)],
         line=(
-            f"exp ask/deny/ask/ask(UNKNOWN) got {pd_bnd}/"
-            f"{None if pr_bnd is None else pr_bnd.decision}/{mw_bnd}/{dec_bnd.decision}  "
+            f"exp [(cp,5,7)]/[]/ask/deny/ask got {w_bnd}/{w_nobnd}/{pd_bnd}/"
+            f"{None if pr_bnd is None else pr_bnd.decision}/{mw_bnd}  "
             "[git-bnd  ]  boundaries forwarding in git_push_delete and git_writes"
+        ),
+    )
+
+
+def git_linear_dp_cases(report: Callable[..., None]) -> None:
+    """Verify O(N) DP tables in `git_no_verify` and `git_writes.RepositoryResolver`."""
+    git_no_verify, git_writes = _import_guard("git_no_verify", "git_writes")
+    push_seq = ["-o", "--no-verify", "--repo", "--no-verify", "origin", "--no-veri", "--", "--no-verify"]
+    p_table = git_no_verify.push_flags(push_seq)
+    p_match = all(p_table[i] == git_no_verify.push_flag(push_seq[i:]) for i in range(len(push_seq) + 1))
+    commit_seq = ["-m", "-n", "--message", "-n", "-Sfoo", "-am", "-n", "-an", "--", "-n"]
+    c_table = git_no_verify.commit_flags(commit_seq)
+    c_match = all(c_table[i] == git_no_verify.commit_flag(commit_seq[i:]) for i in range(len(commit_seq) + 1))
+    report(
+        ok=p_match
+        and c_match
+        and p_table[0] == "--no-veri"
+        and p_table[6] is None
+        and c_table[0] == "-an"
+        and c_table[2] == "-an"
+        and c_table[8] is None
+        and git_no_verify.push_flags(["-o"]) == [None, None],
+        line=f"exp True/True got {p_match}/{c_match}  [git-dp   ]  push_flags and commit_flags match",
+    )
+    res = git_writes.RepositoryResolver
+    r_rel = res(["git", "-C", "a", "-p", "-C", "b", "myalias"], "/work").at(1)
+    r_abs = res(["git", "-C", "old", "--git-dir=/abs", "-C", "sub", "myalias"], "/work").at(1)
+    r_none = res(["git", "-C", "$", "-C", "sub", "myalias"], "/work").at(1)
+    r_recover = res(["git", "-C", "`pwd`", "--git-dir=/other", "push"], "/work").at(1)
+    r_empty = res(["git", "-C", "", "myalias"], "/work").at(1)
+    r_nodir = res(["git", "-C", "sub", "myalias"], None).at(1)
+    r_nodir_abs = res(["git", "-C", "/abs", "myalias"], None).at(1)
+    report(
+        ok=r_rel == "/work/a/b"
+        and r_abs == "/abs/sub"
+        and r_none is None
+        and r_recover == "/other"
+        and r_empty is None
+        and r_nodir is None
+        and r_nodir_abs == "/abs",
+        line=(
+            f"exp /work/a/b|/abs/sub|None|/other|None|None|/abs got "
+            f"{r_rel}|{r_abs}|{r_none}|{r_recover}|{r_empty}|{r_nodir}|{r_nodir_abs}  "
+            "[git-dp   ]  RepositoryResolver cases"
+        ),
+    )
+
+
+def git_scaling_cases(report: Callable[..., None]) -> None:
+    """Verify O(N) call counts and linear scaling across boundary-split `git` chains."""
+    contract, git_no_verify, git_parse, git_push_delete, git_writes, shell = _import_guard(
+        "contract", "git_no_verify", "git_parse", "git_push_delete", "git_writes", "shell"
+    )
+    chain_words = ["echo", *(["git", "-C", "$", "-C"] * 12), "/usr/bin/git", "myalias"]
+    chain_push = ["echo", *(["git", "-C", "$", "-C"] * 12), "/usr/bin/git", "push", "--no-verify"]
+    chain_commit = ["echo", *(["git", "-C", "$", "-C"] * 12), "/usr/bin/git", "commit", "-m", "ok"]
+    chain_unk = ["echo", *(["git", "-C", "$", "-C"] * 12), "/usr/bin/git", "pus{h,}", "--no-verify"]
+    parse_calls: list[int] = []
+    pf_calls: list[int] = []
+    cf_calls: list[int] = []
+    repo_calls: list[int] = []
+    pv_calls: list[int] = []
+    orig_parse = git_parse.parse_global
+    orig_pf = git_no_verify.push_flag
+    orig_cf = git_no_verify.commit_flag
+    orig_repo = git_writes.repository_of
+
+    def counted(fn: Callable[..., Any], log: list[int]) -> Callable[..., Any]:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            log.append(1)
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    with (
+        mock.patch.object(git_parse, "parse_global", side_effect=counted(orig_parse, parse_calls)),
+        mock.patch.object(git_writes, "parse_global", side_effect=counted(orig_parse, parse_calls)),
+        mock.patch.object(git_no_verify, "parse_global", side_effect=counted(orig_parse, parse_calls)),
+        mock.patch.object(git_no_verify, "push_flag", side_effect=counted(orig_pf, pf_calls)),
+        mock.patch.object(git_no_verify, "commit_flag", side_effect=counted(orig_cf, cf_calls)),
+        mock.patch.object(git_writes, "repository_of", side_effect=counted(orig_repo, repo_calls)),
+        mock.patch.object(git_writes, "alias_writes", return_value=False),
+    ):
+        git_writes.writes(chain_words, CWD)
+        git_push_delete.pushed(chain_words, CWD)
+        nv_p = git_no_verify.verdict_of(tuple(("word", w) for w in chain_push), CWD).decision
+        nv_c = git_no_verify.verdict_of(tuple(("word", w) for w in chain_commit), CWD).decision
+        nv_u = git_no_verify.verdict_of(tuple(("word", w) for w in chain_unk), CWD).decision
+        nv_cfg = git_no_verify.verdict_of(
+            shell.lex("git -c user.name=a push --no-verify", "bash"), CWD
+        ).decision
+        with mock.patch.object(
+            git_no_verify, "push_verdict", side_effect=counted(lambda *_a: contract.PASS, pv_calls)
+        ):
+            nv_dedup = git_no_verify.verdict_of(tuple(("word", w) for w in chain_push), CWD).decision
+    rel_words = ["echo", *(["git", "-C", "x", "-C"] * 40), "git", "myalias"]
+    rel_bounds = frozenset(range(3, len(rel_words) - 2, 4))
+    with mock.patch.object(git_writes, "alias_writes", return_value=False):
+        rel_writes = git_writes.writes(rel_words, CWD, boundaries=rel_bounds)
+    nv_d_cmd = "echo " + " ".join(["git -C $ -C"] * 250) + " /usr/bin/git push --no-verify"
+    nv_p_cmd = "echo " + " ".join(["git -C <(x) -C"] * 250) + " /usr/bin/git push --no-verify"
+    my_cmd = "echo " + " ".join(["git -C <(x) -C"] * 250) + " /usr/bin/git myalias"
+    nv_d = git_no_verify.check(contract.Call("shell", nv_d_cmd, (), CWD, "main")).decision
+    nv_proc = git_no_verify.check(contract.Call("shell", nv_p_cmd, (), CWD, "main")).decision
+    with mock.patch.object(git_writes, "alias_writes", return_value=False):
+        my_v = git_writes.check(contract.Call("shell", my_cmd, (), CWD, "main")).decision
+    report(
+        ok=len(parse_calls) == 0
+        and len(pf_calls) == 0
+        and len(cf_calls) == 0
+        and len(repo_calls) == 0
+        and len(pv_calls) == 2
+        and nv_p == "deny"
+        and nv_c == "pass"
+        and nv_u == "deny"
+        and nv_cfg == "deny"
+        and nv_dedup == "pass"
+        and bool(rel_writes)
+        and nv_d == "deny"
+        and nv_proc == "deny"
+        and my_v == "pass",
+        line=(
+            f"exp 0/0/0/0/2/deny/pass/deny/deny/pass/fc/deny/deny/pass got "
+            f"{len(parse_calls)}/{len(pf_calls)}/{len(cf_calls)}/{len(repo_calls)}/{len(pv_calls)}/"
+            f"{nv_p}/{nv_c}/{nv_u}/{nv_cfg}/{nv_dedup}/{len(rel_writes)}/{nv_d}/{nv_proc}/{my_v}  "
+            "[git-dp   ]  O(N) DP call counts and scaling"
         ),
     )
 
@@ -10389,7 +10582,10 @@ def git_gh_parser_cases(report: Callable[..., None]) -> None:
     git_parse_option_cases(report)
     git_selector_extended_cases(report)
     git_overlap_header_cases(report)
+    git_non_truncating_cases(report)
     git_boundary_cases(report)
+    git_linear_dp_cases(report)
+    git_scaling_cases(report)
     gh_flag_parser_cases(report)
 
 

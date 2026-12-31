@@ -1,6 +1,7 @@
 """Shared `git` global-option and environment-selector helpers for shell guards."""
 
 import os
+import re
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -23,6 +24,10 @@ GLOBAL_VALUE = frozenset(
 ELSEWHERE = frozenset({"--git-dir", "--work-tree"})
 # Global options that pass inline configuration entries (`<key>=<value>`).
 CONFIGURING = ("-c", "--config-env")
+# Inline config value that defines an alias or adds a config include.
+ALIAS_CONFIG = re.compile(r"alias\.|include(?:\.path=|if\.)", re.IGNORECASE)
+# Inline config value that sets `core.hooksPath`.
+HOOKS_PATH = re.compile(r"core\.hookspath=", re.IGNORECASE)
 # Environment variables that redirect `git` to another repository.
 ENV_REPO_SELECTORS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
 INHERITED_SELECTOR = (
@@ -50,6 +55,18 @@ class ParsedGit:
     directories: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class GitSummary:
+    """Non-truncating O(N) DP summary of global options and subcommand from an option start index."""
+
+    subcommand_index: int
+    subcommand: str | None
+    has_alias: bool
+    has_hooks_path: bool
+    has_other_config: bool
+    elsewhere: bool
+
+
 def has_git_selector(env: Mapping[str, str] | None = None) -> bool:
     """True when an inherited environment variable can redirect `git` to another repository."""
     source = os.environ if env is None else env
@@ -62,25 +79,13 @@ def _is_boundary(words: Sequence[str], at: int, boundaries: Collection[int]) -> 
     return at in boundaries or (not isinstance(word, Quoted) and ("`" in word or word.endswith("$")))
 
 
-def parse_global(
-    words: Sequence[str],
-    start: int = 1,
-    *,
-    boundaries: Collection[int] = (),
-) -> ParsedGit:
-    """Walk global options of a `git` invocation from `start` up to its subcommand.
-
-    Scanning stops before any boundary word (an index in `boundaries`, or an unquoted word
-    containing `` ` `` or ending in `$`) before consuming either that word or a `GLOBAL_VALUE`
-    option's operand, returning `subcommand=None` with `subcommand_index` set to the stop index.
-    """
+def parse_global(words: Sequence[str], start: int = 1) -> ParsedGit:
+    """Walk global options of a `git` invocation from `start` up to its subcommand."""
     options: list[GlobalOption] = []
     elsewhere = False
     directories: list[str] = []
     index = start
     while index < len(words):
-        if _is_boundary(words, index, boundaries):
-            return ParsedGit(tuple(options), index, None, elsewhere, tuple(directories))
         word = words[index]
         if not word.startswith("-"):
             return ParsedGit(tuple(options), index, word, elsewhere, tuple(directories))
@@ -88,8 +93,6 @@ def parse_global(
         if name in ELSEWHERE:
             elsewhere = True
         if word in GLOBAL_VALUE:
-            if index + 1 < len(words) and _is_boundary(words, index + 1, boundaries):
-                return ParsedGit(tuple(options), index + 1, None, elsewhere, tuple(directories))
             value: str | None = words[index + 1] if index + 1 < len(words) else ""
             if word == "-C" and index + 1 < len(words):
                 directories.append(words[index + 1])
@@ -100,6 +103,56 @@ def parse_global(
             options.append(GlobalOption(word, name, value))
             index += 1
     return ParsedGit(tuple(options), min(index, len(words)), None, elsewhere, tuple(directories))
+
+
+def summarize_global(words: Sequence[str]) -> list[GitSummary]:
+    """Compute a non-truncating `GitSummary` for every option start index `0..len(words)` in O(N)."""
+    size = len(words)
+    end = GitSummary(
+        size,
+        None,
+        has_alias=False,
+        has_hooks_path=False,
+        has_other_config=False,
+        elsewhere=False,
+    )
+    summaries: list[GitSummary] = [end] * (size + 1)
+    for index in range(size - 1, -1, -1):
+        word = words[index]
+        if not word.startswith("-"):
+            summaries[index] = GitSummary(
+                index,
+                word,
+                has_alias=False,
+                has_hooks_path=False,
+                has_other_config=False,
+                elsewhere=False,
+            )
+            continue
+        name, equals, attached = word.partition("=")
+        if word in GLOBAL_VALUE:
+            value: str | None = words[index + 1] if index + 1 < size else ""
+            nxt = summaries[min(index + 2, size)]
+        else:
+            value = attached if equals else None
+            nxt = summaries[index + 1]
+        opt_elsewhere = name in ELSEWHERE
+        if name in CONFIGURING:
+            text = value or ""
+            opt_alias = ALIAS_CONFIG.match(text) is not None
+            opt_hooks = HOOKS_PATH.match(text) is not None
+            opt_other = not opt_hooks
+        else:
+            opt_alias = opt_hooks = opt_other = False
+        summaries[index] = GitSummary(
+            nxt.subcommand_index,
+            nxt.subcommand,
+            has_alias=opt_alias or nxt.has_alias,
+            has_hooks_path=opt_hooks or nxt.has_hooks_path,
+            has_other_config=opt_other or nxt.has_other_config,
+            elsewhere=opt_elsewhere or nxt.elsewhere,
+        )
+    return summaries
 
 
 def words_with_boundaries(tokens: Tokens) -> tuple[list[str], frozenset[int]]:
@@ -151,19 +204,28 @@ def git_invocations(
     words: Sequence[str],
     *,
     boundaries: Collection[int] = (),
-) -> Iterator[tuple[int, ParsedGit]]:
-    """Yield `(index, parsed)` for each non-overlapping `git` word in `words`.
+) -> Iterator[tuple[int, GitSummary]]:
+    """Yield `(index, summary)` for each non-overlapping `git` word in `words`.
 
-    A `git` word consumed inside an earlier `git` command's global options (such as
-    `git -C git ...`) is skipped (`index < covered`), while `parse_global` stops at any
-    shell-substitution or separator boundary: an unquoted word containing `` ` ``, an unquoted
-    word ending in `$`, or an index in `boundaries` marking a word preceded by a subshell,
-    process-substitution, or separator operator.
+    Each `summary` is a non-truncating `GitSummary` precomputed in one right-to-left O(N) pass
+    (`summarize_global`), so global options and subcommands past a boundary remain visible. A `git`
+    word consumed inside an earlier `git` command's global options (such as `git -C git ...`) is
+    skipped (`index < covered`), while `covered` stops at any shell-substitution or separator
+    boundary: an unquoted word containing `` ` ``, an unquoted word ending in `$`, or an index in
+    `boundaries` marking a word preceded by a subshell, process-substitution, or separator operator.
     """
+    size = len(words)
+    if not any(program(word) == "git" for word in words):
+        return
+    summaries = summarize_global(words)
+    next_boundary = [size] * (size + 1)
+    for index in range(size - 1, -1, -1):
+        next_boundary[index] = index if _is_boundary(words, index, boundaries) else next_boundary[index + 1]
     covered = -1
     for index, word in enumerate(words):
         if program(word) != "git" or index < covered:
             continue
-        parsed = parse_global(words, index + 1, boundaries=boundaries)
-        covered = parsed.subcommand_index
-        yield index, parsed
+        start = min(index + 1, size)
+        summary = summaries[start]
+        covered = min(summary.subcommand_index, next_boundary[start])
+        yield index, summary

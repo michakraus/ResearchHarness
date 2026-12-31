@@ -24,6 +24,7 @@ from .contract import PASS, Call, Verdict, strongest
 from .git_parse import git_invocations
 from .git_writes import (
     PartContext,
+    RepositoryResolver,
     command_index,
     configuring,
     located_with_boundaries,
@@ -61,7 +62,10 @@ def pushed(
     configuration, as `export GIT_CONFIG_COUNT=1; git p` does); each call's arguments run to the
     end of the part, whose index stands for a call without arguments, as `git -c alias.p=push`."""
     found: list[int] = []
-    context = PartContext(directory, -1 if configured_before else configuring(words), command_index(words))
+    repos = RepositoryResolver(words, directory)
+    context = PartContext(
+        directory, -1 if configured_before else configuring(words), command_index(words), repos
+    )
     for index, parsed in git_invocations(words, boundaries=boundaries):
         at, unknown = subcommand(words, index, context, parsed=parsed)
         if unknown or words[at : at + 1] == ["push"]:

@@ -98,16 +98,17 @@ rule for these forms and the check answers both ways.
 
 import re
 import sys
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, strongest
 from .git_parse import (
+    ALIAS_CONFIG,
     CONFIGURING,
     GLOBAL_VALUE,
     INHERITED_SELECTOR,
-    ParsedGit,
+    GitSummary,
     git_invocations,
     has_git_selector,
     parse_global,
@@ -146,6 +147,8 @@ LEASE = "--force-with-lease"
 EXPANSIONS = frozenset("$`{*?[")
 # The global options of `git` that name the repository it works on.
 REPOSITORY = ("-C", "--git-dir")
+# Floor on per-part relative `-C` resolution steps before failing closed.
+REPO_BUDGET_MIN = 64
 SHAPE = "`git push --force-with-lease[=<ref>[:<expect>]] origin <branch>`, or with `HEAD:refs/heads/<branch>`"
 # The changed files that a reason names.
 NAMED = 5
@@ -196,9 +199,6 @@ GIT_NAMED = re.compile(
 CD_WORD = re.compile(r"(?:^|[;&|(])[ \t]*(?:cd|pushd)(?![\w.-])", re.MULTILINE)
 # A lease option, which only `git push` takes (`unread_write`).
 LEASE_WORD = re.compile(r"(?<![\w-])--force-w")
-# An inline config option can define an alias directly or load one from a config include that
-# the guard's independent config lookup cannot see. Git reads config section names in any case.
-ALIAS_CONFIG = re.compile(r"alias\.|include(?:\.path=|if\.)", re.IGNORECASE)
 # An assignment of a variable that gives git configuration, and so can define an alias:
 # `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL`, ….
 CONFIG_VARIABLE = re.compile(r"GIT_CONFIG\w*=")
@@ -745,13 +745,131 @@ def command_index(words: list[str]) -> int:
     return -1 if found is None else found
 
 
+class _Unset:
+    """Sentinel marking a suffix with no `-C` or `--git-dir` reset."""
+
+
+class OverBudget:
+    """Sentinel returned when relative `-C` resolution exceeds the linear per-part step budget."""
+
+
+_UNSET = _Unset()
+OVER_BUDGET = OverBudget()
+
+
+class RepositoryResolver:
+    """Lazy O(N) resolver for `repository_of(words[index:at], directory)` across a part."""
+
+    __slots__ = (
+        "_base",
+        "_budget",
+        "_built",
+        "_cache",
+        "_directory",
+        "_first_rel",
+        "_rel_part",
+        "_tail_rel",
+        "_words",
+    )
+
+    def __init__(self, words: Sequence[str], directory: str | None) -> None:
+        self._words = words
+        self._directory = directory
+        self._built = False
+        self._budget = max(len(words) * 2, REPO_BUDGET_MIN)
+        self._cache: dict[tuple[str, int], str] = {}
+        self._base: list[str | _Unset | None] = []
+        self._first_rel: list[int] = []
+        self._rel_part: list[str] = []
+        self._tail_rel: list[int] = []
+
+    def _build(self) -> None:
+        size = len(self._words)
+        base: list[str | _Unset | None] = [_UNSET] * (size + 1)
+        first_rel = [-1] * (size + 1)
+        rel_part = [""] * (size + 1)
+        tail_rel = [-1] * (size + 1)
+        for index in range(size - 1, -1, -1):
+            word = self._words[index]
+            if not word.startswith("-"):
+                continue
+            name, equals, attached = word.partition("=")
+            if word in GLOBAL_VALUE:
+                value: str | None = self._words[index + 1] if index + 1 < size else ""
+                nxt = min(index + 2, size)
+            else:
+                value = attached if equals else None
+                nxt = index + 1
+            if not isinstance(base[nxt], _Unset):
+                base[index] = base[nxt]
+                first_rel[index] = first_rel[nxt]
+                continue
+            if name not in REPOSITORY:
+                first_rel[index] = first_rel[nxt]
+                continue
+            found = expand(value) if value else None
+            if found is None:
+                base[index] = None
+            elif found.startswith("/"):
+                base[index] = found
+                first_rel[index] = first_rel[nxt]
+            else:
+                rel_part[index] = found
+                tail_rel[index] = first_rel[nxt]
+                first_rel[index] = index
+        self._base = base
+        self._first_rel = first_rel
+        self._rel_part = rel_part
+        self._tail_rel = tail_rel
+        self._built = True
+
+    def at(self, start: int) -> str | OverBudget | None:
+        """Resolve the repository starting at global-option index `start`."""
+        if not self._built:
+            self._build()
+        pos = min(start, len(self._words))
+        base = self._base[pos]
+        node = self._first_rel[pos]
+        if base is None:
+            return None
+        if isinstance(base, _Unset):
+            if self._directory is None or node < 0:
+                return self._directory
+            root = self._directory
+        else:
+            if node < 0:
+                return str(PurePosixPath("/", base))
+            root = base
+        key = (root, node)
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        parts: list[str] = []
+        while node >= 0:
+            self._budget -= 1
+            if self._budget < 0:
+                return OVER_BUDGET
+            parts.append(self._rel_part[node])
+            node = self._tail_rel[node]
+        resolved = str(PurePosixPath(root or "/", *parts))
+        self._cache[key] = resolved
+        return resolved
+
+
 @dataclass(frozen=True, slots=True)
 class PartContext:
-    """Per-part working directory, first git-config assignment index, and command-word index."""
+    """Per-part working directory, first git-config assignment index, command-word index, and resolver."""
 
     directory: str | None = None
     configured: int | None = None
     head: int | None = None
+    repos: RepositoryResolver | None = None
+
+    def repository(self, words: list[str], index: int, at: int) -> str | OverBudget | None:
+        """Resolve the target repository for `words[index:at]` using the part resolver when present."""
+        return (
+            repository_of(words[index:at], self.directory) if self.repos is None else self.repos.at(index + 1)
+        )
 
 
 def subcommand(
@@ -760,49 +878,45 @@ def subcommand(
     directory: str | PartContext | None = None,
     *,
     head: int | None = None,
-    parsed: ParsedGit | None = None,
+    parsed: GitSummary | None = None,
 ) -> tuple[int, bool]:
     """(the index of the subcommand, whether the check cannot know it) of the `git` call at
     `index` of `words`. The subcommand follows the global options, as `git` reads them. It is
-    unknown when global-option scanning stops early at a shell-substitution or separator boundary
-    (`parsed.subcommand is None` before the end of `words`); when its word holds a character by
-    which the shell expands it (EXPANSIONS), as `pus{h,}` or `${x}push` do; when a `-c` or
-    `--config-env` option defines an alias or adds a config include; when a word before `index`
-    assigns a variable of git configuration (`configuring`, which `PartContext.configured` gives
-    when the caller has it); and, given `head` (or `PartContext.head`), the index of the command
-    word of `words` (`command_index`), when the subcommand is a name that is no builtin and that
-    the configuration of the repository of the call, in `directory`, makes an alias that can run a
-    write (`alias_writes`). Where that repository cannot be known, as after `cd $X`, a name that
-    git can read as an alias (ALIAS_NAME) is unknown when the `git` is the command word of `words`;
-    a `git` among the arguments of another command, as in `grep -r git src`, is none. A loop over
-    the `git` calls of a long part passes a `PartContext` so it reads the leading assignments of
-    the part once."""
-    if isinstance(directory, PartContext):
-        work_dir = directory.directory
-        configured = directory.configured
-        part_head = directory.head if head is None else head
+    unknown when its word holds a character by which the shell expands it (EXPANSIONS), as
+    `pus{h,}` or `${x}push` do; when a `-c` or `--config-env` option defines an alias or adds a
+    config include; when a word before `index` assigns a variable of git configuration
+    (`configuring`, which `PartContext.configured` gives when the caller has it); and, given `head`
+    (or `PartContext.head`), the index of the command word of `words` (`command_index`), when the
+    subcommand is a name that is no builtin and that the configuration of the repository of the
+    call, in `directory`, makes an alias that can run a write (`alias_writes`). Where that
+    repository cannot be known, as after `cd $X`, a name that git can read as an alias (ALIAS_NAME)
+    is unknown when the `git` is the command word of `words`; a `git` among the arguments of another
+    command, as in `grep -r git src`, is none. A loop over the `git` calls of a long part passes a
+    `PartContext` and a precomputed `GitSummary` so it reads the part in O(N)."""
+    context = directory if isinstance(directory, PartContext) else PartContext(directory, None, head)
+    if parsed is None:
+        full = parse_global(words, index + 1)
+        at = full.subcommand_index
+        alias = any(
+            option.name in CONFIGURING and ALIAS_CONFIG.match(option.value or "") is not None
+            for option in full.options
+        )
     else:
-        work_dir = directory
-        configured = None
-        part_head = head
-    parsed = parse_global(words, index + 1) if parsed is None else parsed
-    at = parsed.subcommand_index
-    alias = any(
-        option.name in CONFIGURING and ALIAS_CONFIG.match(option.value or "") is not None
-        for option in parsed.options
-    )
+        at = parsed.subcommand_index
+        alias = parsed.has_alias
     if at >= len(words):
         return at, alias
-    if parsed.subcommand is None or alias or not EXPANSIONS.isdisjoint(words[at]):
-        return at, True
-    if (configuring(words[:index]) if configured is None else configured) < index:
+    configured = configuring(words[:index]) if context.configured is None else context.configured
+    if alias or not EXPANSIONS.isdisjoint(words[at]) or configured < index:
         return at, True
     name = words[at]
-    if part_head is None or name in BUILTINS:
+    if context.head is None or name in BUILTINS:
         return at, False
-    repository = repository_of(words[index:at], work_dir)
+    repository = context.repository(words, index, at)
+    if isinstance(repository, OverBudget):
+        return at, True
     if repository is None:
-        return at, part_head == index and ALIAS_NAME.fullmatch(name) is not None
+        return at, context.head == index and ALIAS_NAME.fullmatch(name) is not None
     return at, alias_writes(repository, name)
 
 
@@ -827,7 +941,10 @@ def writes(
     options = [index for index, word in enumerate(words) if word.startswith("-")]
     last_option = options[-1] if options else -1
     last_lease = next((index for index in reversed(options) if lease_option(words[index])), -1)
-    context = PartContext(directory, -1 if configured_before else configuring(words), command_index(words))
+    repos = RepositoryResolver(words, directory)
+    context = PartContext(
+        directory, -1 if configured_before else configuring(words), command_index(words), repos
+    )
     found: list[tuple[str, int, int]] = []
     for index, parsed in git_invocations(words, boundaries=boundaries):
         at, unknown = subcommand(words, index, context, parsed=parsed)
@@ -1041,13 +1158,7 @@ def decide(tokens: Tokens, cwd: str | None) -> Verdict:
     refusal = push_refusal(tokens, cwd)
     if refusal is not None:
         return refusal
-    sub_at, unknown = subcommand(
-        words,
-        index,
-        cwd,
-        head=command_index(words),
-        parsed=parse_global(words, index + 1, boundaries=boundaries),
-    )
+    sub_at, unknown = subcommand(words, index, cwd, head=command_index(words))
     if unknown or write == "am":
         return Verdict("ask", UNKNOWN if unknown else "`git am` always requires approval.")
     single = len(words) == len(tokens) and index == 0 and words[0] == "git"
