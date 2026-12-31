@@ -43,14 +43,13 @@ unread at the script depth limit. An operand or a `git rm` or
 `git merge` that only the call's working directory resolves is denied when the call names none.
 """
 
-import functools
 import os
 import re
 import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from . import git_parse
+from . import dir_track, git_parse
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .gh_api_writes import own_organisations
 from .git_parse import INHERITED_SELECTOR, has_git_selector, parse_global
@@ -430,29 +429,29 @@ def in_worktree(cwd: Cwd) -> bool:
     return cwd is not None and below(cwd, WORKTREES)
 
 
-@functools.cache
-def home() -> Place:
-    """The home directory, where a `cd` with no operand goes."""
-    return place(HOME, "real")
+def move_directory(target: str, cwd: Cwd, *, logical: bool = False) -> Cwd:
+    """Resolve one directory target from `cwd` in `real` mode, preserving `Missing`."""
+    expanded = expand(target)
+    if expanded is None:
+        return None
+    if PurePosixPath(expanded).is_absolute():
+        return dir_track.resolve_real(None, expanded, logical=logical)
+    if cwd is None or isinstance(cwd, Missing):
+        return cwd
+    return dir_track.resolve_real(cwd, expanded, logical=logical)
 
 
 def change_directory(words: list[str], cwd: Cwd) -> Cwd:
     """The working directory after `cd`: None when it cannot be known, MISSING when it is relative
     to the call's missing working directory."""
-    if len(words) == 1:
-        return home()
-    target = expand(words[1])
-    if target is None or target == "-":
+    move = dir_track.cd_move(words)
+    if move.target is None:
         return None
-    if PurePosixPath(target).is_absolute():
-        return place(target, "real")
-    if cwd is None or isinstance(cwd, Missing):
-        return cwd
-    return cwd.go(target, "real")
+    return move_directory(move.target, cwd, logical=move.logical)
 
 
 def moved_to(simple: Simple, cwds: list[Cwd], *, sure: bool) -> list[Cwd]:
-    """The directories in which the commands after the `cd` or `pushd` `simple` can run, from the
+    """The directories in which the commands after the `cd` `simple` can run, from the
     directories `cwds` before it, the one in which every `cd` succeeded first. A `sure` move
     (`shell.flow`) leaves only the new directories; one that can fail, or that one shell runs
     as its own and another in a child (`shell.Runs`), leaves either; one that a child runs leaves
@@ -465,35 +464,44 @@ def moved_to(simple: Simple, cwds: list[Cwd], *, sure: bool) -> list[Cwd]:
 
 def moved_by(simple: Simple, cwds: list[Cwd], stack: list[list[Cwd]], *, sure: bool) -> list[Cwd]:
     """Track the working directory and the known top of the saved directory stack."""
+    if simple.runs == "child":
+        return cwds
     head = program(simple.words[0])
-    if head == "cd" or simple.runs == "child":
+    if head == "cd":
         return moved_to(simple, cwds, sure=sure)
 
-    arguments = simple.words[1:]
-    if head == "popd" and arguments == ["-n"]:
+    move = dir_track.pushd_move(simple.words) if head == "pushd" else dir_track.popd_move(simple.words)
+    result: list[Cwd]
+    if move.kind == "drop":
         # Bash removes a saved entry; zsh can leave the stack alone. Neither changes cwd.
         stack.clear()
-        return cwds
-    if not arguments:
+        result = cwds
+    elif move.kind in ("pop", "swap"):
         moved: list[Cwd] = stack.pop() if stack else [None]
         if not sure:
             stack.clear()
-            return distinct([*moved, *cwds])
-        if head == "pushd":
-            stack.append(cwds)
-        return moved
-    if head == "pushd" and len(arguments) == 1:
-        target = expand(arguments[0])
-        if target and not target.startswith(("-", "+")) and not GLOB.intersection(target):
-            if sure:
+            result = distinct([*moved, *cwds])
+        else:
+            if move.kind == "swap":
                 stack.append(cwds)
-            else:
-                stack.clear()
-            return moved_to(simple, cwds, sure=sure)
-
-    # Indexed forms, expansions and options can change both cwd and the stack.
-    stack.clear()
-    return [None]
+            result = moved
+    elif (
+        move.kind == "push"
+        and move.target is not None
+        and (target := expand(move.target))
+        and not GLOB.intersection(target)
+    ):
+        if sure:
+            stack.append(cwds)
+        else:
+            stack.clear()
+        moved = [move_directory(move.target, cwd) for cwd in cwds]
+        result = distinct(moved if sure else [*moved, *cwds])
+    else:
+        # Indexed forms, expansions and options can change both cwd and the stack.
+        stack.clear()
+        result = [None]
+    return result
 
 
 def distinct(cwds: list[Cwd]) -> list[Cwd]:

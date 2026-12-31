@@ -26,7 +26,6 @@ taken to persist after the `)`.
 """
 
 import ast
-import functools
 import os
 import re
 import shutil
@@ -34,17 +33,16 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from .contract import PASS, Call, Verdict, needs_cwd
+from . import dir_track
+from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .paths import Place, place, work_tree
-from .shell import SEGMENT, Tokens, command_word, joined, lex, program
+from .shell import HEREDOC, SEGMENT, Tokens, command_word, extract_heredocs, joined, lex, program
 
 # The redirection at the end of an operator run; what comes before it is a separator: `)>` closes
 # a subshell and redirects it. `<` forms read, and are kept only to find the heredoc placeholder
 # and to skip their target.
 REDIRECT = re.compile(r"(&>>?|>>?[|&]?|<<<|<<-?|<>|<&?)$")
 
-# `<<'EOF'`, `<<-EOF`, `<< "EOF"`; not `<<<`, a here-string.
-HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 PLACEHOLDER = "__heredoc_{}__"
 
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -155,21 +153,36 @@ type Segment = tuple[list[str], list[str], list[int]]
 
 
 def cut_heredocs(command: str) -> tuple[str, list[str]]:
-    """The command with each heredoc body removed, and the bodies in order."""
+    """The command with confirmed heredoc bodies replaced by placeholders, and the bodies in order.
+
+    When closed-grammar extraction cannot establish boundaries, return the unmodified command with
+    no bodies so no line is removed before scanning.
+    """
+    extracted = extract_heredocs(command, placeholder=PLACEHOLDER)
+    return (command, []) if extracted is None else extracted
+
+
+def candidate_heredocs(command: str) -> tuple[str, list[str]]:
+    """Non-destructively extract candidate heredoc bodies using strict `\\n` splitting."""
     kept: list[str] = []
     bodies: list[list[str]] = []
     pending: list[tuple[bool, str]] = []
     for line in command.split("\n"):
         if pending:
             tabs, delimiter = pending[0]
-            if (line.lstrip("\t") if tabs else line) == delimiter:
+            content = line.lstrip("\t") if tabs else line
+            if content == delimiter:
                 pending.pop(0)
             else:
-                bodies[len(bodies) - len(pending)].append(line)
+                bodies[len(bodies) - len(pending)].append(content)
+            continue
+        if line.lstrip(" \t").startswith("#"):
+            kept.append(line)
             continue
 
         def mark(match: re.Match[str]) -> str:
-            pending.append((match.group(1) == "-", match.group(3)))
+            delimiter = match[3] if match[3] is not None else match[5]
+            pending.append((match[1] == "-", delimiter))
             bodies.append([])
             return "<< " + PLACEHOLDER.format(len(bodies) - 1)
 
@@ -384,19 +397,14 @@ def scratch_file(target: str, cwd: Cwd, variables: dict[str, str | None]) -> boo
     return scratch((cwd if isinstance(cwd, Place) else Place.anchor()).go(path, "plain"))
 
 
-@functools.cache
-def home() -> Place:
-    """The home directory, where a `cd` with no operand goes."""
-    return place(HOME, "plain")
-
-
 def change_directory(words: list[str], cwd: Cwd, variables: dict[str, str | None]) -> Cwd:
     """The directory after `cd`: None when it cannot be known, MISSING when it is relative to the
     call's missing working directory."""
-    if len(words) == 1:
-        return home()
-    target = expand(words[1], variables)
-    if target is None or target == "-":
+    raw = dir_track.cd_target(words)
+    if raw is None:
+        return None
+    target = expand(raw, variables)
+    if target is None:
         return None
     if PurePosixPath(target).is_absolute():
         return place(target, "plain")
@@ -567,6 +575,22 @@ def python_writes(code: str) -> list[tuple[str, str]]:
     return found
 
 
+def python_heredoc_offence(segment: Segment, bodies: list[str], cwd: Cwd, ignores: Ignores) -> str | None:
+    """The python heredoc write detail for `segment`, or None."""
+    words, _, docs = segment
+    at = command_word(words)
+    if at is None or not docs:
+        return None
+    head = program(words[at])
+    if not PYTHON.match(head):
+        return None
+    code = python_code(words[at:], [bodies[i] for i in docs])
+    for path, detail in python_writes(code) if code else []:
+        if tree_write(path, cwd, {}, ignores):
+            return detail
+    return None
+
+
 def offence(
     segment: Segment, bodies: list[str], cwd: Cwd, variables: dict[str, str | None], ignores: Ignores
 ) -> str | None:
@@ -613,6 +637,26 @@ def segments_of(text: str, placeholders: dict[str, int]) -> list[Segment]:
     return found
 
 
+def evaluate(
+    command: str,
+    segments: list[Segment],
+    bodies: list[str],
+    cwd: Cwd,
+    *,
+    python_only: bool = False,
+) -> Verdict:
+    """Run the two-pass ignore-aware scan on `segments`."""
+    ignores = Ignores()
+    try:
+        verdict = scan(segments, bodies, cwd, ignores, python_only=python_only)
+        if ignores.pending:
+            ignores.ask()
+            verdict = scan(segments, bodies, cwd, ignores, python_only=python_only)
+    except NeedsCwdError:
+        return needs_cwd("shell-write", command)
+    return verdict
+
+
 def check(call: Call) -> Verdict:
     """Deny a shell write to a file in a git working tree."""
     command = call.command
@@ -627,26 +671,40 @@ def check(call: Call) -> Verdict:
     ):
         return PASS
     cwd: Cwd = MISSING if call.cwd is None else place(call.cwd, "plain")
-    text, bodies = cut_heredocs(command)
-    segments = segments_of(text, {PLACEHOLDER.format(i): i for i in range(len(bodies))})
-    ignores = Ignores()
-    try:
-        verdict = scan(segments, bodies, cwd, ignores)
-        if ignores.pending:
-            ignores.ask()
-            verdict = scan(segments, bodies, cwd, ignores)
-    except NeedsCwdError:
-        return needs_cwd("shell-write", command)
-    return verdict
+    extracted = extract_heredocs(command, placeholder=PLACEHOLDER)
+    if extracted is not None:
+        text, bodies = extracted
+        segments = segments_of(text, {PLACEHOLDER.format(i): i for i in range(len(bodies))})
+        return evaluate(command, segments, bodies, cwd)
+    raw_verdict = evaluate(command, segments_of(command, {}), [], cwd)
+    if "python" not in keywords:
+        return raw_verdict
+    cand_text, cand_bodies = candidate_heredocs(command)
+    if not cand_bodies:
+        return raw_verdict
+    cand_segments = segments_of(cand_text, {PLACEHOLDER.format(i): i for i in range(len(cand_bodies))})
+    python_verdict = evaluate(command, cand_segments, cand_bodies, cwd, python_only=True)
+    return strongest((raw_verdict, python_verdict))
 
 
-def scan(segments: list[Segment], bodies: list[str], cwd: Cwd, ignores: Ignores) -> Verdict:
+def scan(
+    segments: list[Segment],
+    bodies: list[str],
+    cwd: Cwd,
+    ignores: Ignores,
+    *,
+    python_only: bool = False,
+) -> Verdict:
     """The verdict on the segments of a command, read in order from the working directory `cwd`."""
     # A variable set by a segment of its own persists; `$TMPDIR` is a scratch root.
     variables: dict[str, str | None] = {"HOME": HOME, "TMPDIR": TMPDIR}
     for segment in segments:
         words = segment[0]
-        detail = offence(segment, bodies, cwd, variables, ignores)
+        detail = (
+            python_heredoc_offence(segment, bodies, cwd, ignores)
+            if python_only
+            else offence(segment, bodies, cwd, variables, ignores)
+        )
         if detail:
             shown = " ".join(words + [">" + target for target in segment[1]])
             return Verdict("deny", MESSAGE.format(segment=shown, detail=detail))

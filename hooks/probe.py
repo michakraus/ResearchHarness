@@ -10652,6 +10652,338 @@ def gh_flag_parser_cases(report: Callable[..., None]) -> None:
     )
 
 
+def dir_track_unit_cases(report: Callable[..., None]) -> None:
+    """Verify shared cd, pushd, popd parsing and real-mode logical symlink handling in dir_track."""
+    (dir_track, paths) = _import_guard("dir_track", "paths")
+    for words, want_target, want_logical in (
+        (["cd"], "~", False),
+        (["cd", "--"], "~", False),
+        (["cd", "-L"], "~", True),
+        (["cd", "-P"], "~", False),
+        (["cd", "/repo"], "/repo", False),
+        (["cd", "--", "/repo"], "/repo", False),
+        (["cd", "-P", "/repo"], "/repo", False),
+        (["cd", "-L", "/repo"], "/repo", True),
+        (["cd", "-LP", "--", "/repo"], "/repo", False),
+        (["cd", "-PL", "--", "/repo"], "/repo", True),
+        (["cd", "-Pe", "/repo"], "/repo", False),
+        (["cd", "-Le", "/repo"], "/repo", True),
+        (["cd", "-q", "-s", "-@", "/repo"], "/repo", False),
+        (["cd", "--", "-P"], "-P", False),
+        (["cd", "--", "--"], "--", False),
+        (["cd", "--", "+1"], "+1", False),
+        (["cd", "-"], None, False),
+        (["cd", "--", "-"], None, False),
+        (["cd", "-P", "-"], None, False),
+        (["cd", "-Z", "/repo"], None, False),
+        (["cd", "--bad", "/repo"], None, False),
+        (["cd", "-1"], None, False),
+        (["cd", "+1"], None, False),
+        (["cd", "old", "new"], None, False),
+        (["cd", "--", "a", "b"], None, False),
+        ([], None, False),
+    ):
+        move = dir_track.cd_move(words)
+        target = dir_track.cd_target(words)
+        report(
+            ok=move.target == want_target and move.logical is want_logical and target == want_target,
+            line=(
+                f"exp ({want_target!r}, {want_logical}) got ({move.target!r}, {move.logical})  "
+                f"[dir_track]  cd_move({words!r})"
+            ),
+        )
+    for words, want_kind, want_target in (
+        (["pushd"], "swap", None),
+        (["pushd", "--"], "swap", None),
+        (["pushd", "/repo"], "push", "/repo"),
+        (["pushd", "--", "/repo"], "push", "/repo"),
+        (["pushd", "--", "-n"], "push", "-n"),
+        (["pushd", "--", "+1"], "push", "+1"),
+        (["pushd", "-"], "unknown", None),
+        (["pushd", "--", "-"], "unknown", None),
+        (["pushd", "+1"], "unknown", None),
+        (["pushd", "-n", "."], "unknown", None),
+        (["pushd", "a", "b"], "unknown", None),
+        (["pushd", "--", "a", "b"], "unknown", None),
+        (["pushd", ""], "unknown", None),
+    ):
+        got = dir_track.pushd_move(words)
+        report(
+            ok=got.kind == want_kind and got.target == want_target,
+            line=(
+                f"exp ({want_kind!r}, {want_target!r}) got ({got.kind!r}, {got.target!r})  "
+                f"[dir_track]  pushd_move({words!r})"
+            ),
+        )
+    for words, want_kind in (
+        (["popd"], "pop"),
+        (["popd", "--"], "pop"),
+        (["popd", "-n"], "drop"),
+        (["popd", "-n", "--"], "drop"),
+        (["popd", "+1"], "unknown"),
+        (["popd", "-1"], "unknown"),
+        (["popd", "foo"], "unknown"),
+        (["popd", "-n", "+1"], "unknown"),
+    ):
+        got = dir_track.popd_move(words)
+        report(
+            ok=got.kind == want_kind and got.target is None,
+            line=f"exp {want_kind!r} got {got.kind!r}  [dir_track]  popd_move({words!r})",
+        )
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td).resolve()
+        sub = root / "a" / "b"
+        sub.mkdir(parents=True)
+        (root / "link").symlink_to(sub)
+        base = paths.place(str(root), "real")
+        logical_link = dir_track.resolve_real(base, "link/..", logical=True)
+        physical_link = dir_track.resolve_real(base, "link/..", logical=False)
+        logical_plain = dir_track.resolve_real(base, "a/b/..", logical=True)
+        rel_none = dir_track.resolve_real(None, "a", logical=False)
+        abs_plain = dir_track.resolve_real(None, str(root / "a"), logical=True)
+        abs_link = dir_track.resolve_real(None, str(root / "link"), logical=True)
+        report(
+            ok=(
+                logical_link is None
+                and physical_link is not None
+                and physical_link.text() == str(root / "a")
+                and logical_plain is not None
+                and logical_plain.text() == str(root / "a")
+                and rel_none is None
+                and abs_plain is not None
+                and abs_plain.text() == str(root / "a")
+                and abs_link is None
+            ),
+            line="[dir_track]  resolve_real logical symlink fail-closed and plain/physical success",
+        )
+
+
+def dir_track_consumer_cases(report: Callable[..., None]) -> None:
+    """Verify rm_scope, no_shell_file_write, sandbox_semantics, and git_writes use dir_track."""
+    (contract, git_writes, no_shell_file_write, paths, rm_scope, sandbox_semantics, shell) = _import_guard(
+        "contract",
+        "git_writes",
+        "no_shell_file_write",
+        "paths",
+        "rm_scope",
+        "sandbox_semantics",
+        "shell",
+    )
+    home = str(pathlib.Path.home())
+    scratch = f"{home}/Research/.scratch/t"
+    base = rm_scope.place(scratch, "real")
+    expected_home = rm_scope.place(home, "real").head
+    rm_dd = rm_scope.change_directory(["cd", "--", home], base)
+    rm_p = rm_scope.change_directory(["cd", "-P", home], base)
+    rm_lp = rm_scope.change_directory(["cd", "-LP", "--", home], base)
+    rm_two = rm_scope.change_directory(["cd", "old", "new"], base)
+    rm_dash = rm_scope.change_directory(["cd", "-"], base)
+    rm_dd_dash = rm_scope.change_directory(["cd", "--", "-"], base)
+    rm_bad = rm_scope.change_directory(["cd", "-Z", home], base)
+    rm_missing = rm_scope.change_directory(["cd", "--", "sub"], rm_scope.MISSING)
+    rm_deny = rm_scope.check(contract.Call("shell", f"cd -- {home} && rm -rf target", (), scratch, "main"))
+    rm_pushd_dd = rm_scope.check(
+        contract.Call("shell", f"pushd -- {home} && rm -rf target", (), scratch, "main")
+    )
+    report(
+        ok=(
+            rm_dd is not None
+            and not isinstance(rm_dd, rm_scope.Missing)
+            and rm_dd.head == expected_home
+            and rm_p is not None
+            and not isinstance(rm_p, rm_scope.Missing)
+            and rm_p.head == expected_home
+            and rm_lp is not None
+            and not isinstance(rm_lp, rm_scope.Missing)
+            and rm_lp.head == expected_home
+            and rm_two is None
+            and rm_dash is None
+            and rm_dd_dash is None
+            and rm_bad is None
+            and rm_missing is rm_scope.MISSING
+            and rm_deny.decision == "deny"
+            and rm_pushd_dd.decision == "deny"
+        ),
+        line="[dir_track]  rm_scope cd --/-P/-LP/old new/-/bad flag and pushd --",
+    )
+    p_start = paths.place("/work", "plain")
+    nsw_dd = no_shell_file_write.change_directory(["cd", "--", "/repo"], p_start, {})
+    nsw_p = no_shell_file_write.change_directory(["cd", "-P", "/repo"], p_start, {})
+    nsw_two = no_shell_file_write.change_directory(["cd", "old", "new"], p_start, {})
+    nsw_bad = no_shell_file_write.change_directory(["cd", "-Z", "/repo"], p_start, {})
+    nsw_var = no_shell_file_write.change_directory(["cd", "--", "$S"], p_start, {"S": "/repo"})
+    report(
+        ok=(
+            isinstance(nsw_dd, paths.Place)
+            and nsw_dd.text() == "/repo"
+            and isinstance(nsw_p, paths.Place)
+            and nsw_p.text() == "/repo"
+            and nsw_two is None
+            and nsw_bad is None
+            and isinstance(nsw_var, paths.Place)
+            and nsw_var.text() == "/repo"
+        ),
+        line="[dir_track]  no_shell_file_write cd --/-P/old new/-Z/$var",
+    )
+    r_start = paths.place("/work", "real")
+    sb_dd = sandbox_semantics.moved_by("cd", ["--", "/repo"], [r_start], [], either=False)
+    sb_p = sandbox_semantics.moved_by("cd", ["-P", "/repo"], [r_start], [], either=False)
+    sb_two = sandbox_semantics.moved_by("cd", ["old", "new"], [r_start], [], either=False)
+    sb_stack: list[list[Any]] = []
+    sb_push = sandbox_semantics.moved_by("pushd", ["--", "/repo"], [r_start], sb_stack, either=False)
+    sb_drop = sandbox_semantics.moved_by("popd", ["-n"], sb_push, sb_stack, either=False)
+    sb_bad_pop = sandbox_semantics.moved_by("popd", ["+1"], sb_drop, [], either=False)
+    sb_bad_push = sandbox_semantics.moved_by("pushd", ["-n", "."], [r_start], [], either=False)
+    report(
+        ok=(
+            sb_dd[0] is not None
+            and sb_dd[0].text() == "/repo"
+            and sb_p[0] is not None
+            and sb_p[0].text() == "/repo"
+            and sb_two == [None]
+            and sb_push[0] is not None
+            and sb_push[0].text() == "/repo"
+            and sb_drop == sb_push
+            and sb_stack == []
+            and sb_bad_pop == [None]
+            and sb_bad_push == [None]
+        ),
+        line="[dir_track]  sandbox_semantics cd --/-P/old new and pushd/popd",
+    )
+    for command, want_locs in (
+        ("cd -- /repo && git status", ["/repo"]),
+        ("cd -P /repo && git status", ["/repo"]),
+        ("cd old new && git status", [None]),
+        ("cd -Z /repo && git status", [None]),
+        ("pushd -- /repo && git status", ["/repo"]),
+        ("pushd -n . && git status", [None]),
+        ("pushd && git status", [None]),
+        ("cd sub && popd && git status", [None]),
+        ("cd sub && popd -n && git status", [None]),
+        ("cd a && cd b && git status", ["/work/a/b"]),
+    ):
+        toks = shell.lex(command, "bash")
+        locs = (
+            [d for w, d, _ in git_writes.located_with_boundaries(toks, "/work") if "git" in w]
+            if toks is not None
+            else []
+        )
+        report(
+            ok=locs == want_locs,
+            line=f"exp {want_locs!r} got {locs!r}  [dir_track]  git_writes {command!r}",
+        )
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td).resolve()
+        sub = root / "a" / "b"
+        sub.mkdir(parents=True)
+        (root / "link").symlink_to(sub)
+        root_place = paths.place(str(root), "real")
+        rm_l = rm_scope.change_directory(["cd", "-L", "link/.."], root_place)
+        rm_p_link = rm_scope.change_directory(["cd", "-P", "link/.."], root_place)
+        sb_l = sandbox_semantics.moved_by("cd", ["-L", "link/.."], [root_place], [], either=False)
+        sb_p_link = sandbox_semantics.moved_by("cd", ["-P", "link/.."], [root_place], [], either=False)
+        report(
+            ok=(
+                rm_l is None
+                and rm_p_link is not None
+                and not isinstance(rm_p_link, rm_scope.Missing)
+                and rm_p_link.text() == str(root / "a")
+                and sb_l == [None]
+                and sb_p_link[0] is not None
+                and sb_p_link[0].text() == str(root / "a")
+            ),
+            line="[dir_track]  cd -L symlink fail-closed in rm_scope and sandbox_semantics",
+        )
+
+
+def extract_heredocs_cases(report: Callable[..., None]) -> None:
+    """Verify shell.extract_heredocs closed-grammar parsing, placeholders, and refusals."""
+    (shell,) = _import_guard("shell")
+    cases_list: tuple[tuple[str, str | None, tuple[str, list[str]] | None], ...] = (
+        ("cat <<EOF\nhi\nEOF\necho ok", "__heredoc_{}__", ("cat << __heredoc_0__\necho ok", ["hi"])),
+        ("cat <<EOF\nhi\nEOF\necho ok", None, ("cat <<EOF\necho ok", ["hi"])),
+        (
+            "cat <<A <<B\nx\nA\ny\nB\necho ok",
+            "__heredoc_{}__",
+            ("cat << __heredoc_0__ << __heredoc_1__\necho ok", ["x", "y"]),
+        ),
+        ("cat <<-EOF\n\thi\n\tEOF\necho ok", "__heredoc_{}__", ("cat << __heredoc_0__\necho ok", ["hi"])),
+        (
+            "cat <<\\EOF\nline\\\nEOF\necho ok",
+            "__heredoc_{}__",
+            ("cat << __heredoc_0__\necho ok", ["line\\"]),
+        ),
+        ("# <<EOF\necho ok\nEOF", "__heredoc_{}__", ("# <<EOF\necho ok\nEOF", [])),
+        ("julia -e 'println(1 << 2)'\njulia a.jl", None, ("julia -e 'println(1 << 2)'\njulia a.jl", [])),
+        ("cat <<EOF\r\nhi\r\nEOF", None, None),
+        ("cat <<EOF\nhi\vEOF", None, None),
+        ("cat <<EOF\nhi\fEOF", None, None),
+        ("cat <<EOF\nhi\u2028EOF", None, None),
+        ("$(echo ok)\ncat <<EOF\nhi\nEOF", None, None),
+        ("$[1+1]\ncat <<EOF\nhi\nEOF", None, None),
+        ("${a}\ncat <<EOF\nhi\nEOF", None, None),
+        ("(true)\ncat <<EOF\nhi\nEOF", None, None),
+        ("[ -n x ] && cat <<EOF\nhi\nEOF", None, None),
+        ("`true`\ncat <<EOF\nhi\nEOF", None, None),
+        ("echo a\\\nb\ncat <<EOF\nhi\nEOF", None, None),
+        ('cat <<"E\\OF"\nhi\nEOF', None, None),
+        ('cat <<"$EOF"\nhi\nEOF', None, None),
+        ("cat <<'EOF'x\nhi\nEOFx", None, None),
+        ("cat <<EOF\nhi", None, None),
+        ("echo 'open\ncat <<EOF\nhi\nEOF", None, None),
+        ("cat <<EOF\nline\\\nEOF", None, None),
+        ('echo "$(x)"\ncat <<EOF\nhi\nEOF', None, None),
+    )
+    for command, placeholder, want in cases_list:
+        got = shell.extract_heredocs(command, placeholder=placeholder)
+        report(
+            ok=got == want,
+            line=f"exp {want!r} got {got!r}  [heredoc  ]  extract_heredocs({command!r})",
+        )
+
+
+def no_shell_file_write_heredoc_cases(report: Callable[..., None]) -> None:
+    """Verify no_shell_file_write closed-grammar heredocs and non-destructive fallback."""
+    (contract, no_shell_file_write) = _import_guard("contract", "no_shell_file_write")
+    work = "/work"
+    for command, want in (
+        ("# <<EOF\necho pwn > README.md\nEOF", "deny"),
+        ("$(echo ok)\n# <<EOF\necho pwn > README.md\nEOF", "deny"),
+        ("$(echo ok)\necho ok # <<EOF\necho pwn > README.md\nEOF", "deny"),
+        ("$(echo ok)\necho '1 <<EOF '\necho pwn > README.md\nEOF", "deny"),
+        ("$(echo ok)\npython3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "deny"),
+        ("$(echo ok)\n# <<EOF\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\nEOF", "deny"),
+        ("$(echo ok)\npython3 - <<-'EOF'\n\topen('README.md', 'w').write('x')\n\tEOF", "deny"),
+        ("$(echo ok)\npython3 - <<'EOF'\nopen('/tmp/ok.txt', 'w').write('x')\nEOF", "pass"),
+        ("$(echo ok)\ncat <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "pass"),
+        ("cat <<EOF\r\nhi\r\nEOF\necho pwn > README.md", "deny"),
+        ("cat <<EOF\nhi\nEOF\necho ok", "pass"),
+        ("cat <<'EOF'\necho pwn > README.md\nEOF", "pass"),
+    ):
+        got = no_shell_file_write.check(contract.Call("shell", command, (), work, "main")).decision
+        report(
+            ok=got == want,
+            line=f"exp {want} got {got}  [shell-wr ]  {command!r}",
+        )
+    kn = load_module("kaimon_note_heredoc_check", KAIMON_NOTE)
+    s_shift = kn.without_heredocs("julia -e 'println(1 << 2)'\njulia script.jl")
+    s_bs = kn.without_heredocs("cat <<\\EOF\nit's\nEOF\njulia -e 'f(1)'")
+    unsup = "$(echo ok)\ncat <<EOF\nhi\nEOF\njulia script.jl"
+    s_unsup = kn.without_heredocs(unsup)
+    report(
+        ok="script.jl" in s_shift and "it's" not in s_bs and "julia -e" in s_bs and s_unsup == unsup,
+        line="[kaimon-no]  without_heredocs keeps quoted shift/unsupported text and strips <<\\EOF body",
+    )
+
+
+def dir_track_heredoc_cases(report: Callable[..., None]) -> None:
+    """Run regression checks for dir_track and closed-grammar heredoc extraction."""
+    dir_track_unit_cases(report)
+    dir_track_consumer_cases(report)
+    extract_heredocs_cases(report)
+    no_shell_file_write_heredoc_cases(report)
+
+
 def git_gh_parser_cases(report: Callable[..., None]) -> None:
     """Run regression checks for shell cache keys, git_parse, and gh_flags."""
     shell_quote_at_cache_cases(report)
@@ -10703,6 +11035,7 @@ def command_cases():
     git_heredoc_cases(report)
     git_merge_apply_cases(report)
     git_gh_parser_cases(report)
+    dir_track_heredoc_cases(report)
     # A write target with a NUL, which git cannot read, is not ignored: the write check refuses it with
     # its reason, and the guard does not raise. Git would read the NUL as the end of a path, and the
     # absolute path after it, outside the work tree, as one that stops git.
@@ -11184,6 +11517,8 @@ MORE_PROBES = (
     "cat <<\"EOF\"\nit's\nEOF\njulia -e 'f(1)'",
     "cat <<\\EOF\nit's\nEOF\njulia -e 'f(1)'",
     "cat <<< 'x'\njulia -e 'f(1)'",
+    "echo '1 << 2'\njulia script.jl",
+    "julia -e 'println(1 << 2)'\njulia script.jl",
 )
 MORE_LEFT_ALONE = (
     "julia",
