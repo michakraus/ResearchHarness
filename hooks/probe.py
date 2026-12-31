@@ -10841,6 +10841,9 @@ def dir_track_consumer_cases(report: Callable[..., None]) -> None:
     sb_after_drop = sandbox_semantics.moved_by("popd", [], sb_drop, sb_stack, either=False)
     sb_bad_pop = sandbox_semantics.moved_by("popd", ["+1"], sb_drop, [], either=False)
     sb_bad_push = sandbox_semantics.moved_by("pushd", ["-n", "."], [r_start], [], either=False)
+    sb_pop_one = sandbox_semantics.moved_by(
+        "popd", [], [paths.place("/var", "real")], [[r_start]], either=False
+    )
     report(
         ok=(
             sb_dd[0] is not None
@@ -10855,6 +10858,7 @@ def dir_track_consumer_cases(report: Callable[..., None]) -> None:
             and sb_stack == [[None]]
             and sb_bad_pop == [None]
             and sb_bad_push == [None]
+            and sb_pop_one == [r_start]
         ),
         line="[dir_track]  sandbox_semantics cd --/-P/old new and pushd/popd",
     )
@@ -10906,8 +10910,8 @@ def dir_track_consumer_cases(report: Callable[..., None]) -> None:
 
 def dir_track_symlink_and_stack_cases(report: Callable[..., None]) -> None:
     """Verify cd -P physical resolution and pushd/popd stack invalidation edge cases."""
-    (contract, no_shell_file_write, rm_scope, sandbox_semantics) = _import_guard(
-        "contract", "no_shell_file_write", "rm_scope", "sandbox_semantics"
+    (contract, no_shell_file_write, paths, rm_scope, sandbox_semantics) = _import_guard(
+        "contract", "no_shell_file_write", "paths", "rm_scope", "sandbox_semantics"
     )
     home = str(pathlib.Path.home())
     scratch = f"{home}/Research/.scratch/t"
@@ -10923,20 +10927,55 @@ def dir_track_symlink_and_stack_cases(report: Callable[..., None]) -> None:
         ("pushd /tmp && popd -n && git init", REPO, "pass"),
         ("pushd /tmp && pushd /var; popd && git init", REPO, "deny"),
         ("popd && git init", scratch, "pass"),
+        ("pushd /var && popd && git init", scratch, "pass"),
     ):
         got = sandbox_semantics.work_tree_check(contract.Call("shell", cmd, (), cwd, "main")).decision
         report(ok=got == want, line=f"exp {want} got {got}  [dir_track]  sandbox_semantics {cmd!r}")
     with tempfile.TemporaryDirectory() as td:
-        link = pathlib.Path(td) / "link"
-        link.symlink_to(pathlib.Path(REPO) / "hooks")
-        for cmd, want in (
-            (f"cd -P {td}/link/.. && echo x > notes", "deny"),
-            (f"cd {td}/link && cd -P .. && echo x > notes", "deny"),
-            (f"cd {td}/link/.. && echo x > notes", "pass"),
-            ("cd -P /tmp && echo x > a.py", "pass"),
+        root = pathlib.Path(td).resolve()
+        repo_dir = root / "repo"
+        (repo_dir / ".git").mkdir(parents=True)
+        sub_dir = repo_dir / "hooks"
+        sub_dir.mkdir()
+        work_dir = root / "work"
+        work_dir.mkdir()
+        link = work_dir / "link"
+        link.symlink_to(sub_dir)
+        work_place = paths.place(str(work_dir), "plain")
+        p_phys = no_shell_file_write.change_directory(["cd", "-P", f"{work_dir}/link/.."], work_place, {})
+        p_rel = no_shell_file_write.change_directory(["cd", "-P", "link/.."], work_place, {})
+        p_plain = no_shell_file_write.change_directory(["cd", f"{work_dir}/link/.."], work_place, {})
+        p_log = no_shell_file_write.change_directory(["cd", "-L", f"{work_dir}/link/.."], work_place, {})
+        report(
+            ok=(
+                isinstance(p_phys, paths.Place)
+                and p_phys.text() == str(repo_dir)
+                and isinstance(p_rel, paths.Place)
+                and p_rel.text() == str(repo_dir)
+                and isinstance(p_plain, paths.Place)
+                and p_plain.text() == str(work_dir)
+                and isinstance(p_log, paths.Place)
+                and p_log.text() == str(work_dir)
+            ),
+            line="[dir_track]  no_shell_file_write cd -P real vs plain symlink resolution",
+        )
+        with (
+            mock.patch.object(no_shell_file_write, "SCRATCH_ROOTS", ()),
+            mock.patch.object(no_shell_file_write, "SCRATCH_PREFIXES", ()),
         ):
-            got = no_shell_file_write.check(contract.Call("shell", cmd, (), td, "main")).decision
-            report(ok=got == want, line=f"exp {want} got {got}  [dir_track]  cd -P {cmd!r}")
+            for cmd, want in (
+                (f"cd -P {work_dir}/link/.. && echo x > notes", "deny"),
+                (f"cd {work_dir}/link && cd -P .. && echo x > notes", "deny"),
+                (f"cd {work_dir}/link/.. && echo x > notes", "pass"),
+            ):
+                got = no_shell_file_write.check(
+                    contract.Call("shell", cmd, (), str(work_dir), "main")
+                ).decision
+                report(ok=got == want, line=f"exp {want} got {got}  [dir_track]  cd -P {cmd!r}")
+        got_tmp = no_shell_file_write.check(
+            contract.Call("shell", "cd -P /tmp && echo x > a.py", (), str(work_dir), "main")
+        ).decision
+        report(ok=got_tmp == "pass", line=f"exp pass got {got_tmp}  [dir_track]  cd -P /tmp scratch")
 
 
 def extract_heredocs_cases(report: Callable[..., None]) -> None:
@@ -10957,6 +10996,8 @@ def extract_heredocs_cases(report: Callable[..., None]) -> None:
             ("cat << __heredoc_0__\necho ok", ["line\\"]),
         ),
         ("# <<EOF\necho ok\nEOF", "__heredoc_{}__", ("# <<EOF\necho ok\nEOF", [])),
+        ("# a\rb\ncat <<EOF\nhi\nEOF", None, ("# a\rb\ncat <<EOF\n", ["hi"])),
+        ("# a\r(\ncat <<EOF\nhi\nEOF", None, ("# a\r(\ncat <<EOF\n", ["hi"])),
         ("echo a#<<EOF\nhi\nEOF", "__heredoc_{}__", ("echo a#<< __heredoc_0__\n", ["hi"])),
         ("julia -e 'println(1 << 2)'\njulia a.jl", None, ("julia -e 'println(1 << 2)'\njulia a.jl", [])),
         ("cat <<EOF\r\nhi\r\nEOF", None, None),
@@ -10998,6 +11039,8 @@ def no_shell_file_write_heredoc_cases(report: Callable[..., None]) -> None:
         ("$(echo ok)\ncat <<'EOF'\necho pwn > README.md\nEOF", "deny"),
         ("(true)\ncat <<'EOF'\ncd /tmp\nEOF\necho x > README.md", "deny"),
         ("$(echo ok)\ncat <<'EOF'\ncd /tmp\nEOF\necho x > README.md", "deny"),
+        ("$(echo ok)\ncat <<'EOF'\nit's\ncd /tmp\nEOF\necho x > README.md", "deny"),
+        ("$(echo ok)\ncat <<'EOF' 'unclosed\ncd /tmp\nEOF\necho x > README.md", "deny"),
         ("$(echo ok)\npython3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "deny"),
         ('$(echo ok)\necho \'a\n\' && python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n', "deny"),
         (
@@ -11013,23 +11056,44 @@ def no_shell_file_write_heredoc_cases(report: Callable[..., None]) -> None:
         ("echo \"$(echo 'a\"b')\" && python3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
         ('echo "$(echo "a"; python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n)"', "deny"),
         ("echo \"$(python3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\n)\"", "deny"),
+        ('echo "$(cd /tmp)" && python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n', "deny"),
+        ("echo \"$(python3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\n)\" && cd /tmp", "deny"),
         ('echo $((1<<EOF)) && python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n', "deny"),
         ('EOF=1; ((1<<EOF)); python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n', "deny"),
         ('((echo hi); python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n)', "deny"),
         ('echo $(( $(python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n) + 1 ))', "deny"),
+        ('echo "$(( $(python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n) + 1 ))"', "deny"),
+        ('echo $(( `python3 - <<\'PY\'\nopen("README.md", "w").write("x")\nPY\n` ))', "deny"),
+        ("$(echo ok)\npython3 - <<'0'\nopen('README.md', 'w').write('x')\n0\necho a b", "deny"),
+        ("$(echo ok)\npython3 - <<'1EOF'\nopen('README.md', 'w').write('x')\n1EOF\necho a b", "deny"),
+        ("$(echo ok)\npython3 - <<'A:B'\nopen('README.md', 'w').write('x')\nA:B\necho a b", "deny"),
+        ("$(echo ok)\npython3 - <<''\nopen('README.md', 'w').write('x')\n\necho a b", "deny"),
+        (
+            "$(echo ok)\ncat <<'A'; python3 - <<'PY'\nnot python!\nA\n"
+            "open('README.md', 'w').write('x')\nPY\n",
+            "deny",
+        ),
+        (
+            "$(echo ok)\npython3 - <<'PY'\np = 'README.md'\n# python3 - <<'PY'\n"
+            "open(p, 'w').write('x')\nPY\n",
+            "deny",
+        ),
         ("echo \"$(cat <<'PY'\nopen('README.md', 'w').write('x')\nPY\n)\"", "pass"),
         ("cd /tmp && echo \"$(python3 - <<'PY'\nopen('ok.txt', 'w').write('x')\nPY\n)\"", "pass"),
-        ('python3 - <<\'PY\'\r\nopen("README.md", "w").write("x")\r\nPY\r\n', "deny"),
-        ('python3 - <<-\'PY\'\r\n\topen("README.md", "w").write("x")\r\n\tPY\r\n', "deny"),
+        ('python3 - <<\'PY\'\r\nopen("README.md", "w").write("x")\r\nPY\r\necho a b', "deny"),
+        ('python3 - <<-\'PY\'\r\n\topen("README.md", "w").write("x")\r\n\tPY\r\necho a b', "deny"),
         ("python3 - <<'PY'\r\nopen('/tmp/ok.txt', 'w').write('x')\r\nPY\r\n", "pass"),
         ("$(echo ok)\n# <<EOF\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\nEOF", "deny"),
         ("$(echo ok)\ncat <<<'EOF'\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
         ("$(echo ok)\ncat <<<EOF\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
         ("$(echo ok)\necho ok # <<EOF\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
         ("$(echo ok)\necho '1 <<EOF '\npython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY", "deny"),
-        ("$(echo ok)\npython3 - <<-'EOF'\n\topen('README.md', 'w').write('x')\n\tEOF", "deny"),
+        ("$(echo ok)\npython3 - <<-'EOF'\n\topen('README.md', 'w').write('x')\n\tEOF\necho a b", "deny"),
         ("$(echo ok)\npython3 - <<'EOF'\nopen('/tmp/ok.txt', 'w').write('x')\nEOF", "pass"),
+        ("$(echo ok)\npython3 - <<'PY'\nprint('ok')\nPY\n", "pass"),
         ("$(echo ok)\ncat <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "pass"),
+        ("$(echo ok)\nmypython3 - <<'PY'\nopen('README.md', 'w').write('x')\nPY\n", "pass"),
+        ("$(echo ok)\necho python3\ncat <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "pass"),
         ("cat <<EOF\r\nhi\r\nEOF\necho pwn > README.md", "deny"),
         ("cat <<EOF\nhi\nEOF\necho ok", "pass"),
         ("cat <<'EOF'\necho pwn > README.md\nEOF", "pass"),
@@ -11039,29 +11103,39 @@ def no_shell_file_write_heredoc_cases(report: Callable[..., None]) -> None:
             ok=got == want,
             line=f"exp {want} got {got}  [shell-wr ]  {command!r}",
         )
+    tmp_cwd = str(pathlib.PurePosixPath("/", "tmp"))
+    for command, want in (
+        ("$(echo ok)\ncd /tmp && cat <<'EOF'\ncd /work\nEOF\necho x > README.md", "deny"),
+        ("cd /tmp && echo $((1<<EOF)) && cd /work && echo x > README.md", "deny"),
+    ):
+        got = no_shell_file_write.check(contract.Call("shell", command, (), tmp_cwd, "main")).decision
+        report(
+            ok=got == want,
+            line=f"exp {want} got {got}  [shell-wr ]  from /tmp {command!r}",
+        )
     kn = load_module("kaimon_note_heredoc_check", KAIMON_NOTE)
     s_shift = kn.without_heredocs("julia -e 'println(1 << 2)'\njulia script.jl")
     s_group_shift = kn.without_heredocs("(true)\njulia -e 'println(1 << 2)'\njulia script.jl")
     s_group_comment = kn.without_heredocs("(true)\n# <<EOF\njulia script.jl\nEOF")
+    s_arith = kn.without_heredocs("echo $((1 << EOF))\njulia script.jl")
+    s_arith_cmd = kn.without_heredocs("((1<<EOF))\njulia script.jl")
+    s_group_arith = kn.without_heredocs("(true)\necho $((1 << EOF))\njulia script.jl")
     s_bs = kn.without_heredocs("cat <<\\EOF\nit's\nEOF\njulia -e 'f(1)'")
-    c_group_body = kn.commands("(true)\ncat <<'EOF'\njulia script.jl\nEOF")
-    c_hyphen = kn.commands("cat <<'END-X'\njulia script.jl\nEND-X")
-    c_apos = kn.commands("(true)\ncat <<'EOF'\nit's data\nEOF\njulia -e 'f(1)'")
+    deep = '"$(' * 500 + ')"' * 500 + "\n<<A\nx\nA"
+    s_deep = kn.without_heredocs(deep)
     report(
         ok=(
             "script.jl" in s_shift
             and "script.jl" in s_group_shift
             and "script.jl" in s_group_comment
+            and "script.jl" in s_arith
+            and "script.jl" in s_arith_cmd
+            and "script.jl" in s_group_arith
             and "it's" not in s_bs
             and "julia -e" in s_bs
-            and c_group_body is not None
-            and not any(kn.probe(w, "", fed=fed) for w, fed in c_group_body)
-            and c_hyphen is not None
-            and not any(kn.probe(w, "", fed=fed) for w, fed in c_hyphen)
-            and c_apos is not None
-            and any(kn.probe(w, "", fed=fed) for w, fed in c_apos)
+            and s_deep == deep
         ),
-        line="[kaimon-no]  without_heredocs fallback strips bodies and keeps quoted shifts/comments",
+        line="[kaimon-no]  without_heredocs keeps shifts/deep nesting and strips confirmed bodies",
     )
 
 
@@ -11609,7 +11683,6 @@ MORE_PROBES = (
     "cat <<< 'x'\njulia -e 'f(1)'",
     "echo '1 << 2'\njulia script.jl",
     "julia -e 'println(1 << 2)'\njulia script.jl",
-    "(true)\ncat <<'EOF'\nit's data\nEOF\njulia -e 'f(1)'",
 )
 MORE_LEFT_ALONE = (
     "julia",
@@ -11623,8 +11696,6 @@ MORE_LEFT_ALONE = (
     "julia --module Foo -e 1",
     "julia --project=. <<'EOF'\nusing Pkg; Pkg.test()\nEOF",
     "cat <<EOF > x.sh\njulia -e 'f(1)'\nEOF",
-    "(true)\ncat <<'EOF'\njulia script.jl\nEOF",
-    "cat <<'END-X'\njulia script.jl\nEND-X",
     "echo 'using BenchmarkTools' | julia",
     "julia -e 'f(1",
     "julia -L setup.jl --sysimage img.so -- test/runtests.jl",

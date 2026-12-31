@@ -30,14 +30,14 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass, field
+from bisect import bisect_right
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from . import dir_track
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .paths import Mode, Place, place, work_tree
 from .shell import (
-    OPERATOR,
     SEGMENT,
     Tokens,
     command_word,
@@ -51,12 +51,16 @@ from .shell import (
 # a subshell and redirects it. `<` forms read, and are kept only to find the heredoc placeholder
 # and to skip their target.
 REDIRECT = re.compile(r"(&>>?|>>?[|&]?|<<<|<<-?|<>|<&?)$")
-# Like `shell.HEREDOC`, but also accepts `\r` before `\n` (CRLF lines) and `-`/`.` in delimiters
-# for non-destructive candidate body scanning when strict `extract_heredocs` returns None.
+# Unquoted heredoc operator (excluding `<<<` here-strings) used to freeze `cwd` in raw fallback.
+HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)")
+# Candidate heredoc opener for non-destructive per-line `python` body scanning when strict
+# `extract_heredocs` returns None: accepts CRLF (`\r`) and numeric/colon/empty quoted delimiters,
+# and rejects `<<<` here-strings.
 CANDIDATE_HEREDOC = re.compile(
-    r"""(?<!<)<<(-?)[ \t]*(?:(['"])([A-Za-z_][A-Za-z0-9_.-]*)\2|(\\)?([A-Za-z_][A-Za-z0-9_.-]*))"""
-    r"(?=[ \t\r\n;&|<>()]|$)"
+    r"""(?<!<)<<(?!<)(-?)[ \t]*(?:(['"])([^\r\n'"]*)\2|\\?([^\s\r\n;&|<>()]+))(?=[ \t\r\n;&|<>()]|$)"""
 )
+PYTHON_WORD = re.compile(r"(?<![A-Za-z0-9_.-])python(?:3(?:\.[0-9]+)?)?(?![A-Za-z0-9_.-])")
+MIN_CANDIDATE_ERROR_LINES = 64
 
 PLACEHOLDER = "__heredoc_{}__"
 
@@ -175,244 +179,6 @@ def cut_heredocs(command: str) -> tuple[str, list[str]]:
     """
     extracted = extract_heredocs(command, placeholder=PLACEHOLDER)
     return (command, []) if extracted is None else extracted
-
-
-def _skip_single_quote(text: str, index: int, *, ansi: bool) -> int:
-    """Return the index after a `'...'` or `$'...'` quote starting at `index`, scanning across newlines."""
-    length = len(text)
-    if not ansi:
-        end = text.find("'", index + 1)
-        return length if end < 0 else end + 1
-    index += 2
-    while index < length and text[index] != "'":
-        index += 2 if text[index] == "\\" and index + 1 < length else 1
-    return length if index >= length else index + 1
-
-
-def _arith_starts(text: str) -> set[int]:
-    """Indices of `((` (excluding any leading `$`) that close with a matched `))` pair."""
-    starts: set[int] = set()
-    opens: list[int] = []
-    length = len(text)
-    index = 0
-    while index < length:
-        char = text[index]
-        if char == "'":
-            index = _skip_single_quote(text, index, ansi=False)
-            continue
-        if text.startswith("$'", index):
-            index = _skip_single_quote(text, index, ansi=True)
-            continue
-        if char == "\\":
-            index += 2
-            continue
-        if char == "(":
-            opens.append(index)
-        elif char == ")" and opens:
-            open_at = opens.pop()
-            if opens and opens[-1] == open_at - 1 and index + 1 < length and text[index + 1] == ")":
-                starts.add(opens.pop())
-                index += 2
-                continue
-        index += 1
-    return starts
-
-
-def _read_candidate_bodies(
-    command: str, index: int, pending: list[tuple[bool, str]], bodies: list[str]
-) -> int:
-    """Consume queued candidate heredoc bodies strictly on `\\n`, allowing trailing `\\r` on closers."""
-    length = len(command)
-    for tabs, delimiter in pending:
-        lines: list[str] = []
-        while index < length:
-            end = command.find("\n", index)
-            line = command[index:] if end < 0 else command[index:end]
-            index = length if end < 0 else end + 1
-            content = line.lstrip("\t") if tabs else line
-            if content.removesuffix("\r") == delimiter:
-                break
-            lines.append(content)
-        bodies.append("\n".join(lines))
-    return index
-
-
-@dataclass
-class _CandidateScanner:
-    """Cross-line shell scanner for non-destructive candidate heredoc body extraction."""
-
-    command: str
-    arith_starts: set[int]
-    out: list[str] = field(default_factory=list[str])
-    bodies: list[str] = field(default_factory=list[str])
-    pending: list[tuple[bool, str]] = field(default_factory=list[tuple[bool, str]])
-    stack: list[list[int]] = field(default_factory=list[list[int]])  # [kind_code, paren_depth]
-    start: int = 0
-    index: int = 0
-    in_word: bool = False
-
-    # Context codes stored in `stack`: 0=dquote, 1=cmdsub, 2=dquote_cmdsub, 3=arith.
-    DQUOTE = 0
-    CMDSUB = 1
-    DQUOTE_CMDSUB = 2
-    ARITH = 3
-
-    def _step_dquote(self) -> None:
-        cmd = self.command
-        char = cmd[self.index]
-        if char == "\\":
-            self.index = min(self.index + 2, len(cmd))
-        elif char == '"':
-            self.stack.pop()
-            self.index += 1
-            self.in_word = True
-        elif cmd.startswith("$((", self.index) and (self.index + 1) in self.arith_starts:
-            self.stack.append([self.ARITH, 0])
-            self.index += 3
-            self.in_word = False
-        elif cmd.startswith("$(", self.index):
-            self.out.append(cmd[self.start : self.index])
-            self.out.append('"; (')
-            self.start = self.index = self.index + 2
-            self.stack.append([self.DQUOTE_CMDSUB, 0])
-            self.in_word = False
-        else:
-            self.index += 1
-
-    def _step_arith_char(self, top: list[int]) -> bool:
-        cmd = self.command
-        char = cmd[self.index]
-        if cmd.startswith("<<", self.index):
-            self.index += 2
-            self.in_word = False
-            return True
-        if char == "(":
-            top[1] += 1
-            self.index += 1
-            self.in_word = False
-            return True
-        if char == ")":
-            if top[1] == 0 and cmd.startswith("))", self.index):
-                self.stack.pop()
-                self.index += 2
-                self.in_word = True
-            else:
-                top[1] = max(0, top[1] - 1)
-                self.index += 1
-                self.in_word = False
-            return True
-        return False
-
-    def _step_code_paren_or_heredoc(self, top: list[int] | None) -> bool:
-        cmd = self.command
-        char = cmd[self.index]
-        if char == "(" and top is not None:
-            top[1] += 1
-            self.index += 1
-            self.in_word = False
-            return True
-        if char == ")" and top is not None:
-            if top[1] > 0:
-                top[1] -= 1
-                self.index += 1
-                self.in_word = False
-            else:
-                kind = self.stack.pop()[0]
-                if kind == self.DQUOTE_CMDSUB:
-                    self.out.append(cmd[self.start : self.index])
-                    self.out.append('); "')
-                    self.start = self.index = self.index + 1
-                else:
-                    self.index += 1
-                self.in_word = True
-            return True
-        if cmd.startswith("<<", self.index):
-            match = CANDIDATE_HEREDOC.match(cmd, self.index)
-            if match is not None:
-                delimiter = match[3] if match[3] is not None else match[5]
-                self.pending.append((match[1] == "-", delimiter))
-                self.out.append(cmd[self.start : self.index])
-                self.out.append("<< " + PLACEHOLDER.format(len(self.bodies) + len(self.pending) - 1))
-                self.start = self.index = match.end()
-                self.in_word = True
-            else:
-                self.index += 2
-                self.in_word = False
-            return True
-        return False
-
-    def _step_quote_or_opener(self, *, in_arith: bool) -> bool:
-        cmd = self.command
-        char = cmd[self.index]
-        if char == "'" or cmd.startswith("$'", self.index):
-            self.index = _skip_single_quote(cmd, self.index, ansi=(char == "$"))
-            self.in_word = True
-        elif char == '"' or cmd.startswith('$"', self.index):
-            self.stack.append([self.DQUOTE, 0])
-            self.index += 2 if char == "$" else 1
-            self.in_word = True
-        elif char == "\\":
-            self.index = min(self.index + 2, len(cmd))
-            self.in_word = True
-        elif cmd.startswith("$((", self.index) and (self.index + 1) in self.arith_starts:
-            self.stack.append([self.ARITH, 0])
-            self.index += 3
-            self.in_word = False
-        elif cmd.startswith("$(", self.index):
-            self.stack.append([self.CMDSUB, 0])
-            self.index += 2
-            self.in_word = False
-        elif (
-            not in_arith
-            and not self.in_word
-            and cmd.startswith("((", self.index)
-            and self.index in self.arith_starts
-        ):
-            self.stack.append([self.ARITH, 0])
-            self.index += 2
-            self.in_word = False
-        else:
-            return False
-        return True
-
-    def run(self) -> tuple[str, list[str]]:
-        cmd = self.command
-        length = len(cmd)
-        while self.index < length:
-            top = self.stack[-1] if self.stack else None
-            if top is not None and top[0] == self.DQUOTE:
-                self._step_dquote()
-                continue
-            char = cmd[self.index]
-            if char == "\n" and self.pending:
-                self.out.append(cmd[self.start : self.index + 1])
-                self.start = self.index = _read_candidate_bodies(
-                    cmd, self.index + 1, self.pending, self.bodies
-                )
-                self.pending.clear()
-                self.in_word = False
-                continue
-            in_arith = top is not None and top[0] == self.ARITH
-            if char == "#" and not self.in_word and not in_arith:
-                end = cmd.find("\n", self.index)
-                self.index = length if end < 0 else end
-                continue
-            if self._step_quote_or_opener(in_arith=in_arith):
-                continue
-            if in_arith and top is not None and self._step_arith_char(top):
-                continue
-            if not in_arith and self._step_code_paren_or_heredoc(top):
-                continue
-            self.index += 1
-            self.in_word = char not in OPERATOR and char not in " \t\r"
-        self.out.append(cmd[self.start :])
-        return "".join(self.out), self.bodies
-
-
-def candidate_heredocs(command: str) -> tuple[str, list[str]]:
-    """Non-destructively extract candidate heredoc bodies using strict `\\n` splitting."""
-    arith_starts: set[int] = _arith_starts(command) if "((" in command else set()
-    return _CandidateScanner(command, arith_starts).run()
 
 
 def split(tokens: Tokens, placeholders: dict[str, int]) -> list[Segment]:
@@ -753,12 +519,12 @@ def bindings(tree: ast.AST) -> dict[str, str]:
     return bound
 
 
-def python_writes(code: str) -> list[tuple[str, str]]:
-    """(path, detail) for each file the code opens for writing by a readable path."""
+def _parse_python_writes(code: str) -> list[tuple[str, str]] | None:
+    """(path, detail) for each file `code` opens for writing, or None when `code` does not parse."""
     try:
         tree = ast.parse(code)
     except SyntaxError, ValueError:
-        return []
+        return None
     bound = bindings(tree)
 
     def literal(node: ast.expr | None) -> str | None:
@@ -800,6 +566,11 @@ def python_writes(code: str) -> list[tuple[str, str]]:
             if path:
                 found.append((path, f"Path({path!r}).{node.func.attr}"))
     return found
+
+
+def python_writes(code: str) -> list[tuple[str, str]]:
+    """(path, detail) for each file the code opens for writing by a readable path."""
+    return _parse_python_writes(code) or []
 
 
 def offence(
@@ -848,6 +619,233 @@ def segments_of(text: str, placeholders: dict[str, int]) -> list[Segment]:
     return found
 
 
+def split_raw(tokens: Tokens) -> list[tuple[Segment, bool]]:
+    """Group raw tokens into `(segment, has_heredoc)` pairs for unparsed fallback scanning."""
+    segments: list[tuple[Segment, bool]] = []
+    words: list[str] = []
+    writes: list[str] = []
+    has_heredoc = False
+    index = 0
+    while index < len(tokens):
+        kind, text = tokens[index]
+        index += 1
+        if kind == "word":
+            words.append(text)
+            if ("$(" in text or "`" in text) and HEREDOC_OP.search(text):
+                has_heredoc = True
+            continue
+        match = REDIRECT.search(text)
+        separator = text[: match.start()] if match else text
+        if separator:
+            if words or writes or has_heredoc:
+                segments.append(((words, writes, []), has_heredoc))
+            words, writes, has_heredoc = [], [], False
+        if not match:
+            continue
+        operator = match.group(1)
+        if operator in ("<<", "<<-"):
+            has_heredoc = True
+        if index >= len(tokens) or tokens[index][0] != "word":
+            continue
+        target = tokens[index][1]
+        index += 1
+        if operator.startswith("<") and operator != "<>":
+            continue
+        if not (operator.endswith("&") and (target.isdigit() or target == "-")):
+            writes.append(target)
+    if words or writes or has_heredoc:
+        segments.append(((words, writes, []), has_heredoc))
+    return segments
+
+
+def raw_segments_of(text: str) -> list[tuple[Segment, bool]]:
+    """Segments of an unparsed command, paired with whether each introduces a `<<` heredoc."""
+    tokens = lex(text)
+    if tokens is not None:
+        return split_raw(tokens)
+    found: list[tuple[Segment, bool]] = []
+    for raw in SEGMENT.split(text):
+        chunk_heredoc = HEREDOC_OP.search(raw) is not None
+        part = lex(raw)
+        chunk_segments: list[tuple[Segment, bool]] = split_raw(part) if part is not None else []
+        if chunk_heredoc and chunk_segments:
+            seg, seen = chunk_segments[0]
+            chunk_segments[0] = (seg, seen or chunk_heredoc)
+        elif chunk_heredoc:
+            empty: Segment = ([], [], [])
+            chunk_segments = [(empty, True)]
+        found.extend(chunk_segments)
+    return found
+
+
+def frozen_cwd(cwd: Cwd) -> bool:
+    """True when `cwd` stays frozen after an unparsed `<<` so heredoc lines cannot weaken it."""
+    return not (isinstance(cwd, Place) and scratch(cwd))
+
+
+def raw_scan(segments: list[tuple[Segment, bool]], cwd: Cwd, ignores: Ignores) -> tuple[Verdict, Cwd]:
+    """Scan unmodified segments, freezing non-scratch `cwd` once a `<<`/`<<-` appears."""
+    variables: dict[str, str | None] = {"HOME": HOME, "TMPDIR": TMPDIR}
+    seen_heredoc = False
+    for segment, has_heredoc in segments:
+        words = segment[0]
+        detail = offence(segment, [], cwd, variables, ignores)
+        if detail:
+            shown = " ".join(words + [">" + target for target in segment[1]])
+            return Verdict("deny", MESSAGE.format(segment=shown, detail=detail)), cwd
+        seen_heredoc |= has_heredoc
+        if words and words[0] == "cd":
+            if not (seen_heredoc and frozen_cwd(cwd)):
+                cwd = change_directory(words, cwd, variables)
+        elif words and all(ASSIGNMENT.match(word) for word in words):
+            for word in words:
+                key, value = word.split("=", 1)
+                variables[key] = expand(value, variables)
+    return PASS, cwd
+
+
+def evaluate_raw(command: str, cwd: Cwd) -> tuple[Verdict, Cwd]:
+    """Run the two-pass ignore-aware raw scan on an unmodified command."""
+    segments = raw_segments_of(command)
+    ignores = Ignores()
+    try:
+        verdict, final_cwd = raw_scan(segments, cwd, ignores)
+        if ignores.pending:
+            ignores.ask()
+            verdict, final_cwd = raw_scan(segments, cwd, ignores)
+    except NeedsCwdError:
+        return needs_cwd("shell-write", command), cwd
+    return verdict, final_cwd
+
+
+def _closer_after(positions: list[int] | None, line_index: int, total: int) -> int:
+    """First line index strictly after `line_index` in `positions`, or `total` when unclosed."""
+    if not positions:
+        return total
+    pos = bisect_right(positions, line_index)
+    return positions[pos] if pos < len(positions) else total
+
+
+def _candidate_spans(
+    lines: list[str],
+    exact: dict[str, list[int]],
+    tabbed: dict[str, list[int]],
+    write_prefix: list[int],
+) -> list[tuple[int, int, bool, int]]:
+    """Deduplicated `(start, end, tabs, opener_line)` spans for lines mentioning `python` and `<<`."""
+    total = len(lines)
+    seen: set[tuple[int, int, bool]] = set()
+    candidates: list[tuple[int, int, bool, int]] = []
+
+    def add(start: int, end: int, opener: int, *, tabs: bool) -> None:
+        if start < end and write_prefix[end] > write_prefix[start]:
+            key = (start, end, tabs)
+            if key not in seen:
+                seen.add(key)
+                candidates.append((start, end, tabs, opener))
+
+    for i, line in enumerate(lines):
+        if "<<" not in line or PYTHON_WORD.search(line) is None:
+            continue
+        cursor = i
+        for match_idx, match in enumerate(CANDIDATE_HEREDOC.finditer(line)):
+            tabs = match[1] == "-"
+            delimiter = match[3] if match[3] is not None else match[4]
+            closers = tabbed if tabs else exact
+            end = _closer_after(closers.get(delimiter), i, total)
+            add(i + 1, end, i, tabs=tabs)
+            if match_idx > 0 and i < cursor < total:
+                chain_end = _closer_after(closers.get(delimiter), cursor, total)
+                add(cursor + 1, chain_end, i, tabs=tabs)
+                cursor = chain_end
+            else:
+                cursor = end
+    return candidates
+
+
+def _collect_candidate_writes(
+    lines: list[str], candidates: list[tuple[int, int, bool, int]]
+) -> list[tuple[str, str, str]]:
+    """Parse candidate `python` heredoc bodies in O(N) total lines, bottom-up then top-down."""
+    total = len(lines)
+    checked: set[tuple[int, int, bool]] = set()
+    writes_found: list[tuple[str, str, str]] = []
+    err_limit = max(2 * total, MIN_CANDIDATE_ERROR_LINES)
+
+    def inspect(start: int, end: int, opener: int, *, tabs: bool) -> bool:
+        key = (start, end, tabs)
+        if key in checked:
+            return False
+        checked.add(key)
+        body_lines = lines[start:end]
+        body = "\n".join(line.lstrip("\t") for line in body_lines) if tabs else "\n".join(body_lines)
+        parsed = _parse_python_writes(body)
+        if parsed is None:
+            return False
+        shown = lines[opener].removesuffix("\r").strip()
+        writes_found.extend((shown, path, detail) for path, detail in parsed)
+        return True
+
+    earliest_covered = total
+    err_lines = 0
+    for start, end, tabs, opener in reversed(candidates):
+        if end > earliest_covered:
+            continue
+        if inspect(start, end, opener, tabs=tabs):
+            earliest_covered = min(earliest_covered, start)
+        else:
+            err_lines += end - start
+            if err_lines >= err_limit:
+                break
+
+    latest_covered = 0
+    err_lines = 0
+    for start, end, tabs, opener in candidates:
+        if start < latest_covered or (start, end, tabs) in checked:
+            continue
+        if inspect(start, end, opener, tabs=tabs):
+            latest_covered = max(latest_covered, end)
+        else:
+            err_lines += end - start
+            if err_lines >= err_limit:
+                break
+    return writes_found
+
+
+def candidate_python_verdict(command: str, cwd: Cwd) -> Verdict:
+    """Non-destructively inspect per-line `python` heredoc bodies using strict `\\n` splitting."""
+    lines = command.split("\n")
+    total = len(lines)
+    exact: dict[str, list[int]] = {}
+    tabbed: dict[str, list[int]] = {}
+    write_prefix: list[int] = [0] * (total + 1)
+    for i, line in enumerate(lines):
+        stripped = line.removesuffix("\r")
+        exact.setdefault(stripped, []).append(i)
+        tabbed.setdefault(stripped.lstrip("\t"), []).append(i)
+        has_write = "open" in line or "write_text" in line or "write_bytes" in line
+        write_prefix[i + 1] = write_prefix[i] + int(has_write)
+    if write_prefix[total] == 0:
+        return PASS
+    candidates = _candidate_spans(lines, exact, tabbed, write_prefix)
+    writes_found = _collect_candidate_writes(lines, candidates)
+    if not writes_found:
+        return PASS
+    ignores = Ignores()
+    try:
+        for shown, path, detail in writes_found:
+            if tree_write(path, cwd, {}, ignores):
+                return Verdict("deny", MESSAGE.format(segment=shown, detail=detail))
+        if ignores.pending:
+            ignores.ask()
+            for shown, path, detail in writes_found:
+                if tree_write(path, cwd, {}, ignores):
+                    return Verdict("deny", MESSAGE.format(segment=shown, detail=detail))
+    except NeedsCwdError:
+        return needs_cwd("shell-write", command)
+    return PASS
+
+
 def evaluate(command: str, segments: list[Segment], bodies: list[str], cwd: Cwd) -> Verdict:
     """Run the two-pass ignore-aware scan on `segments`."""
     ignores = Ignores()
@@ -880,14 +878,10 @@ def check(call: Call) -> Verdict:
         text, bodies = extracted
         segments = segments_of(text, {PLACEHOLDER.format(i): i for i in range(len(bodies))})
         return evaluate(command, segments, bodies, cwd)
-    raw_verdict = evaluate(command, segments_of(command, {}), [], cwd)
-    if raw_verdict.decision == "deny" or "<<" not in command:
+    raw_verdict, raw_cwd = evaluate_raw(command, cwd)
+    if raw_verdict.decision == "deny" or "<<" not in command or "python" not in keywords:
         return raw_verdict
-    cand_text, cand_bodies = candidate_heredocs(command)
-    if not cand_bodies:
-        return raw_verdict
-    cand_segments = segments_of(cand_text, {PLACEHOLDER.format(i): i for i in range(len(cand_bodies))})
-    return strongest((raw_verdict, evaluate(command, cand_segments, cand_bodies, cwd)))
+    return strongest((raw_verdict, candidate_python_verdict(command, raw_cwd)))
 
 
 def scan(segments: list[Segment], bodies: list[str], cwd: Cwd, ignores: Ignores) -> Verdict:
