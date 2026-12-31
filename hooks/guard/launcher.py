@@ -7,12 +7,13 @@ a listing of `<home>/.ssh` that raises `PermissionError` passes, one that raises
 such as `FileNotFoundError` for a home with no `~/.ssh`, is refused because the guard cannot tell,
 and one that returns is refused: the session runs outside `agentbox`. Only Claude Code's own
 sandbox counts in its place, in two sessions. In the Code tab of the Claude desktop app,
-`CLAUDE_CODE_ENTRYPOINT` is `claude-desktop` and `~/.claude/settings.json` holds `sandbox.enabled`
-as `true`. In a session that `claudex` starts, `CLAUDE_CONFIG_DIR` is an absolute path that
-resolves to `~/.config/claudex`, and `settings.json` there holds `sandbox.enabled` as `true`. A
-settings file that is missing, no regular file, or cannot be read or parsed counts as no sandbox,
-and a plain `claude` session stays refused. On another platform the check passes: there is no
-launcher there. The check reads the file system at each call and keeps nothing.
+`CLAUDE_CODE_ENTRYPOINT` is `claude-desktop` or `claude-desktop-3p` (Developer Mode with an API
+key) and `~/.claude/settings.json` holds `sandbox.enabled` as `true`. In a session that `claudex`
+starts, `CLAUDE_CONFIG_DIR` is an absolute path that resolves to `~/.config/claudex`, and
+`settings.json` there holds `sandbox.enabled` as `true`. A settings file that is missing, no
+regular file, or cannot be read or parsed counts as no sandbox, and a plain `claude` session stays
+refused. On another platform the check passes: there is no launcher there. The check reads the file
+system at each call and keeps nothing.
 """
 
 from collections.abc import Mapping
@@ -24,8 +25,9 @@ from .jsonio import load
 
 # The name of each frontend whose table runs the check.
 NAMES = {"claude": "Claude Code", "opencode": "OpenCode", "omp": "oh-my-pi"}
-# The value of `CLAUDE_CODE_ENTRYPOINT` in the Code tab of the Claude desktop app.
-CODE_TAB = "claude-desktop"
+# The values of `CLAUDE_CODE_ENTRYPOINT` in the Code tab of the Claude desktop app: standard
+# sessions (`claude-desktop`) and Developer Mode with an API key (`claude-desktop-3p`).
+CODE_TAB = frozenset({"claude-desktop", "claude-desktop-3p"})
 
 OUTSIDE = """Refused: this {name} session runs outside `agentbox`, with `~/.ssh` readable, so no sandbox
 holds its file tools, its hooks and its MCP servers.{tab}
@@ -64,8 +66,8 @@ def sandbox_on(path: Path) -> bool:
 
 def code_tab(home: str, environ: Mapping[str, str]) -> bool:
     """True in the Code tab of the Claude desktop app with Claude Code's sandbox on: the entrypoint
-    is CODE_TAB and `<home>/.claude/settings.json` holds `sandbox.enabled` as `true`."""
-    if environ.get("CLAUDE_CODE_ENTRYPOINT") != CODE_TAB:
+    is in CODE_TAB and `<home>/.claude/settings.json` holds `sandbox.enabled` as `true`."""
+    if environ.get("CLAUDE_CODE_ENTRYPOINT") not in CODE_TAB:
         return False
     return sandbox_on(Path(home, ".claude", "settings.json"))
 
