@@ -269,3 +269,28 @@ Full mechanisms, remedies, and attributions for `type-or-interface.md`. Search b
   Julia union-splits the `Union` into concrete `NamedTuple` types, and pin `@inferred` on the step
   callers that build fresh buffers (U branch verifier after round 1 PASS, *an audit of a Vlasov
   solver package*)
+- **[TI-56]** **a shared argument check tightened for one type:** a spec asked for a finite step cap in
+  one method, and the branch put `isfinite` into the positivity check that three constructors share.
+  Two other methods then refused `α_max = Inf`, a valid value that switches their cap off, and three
+  critic rounds passed over it. List every caller of a shared check before you change it, put the
+  stricter test into the one constructor that needs it, and test each other caller at the value that
+  the change would refuse (G finish, after the verify 3 PASS, *Redesign the optimiser package*)
+- **[TI-57]** **a change of a point detected by a proxy:** a solver decided that a manifold point had
+  changed when its cached frame object was replaced, so an edit that left that object in place kept
+  momentum of the old frame. Compare the point's data with a stored copy, leaf by leaf, refresh the
+  copy after each accepted step, restore it on a rollback, and test an external edit per geometry
+  (G verify 2, arbitrator, *Redesign the optimiser package*)
+- **[TI-58]** **one leaf of a tree reset while other state stays shared:** an external edit of one leaf
+  zeroed that leaf's moments, but the step counter of the bias correction is one integer for the
+  tree. At `t = 50` the first step of that leaf was scaled by 0.709 in place of 1. Keep the counter
+  per leaf, or state the shared counter in the docstring and test the value that follows from it
+  (G verify 2, *Redesign the optimiser package*)
+- **[TI-59]** **a host copy inside a device step:** `allowscalar(false)` permits a bulk `Array(x)`, the
+  fields stay device arrays and the values agree, so a mutant that routes one array through the host
+  survives all three checks. Bound the host allocation of the warm step at two sizes, where a copy
+  grows with the size and the step does not (G verify 2, *Redesign the optimiser package*)
+- **[TI-60]** **a printed object that does not evaluate:** `show` of a method printed its keywords in
+  constructor form, but a field held a type with no `show` of its own, so the text named an internal
+  parametric constructor and `eval(Meta.parse(...))` threw a `MethodError`. Where `show` promises
+  constructor form, evaluate the printed text for each type that a field can hold (G round 1,
+  *Redesign the optimiser package*)
