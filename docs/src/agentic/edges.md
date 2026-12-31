@@ -23,7 +23,7 @@ critic probes at ordinary magnitudes and at `1e±8`.
 |:--|:--|:--|:--|--:|
 | a part that predicts what another tool reads or does | `PT` | `edges/predicts-tool.md` | `edges/predicts-tool-evidence.md` | 64 |
 | a numerical method | `NM` | `edges/numerical-method.md` | `edges/numerical-method-evidence.md` | 139 |
-| a type or an interface | `TI` | `edges/type-or-interface.md` | `edges/type-or-interface-evidence.md` | 55 |
+| a type or an interface | `TI` | `edges/type-or-interface.md` | `edges/type-or-interface-evidence.md` | 60 |
 | a tool that reads files or a tree | `RF` | `edges/reads-files-or-tree.md` | `edges/reads-files-or-tree-evidence.md` | 83 |
 | a step that runs a user's script | `US` | `edges/runs-user-script.md` | `edges/runs-user-script-evidence.md` | 20 |
 | a lint cleanup | `LC` | `edges/lint-cleanup.md` | `edges/lint-cleanup-evidence.md` | 5 |
