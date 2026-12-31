@@ -259,9 +259,10 @@ A PATCH of `…/pulls/<n>` passes under the same conditions when `title` and `bo
 fields, so an agent can edit a pull request where `gh pr edit` fails. The fields are those of the
 body flags, or of the JSON object in the file of `--input`, which the check reads as it reads a
 query file (below). A PATCH with another field, such as `state` or `base`, with a query string in
-the endpoint, or with both body flags and `--input` asks. So does one in a command that is not
-plain text, because the shell can expand a word such as `$X` or `{-f,state=closed}` into another
-field. Plain text holds no character outside ASCII, no redirection but `2>&1`, no `$`, backtick,
+the endpoint, or with both body flags and `--input` asks. One with `--input` also asks when the
+command has another part, which can replace the file without naming it. So does a PATCH in a command
+that is not plain text, because the shell can expand a word such as `$X` or `{-f,state=closed}` into
+another field. Plain text holds no character outside ASCII, no redirection but `2>&1`, no `$`, backtick,
 backslash or `!` outside single quotes, and no brace, glob or newline outside quotes. `gh` must also
 be the first word of each part of the command that names it: a PATCH in the script of `sh -c` or
 `eval`, or behind `env` or `xargs`, asks. A merge and the dismissal of a review still ask.
@@ -274,8 +275,9 @@ a `cd`, `pushd` or `popd`; a file whose name a word of another part of the comma
 that part can write the file before `gh` reads it, as `cp other.graphql q.graphql && gh api graphql
 -F query=@q.graphql` would; any shell output redirection to a file other than `/dev/null`,
 which could refer to the request file under a different name; standard input (`-`); a path that
-names no regular file; a file that is not UTF-8; an `--input` that is no JSON object with a string `query`; and a call with more than
-one query. So write the query file in a call of its own. The check reads the file before `gh`
+names no regular file; a file that is not UTF-8; an `--input` that is no JSON object with a string
+`query`, or whose path starts with `~` or `=`, which a shell can expand to another path; and a call
+with more than one query. So write the query file in a call of its own. The check reads the file before `gh`
 runs, so a file that another process changes in between is not the file that it decided on.
 
 A Git Data write in one of the user's own organisations also passes: a POST to

@@ -13,6 +13,9 @@
   reopens or retargets a pull request still asks, and so does one in a command that is not plain
   text, such as `-f body=$B` or a title with a character outside ASCII, or one that `gh` does not
   lead, as in `sh -c` or behind `xargs`: write such a body to a file and pass `-F body=@<path>`.
+  A call with `--input <path>` passes only as the whole command.
+- **A `gh api` call whose `--input` path starts with `~` or `=` asks.** The shell expands such a word,
+  so the check could read another file than `gh` does. This holds for a GraphQL call too.
 - **A remote URL with a `?`, `#` or `\` before an `@` no longer counts as an own GitHub repository.**
   Such a character can end the host, so `https://<other host>?@github.com/<org>/<repo>` could name
   another host. With such an `origin`, a lease push asks, and so do a merge, a cherry-pick and a

@@ -7470,13 +7470,22 @@ def fixture():
     profiles.mkdir()
     for name, data in PROFILES.items():
         (profiles / name).write_bytes(data)
-    queries = pathlib.Path(FIXTURE.name, "gh")
-    queries.mkdir()
-    for name, data in GH_QUERIES.items():
-        (queries / name).write_bytes(data)
+    query_files()
     git_write_repositories(git, git_env)
     pushed_repository(git, git_env)
     body_files()
+
+
+def query_files():
+    """Write GH_QUERIES below the fixture's `gh/`, and three of them again at the literal names
+    `~/pull-text.json`, `~/reply.json` and `=ls`, which a shell expands to other paths."""
+    queries = pathlib.Path(FIXTURE.name, "gh")
+    (queries / "~").mkdir(parents=True)
+    for name, data in GH_QUERIES.items():
+        (queries / name).write_bytes(data)
+    for name in ("pull-text.json", "reply.json"):
+        (queries / "~" / name).write_bytes(GH_QUERIES[name])
+    (queries / "=ls").write_bytes(GH_QUERIES["pull-text.json"])
 
 
 def body_files() -> None:

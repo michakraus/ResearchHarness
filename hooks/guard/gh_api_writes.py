@@ -29,7 +29,8 @@ GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXP
     text (`sandbox_lift.PLAIN`) and `gh` is the first word of each part that names it
     (`plain_calls`), so that no expansion, script or wrapper can add a field. The fields are those of
     the body flags, or of the JSON object of `--input`, which the check reads as a GraphQL query
-    file. A PATCH with any other field, such as `state` or `base`, asks.
+    file, and only where the call is the whole command. A PATCH with any other field, such as
+    `state` or `base`, asks.
   * **The rendering of Markdown**: pass for a POST of `markdown` with no `--hostname`, which returns
     HTML and stores nothing.
   * **A Git Data write in an own organisation**: pass for POST to `repos/<owner>/<repo>/git/blobs`,
@@ -51,7 +52,8 @@ GET. A word of one-letter flags is read as `gh` reads it, so `-iX PUT` and `-iXP
     another part of the command holds,
     which can write the file before `gh` reads it, a shell output redirection to a file other than
     `/dev/null`, standard input (`-`), a path that names no regular file, a file that is not UTF-8,
-    an `--input` that is no JSON object with a string `query`, and a call with more than one query.
+    an `--input` that is no JSON object with a string `query` or whose path starts with `~` or `=`,
+    which a shell can expand, and a call with more than one query.
   * **Any other write**: ask, so the user sees a prompt. That includes an edit of a comment outside
     an own organisation, because the token can edit other people's comments there.
 
@@ -392,8 +394,10 @@ def file_text(path: str, cwd: str | None, others: tuple[str, ...] | None) -> str
 
 
 def input_object(path: str, cwd: str | None, others: tuple[str, ...] | None) -> dict[str, JsonValue]:
-    """The JSON object in the file `path` (`file_text`), or an empty one when it cannot be read."""
-    text = file_text(path, cwd, others)
+    """The JSON object in the file `path` (`file_text`), the word after `--input`, or an empty one when
+    it cannot be read, or when it starts with `~` or `=`: a shell can expand such a word to another
+    path, zsh the one with `=`."""
+    text = None if path.startswith(("~", "=")) else file_text(path, cwd, others)
     if text is None:
         return {}
     try:
@@ -410,15 +414,16 @@ def input_query(path: str, cwd: str | None, others: tuple[str, ...] | None) -> s
 
 def edits_text(call: Request, cwd: str | None, others: tuple[str, ...] | None) -> bool:
     """Whether the call is a PATCH of a pull request that names a field of PULL_TEXT and no other
-    one: in its body flags, or in the JSON object of its `--input`, read as a query file is. A call
-    with a query string, or with both kinds of body, for which `gh` sends the flags as a query
-    string, is none."""
+    one: in its body flags, or in the JSON object of its `--input`, read as a query file is, when the
+    call is the whole command: another part can replace the file without naming it, as `cp -R` of a
+    directory does. A call with a query string, or with both kinds of body, for which `gh` sends the
+    flags as a query string, is none."""
     if call.method != "PATCH" or call.queried or not PULL.fullmatch(call.endpoint):
         return False
     if call.input is None:
         names = {field.partition("=")[0] for _, field in call.fields}
     else:
-        names = set[str]() if call.fields else set(input_object(call.input, cwd, others))
+        names = set[str]() if call.fields or others else set(input_object(call.input, cwd, others))
     return bool(names) and names <= PULL_TEXT
 
 
