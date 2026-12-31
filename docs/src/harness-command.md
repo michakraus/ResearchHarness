@@ -1996,6 +1996,20 @@ with the variables of the forges in `forge_cases`). Their `install_file_cases`, 
 `tests/harness/install.py` runs, check the install on scratch homes. [The srt settings](components/sandbox.md)
 describes the files.
 
+### `policy.py`
+
+The canonical security policy for secret read-denies, immutable control-path write-denies and
+Antigravity URL grant compilation. The module has no subcommand; its cases live in
+`tests/harness/policy.py`. It defines typed `SecretPath` and `ControlPath` tables
+(`SECRET_READ_DENIES`, `CONTROL_WRITE_DENIES`), the relative control-path tuples
+`ANTIGRAVITY_CONTROL_REL` and `OMP_CONTROL_NAMES` that `sandbox.py` uses for literal `denyWrite`
+rules, `antigravity_url_rules` and `antigravity_network_grants` for Antigravity's `allow` versus
+`fetch` URL grants, and the cross-frontend invariant verifiers `verify_secret_read_denies` and
+`verify_control_write_denies`. Its cases check every secret and immutable control file across all
+four frontends, their guards and permissions, macOS and Linux `srt` settings, and Kaimon's
+`jobsandbox` profile and `bwrap` arguments, and verify with synthetic drift mutations that each
+missing deny is reported.
+
 ### `forge.py`
 
 The git configuration of the forge token store. The module has no subcommand. `render` gives the

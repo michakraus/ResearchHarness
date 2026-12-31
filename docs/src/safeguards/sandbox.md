@@ -160,7 +160,8 @@ through Kaimon's `ex` under [Kaimon's profile](#the-daemon-profiles), which allo
 connection but to the loopback address and to Kaimon's own sockets. The files of Claude Code and
 Antigravity deny reads of the token: each keeps Kaimon's bearer in its own configuration,
 `~/.claude.json` and `~/.gemini/config/mcp_config.json`, which the frontend and its commands
-can read. On macOS OpenCode and oh-my-pi also read the key file of each `{file:PATH}` key of
+can read (`~/.gemini/config/mcp_config.json` is write-denied in `agentbox agy`). On macOS OpenCode
+and oh-my-pi also read the key file of each `{file:PATH}` key of
 their providers in `providers.toml`, and a command that either frontend runs can read it too; on
 Linux neither reads a key file ([The policy file](../components/sandbox.md#the-policy-file)).
 
@@ -307,8 +308,9 @@ directory `/` itself, which dyld reads when a process starts, and
 `~/.config/research-harness/sandbox/shims`, the first directory of the job's `PATH`; and
 writes of `~/Research`, the depot, Kaimon's directories, the per-user directories and
 `/private/tmp`. It denies writes to `~/.julia/bin`, `~/.julia/config`,
-`~/.julia/juliaup`, the harness's `githooks/`, and `.git/hooks`, `.git/config` and `.githooks`
-at any depth below `~/Research`. After these denies it allows one file again, juliaup's lock
+`~/.julia/juliaup`, the harness's `githooks/`, `~/Research/.kaimon/tools.json`, and `.git/hooks`,
+`.git/config` and `.githooks` at any depth below `~/Research`. After these denies it allows one
+file again, juliaup's lock
 file `~/.julia/juliaup/.juliaup-lock`, because the juliaup launcher that starts Julia opens it
 for writing at every start and exits when that fails; `juliaup.json` and the installed Julia
 versions stay unwritable. The rule allows every write to that one path, so a confined process
@@ -392,7 +394,10 @@ read-only, and an empty home. Kaimon gets individual CUDA and ROCm compute devic
 exist when its arguments are rendered. Rerender the argument files and restart the running jobs
 to apply device mount changes. In that home only
 the job's `~/` paths are bound: Kaimon reads and writes `~/Research`, the depot and its own
-directories, as on macOS, and the same write denies are bound read-only. `jobbox` also binds
+directories, as on macOS, the directory write denies of `deny_write` are bound read-only with
+`--ro-bind`, and the single-file write denies of `deny_write_files` (such as
+`~/Research/.kaimon/tools.json`) are bound read-only with `--ro-bind-try` after the writable
+binds, with `jobbox` pinning their existing parent directories. `jobbox` also binds
 `.git/hooks`, `.git/config` and `.githooks` read-only in each repository that it finds at most
 four levels below `~/Research` when a job that binds `~/Research` starts. `bwrap` follows a
 symbolic link in a bind, and each job writes directories below the home that hold sources of
@@ -423,10 +428,11 @@ AppArmor setting `kernel.apparmor_restrict_unprivileged_userns`; no job then sta
 The arguments leave open the network, every abstract Unix socket of the host's network
 namespace, such as an X server's `@/tmp/.X11-unix/X0`, through which a client can type into any
 window of the user, every write inside `~/Research` outside the bound repository parts,
-the parts of a repository cloned after the job's start, a `.githooks` that did not exist at the
-start, the `.git` file of a worktree, which the job can point at a git directory with hooks of
-its own, and the hooks and the configuration of a submodule in `.git/modules/<name>`, which get
-no bind. A network namespace of its own for each job, which would close the network and
+the parts of a repository cloned after the job's start, a `.githooks` or a `deny_write_files`
+target such as `~/Research/.kaimon/tools.json` that did not exist at the start (which
+`--ro-bind-try` skips), the `.git` file of a worktree, which the job can point at a git directory
+with hooks of its own, and the hooks and the configuration of a submodule in `.git/modules/<name>`,
+which get no bind. A network namespace of its own for each job, which would close the network and
 abstract-socket gaps, is planned.
 
 ## Planned

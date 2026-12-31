@@ -599,9 +599,12 @@ def claudex_twins(rules: list[str], home: str) -> list[str]:
     so no twin appears twice: in the template, the twins of the two rules of STARRED_TWINS equal
     those of the `/{home}/.claude/settings*.json` rules before them. Every other rule gets no twin."""
     held = set(rules)
+    seen: set[str] = set()
     out: list[str] = []
     for rule in rules:
-        out.append(rule)
+        if rule not in seen:
+            out.append(rule)
+            seen.add(rule)
         if f"{home}/.claude/" in rule:
             twin = rule.replace(f"{home}/.claude/", f"{home}/{CLAUDEX}/")
         elif f"{home}/.claude.json" in rule:
@@ -611,6 +614,7 @@ def claudex_twins(rules: list[str], home: str) -> list[str]:
         if twin is not None and twin not in held:
             out.append(twin)
             held.add(twin)
+            seen.add(twin)
     return out
 
 

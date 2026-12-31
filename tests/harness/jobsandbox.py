@@ -140,9 +140,17 @@ def list_cases(case: Case, policy: DaemonPolicy) -> None:
         f"kaimon writes the decided paths and the temp token: {k.write}", ok=all(p in k.write for p in writes)
     )
     case(
-        f"kaimon denies writes to the depot's programs, startup code and juliaup, and to the hooks' source: "
-        f"{k.deny_write}",
-        ok=set(k.deny_write) == {"~/.julia/bin", "~/.julia/config", "~/.julia/juliaup", "$HARNESS/githooks"},
+        f"kaimon denies writes to the depot's programs, startup code, juliaup and the hooks' source, "
+        f"and denies file writes to Kaimon's tools.json: {k.deny_write} {k.deny_write_files}",
+        ok=set(k.deny_write)
+        == {
+            "~/.julia/bin",
+            "~/.julia/config",
+            "~/.julia/juliaup",
+            "$HARNESS/githooks",
+        }
+        and k.deny_write_files == ("~/Research/.kaimon/tools.json",)
+        and u.deny_write_files == (),
     )
     case(
         f"kaimon writes back into a denied directory only juliaup's lock file, and julia-update nothing: "
@@ -280,6 +288,11 @@ def bad_cases(case: Case, root: pathlib.Path) -> None:
             "a job without write_files",
             re.sub(r"^write_files = .*\n", "", text, count=1, flags=re.M),
             "write_files",
+        ),
+        (
+            "a job without deny_write_files",
+            re.sub(r"^deny_write_files = .*\n", "", text, count=1, flags=re.M),
+            "job.kaimon.deny_write_files",
         ),
         (
             "a job without allow_write_files",
@@ -638,17 +651,29 @@ def bwrap_cases(case: Case, policy: DaemonPolicy) -> None:
     writes = [triple(a, "--bind-try", f"/h/a.b/{p}") for p in ("Research", ".julia", ".config/kaimon")]
     denies = [
         triple(a, "--ro-bind", f"/h/a.b/{p}")
-        for p in (".julia/bin", ".julia/config", ".julia/juliaup", "Research/Harness/githooks")
+        for p in (
+            ".julia/bin",
+            ".julia/config",
+            ".julia/juliaup",
+            "Research/Harness/githooks",
+        )
     ]
+    deny_file = triple(a, "--ro-bind-try", "/h/a.b/Research/.kaimon/tools.json")
     lock = triple(a, "--bind-try", "/h/a.b/.julia/juliaup/.juliaup-lock")
     case(
-        f"after the home: the read binds, the write binds, the write denies, the file written back: "
-        f"{reads} {writes} {denies} {lock}",
-        ok=-1 not in (*reads, *writes, *denies, lock)
+        f"after the home: the read binds, the write binds, the directory write denies, the file write "
+        f"deny, and the file written back: {reads} {writes} {denies} {deny_file} {lock}",
+        ok=-1 not in (*reads, *writes, *denies, deny_file, lock)
         and home < min(reads)
         and max(reads) < min(writes)
         and max(writes) < min(denies)
-        and max(denies) < lock,
+        and max(denies) < deny_file < lock,
+    )
+    harness = HOME / "Research" / "Harness"
+    case(
+        "deny_write_files is excluded from linux_dirs and linux_files",
+        ok=HOME / "Research" / ".kaimon" / "tools.json" not in linux_dirs(policy, "kaimon", HOME, harness)
+        and HOME / "Research" / ".kaimon" / "tools.json" not in linux_files(policy, "kaimon", HOME, harness),
     )
     after = a[min(denies) :]
     case(
@@ -893,6 +918,33 @@ def bwrap_pin_cases(case: Case, policy: DaemonPolicy) -> None:
     case(
         f"a pin above a file source is a directory, and the file source a file: {made}",
         ok=made == ([HOME / "x" / "y"], [HOME / "x" / "y" / "f"]),
+    )
+    deny_file_pin = dataclasses.replace(
+        policy,
+        kaimon=JobRules(**(empty | {"write": ("~/x",)}), pty=False, network="open"),
+        julia_update=JobRules(
+            **(empty | {"write": ("~/x",), "deny_write_files": ("~/x/y/f",)}), pty=False, network="open"
+        ),
+    )
+    made_df = (
+        linux_dirs(deny_file_pin, "kaimon", HOME, harness),
+        linux_files(deny_file_pin, "kaimon", HOME, harness),
+    )
+    case(
+        f"a pin of the other job's deny_write_files entry is a file, and its parent a directory: {made_df}",
+        ok=made_df == ([HOME / "x" / "y"], [HOME / "x" / "y" / "f"]),
+    )
+    below_deny_file = dataclasses.replace(
+        policy,
+        kaimon=JobRules(
+            **(empty | {"write": ("~/x",), "deny_write_files": ("~/x/f",)}), pty=False, network="open"
+        ),
+        julia_update=JobRules(**(empty | {"read": ("~/x/f/sub",)}), pty=False, network="open"),
+    )
+    case(
+        "a pin below the pinning job's own deny_write_files raises HarnessError naming it",
+        ok=raises(lambda: bwrap_args(below_deny_file, "kaimon", HOME, ROOT))
+        and "/h/a.b/x/f/sub" in message(lambda: bwrap_args(below_deny_file, "kaimon", HOME, ROOT)),
     )
 
 
@@ -1156,6 +1208,20 @@ def jobbox_cases(case: Case, root: pathlib.Path) -> None:
             and p.stderr.startswith("jobbox: ")
             and not out.exists(),
         )
+    _jobbox_deny_file_cases(case, home, lines, jobbox, out)
+
+
+def _jobbox_deny_file_cases(
+    case: Case,
+    home: pathlib.Path,
+    lines: list[str],
+    jobbox: Callable[..., subprocess.CompletedProcess[str]],
+    out: pathlib.Path,
+) -> None:
+    """`sandbox/jobbox` with no repository, with post-write `--ro-bind-try` (`deny_write_files`),
+    and with no `~/Research`."""
+    research = home / "Research"
+    sandbox = home / ".config" / "research-harness" / "sandbox"
     shutil.rmtree(research)
     research.mkdir()
     (sandbox / "kaimon.bwrap").write_text("".join(x + "\n" for x in lines), encoding="utf-8")
@@ -1165,6 +1231,32 @@ def jobbox_cases(case: Case, root: pathlib.Path) -> None:
         f"a ~/Research with no repository adds no bind: {got}",
         ok=p.returncode == 0 and got == [*lines, "--chdir", str(research), "--", "/bin/true"],
     )
+    tools_file = str(research / ".kaimon" / "tools.json")
+    with_file_deny = [*lines, "--ro-bind-try", tools_file, tools_file]
+    (sandbox / "kaimon.bwrap").write_text("".join(x + "\n" for x in with_file_deny), encoding="utf-8")
+    p = jobbox("kaimon", "/bin/true")
+    got = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
+    case(
+        f"post-write --ro-bind-try with missing parent directory adds no broken --bind pin: {got}",
+        ok=p.returncode == 0
+        and binds(tuple(got), "--bind") == []
+        and triple(tuple(got), "--ro-bind-try", tools_file) > 0,
+    )
+    (research / ".kaimon").mkdir()
+    (research / ".kaimon" / "tools.json").write_text("{}\n", encoding="utf-8")
+    p = jobbox("kaimon", "/bin/true")
+    got = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
+    kaimon_dir = str(research / ".kaimon")
+    case(
+        f"post-write --ro-bind-try pins its existing parent directory before the file bind: {got}",
+        ok=p.returncode == 0
+        and binds(tuple(got), "--bind") == [kaimon_dir]
+        and triple(tuple(got), "--bind-try", str(research))
+        < triple(tuple(got), "--bind", kaimon_dir)
+        < triple(tuple(got), "--ro-bind-try", tools_file),
+    )
+    shutil.rmtree(research / ".kaimon")
+    (sandbox / "kaimon.bwrap").write_text("".join(x + "\n" for x in lines), encoding="utf-8")
     research.rmdir()
     p = jobbox("kaimon", "/bin/true", cwd=home)
     got = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
@@ -1505,6 +1597,7 @@ def profile_cases(case: Case, policy: DaemonPolicy) -> None:
             (),
             (),
             (),
+            (),
             pty=False,
             network="open",
         ),
@@ -1564,8 +1657,10 @@ def profile_cases(case: Case, policy: DaemonPolicy) -> None:
             ok=any(re.search(r, path) for r in regexes) == hit,
         )
     case(
-        "$HARNESS/githooks is a write deny below the default harness path",
-        ok='(subpath "/h/a.b/Research/Harness/githooks")' in denies,
+        "$HARNESS/githooks is a subpath write deny and ~/Research/.kaimon/tools.json is a literal write deny",
+        ok='(subpath "/h/a.b/Research/Harness/githooks")' in denies
+        and '(literal "/h/a.b/Research/.kaimon/tools.json")' in denies
+        and '(subpath "/h/a.b/Research/.kaimon/tools.json")' not in denies,
     )
     case("the depot's juliaup is a write deny of kaimon", ok='(subpath "/h/a.b/.julia/juliaup")' in denies)
     after = text[text.index("(deny file-write*\n") :]
@@ -1635,7 +1730,9 @@ def profile_cases(case: Case, policy: DaemonPolicy) -> None:
         ok=raises(lambda: profile(policy, "claude-autocommit", HOME, DIRS)),
     )
     empty = dataclasses.replace(
-        policy, kaimon=JobRules((), (), (), (), (), (), (), (), pty=False, network="open"), deny_services=()
+        policy,
+        kaimon=JobRules((), (), (), (), (), (), (), (), (), pty=False, network="open"),
+        deny_services=(),
     )
     bare = profile(empty, "kaimon", HOME, DIRS)
     case(
@@ -1741,7 +1838,7 @@ def pty_profile_cases(case: Case, policy: DaemonPolicy) -> None:
         ok=not any(t in update for t in ("pseudo-tty", "/dev/ptmx", "ttys", "file-ioctl")),
     )
     bare = dataclasses.replace(
-        policy, kaimon=JobRules((), (), (), (), (), (), (), (), pty=True, network="open")
+        policy, kaimon=JobRules((), (), (), (), (), (), (), (), (), pty=True, network="open")
     )
     renders = [
         profile(policy, "kaimon", pathlib.Path('/h/q"x\\y'), DIRS),

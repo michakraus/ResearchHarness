@@ -1925,7 +1925,11 @@ def _claudex_twins_table_cases(
         ]
         return pairs, [r for r in deny if "/.config/claudex/" not in r]
 
-    origins = _as_str_list(render_profile.render_data(raw_deny, claudex_profile))
+    origins = [
+        r
+        for r in _as_str_list(render_profile.render_data(raw_deny, claudex_profile))
+        if "/.config/claudex/" not in r
+    ]
     wanted: list[tuple[str, str | None]] = []
     for r in origins:
         t = twin_of(r)
@@ -1955,31 +1959,35 @@ def _claudex_twins_table_cases(
     ):
         deny, read = lists(cfg)
         pairs, plain = deny_twins(deny)
+        expected_pre_net = len(origins) + len(wanted)
         case(
             lambda: (
-                len(raw_deny) == 289
+                len(raw_deny) == 296
                 and len(wanted) == 27
                 and pairs == wanted
                 and plain[: len(origins)] == origins
-                and len(deny) >= 316
-                and not any("claudex" in r for r in deny[316:])
+                and len(deny) >= expected_pre_net
+                and not any("claudex" in r for r in deny[expected_pre_net:])
                 and len(set(deny)) == len(deny)
             ),
             f"{label}: each rendered deny rule of the template that names ~/.claude/ or ~/.claude.json "
             f"has its twin below ~/.config/claudex right after it, the two **/.claude/settings*.json "
-            f"rules add none again, 316 rules before the network's denies, none twice, and no other "
-            f"rule has a twin: {len(deny)}, {[p for p in pairs if p not in wanted][:2]}, "
+            f"rules add none again, {expected_pre_net} rules before the network's denies, none twice, and "
+            f"no other rule has a twin: {len(deny)}, {[p for p in pairs if p not in wanted][:2]}, "
             f"{[p for p in wanted if p not in pairs][:2]}",
         )
+        raw_read_plain = [r for r in raw_read if "claudex" not in r]
         case(
             lambda: (
-                len(raw_read) == 28
-                and len(read) == 31
-                and [r for r in read if "claudex" not in r] == raw_read
+                len(raw_read) == 30
+                and len(read) == 32
+                and len(set(read)) == len(read)
+                and [r for r in read if "claudex" not in r] == raw_read_plain
                 and all(read[read.index(r) + 1] == t for r, t in read_wanted)
             ),
-            f"{label}: denyRead holds the template's 28 entries, and the twin below ~/.config/claudex of "
-            f"~/.claude.json, ~/.claude/backups and ~/.claude/.credentials.json right after each: {read}",
+            f"{label}: denyRead holds the template's 30 entries with ~/.config/claudex/.claude.json "
+            f"deduplicated and the twins of ~/.claude/backups and ~/.claude/.credentials.json right "
+            f"after each: {read}",
         )
 
 
@@ -2035,6 +2043,16 @@ def _claudex_merge_and_bad_cases(
         lambda: claude_ad.claudex_twins(held_already, "/{home}") == held_already,
         f"claudex_twins adds no twin that the rules hold already: "
         f"{claude_ad.claudex_twins(held_already, '/{home}')}",
+    )
+    duplicated = [
+        "Read(/{home}/.claude.json)",
+        "Read(/{home}/.config/claudex/.claude.json)",
+        "Read(/{home}/.config/claudex/.claude.json)",
+    ]
+    case(
+        lambda: claude_ad.claudex_twins(duplicated, "/{home}") == held_already,
+        f"claudex_twins deduplicates repeated claudex rules: "
+        f"{claude_ad.claudex_twins(duplicated, '/{home}')}",
     )
     away_root = base / "away"
     with mock.patch.dict(os.environ, HOME=str(base / "home")):

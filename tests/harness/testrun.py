@@ -328,7 +328,20 @@ def _part_and_owner_cases(check: Check) -> list[str]:
         ("adapters/opencode/plugins/guards.ts", ["opencode", "probe:opencode"]),
         (
             "settings/guard-paths.json",
-            ["antigravity", "omp", "opencode", "probe:antigravity", "probe:omp", "probe:opencode", "sandbox"],
+            [
+                "antigravity",
+                "omp",
+                "opencode",
+                "policy",
+                "probe:antigravity",
+                "probe:omp",
+                "probe:opencode",
+                "sandbox",
+            ],
+        ),
+        (
+            "lib/harness/policy.py",
+            ["antigravity", "claude", "jobsandbox", "network", "omp", "opencode", "policy", "sandbox"],
         ),
         ("settings/settings.proposal.json", []),
         ("adapters/claude/adapter.py", ["claude"]),
@@ -708,8 +721,8 @@ def lazy_cli_cases(check: _Case) -> None:
 
     mods_list = cast("Sequence[types.ModuleType]", cli.modules())
     check(
-        f"cli.modules() returns 34 modules with install then claude adapter: {len(mods_list)}",
-        ok=len(mods_list) == 34
+        f"cli.modules() returns 35 modules with install then claude adapter: {len(mods_list)}",
+        ok=len(mods_list) == 35
         and mods_list[0].__name__ == "harness.install"
         and mods_list[1].__name__ == "harness_adapter_claude",
     )
