@@ -75,7 +75,7 @@ ignore = ["S603", "TRY003"]
 # table above. The lines that a change adds or changes meet the profile without this table; a new
 # module is not in it, and a module leaves it when its last finding goes.
 [tool.ruff.lint.extend-per-file-ignores]
-"adapters/antigravity/adapter.py" = ["E501", "FBT002", "PLR0912", "PTH112", "PTH118"]
+"adapters/antigravity/adapter.py" = ["FBT002", "PTH112", "PTH118"]
 "adapters/claude/adapter.py" = ["ARG001", "DTZ005", "E501", "PLC0415", "PLR0915", "PLW0603", "PTH112", "PTH114", "PTH118"]
 "adapters/omp/adapter.py" = ["E741", "PLR0912", "PLR0913", "PLR0917", "PTH100", "PTH111"]
 "adapters/opencode/adapter.py" = ["ARG005", "E501", "E741", "PERF401", "PLC0415", "PTH115", "PTH208", "S108"]

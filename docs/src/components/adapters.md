@@ -497,9 +497,9 @@ directory `~/.gemini/config/`. The adapter writes:
 - the same permission rules in the desktop app's grants, `userSettings.globalPermissionGrants` of
   `config/config.json`: each rule once in its list, `allow`, `deny` or `ask`, after the entries
   there. The merge keeps every other byte of the file, so a minified file stays minified, prunes
-  previously harness-managed rules recorded in `config/harness-grants.json` that are no longer in
-  the rendered rule set, preserves all user-added entries, and backs up the file it replaces. The
-  app's grants per project, in `config/projects/`, stay as they are.
+  rules recorded in `config/harness-grants.json` that the rendered rule set omits, keeps every
+  user-added entry, and backs up the file it replaces. The app's grants per project, in
+  `config/projects/`, stay as they are.
 
 In each text except `GEMINI.md`, a path below `~/.claude/` names Antigravity's copy, and
 `RTK.md` and the files of `instructions/` are in `config/rules/`. Antigravity loads no glob rule
@@ -592,8 +592,11 @@ above it or below it, gives a warning that names it, and no rule.
 
 The install exits with status 2, before it writes a file, in these cases among others:
 
-- the CLI's `settings.json`, the app's `config.json` or `mcp_config.json` is not a regular file or
-  not a JSON object that `jsonio.py` reads, such as one with a key twice in one object;
+- the CLI's `settings.json`, the app's `config.json`, `config/harness-grants.json` or
+  `mcp_config.json` is not a regular file or not a JSON object that `jsonio.py` reads, such as one
+  with a key twice in one object;
+- `config/harness-grants.json` holds an unknown key or an `allow`, `deny` or `ask` value that is
+  not a list of strings;
 - the app's `userSettings` or `globalPermissionGrants` is not an object, or its `allow`, `deny` or
   `ask` is not a list;
 - two sources hold the same path;

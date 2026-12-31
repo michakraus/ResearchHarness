@@ -256,8 +256,9 @@ hosts: literature, mathematics, Julia, GitHub, package registries.
 `WebFetch(domain:…)` rules and the lists of `sandbox.network` from this file and from the overlay
 `network.toml` beside the profile, which `examples/network.toml` shows. A `deny` entry of either
 file wins over an `allow`, `fetch` or `infrastructure` entry of either file. OpenCode and oh-my-pi
-do not read the file; for Antigravity, `harness install` writes the `allow` and `fetch` hosts as
-`read_url(<host>)` rules. [Adapting the profile](../profile.md#the-network-overlay) gives the
+do not read the file; for Antigravity, `harness install` writes each `allow` host as
+`read_url(<host>)`, `execute_url(<host>)` and `download_url(<host>)` rules, and each `fetch` host as
+`read_url(<host>)` and `download_url(<host>)` rules. [Adapting the profile](../profile.md#the-network-overlay) gives the
 rules of each key.
 
 ## `guard-paths.json`

@@ -308,8 +308,9 @@ directory `/` itself, which dyld reads when a process starts, and
 `~/.config/research-harness/sandbox/shims`, the first directory of the job's `PATH`; and
 writes of `~/Research`, the depot, Kaimon's directories, the per-user directories and
 `/private/tmp`. It denies writes to `~/.julia/bin`, `~/.julia/config`,
-`~/.julia/juliaup`, the harness's `githooks/`, and `.git/hooks`, `.git/config` and `.githooks`
-at any depth below `~/Research`. After these denies it allows one file again, juliaup's lock
+`~/.julia/juliaup`, the harness's `githooks/`, `~/Research/.kaimon/tools.json`, and `.git/hooks`,
+`.git/config` and `.githooks` at any depth below `~/Research`. After these denies it allows one
+file again, juliaup's lock
 file `~/.julia/juliaup/.juliaup-lock`, because the juliaup launcher that starts Julia opens it
 for writing at every start and exits when that fails; `juliaup.json` and the installed Julia
 versions stay unwritable. The rule allows every write to that one path, so a confined process

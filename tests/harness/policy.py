@@ -122,7 +122,7 @@ def _build_audit_inputs(
             per_fe: dict[str, dict[str, object]] = {}
             for fe in frontends.FRONTENDS:
                 opencode_dir = home / ".config" / "opencode" if fe == "opencode" else None
-                machine = sandbox.Machine(home, "/tmp", plat, (), opencode_dir=opencode_dir)  # noqa: S108 -- synthetic Machine.tmpdir
+                machine = sandbox.Machine(home, "/t", plat, (), opencode_dir=opencode_dir)
                 per_fe[fe] = sandbox.installed_settings(fe, sandbox_obj, sbox_policy, machine, ())
             srt_by_platform[plat] = per_fe
 
