@@ -53,7 +53,7 @@ REDIRECT = re.compile(r"(&>>?|>>?[|&]?|<<<|<<-?|<>|<&?)$")
 # Unquoted heredoc operator (excluding `<<<` here-strings) used in unparsed fallback checks.
 HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)")
 CONTINUED_HEREDOC = re.compile(r"<(?:\\\n)+<")
-PYTHON_WORD = re.compile(r"(?<![A-Za-z0-9_.-])python(?:3(?:\.[0-9]+)?)?(?![A-Za-z0-9_.-])")
+PYTHON_WORD = re.compile(r"(?<![A-Za-z0-9_.-])python(?:3(?:\.[0-9]+)?)?(?![A-Za-z0-9_.-])", re.IGNORECASE)
 MAX_RAW_CWDS = 8
 MAX_RAW_VARS = 8
 
@@ -935,7 +935,7 @@ def check(call: Call) -> Verdict:
     if not (
         ">" in keywords
         or "tee" in keywords
-        or "python" in keywords
+        or "python" in keywords.lower()
         or any(t in keywords for t in INPLACE_TOOLS)
     ):
         return PASS

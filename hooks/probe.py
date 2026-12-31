@@ -10755,6 +10755,12 @@ def dir_track_unit_cases(report: Callable[..., None]) -> None:
         rel_none = dir_track.resolve_real(None, "a", logical=False)
         abs_plain = dir_track.resolve_real(None, str(root / "a"), logical=True)
         abs_link = dir_track.resolve_real(None, str(root / "link"), logical=True)
+        glob_targets = ("a*", "a?", "a[bc]", f"{root}/*", f"{root}/?", f"{root}/[a]")
+        glob_none = all(
+            dir_track.resolve_real(base, target, logical=logical) is None
+            for target in glob_targets
+            for logical in (False, True)
+        )
         report(
             ok=(
                 logical_link is None
@@ -10768,6 +10774,10 @@ def dir_track_unit_cases(report: Callable[..., None]) -> None:
                 and abs_link is None
             ),
             line="[dir_track]  resolve_real logical symlink fail-closed and plain/physical success",
+        )
+        report(
+            ok=glob_none,
+            line="[dir_track]  resolve_real returns None on unresolved glob metacharacters (* ? [)",
         )
 
 
@@ -10925,6 +10935,10 @@ def dir_track_symlink_and_stack_cases(report: Callable[..., None]) -> None:
     for cmd, want in (
         ("pushd /tmp/a && pushd /tmp/b && popd -n && popd && rm -rf target", "ask"),
         ("pushd /tmp/a* && rm -rf target", "ask"),
+        (f"cd -- {scratch}/* && rm -rf target", "ask"),
+        (f"cd -- {scratch}/? && rm -rf target", "ask"),
+        (f"cd -- {scratch}/[a] && rm -rf target", "ask"),
+        (f"cd -P {scratch} && rm -rf target", "pass"),
     ):
         got = rm_scope.check(contract.Call("shell", cmd, (), scratch, "main")).decision
         report(ok=got == want, line=f"exp {want} got {got}  [dir_track]  rm_scope {cmd!r}")
@@ -10949,6 +10963,10 @@ def dir_track_symlink_and_stack_cases(report: Callable[..., None]) -> None:
             ("pushd /tmp && pushd /var; popd && git init", str(repo_dir), "deny"),
             ("popd && git init", scratch, "pass"),
             ("pushd /var && popd && git init", scratch, "pass"),
+            (f"cd -- {scratch}/* && git init child", str(repo_dir), "deny"),
+            (f"cd -- {scratch}/? && git init child", str(repo_dir), "deny"),
+            (f"cd -- {scratch}/[a] && git init child", str(repo_dir), "deny"),
+            ("cd -P /tmp && git init child", str(repo_dir), "pass"),
         ):
             got = sandbox_semantics.work_tree_check(contract.Call("shell", cmd, (), cwd, "main")).decision
             report(ok=got == want, line=f"exp {want} got {got}  [dir_track]  sandbox_semantics {cmd!r}")
@@ -11123,6 +11141,10 @@ def no_shell_file_write_heredoc_cases(report: Callable[..., None]) -> None:
         ("$(echo ok)\npython3 - <<\"P'Y\"\nopen('README.md', 'w').write('x')\nP'Y\n", "deny"),
         ("(true)\npy\"\"thon3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF\n", "deny"),
         ("py\"\"thon3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF\n", "deny"),
+        ("(true)\nPYTHON3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "deny"),
+        ("(true)\nPYTHON3 - <<'EOF'\nopen('README.md', 'w').write('>')\nEOF", "deny"),
+        ("PYTHON3 - <<'EOF'\nopen('README.md', 'w').write('x')\nEOF", "deny"),
+        ("(true)\nMYPYTHON3 - <<'EOF'\nprint(1)\nEOF", "pass"),
         ("python3 - <<'PY'\nprint(1)\nPY\n", "pass"),
         ("python3 -c 'print(1)' && echo 'a<\\\n<b'", "pass"),
         ("$(true)\nS=.\ncat <<'EOF'\nS=/tmp\nEOF\necho x > $S/README.md\n", "deny"),
@@ -11305,7 +11327,8 @@ def no_shell_file_write_raw_state_cases(report: Callable[..., None]) -> None:
             (
                 "var overflow relative S=notes after 7 opt vars",
                 repo,
-                f"$(true)\nS=/tmp/ok\ncat <<'E1'\nhi\nE1\nS=notes\ncat <<'E2'\n{spam_opt_vars7}E2\necho x > $S",
+                f"$(true)\nS=/tmp/ok\ncat <<'E1'\nhi\nE1\nS=notes\n"
+                f"cat <<'E2'\n{spam_opt_vars7}E2\necho x > $S",
                 "deny",
             ),
             (
@@ -11467,7 +11490,8 @@ def no_shell_file_write_raw_state_cases(report: Callable[..., None]) -> None:
             (
                 "lex-None multiple continued heredocs tracks first",
                 repo,
-                "echo \"$(echo \"'\")\"\ncat <\\\n<'E1'\ncd /tmp\nE1\ncat <\\\n<'E2'\nhi\nE2\necho x > notes\n",
+                'echo "$(echo "\'")"\ncat <\\\n<\'E1\'\ncd /tmp\nE1\n'
+                "cat <\\\n<'E2'\nhi\nE2\necho x > notes\n",
                 "deny",
             ),
             (
@@ -11751,6 +11775,7 @@ def dir_track_dialect_flag_cases(report: Callable[..., None]) -> None:
             (opt_dir, f"$(true)\n{raw_q8}echo x > /tmp/ok.txt\ncat <<'E'\nhi\nE", "pass"),
             (tmp_dir, "cd -; cd -q /tmp; echo x > out.py", "deny"),
             (tmp_dir, "$(true)\ncd -\ncd -q /tmp\necho x > out.py\ncat <<'E'\nhi\nE", "deny"),
+            (tmp_dir, "$(true)\ncd -\ncd -q /tmp\ncd -q /tmp\necho x > out.py\ncat <<'E'\nhi\nE", "deny"),
         ):
             got = no_shell_file_write.check(contract.Call("shell", command, (), cwd, "main")).decision
             report(
@@ -11780,6 +11805,8 @@ def dir_track_dialect_flag_cases(report: Callable[..., None]) -> None:
             ("cd -@ /tmp && git init", "deny"),
             ("cd -e /tmp && git init", "deny"),
             ("cd -P /tmp && git init", "pass"),
+            ("cd -q /tmp/a; cd -q /tmp/b; cd -q /tmp/c; cd -q /tmp/d\ngit init child", "deny"),
+            ("cd -q /tmp/a; cd -q /tmp/b; cd -q /tmp/c; cd -q /tmp/d; git init child", "deny"),
         ):
             got = sandbox_semantics.work_tree_check(
                 contract.Call("shell", command, (), str(real_repo), "main")
@@ -11788,12 +11815,39 @@ def dir_track_dialect_flag_cases(report: Callable[..., None]) -> None:
                 ok=got == want,
                 line=f"exp {want} got {got}  [dir_track]  dialect sb {command!r}",
             )
+        sb_ok3 = sandbox_semantics.work_tree_check(
+            contract.Call(
+                "shell",
+                "cd -q /tmp/a; cd -q /tmp/b; cd -q /tmp/c; git init child",
+                (),
+                tmp_dir,
+                "main",
+            )
+        ).decision
+        report(
+            ok=sb_ok3 == "pass",
+            line=f"exp pass got {sb_ok3}  [dir_track]  dialect sb 3 cd -q from /tmp stays within cap",
+        )
         r_start = paths.place(str(real_repo), "real")
         sb_q = sandbox_semantics.moved_by("cd", ["-q", tmp_dir], [r_start], [], either=False)
         sb_p = sandbox_semantics.moved_by("cd", ["-P", tmp_dir], [r_start], [], either=False)
         report(
             ok=len(sb_q) == 2 and any(p and p.same(r_start) for p in sb_q) and len(sb_p) == 1,
             line="[dir_track]  sandbox_semantics moved_by dialect_flag retains prior cwd",
+        )
+        p0, p1, p2, p3, p4 = (paths.place(f"{tmp_dir}/d{i}", "real") for i in range(5))
+        d_exact = sandbox_semantics.distinct([p0, p1, p2, p3])
+        d_over = sandbox_semantics.distinct([p0, p1, p2, p3, p4])
+        d_with_none = sandbox_semantics.distinct([p0, None, p1, p2, p3])
+        d_tail_none = sandbox_semantics.distinct([p0, p1, p2, p3, None])
+        report(
+            ok=(
+                d_exact == [p0, p1, p2, p3]
+                and d_over == [p0, p1, p2, None]
+                and d_with_none == [p0, None, p1, p2]
+                and d_tail_none == [p0, p1, p2, None]
+            ),
+            line="[dir_track]  sandbox_semantics distinct retains None on overflow without duplicating it",
         )
 
 

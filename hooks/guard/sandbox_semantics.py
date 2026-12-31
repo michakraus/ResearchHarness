@@ -359,13 +359,16 @@ def moved_by(
 
 
 def distinct(cwds: list[Place | None]) -> list[Place | None]:
-    """Each directory of `cwds` once, at most DIRECTORIES, the first ones kept; a moved directory
-    comes first, so the directory in which each `cd` succeeded is always kept."""
+    """Each directory of `cwds` once, at most DIRECTORIES; exceeding the cap retains `None`
+    so the caller fails closed rather than silently dropping a possible directory."""
     kept: list[Place | None] = []
     for cwd in cwds:
         if not any(cwd is other or (cwd and other and cwd.same(other)) for other in kept):
             kept.append(cwd)
-    return kept[:DIRECTORIES]
+    if len(kept) <= DIRECTORIES:
+        return kept
+    trimmed = kept[:DIRECTORIES]
+    return trimmed if None in trimmed else [*kept[: DIRECTORIES - 1], None]
 
 
 def in_work_tree(

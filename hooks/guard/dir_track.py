@@ -2,7 +2,8 @@
 
 All directory-tracking checks parse `cd`, `pushd`, and `popd` operands through this module so
 option flags (`-L`, `-P`, `-e`, `-@`, `-q`, `-s`), the `--` option terminator, unknown options,
-two-argument zsh `cd old new`, and `cd -L` symlink divergence behave uniformly and fail closed.
+two-argument zsh `cd old new`, unresolved glob targets, and `cd -L` symlink divergence behave
+uniformly and fail closed.
 """
 
 from collections.abc import Sequence
@@ -16,6 +17,8 @@ from .paths import Place, place
 POSIX_CD_FLAGS = frozenset("LP")
 # Supported `cd` short option letters across POSIX, bash, and zsh.
 CD_FLAGS = frozenset("LPe@qs")
+# Unresolved shell glob metacharacters in a directory target.
+GLOB = frozenset("*?[")
 
 type StackKind = Literal["push", "swap", "pop", "drop", "unknown"]
 
@@ -95,9 +98,12 @@ def cd_target(words: Sequence[str]) -> str | None:
 def resolve_real(cwd: Place | None, target: str, *, logical: bool) -> Place | None:
     """Resolve `target` from `cwd` in `real` mode.
 
-    When `logical` is True (`cd -L`), also resolve in `plain` mode and fail closed (`None`)
-    whenever `plain` and `real` disagree.
+    Fails closed (`None`) on unresolved glob metacharacters (`*`, `?`, `[`). When `logical` is
+    True (`cd -L`), also resolve in `plain` mode and fail closed (`None`) whenever `plain` and
+    `real` disagree.
     """
+    if not GLOB.isdisjoint(target):
+        return None
     if PurePosixPath(target).is_absolute():
         base = None
     elif cwd is None:
