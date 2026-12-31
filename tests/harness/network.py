@@ -101,6 +101,51 @@ def _generation_and_precedence_cases(case: Case, ctx: _Ctx) -> list[str]:
         ),
         "the harness list has no deny entry, and no entry twice",
     )
+    absorbed_hosts = {
+        "aaai.org",
+        "acm.org",
+        "aimspress.com",
+        "aip.org",
+        "anl.gov",
+        "caltech.edu",
+        "centre-mersenne.org",
+        "colloquiam.com",
+        "emilyriehl.github.io",
+        "esaim-m2an.org",
+        "frontiersin.org",
+        "ieee.org",
+        "ijcai.org",
+        "jhu.edu",
+        "jmlr.org",
+        "mathnet.ru",
+        "mdpi-res.com",
+        "mlr.press",
+        "nd.edu",
+        "plos.org",
+        "sciencedirectassets.com",
+        "scipedia.com",
+        "siam.org",
+        "springer.com",
+    }
+    retained_subdomains = {
+        "dl.acm.org",
+        "pubs.aip.org",
+        "ieeexplore.ieee.org",
+        "epubs.siam.org",
+        "link.springer.com",
+    }
+    allow_hosts = set(_listed(harness_list, "allow"))
+    case(
+        lambda: (
+            absorbed_hosts <= allow_hosts
+            and retained_subdomains <= allow_hosts
+            and "tum.de" not in allow_hosts
+            and "127.0.0.1:4173" not in allow_hosts
+            and "127.0.0.1:4174" not in allow_hosts
+        ),
+        "settings/network.toml absorbs all 24 public hosts, keeps the 5 existing subdomains, and omits "
+        "tum.de and local preview ports",
+    )
     case(
         lambda: missing == base,
         "a missing overlay gives the harness list alone, as an empty overlay does",

@@ -148,7 +148,11 @@ SHIPPED_OWN = {
         SHIPPED_KAIMON,
         SHIPPED_FORGE,
     ),
-    "antigravity": ("/h/.gemini/jetski-standalone-oauth-token", SHIPPED_FORGE),
+    "antigravity": (
+        "/h/.gemini/jetski-standalone-oauth-token",
+        "/h/.gemini/config/mcp_config.json",
+        SHIPPED_FORGE,
+    ),
 }
 # Claude Code's Anthropic credentials directory and the lock directory that it makes before a
 # token refresh, and agy's token file, as the shipped template and policy render them with the
@@ -299,9 +303,27 @@ def policy_cases(check: Check, root: pathlib.Path) -> None:
         set(policy.frontends) == set(frontends.FRONTENDS)
         and {"~/Research", "~/.julia", "~/.juliaup", "~/.elan"} <= set(policy.read.allow)
         and "~/.claude" in policy.frontends["claude"].state
+        and {"~/.claude/statusline-command.sh", "~/.config/claudex/statusline-command.sh"}
+        <= set(policy.frontends["claude"].deny_write)
         and "~/.omp" in policy.frontends["omp"].state
+        and {
+            "~/.omp/agent/config.yml",
+            "~/.omp/agent/extensions",
+            "~/.omp/agent/models.yml",
+            "~/.omp/agent/mcp.json",
+        }
+        <= set(policy.frontends["omp"].deny_write)
         and "~/.gemini" in policy.frontends["antigravity"].state
-        and {"~/.omp/agent/config.yml", "~/.omp/agent/extensions"} <= set(policy.frontends["omp"].deny_write),
+        and {
+            "~/.gemini/config/hooks.json",
+            "~/.gemini/config/hooks",
+            "~/.gemini/config/guard-paths.json",
+            "~/.gemini/config/mcp_config.json",
+            "~/.gemini/config/config.json",
+            "~/.gemini/config/harness-grants.json",
+            "~/.gemini/antigravity-cli/settings.json",
+        }
+        <= set(policy.frontends["antigravity"].deny_write),
         f"sandbox/policy.toml loads with the four frontends and their paths: {sorted(policy.frontends)}",
     )
     owned = {name: f.own for name, f in policy.frontends.items()}
@@ -1049,9 +1071,41 @@ def omp_policy_cases(check: Check, root: pathlib.Path) -> None:
         str(root) in fs["allowWrite"]
         and all(
             {"path": str(agent / name), "literal": True} in fs["denyWrite"]
-            for name in ("hooks", "extensions", "config.yml", "harness.yml", ".env", "guard-paths.json")
+            for name in (
+                "hooks",
+                "extensions",
+                "config.yml",
+                "harness.yml",
+                ".env",
+                "guard-paths.json",
+                "models.yml",
+                "mcp.json",
+            )
         ),
         "the installed omp sandbox denies writes to enforcement paths under the selected agent directory",
+    )
+    agy_files = plan_files(
+        profile_module.load(profile_module.DUMMY), root / "network.toml", ("antigravity",), root, str(root)
+    )
+    agy_data = next(data for path, data, _, _ in agy_files if path.name == "antigravity.json")
+    agy_fs = cast(
+        "dict[str, list[object]]", jsonio.loads(agy_data.decode(), where="antigravity.json")["filesystem"]
+    )
+    gemini = (root / ".gemini").absolute()
+    check(
+        all(
+            {"path": str(gemini / rel), "literal": True} in agy_fs["denyWrite"]
+            for rel in (
+                "config/hooks.json",
+                "config/hooks",
+                "config/guard-paths.json",
+                "config/mcp_config.json",
+                "config/config.json",
+                "config/harness-grants.json",
+                "antigravity-cli/settings.json",
+            )
+        ),
+        "the installed antigravity sandbox denies writes to all seven control paths as literal entries",
     )
 
 
@@ -2027,11 +2081,16 @@ def template_cases(check: Check) -> None:
             for p in paths
             if p not in SHIPPED_OWN[name]
         ]
+        read_only_own = {"/h" + p[1:] for p in policy.frontends[name].deny_write} & set(SHIPPED_OWN[name])
+        writable_own = [p for p in SHIPPED_OWN[name] if p not in read_only_own]
         check(
-            all(p in fs["allowRead"] and p not in fs["denyRead"] + fs["denyWrite"] for p in SHIPPED_OWN[name])
+            all(p in fs["allowRead"] and p not in fs["denyRead"] for p in SHIPPED_OWN[name])
+            and all(p not in fs["denyWrite"] for p in writable_own)
+            and all(p in fs["denyWrite"] for p in read_only_own)
             and all(p in fs["denyRead"] for p in others),
-            f"{name}: its own credential files are read allows and in no deny list, every other frontend's "
-            f"a read deny: {[p for p in SHIPPED_OWN[name] if p in fs['denyRead']]}, "
+            f"{name}: its own credential files are read allows and in no read deny list, read-only own "
+            f"files stay in denyWrite, and every other frontend's are read denies: "
+            f"{[p for p in SHIPPED_OWN[name] if p in fs['denyRead']]}, "
             f"{[p for p in others if p not in fs['denyRead']]}",
         )
         reads = name in {"opencode", "omp"}

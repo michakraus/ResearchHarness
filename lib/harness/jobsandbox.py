@@ -11,17 +11,17 @@ arguments of `bwrap` for their `systemd --user` units on Linux.
 dataclass: once for both jobs the denied operations and the denied Mach services, on Linux the
 system paths that both read (`linux_read`) and the root entries that are a link on one Linux and a
 directory on another (`linux_links`), and for each job of JOBS, in a table `[job.<name>]`, its read
-paths, read files, write paths, write files, write denies, the files that it writes back inside a
-write deny, the directories that it writes on Linux only (`linux_write`), the paths below which it
-connects to a Unix socket (`unix_sockets`), `pty`, whether it uses pseudo-terminals, and
-`network`, one of NETWORKS (`JobRules`). Each key is required, `pty` is true or false, `network`
-is the string "open" or "loopback", and a job with "open" has no `unix_sockets`, because it
-reaches every socket. Each other value is a list of strings, and a path is a token of TOKENS
-alone, or a start, `~`, nothing or a token, and then `/` and one or more segments, none of them
-empty, `.` or `..`, so no `//` and no final `/`; a read file can also be the root `/` alone,
-which dyld reads when a process starts. A `linux_write` path starts with `~/`. A path of
-`linux_read` and `linux_links` is `/` and one or more such segments, and one of `linux_links` has
-one segment only.
+paths, read files, write paths, write files, write denies, write-denied files (`deny_write_files`),
+the files that it writes back inside a write deny, the directories that it writes on Linux only
+(`linux_write`), the paths below which it connects to a Unix socket (`unix_sockets`), `pty`, whether
+it uses pseudo-terminals, and `network`, one of NETWORKS (`JobRules`). Each key is required, `pty`
+is true or false, `network` is the string "open" or "loopback", and a job with "open" has no
+`unix_sockets`, because it reaches every socket. Each other value is a list of strings, and a path
+is a token of TOKENS alone, or a start, `~`, nothing or a token, and then `/` and one or more
+segments, none of them empty, `.` or `..`, so no `//` and no final `/`; a read file can also be the
+root `/` alone, which dyld reads when a process starts. A `linux_write` path starts with `~/`. A
+path of `linux_read` and `linux_links` is `/` and one or more such segments, and one of
+`linux_links` has one segment only.
 A system path is in its real form: a path at or below `/etc`, `/tmp` or `/var`, in any case of
 letters, is refused, because Seatbelt matches a path after it resolves the symlink
 `/etc -> private/etc`, and a file system that ignores case reads `/ETC` as `/etc`. A denied
@@ -38,12 +38,12 @@ the path.
 `(allow file-write* …)` with a `subpath` per write path and a `literal` per write file, for a job
 with `pty = true` `(allow pseudo-tty)` and one `(allow file-read* file-write* file-ioctl …)` with
 the `literal` PTY_MASTER and the `regex` PTY_SLAVES, both fixed in this module, one
-`(deny file-write* …)` with a `subpath` per write deny and a `regex` per repository part of
-REPOSITORY_PARTS at any depth below ~/Research and one exact-path regex for the .git entry,
-one `(allow file-write* …)` with a `literal` per file written back, a deny of directory unlink
-at and below ~/Research, one `(deny <operation>)` per denied operation, and one `(deny mach-lookup …)`
-with a `global-name` per denied service; and last, for a job with `network = "loopback"`, the
-three rules of `network_rules`: `(deny network-outbound)`,
+`(deny file-write* …)` with a `subpath` per write deny, a `literal` per write-denied file, a
+`regex` per repository part of REPOSITORY_PARTS at any depth below ~/Research and one exact-path
+regex for the .git entry, one `(allow file-write* …)` with a `literal` per file written back, a
+deny of directory unlink at and below ~/Research, one `(deny <operation>)` per denied operation,
+and one `(deny mach-lookup …)` with a `global-name` per denied service; and last, for a job with
+`network = "loopback"`, the three rules of `network_rules`: `(deny network-outbound)`,
 `(allow network-outbound (remote ip "localhost:*"))`, which allows a connect to 127.0.0.1 and
 ::1, and one `(allow network-outbound …)` with a `(remote unix-socket (subpath …))` per socket
 path, the forms of srt. A job with "open" gets no rule of the network. Seatbelt applies the last
@@ -63,12 +63,15 @@ makes new namespaces of every kind but the network, ends the job with its unit, 
 `--symlink` of its target for a link and `--ro-bind` for a directory; `--tmpfs` of the home; then
 `--ro-bind-try` of each read path and read file, `--bind-try` of each write path, write file and
 `linux_write` path with `--bind` of each pin (`pins`) among them (`writable`), `--ro-bind` of
-each write deny, `--bind-try` of each file written back, and for Kaimon optional device binds of
-individual GPU nodes present at render time. Of the job's lists it takes only a
-`~/` path, `~` becoming `home`, and `$HARNESS` and a path below it, `$HARNESS` becoming the
-profile's `harness`: an absolute path, the root `/`, the `$DARWIN` tokens, MACOS_LIBRARY and
-every path below it are macOS's, and `pty`, `network` and `unix_sockets` give no argument, so the
-job keeps the network. A write deny at or below a visible directory gets a read-only bind.
+each directory write deny, `--ro-bind-try` of each file write deny (`deny_write_files`),
+`--bind-try` of each file written back, and for Kaimon optional device binds of individual GPU
+nodes present at render time. Of the job's lists it takes only a `~/` path, `~` becoming `home`,
+and `$HARNESS` and a path below it, `$HARNESS` becoming the profile's `harness`: an absolute path,
+the root `/`, the `$DARWIN` tokens, MACOS_LIBRARY and every path below it are macOS's, and `pty`,
+`network` and `unix_sockets` give no argument, so the job keeps the network. A directory write
+deny at or below a visible directory gets a mandatory read-only bind (`--ro-bind`); a file write
+deny (`deny_write_files`) at or below a visible directory gets `--ro-bind-try` so a missing file
+does not block job startup and `linux_dirs` never creates a directory at its path.
 A writable grant at or below a write deny is bound read-only at the grant itself, including
 file grants, so no additional host paths are exposed. A pin is a path from a
 write path of the job down to a bind source of the other job of JOBS, its pins included, which is
@@ -77,10 +80,10 @@ itself it is a mount point in the job's namespace, which the job cannot rename o
 other job's `bwrap` mounts it, and a pin below a write deny of the job raises HarnessError. The
 pins of the two jobs are computed against each other until no new pin appears, and each pin is
 bound after the last write bind at or above it and before the first one after that below it, so
-that no later bind covers it. `linux_dirs` names the write denies that are left in, the
+that no later bind covers it. `linux_dirs` names the directory write denies that are left in, the
 `linux_write` paths and the pins that are directories, and `linux_files` the pins that are files,
-which must exist before the job starts. An argument that holds a newline raises HarnessError,
-because `jobbox` reads one argument per line.
+which must exist before the job starts; `deny_write_files` entries belong to neither. An argument
+that holds a newline raises HarnessError, because `jobbox` reads one argument per line.
 
 `harness render` of a template `sandbox/<job>.sb` or `sandbox/<job>.bwrap` (`job_of`), a file
 that does not exist, prints `render` of that job; a `.bwrap` template prints `bwrap_args` with the
@@ -129,6 +132,7 @@ JOB_KEYS = (
     "write",
     "write_files",
     "deny_write",
+    "deny_write_files",
     "allow_write_files",
     "linux_write",
     "unix_sockets",
@@ -195,6 +199,7 @@ class JobRules:
     write: tuple[str, ...]
     write_files: tuple[str, ...]
     deny_write: tuple[str, ...]
+    deny_write_files: tuple[str, ...]
     allow_write_files: tuple[str, ...]
     linux_write: tuple[str, ...]
     unix_sockets: tuple[str, ...]
@@ -458,7 +463,7 @@ def profile(
         *(pty_rules() if rules.pty else []),
         *block(
             "deny file-write*",
-            filters(rules.deny_write, ())
+            filters(rules.deny_write, rules.deny_write_files)
             + [part_regex(research, p) for p in REPOSITORY_PARTS]
             + [part_regex(research, ".git", descendants=False)],
         ),
@@ -495,11 +500,19 @@ def home_path(p: str, home: pathlib.Path, harness: pathlib.Path) -> pathlib.Path
 
 def linux_lists(
     rules: JobRules, home: pathlib.Path, harness: pathlib.Path
-) -> tuple[list[pathlib.Path], list[pathlib.Path], list[pathlib.Path], list[pathlib.Path]]:
+) -> tuple[
+    list[pathlib.Path],
+    list[pathlib.Path],
+    list[pathlib.Path],
+    list[pathlib.Path],
+    list[pathlib.Path],
+]:
     """The Linux paths of a job, in the order of the binds: what it reads, what it writes, its
-    write denies and the files it writes back inside them. A deny within a visible directory
-    needs a mandatory bind so a missing source cannot be created through a writable parent.
-    A grant wholly inside a deny only needs an optional read-only bind of the grant itself."""
+    directory write denies, its file write denies (`deny_write_files`), and the files it writes
+    back inside them. A directory deny within a visible directory needs a mandatory bind so a
+    missing source cannot be created through a writable parent; a file deny uses `--ro-bind-try`
+    and is excluded from `linux_dirs` and `linux_files`. A grant wholly inside a deny only needs
+    an optional read-only bind of the grant itself."""
 
     def linux(*keys: tuple[str, ...]) -> list[pathlib.Path]:
         return [q for ps in keys for p in ps if (q := home_path(p, home, harness)) is not None]
@@ -507,15 +520,17 @@ def linux_lists(
     reads = linux(rules.read, rules.read_files)
     writes = linux(rules.write, rules.write_files, rules.linux_write)
     seen = linux(rules.read, rules.write, rules.linux_write)
-    denied = linux(rules.deny_write)
-    denies = [d for d in denied if any(d.is_relative_to(v) for v in seen)]
+    denied_dirs = linux(rules.deny_write)
+    denied_files = linux(rules.deny_write_files)
+    denies = [d for d in denied_dirs if any(d.is_relative_to(v) for v in seen)]
+    deny_files = [d for d in denied_files if any(d.is_relative_to(v) for v in seen)]
     writable_paths: list[pathlib.Path] = []
     for w in writes:
-        if any(w.is_relative_to(d) for d in denied):
+        if any(w.is_relative_to(d) for d in (*denied_dirs, *denied_files)):
             reads.append(w)
         else:
             writable_paths.append(w)
-    return reads, writable_paths, denies, linux(rules.allow_write_files)
+    return reads, writable_paths, denies, deny_files, linux(rules.allow_write_files)
 
 
 def effective(paths: Sequence[pathlib.Path]) -> set[pathlib.Path]:
@@ -537,15 +552,16 @@ def job_pins(
     order. Then the refusals: one message for each such path at or below a write deny of `job`,
     which cannot be a pin."""
     rules = policy.rules(job)
-    reads, writes, denies, back = linux_lists(rules, home, harness)
+    reads, writes, denies, deny_files, back = linux_lists(rules, home, harness)
     other = policy.rules(next(j for j in JOBS if j != job))
     files = {
         q
-        for p in (*other.read_files, *other.write_files, *other.allow_write_files)
+        for p in (*other.read_files, *other.write_files, *other.deny_write_files, *other.allow_write_files)
         if (q := home_path(p, home, harness)) is not None
     } | {p for p, file in theirs if file}
     sources = [p for ps in linux_lists(other, home, harness) for p in ps] + [p for p, _ in theirs]
-    bound = effective([*reads, *writes, *denies, *back])
+    bound = effective([*reads, *writes, *denies, *deny_files, *back])
+    denied = [*denies, *deny_files]
     found: list[tuple[pathlib.Path, bool]] = []
     refused: list[str] = []
     for s in sources:
@@ -557,7 +573,7 @@ def job_pins(
                 p = w.joinpath(*parts[:i])
                 if p in bound or any(p == q for q, _ in found):
                     continue
-                below = [d for d in denies if p.is_relative_to(d)]
+                below = [d for d in denied if p.is_relative_to(d)]
                 if below:
                     refused.append(f"the pin {p} of {job} lies below its write deny {below[0]}")
                     continue
@@ -587,12 +603,12 @@ def pins(
 def linux_dirs(
     policy: DaemonPolicy, job: str, home: pathlib.Path, harness: pathlib.Path
 ) -> list[pathlib.Path]:
-    """The directories that must exist before `job` starts under `bwrap`: each write deny of its
-    arguments, which `--ro-bind` binds and which the job could create were it missing, each
-    `linux_write` path, which `--bind-try` skips when it is missing, and each pin that is a
-    directory, which `--bind` binds."""
+    """The directories that must exist before `job` starts under `bwrap`: each directory write
+    deny of its arguments, which `--ro-bind` binds and which the job could create were it missing,
+    each `linux_write` path, which `--bind-try` skips when it is missing, and each pin that is a
+    directory, which `--bind` binds. `deny_write_files` entries are excluded."""
     rules = policy.rules(job)
-    _, _, denies, _ = linux_lists(rules, home, harness)
+    _, _, denies, _, _ = linux_lists(rules, home, harness)
     return (
         denies
         + [q for p in rules.linux_write if (q := home_path(p, home, harness)) is not None]
@@ -646,7 +662,7 @@ def bwrap_args(
     holds a newline, because `jobbox` reads one argument per line."""
     rules = policy.rules(job)
     harness = harness or home / "Research" / "Harness"
-    reads, writes, denies, back = linux_lists(rules, home, harness)
+    reads, writes, denies, deny_files, back = linux_lists(rules, home, harness)
 
     def bind(flag: str, paths: Sequence[pathlib.Path | str]) -> list[str]:
         return [x for p in paths for x in (flag, str(p), str(p))]
@@ -665,6 +681,7 @@ def bwrap_args(
             for x in bind(flag, [p])
         ),
         *bind("--ro-bind", denies),
+        *bind("--ro-bind-try", deny_files),
         *bind("--bind-try", back),
         *bind("--dev-bind-try", gpu_devices() if job == "kaimon" else ()),
     ]

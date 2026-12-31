@@ -51,7 +51,7 @@ alone, and every frontend that does not name a file in its `own` still denies re
 | `claude` | `~/.claude.json`, `~/.claude/.credentials.json`, `~/.config/anthropic/credentials` |
 | `opencode` | `~/.local/share/opencode/auth.json`, `~/.local/share/opencode/mcp-auth.json`, `~/.config/kaimon/auth-token` |
 | `omp` | `~/.omp/agent/agent.db`, `~/.omp/agent/agent.db-wal`, `~/.omp/agent/.env`, `~/.config/kaimon/auth-token` |
-| `antigravity` | `~/.gemini/jetski-standalone-oauth-token` |
+| `antigravity` | `~/.gemini/jetski-standalone-oauth-token`, `~/.gemini/config/mcp_config.json` |
 
 Kaimon's token `~/.config/kaimon/auth-token` is shared: OpenCode reads it in its configuration,
 and oh-my-pi reads it in the header command of its connection to Kaimon. Neither writes it, and
@@ -70,7 +70,9 @@ the lock directory `~/.config/anthropic/credentials.lock`, and the refresh rewri
 credentials directory, which the template denies to every other frontend. `agy` keeps its Google
 login in the login keychain, which the read limit hides; its file
 `~/.gemini/jetski-standalone-oauth-token` is in `antigravity`'s `own` and denied to every other
-frontend.
+frontend. `~/.gemini/config/mcp_config.json` is in both `antigravity`'s `own` and its
+`deny_write`, so `agy` can read its MCP configuration while no command in `agentbox agy` can modify
+it and every other frontend denies reads of it.
 
 No frontend has a `read_files` entry; the key stays, so that a file that no provider names can be
 added by hand. On every platform other than Linux, a frontend's read files are its `read_files`
@@ -80,8 +82,13 @@ has no deny entry of its own, so `own` cannot lift it; and `~/.config` is a writ
 file below it stays read-only. On Linux the read files are the policy's `read_files` alone: the
 frontends read their file keys from the variables that `agentbox` exports
 ([The masked provider keys](#the-masked-provider-keys)). A key file that the template denies by
-name, such as `~/.claude.json`, stops the install on macOS with status 2. oh-my-pi
-adds the write denies `~/.omp/agent/config.yml` and `~/.omp/agent/extensions`.
+name, such as `~/.claude.json`, stops the install on macOS with status 2. `claude` denies writes
+to `~/.claude/statusline-command.sh` and `~/.config/claudex/statusline-command.sh`; oh-my-pi adds
+the write denies `~/.omp/agent/config.yml`, `~/.omp/agent/extensions`, `~/.omp/agent/models.yml`
+and `~/.omp/agent/mcp.json`; and `antigravity` denies writes to `~/.gemini/config/hooks.json`,
+`~/.gemini/config/hooks`, `~/.gemini/config/guard-paths.json`, `~/.gemini/config/mcp_config.json`,
+`~/.gemini/config/config.json`, `~/.gemini/config/harness-grants.json` and
+`~/.gemini/antigravity-cli/settings.json`.
 
 `claude`'s `network` starts with `platform.claude.com`, where Claude Code refreshes its sign-in
 token, and `antigravity`'s with `agy`'s three hosts: `oauth2.googleapis.com`, where it refreshes

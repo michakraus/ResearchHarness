@@ -90,6 +90,18 @@ $parent"
     done
 }
 
+# Collect existing parent directories (or symlinks, which checked refuses) below the home.
+existing_parents() {
+    parent=${1%/*}
+    while [ "$parent" != "${parent#"$home"/}" ]; do
+        if [ -L "$parent" ] || [ -d "$parent" ]; then
+            pins="$pins
+$parent"
+        fi
+        parent=${parent%/*}
+    done
+}
+
 # aligned <logical path> <physical path> <other logical path> <other physical path>:
 # When the first source is at or below the other one, the logical paths must have the same
 # relation, including the suffix. This permits overlays and pins on the same sandbox path.
@@ -136,6 +148,7 @@ EOF
 pins=
 source=
 sees=no
+seen_write=no
 while IFS= read -r line || [ -n "$line" ]; do
     if [ -n "$source" ]; then
         checked "$line"
@@ -143,6 +156,12 @@ while IFS= read -r line || [ -n "$line" ]; do
         [ "$line" != "$research" ] || sees=yes
         case "$source:$line" in
             --ro-bind:"$home"/*) parents "$line" ;;
+            --ro-bind-try:"$home"/*)
+                [ "$seen_write" != yes ] || existing_parents "$line"
+                ;;
+        esac
+        case "$source" in
+            --bind | --bind-try) seen_write=yes ;;
         esac
         source=
     else
