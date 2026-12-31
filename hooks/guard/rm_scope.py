@@ -29,8 +29,10 @@ asks (TOO_MANY_BODIES).
     own-organisation checkout with a readable `refs/remotes/origin/HEAD` (`known_defaults`). When
     `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the environment, always ask
     (after checking for a missing `cwd` on a relative merge). Elsewhere, or aimed at another
-    repository by `--git-dir` or `--work-tree`, ask, except for `--abort` alone or a merge whose
-    every option before `--` is in `SAFE_MERGE_FLAGS` and includes `--ff-only` or `--no-edit`.
+    repository by `--git-dir` or `--work-tree`, ask, except for `--abort` alone, a merge whose
+    every option before `--` is in `SAFE_MERGE_FLAGS` and includes `--ff-only` or `--no-edit`, or a
+    merge of `origin/main` or `origin/master` alone with `-m <message>` (`upstream_merge`). A
+    checkout of an own GitLab group counts as an own-organisation one (`own_merge_origin`).
 
 Git's directory is the working directory, moved by each `-C <dir>` of the command as a `cd` moves
 it (`git_directory`), so `git -C <worktree> merge …` is read as `cd <worktree> && git merge …`.
@@ -52,7 +54,7 @@ from pathlib import Path, PurePosixPath
 
 from . import git_parse
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
-from .gh_api_writes import own_organisations
+from .gh_api_writes import own_gitlab_groups, own_organisations
 from .git_parse import INHERITED_SELECTOR, has_git_selector, parse_global
 from .paths import Place, place
 from .path_list import READ_ONLY, SUBSTITUTION, inner_texts, substitution_bodies
@@ -99,11 +101,20 @@ TAKES_VALUE = git_parse.GLOBAL_VALUE
 ELSEWHERE = git_parse.ELSEWHERE
 ENV_REPO_SELECTORS = git_parse.ENV_REPO_SELECTORS
 GIT_TIMEOUT = 5
+# A remote on GitHub, with no `?`, `#` or `\` before an `@`, which can end the host there.
 GITHUB_ORIGIN = re.compile(
-    r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
+    r"^(?:https://(?:[^@/?#\\]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
     r"([A-Za-z0-9-]+)/[A-Za-z0-9._-]+?(?:\.git)?/?$"
 )
+# The host and the path of a remote on any host, with no `%` and no segment `.` or `..`, so that the
+# path names the group that the server reads, and with the user part of GITHUB_ORIGIN.
+HOST_ORIGIN = re.compile(
+    r"^(?:https://(?:[^@/?#\\]+@)?(?P<web>[A-Za-z0-9.-]+)/|ssh://git@(?P<ssh>[A-Za-z0-9.-]+)/|git@(?P<scp>[A-Za-z0-9.-]+):)"
+    r"(?P<path>(?:(?!\.\.?/)[A-Za-z0-9._-]+/)+(?!\.\.?/?$)[A-Za-z0-9._-]+)/?$"
+)
 DEFAULT_BRANCHES = frozenset({"main", "master"})
+# The remote-tracking refs whose merge with a message `upstream_merge` takes as plain.
+UPSTREAM = frozenset({"origin/main", "origin/master"})
 SAFE_MERGE_FLAGS = frozenset(
     {
         "--ff-only",
@@ -317,10 +328,27 @@ def git_rm_forced(arguments: list[str]) -> bool:
     )
 
 
+def upstream_merge(arguments: list[str]) -> bool:
+    """True when `arguments` merges one ref of UPSTREAM and nothing else, with one `-m <message>` or
+    more and no other option outside `SAFE_MERGE_FLAGS`. A message only replaces the default one."""
+    rest: list[str] = []
+    messages = 0
+    words = iter(arguments)
+    for word in words:
+        if word != "-m":
+            rest.append(word)
+        elif next(words, None) is None:
+            return False
+        else:
+            messages += 1
+    refs = [word for word in rest if word not in SAFE_MERGE_FLAGS]
+    return messages > 0 and len(refs) == 1 and refs[0] in UPSTREAM
+
+
 def plain_merge(arguments: list[str]) -> bool:
-    """True when `arguments` is `--abort` alone, or every option token before `--` is in
-    `SAFE_MERGE_FLAGS` and at least one of `--ff-only` or `--no-edit` is present."""
-    if arguments == ["--abort"]:
+    """True when `arguments` is `--abort` alone or an `upstream_merge`, or every option token before
+    `--` is in `SAFE_MERGE_FLAGS` and at least one of `--ff-only` or `--no-edit` is present."""
+    if arguments == ["--abort"] or upstream_merge(arguments):
         return True
     flags = [word for word in options(arguments) if word.startswith("-")]
     return all(word in SAFE_MERGE_FLAGS for word in flags) and ("--ff-only" in flags or "--no-edit" in flags)
@@ -348,13 +376,38 @@ def git_read(directory: str, *arguments: str) -> str | None:
     return os.fsdecode(result.stdout) if result.returncode == 0 else None
 
 
+def push_urls(directory: str) -> list[str]:
+    """The push URLs of `origin` in `directory`; none when git fails."""
+    return (git_read(directory, "remote", "get-url", "--push", "--all", "origin") or "").split()
+
+
+def own_github(url: str) -> bool:
+    """True when `url` is a GitHub repository of an own organisation."""
+    found = GITHUB_ORIGIN.match(url)
+    return found is not None and found.group(1).lower() in own_organisations()
+
+
+def own_gitlab(url: str) -> bool:
+    """True when `url` is a repository in a group of `own_gitlab_groups`, or in a subgroup of one."""
+    found = HOST_ORIGIN.match(url)
+    if found is None:
+        return False
+    host = found["web"] or found["ssh"] or found["scp"]
+    name = f"{host}/{found['path']}".lower()
+    return any(name.startswith(f"{group}/") for group in own_gitlab_groups())
+
+
 def own_origin(directory: str) -> bool:
     """True when `origin` has push URLs and each is a GitHub repository of an own organisation."""
-    urls = git_read(directory, "remote", "get-url", "--push", "--all", "origin")
-    if not urls or not urls.split():
-        return False
-    owners = [GITHUB_ORIGIN.match(url) for url in urls.split()]
-    return all(found is not None and found.group(1).lower() in own_organisations() for found in owners)
+    urls = push_urls(directory)
+    return bool(urls) and all(own_github(url) for url in urls)
+
+
+def own_merge_origin(directory: str) -> bool:
+    """True when `origin` has push URLs and each is a repository of an own organisation on GitHub or
+    of an own GitLab group. Only a merge reads the groups: it is local, and `git reset` undoes it."""
+    urls = push_urls(directory)
+    return bool(urls) and all(own_github(url) or own_gitlab(url) for url in urls)
 
 
 def current_branch(directory: str) -> str | None:
@@ -387,9 +440,9 @@ def defaults_of(cwd: str | None) -> frozenset[str]:
 
 
 def own_non_default_branch(directory: str) -> bool:
-    """True when `directory` has an own-organisation GitHub `origin`, a readable `origin/HEAD`,
+    """True when `directory` has an own `origin` (`own_merge_origin`), a readable `origin/HEAD`,
     and a known current branch outside `main`, `master`, and `origin/HEAD`."""
-    if not own_origin(directory):
+    if not own_merge_origin(directory):
         return False
     branch = current_branch(directory)
     defaults = known_defaults(directory)

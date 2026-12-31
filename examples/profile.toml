@@ -50,6 +50,10 @@ template_host = "example-host"
 # request or an issue and comment on one without a prompt.
 org = ["example-org", "example-user"]
 
+# The GitLab groups and personal namespaces whose checkouts count as the user's own for a local
+# `git merge`, each as <host>/<group>; a group includes its subgroups. Optional: without it, none.
+# gitlab_org = ["git.example.org/example-group"]
+
 # The directories that hold the research tree's repositories.
 # `harness leaks` searches the harness for each directory name below them, so that no
 # source names a repository of the tree.

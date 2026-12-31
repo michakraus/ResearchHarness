@@ -238,9 +238,10 @@ def claudex_home(
 
 
 # The profile of each fixture home, whose `org` list the `gh api` check reads: an own organisation
-# and an own account. A record's `profile` names another file in place of it, through
-# `RESEARCH_HARNESS_PROFILE`: one of PROFILES below the fixture's `profiles/`, or a missing one.
-OWN_PROFILE = 'org = ["own-org", "own-user"]\n'
+# and an own account. The merge check also reads its `gitlab_org` list. A record's `profile` names
+# another file in place of it, through `RESEARCH_HARNESS_PROFILE`: one of PROFILES below the
+# fixture's `profiles/`, or a missing one.
+OWN_PROFILE = 'org = ["own-org", "own-user"]\ngitlab_org = ["git.example.org/own-group"]\n'
 PROFILES = {
     "not-toml.toml": b"org = [\n",
     "not-utf8.toml": b'org = ["own-org"] # \xff\n',
@@ -286,6 +287,9 @@ GH_QUERIES = {
     "merge.json": b'{"query": "mutation { mergePullRequest(input: {pullRequestId: \\"P\\"}) { clientMutationId } }"}\n',
     "no-query.json": b'{"variables": {"t": "T"}}\n',
     "not-json.json": b"query { viewer { login } }\n",
+    "pull-text.json": b'{"title": "t", "body": "b"}\n',
+    "pull-state.json": b'{"body": "b", "state": "closed"}\n',
+    "pull-empty.json": b"{}\n",
 }
 q = shlex.quote  # a fixture path spliced into a command, for a `$TMPDIR` with a space
 TIMEOUT = 30  # seconds per hook call; a timeout is a wrong case
@@ -7466,13 +7470,22 @@ def fixture():
     profiles.mkdir()
     for name, data in PROFILES.items():
         (profiles / name).write_bytes(data)
-    queries = pathlib.Path(FIXTURE.name, "gh")
-    queries.mkdir()
-    for name, data in GH_QUERIES.items():
-        (queries / name).write_bytes(data)
+    query_files()
     git_write_repositories(git, git_env)
     pushed_repository(git, git_env)
     body_files()
+
+
+def query_files():
+    """Write GH_QUERIES below the fixture's `gh/`, and three of them again at the literal names
+    `~/pull-text.json`, `~/reply.json` and `=ls`, which a shell expands to other paths."""
+    queries = pathlib.Path(FIXTURE.name, "gh")
+    (queries / "~").mkdir(parents=True)
+    for name, data in GH_QUERIES.items():
+        (queries / name).write_bytes(data)
+    for name in ("pull-text.json", "reply.json"):
+        (queries / "~" / name).write_bytes(GH_QUERIES[name])
+    (queries / "=ls").write_bytes(GH_QUERIES["pull-text.json"])
 
 
 def body_files() -> None:
@@ -7608,6 +7621,8 @@ def extra_write_repositories(git: str, git_env: dict[str, str]) -> None:
         (R + "/Packages/OwnTagMain", "own-org", "main", "main", ("main",), True),
         (R + "/Packages/OwnTagTrunk", "own-org", "trunk", "trunk", ("origin/trunk",), True),
         (R + "/Packages/ForeignFeature", "other-org", "main", "feature", (), True),
+        (R + "/Packages/OwnGitLab", "git.example.org/own-group/sub", "main", "main", (), True),
+        (R + "/Packages/ForeignGitLab", "git.example.org/other-group", "main", "main", (), True),
     )
     for repository, owner, default_branch, checkout, tags, set_origin_head in specs:
         repo_path = pathlib.Path(repository)
@@ -7621,7 +7636,7 @@ def extra_write_repositories(git: str, git_env: dict[str, str]) -> None:
             "remote",
             "add",
             "origin",
-            f"https://github.com/{owner}/{repo_path.name}.jl.git",
+            f"https://{owner if '/' in owner else f'github.com/{owner}'}/{repo_path.name}.jl.git",
         )
         run(repository, "update-ref", f"refs/remotes/origin/{default_branch}", "HEAD")
         if set_origin_head:
@@ -9505,6 +9520,8 @@ def git_writes_merge_apply_cases(
     own_tag_trunk = R + "/Packages/OwnTagTrunk"
     foreign = R + "/Packages/Foreign"
     foreign_feat = R + "/Packages/ForeignFeature"
+    own_gitlab = R + "/Packages/OwnGitLab"
+    foreign_gitlab = R + "/Packages/ForeignGitLab"
     checks: tuple[tuple[str, str | None, str], ...] = (
         (f"git -C {wt} cherry-pick abc123", wt, "allow"),
         (f"git -C {wt} cherry-pick abc123", None, "allow"),
@@ -9565,6 +9582,25 @@ def git_writes_merge_apply_cases(
         ("git merge --no-ff topic", foreign_feat, "ask"),
         ("git merge --ff-only origin/main", foreign, "ask"),
         ("git merge --abort", foreign, "ask"),
+        ("git merge origin/main -m 'Merge main' -m 'Co-Authored-By: A <a@example.org>'", own_main, "allow"),
+        ("git merge origin/main -m \"Merge 'origin/main'\n\nCo-Authored-By: A\"", own_gitlab, "allow"),
+        ("git merge -q -m '--no-ff' origin/master", own_main, "allow"),
+        ("git merge -m 'msg' origin/main topic", own_main, "ask"),
+        ("git merge -m 'msg' origin/feature", own_main, "ask"),
+        ("git merge -m 'msg' --no-ff origin/main", own_main, "ask"),
+        ("git merge -m 'msg' -s ours origin/main", own_main, "ask"),
+        ("git merge -m 'msg' -- origin/main", own_main, "ask"),
+        ("git merge -m origin/main", own_main, "ask"),
+        ("git merge origin/main -m", own_main, "ask"),
+        ("git merge -m 'msg' origin/main", foreign, "ask"),
+        ("git merge --no-edit origin/main", own_gitlab, "allow"),
+        (f"git -C {own_gitlab} merge --ff-only origin/main", foreign, "allow"),
+        ("git merge --no-ff topic", own_gitlab, "ask"),
+        ("git merge --no-edit origin/main", foreign_gitlab, "ask"),
+        ("git merge -m 'msg' origin/main", foreign_gitlab, "ask"),
+        (f"git -C {own_gitlab} cherry-pick abc123", own_gitlab, "ask"),
+        (f"git -C {own_gitlab} apply patch.diff", own_gitlab, "ask"),
+        ("git push --force-with-lease origin feature", own_gitlab, "ask"),
         (f"git -C {wt} apply patch.diff", wt, "allow"),
         (f"git -C {wt} apply --cached -p3 -C3 -Rp3 patch.diff", None, "allow"),
         (f"git -C {wt} apply --no-3way --exclude=foo patch.diff", wt, "allow"),
@@ -9745,6 +9781,8 @@ def rm_scope_merge_cases(rm_scope: Any, contract: Any, report: Callable[..., Non
         ("git merge --ff-only origin/main", own_main, "pass"),
         ("git merge --ff-only -q --stat origin/main", own_main, "pass"),
         ("git merge --abort", own_main, "pass"),
+        ("git merge origin/main -m 'msg'", own_main, "pass"),
+        ("git merge topic -m 'msg'", own_main, "ask"),
         ("git merge --no-ff topic", None, "deny"),
     )
     base_env = {
@@ -9828,6 +9866,60 @@ def rm_scope_cache_and_defaults_cases(rm_scope: Any, contract: Any, report: Call
             )
 
 
+def own_gitlab_cases(gh_api_writes: Any, rm_scope: Any, report: Callable[..., None]) -> None:
+    """Verify which `origin` push URLs the merge check takes as a GitLab group of the profile."""
+    group = "git.example.org/own-group"
+    urls = (
+        (f"https://{group}/r.git", True),
+        (f"https://user@{group}/sub/r", True),
+        ("https://GIT.example.org/Own-Group/r.git", True),
+        ("git@git.example.org:own-group/r.git", True),
+        ("ssh://git@git.example.org/own-group/r.git", True),
+        ("https://github.com/own-org/r.git", True),
+        (f"https://{group}-x/r.git", False),
+        (f"https://{group}", False),
+        (f"https://{group}/../other/r.git", False),
+        (f"https://{group}/%2e%2e/r.git", False),
+        ("https://git.example.org/other/own-group/r.git", False),
+        (f"https://evil.example/{group}/r.git", False),
+        (f"https://{group}@evil.example/r.git", False),
+        ("https://user@github.com/own-org/r.git", True),
+        ("https://evil.example?@github.com/own-org/r.git", False),
+        (f"https://evil.example?@{group}/r.git", False),
+        (f"https://evil.example#@{group}/r.git", False),
+        (f"https://evil.example\\@{group}/r.git", False),
+        (f"http://{group}/r.git", False),
+        (f"https://{group}/r.git\nhttps://git.example.org/other/r.git", False),
+        ("", False),
+    )
+    profiles = (
+        ('gitlab_org = ["git.example.org/own-group"]\n', {"git.example.org/own-group"}),
+        ('gitlab_org = "git.example.org/own-group"\n', set[str]()),
+        ('gitlab_org = ["git.example.org"]\n', set[str]()),
+        ('org = ["own-org"]\n', set[str]()),
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        # The guard reads a file once per process, so each profile is a file of its own.
+        for index, (text, expected) in enumerate(profiles):
+            profile = pathlib.Path(directory, f"{index}.toml")
+            profile.write_text(text, encoding="utf-8")
+            gh_api_writes.own_gitlab_groups.cache_clear()
+            with mock.patch.dict(os.environ, {"RESEARCH_HARNESS_PROFILE": str(profile)}):
+                got = gh_api_writes.own_gitlab_groups()
+            report(ok=got == expected, line=f"exp {expected} got {set(got)}  [gitlab   ]  {text!r}")
+        own = pathlib.Path(directory, "own.toml")
+        own.write_text(OWN_PROFILE, encoding="utf-8")
+        gh_api_writes.own_gitlab_groups.cache_clear()
+        gh_api_writes.own_organisations.cache_clear()
+        with mock.patch.dict(os.environ, {"RESEARCH_HARNESS_PROFILE": str(own)}):
+            for url, expected_own in urls:
+                with mock.patch.object(rm_scope, "git_read", return_value=url + "\n"):
+                    found = rm_scope.own_merge_origin("/r")
+                report(ok=found == expected_own, line=f"exp {expected_own} got {found}  [gitlab   ]  {url!r}")
+    gh_api_writes.own_gitlab_groups.cache_clear()
+    gh_api_writes.own_organisations.cache_clear()
+
+
 def git_merge_apply_cases(report: Callable[..., None]) -> None:
     """Run unit checks for sandbox_lift, git_writes, rm_scope, and settings rules on merge/apply/am."""
     sys.path.insert(0, HOOKS)
@@ -9841,11 +9933,12 @@ def git_merge_apply_cases(report: Callable[..., None]) -> None:
     finally:
         sys.path.remove(HOOKS)
     sandbox_lift_apply_cases(lift, contract, report)
-    gh_api_writes.own_organisations.cache_clear()
+    own_gitlab_cases(gh_api_writes, rm_scope, report)
     try:
         git_writes_merge_apply_cases(git_writes, rm_scope, contract, report)
         rm_scope_merge_cases(rm_scope, contract, report)
     finally:
+        gh_api_writes.own_gitlab_groups.cache_clear()
         gh_api_writes.own_organisations.cache_clear()
     text = pathlib.Path(REPO, "settings", "settings.proposal.json").read_text(encoding="utf-8")
     proposal = jsonio.loads(text, where="settings.proposal.json")

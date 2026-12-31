@@ -10,7 +10,8 @@ The profile is a TOML file of every value that names a person, an institution or
 `harness --profile F`, else $RESEARCH_HARNESS_PROFILE, else ~/.config/research-harness/profile.toml.
 `examples/profile.toml` is a dummy that shows every key. `load` gives a `Profile`, a frozen
 dataclass. The keys of REQUIRED must be there, and every key is one of REQUIRED or OPTIONAL, of
-its type, a required list is not empty, each `org` entry is a GitHub account name, and the
+its type, a required list is not empty, each `org` entry is a GitHub account name, each
+`gitlab_org` entry is a `<host>/<group>`, and the
 `claude_remote` URL, which `harness setup` clones into ~/.claude, starts with `https://` or
 `git@`, and `cuda_memory_limit`, "0" without the key, is a size such as `80GiB` or `0`; any other
 profile exits 2 with one line that names the file, the key and, but for an
@@ -150,6 +151,7 @@ class Profile:
     lean_project: str = ""
     cuda_memory_limit: str = "0"
     setup: Setup = dataclasses.field(default_factory=Setup)
+    gitlab_org: tuple[str, ...] = ()
     docs_exceptions: tuple[str, ...] = ()
     docs_additions: tuple[str, ...] = ()
     protected_dir: tuple[str, ...] = ()
@@ -177,6 +179,7 @@ OPTIONAL = {
     "lean_project": STRING,
     "cuda_memory_limit": STRING,
     "setup": TABLE,
+    "gitlab_org": LIST,
     "docs_exceptions": LIST,
     "docs_additions": LIST,
     "protected_dir": LIST,
@@ -185,6 +188,9 @@ OPTIONAL = {
 # A GitHub account or organisation name, an entry of `org`: letters, digits and single hyphens,
 # 1 to 39 characters, not starting or ending with a hyphen.
 GITHUB_NAME = re.compile(r"(?=.{1,39}\Z)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
+# An entry of `gitlab_org`, `<host>/<group>` or `<host>/<group>/<subgroup>`: a host name, then
+# segments of letters, digits, `.`, `_` and `-`, none of them `.` or `..`.
+GITLAB_GROUP = re.compile(r"[A-Za-z0-9.-]+(?:/(?!\.\.?(?:/|\Z))[A-Za-z0-9._-]+)+")
 # The starts of a `claude_remote` URL, the remote that `harness setup` clones into ~/.claude.
 REMOTE_STARTS = ("https://", "git@")
 # A `cuda_memory_limit`: a number with a unit that CUDA.jl reads in JULIA_CUDA_HARD_MEMORY_LIMIT, or
@@ -240,6 +246,7 @@ def load(
         lean_project=strings.get("lean_project", ""),
         cuda_memory_limit=strings.get("cuda_memory_limit", "0"),
         setup=setup,
+        gitlab_org=lists.get("gitlab_org", ()),
         docs_exceptions=lists.get("docs_exceptions", ()),
         docs_additions=lists.get("docs_additions", ()),
         protected_dir=lists.get("protected_dir", ()),
@@ -254,9 +261,9 @@ def checked(
     at `path`. A retired key exits 2 with the step that replaces it; then an unknown key, a table
     other than `[setup]` among them, a missing key of REQUIRED, a value that is not of its key's
     type and an empty list of REQUIRED, each naming `path`, the key and, but for an unknown key,
-    the type; then an `org` entry that is no GitHub account name (GITHUB_NAME), a `claude_remote`
-    that starts with neither of REMOTE_STARTS, and a `cuda_memory_limit` that is no MEMORY_LIMIT,
-    each naming it."""
+    the type; then an `org` entry that is no GitHub account name (GITHUB_NAME), a `gitlab_org` entry
+    that is no GITLAB_GROUP, a `claude_remote` that starts with neither of REMOTE_STARTS, and a
+    `cuda_memory_limit` that is no MEMORY_LIMIT, each naming it."""
     if "develop" in data:
         raise HarnessError(
             f"{path}: the top-level key `develop` is retired: move the line `develop = …` into the "
@@ -305,9 +312,20 @@ def checked(
             f"{path}: `org` names {', '.join(map(repr, bad))}, which is no GitHub account name: letters, "
             "digits and single hyphens, 1 to 39 characters, not starting or ending with a hyphen"
         )
+    checked_groups(lists.get("gitlab_org", ()), path)
     checked_remote(strings.get("claude_remote"), path)
     checked_limit(strings.get("cuda_memory_limit"), path)
     return strings, lists, setup
+
+
+def checked_groups(groups: tuple[str, ...], path: pathlib.Path) -> None:
+    """An entry of the `gitlab_org` list `groups` of the profile at `path` that is no GITLAB_GROUP
+    exits 2, naming it."""
+    if bad := [x for x in groups if not GITLAB_GROUP.fullmatch(x)]:
+        raise HarnessError(
+            f"{path}: `gitlab_org` names {', '.join(map(repr, bad))}, which is no <host>/<group>, such as "
+            "git.example.org/example-group"
+        )
 
 
 def checked_remote(url: str | None, path: pathlib.Path) -> None:
@@ -450,6 +468,7 @@ def values(profile: Profile) -> dict[str, str | list[str]]:
         "leak": list(profile.leak),
         "autocommit_branch": profile.autocommit_branch,
         "cuda_memory_limit": profile.cuda_memory_limit,
+        "gitlab_org": list(profile.gitlab_org),
         "docs_exceptions": list(profile.docs_exceptions),
         "docs_additions": list(profile.docs_additions),
         "protected_dir": list(profile.protected_dir),
