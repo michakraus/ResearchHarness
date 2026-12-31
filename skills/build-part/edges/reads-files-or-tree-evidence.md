@@ -266,10 +266,11 @@ Full mechanisms, remedies, and attributions for `reads-files-or-tree.md`. Search
   looks for a literal `(` fails on a correct tree. Pass the expression through the environment
   and read it as `ENVIRON["re"]`, and run the check once on a tree that must pass (build round 1
   of the integrator package's projection reset, the spec's check script)
-- **[RF-80]** an identifier with underscores that a program writes as bare text into a Markdown table: the
-  parser reads `_on_` in `bump_on_tail` as emphasis and drops the underscores, and a check of the
-  numbers does not see it. Escape each underscore or write a code span, and compare each rendered
-  cell with its source (O1b, a package of nonlinear integrators; E1a verify 3, a kinetic package)
+- **[RF-80]** an identifier with underscores that a program writes as bare text into a Markdown table:
+  Julia's `Markdown`, unlike CommonMark, reads `_on_` in `bump_on_tail` as emphasis and drops the
+  underscores, and a check of the numbers does not see it. Escape each underscore or write a code
+  span, and compare each rendered cell with its source (O1b, a package of nonlinear integrators;
+  E1a verify 3, a kinetic package)
 - **[RF-81]** the commit of a run that is read after the run: a commit made meanwhile is then recorded for
   results that it did not produce. Read the commit and the state of the tree before the first
   computation (V1c, a kinetic package)
