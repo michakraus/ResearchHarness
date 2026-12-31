@@ -23,8 +23,8 @@ asks (TOO_MANY_BODIES).
     itself. A plain `rm` outside the zones, and an operand the check cannot resolve (a variable
     other than `$HOME`, a command substitution), pass: the sandbox and the rules decide.
     Globs whose destinations cannot be established ask.
-  * **`git rm`**: pass when git's directory lies in a worktree and no `-f`/`--force` is given;
-    otherwise ask.
+  * **`git rm`**: pass when git's directory lies in a worktree, no `GIT_DIR`, `GIT_WORK_TREE` or
+    `GIT_COMMON_DIR` is inherited in the environment, and no `-f`/`--force` is given; otherwise ask.
   * **`git merge`**: pass when git's directory lies in a worktree or on a non-default branch of an
     own-organisation checkout with a readable `refs/remotes/origin/HEAD` (`known_defaults`). When
     `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the environment, always ask
@@ -50,8 +50,10 @@ import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
 
+from . import git_parse
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
 from .gh_api_writes import own_organisations
+from .git_parse import INHERITED_SELECTOR, has_git_selector, parse_global
 from .paths import Place, place
 from .path_list import READ_ONLY, SUBSTITUTION, inner_texts, substitution_bodies
 from .shell import (
@@ -93,14 +95,9 @@ EXTRA = 4096
 BODY_BYTES = 1 << 18
 BODY_COST = 256
 
-# `git` global options that consume the token after them.
-TAKES_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"})
-# Global options that point `git` at another repository than that of git's directory.
-ELSEWHERE = frozenset({"--git-dir", "--work-tree"})
-ENV_REPO_SELECTORS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
-INHERITED_SELECTOR = (
-    "Inherited `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` prevents verifying the target repository."
-)
+TAKES_VALUE = git_parse.GLOBAL_VALUE
+ELSEWHERE = git_parse.ELSEWHERE
+ENV_REPO_SELECTORS = git_parse.ENV_REPO_SELECTORS
 GIT_TIMEOUT = 5
 GITHUB_ORIGIN = re.compile(
     r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
@@ -269,22 +266,15 @@ def rm_arguments(words: list[str]) -> tuple[bool, list[str]]:
 def git_subcommand(words: list[str]) -> tuple[str | None, list[str], bool, list[str]]:
     """(subcommand, its arguments, points elsewhere, the directories of its `-C` options in order)
     for a `git` invocation."""
-    index, elsewhere, directories = 1, False, list[str]()
-    while index < len(words):
-        word = words[index]
-        if word.split("=")[0] in ELSEWHERE:
-            elsewhere = True
-        if word == "-C" and index + 1 < len(words):
-            directories.append(words[index + 1])
-        if word in TAKES_VALUE:
-            index += 2
-        elif word.startswith("-"):
-            index += 1
-        else:
-            break
-    if index >= len(words):
-        return None, [], elsewhere, directories
-    return words[index], words[index + 1 :], elsewhere, directories
+    parsed = parse_global(words)
+    if parsed.subcommand is None:
+        return None, [], parsed.elsewhere, list(parsed.directories)
+    return (
+        parsed.subcommand,
+        words[parsed.subcommand_index + 1 :],
+        parsed.elsewhere,
+        list(parsed.directories),
+    )
 
 
 def quoted_tilde(value: str) -> bool:
@@ -358,11 +348,6 @@ def git_read(directory: str, *arguments: str) -> str | None:
     return os.fsdecode(result.stdout) if result.returncode == 0 else None
 
 
-def has_git_selector() -> bool:
-    """True when an inherited environment variable can redirect `git` to another repository."""
-    return any(name in os.environ for name in ENV_REPO_SELECTORS)
-
-
 def own_origin(directory: str) -> bool:
     """True when `origin` has push URLs and each is a GitHub repository of an own organisation."""
     urls = git_read(directory, "remote", "get-url", "--push", "--all", "origin")
@@ -418,10 +403,10 @@ def git_verdict(words: list[str], cwds: list[Cwd], cache: dict[str, bool]) -> Ve
         return None
     targets = [git_directory(here, directories) for here in cwds]
     local = not elsewhere and all(in_worktree(target) for target in targets)
+    if has_git_selector():
+        return Verdict("ask", INHERITED_SELECTOR)
     if subcommand == "rm" and (not local or git_rm_forced(arguments)):
         return Verdict("ask", "`git rm` outside a worktree, with --force, or aimed at another repository.")
-    if subcommand == "merge" and has_git_selector():
-        return Verdict("ask", INHERITED_SELECTOR)
     if subcommand == "merge" and not local and git_merge_asks(arguments):
 
         def allowed_target(target: Cwd) -> bool:

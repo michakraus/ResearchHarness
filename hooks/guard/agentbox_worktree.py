@@ -18,8 +18,8 @@ and so does every call without `AGENTBOX`.
 import os
 
 from .contract import PASS, Call, Verdict, strongest
-from .rm_scope import TAKES_VALUE
-from .shell import Tokens, joined, program, readings, unredirected
+from .git_parse import git_invocations
+from .shell import Tokens, joined, readings, unredirected
 
 # The variable that `agentbox` sets in the frontend's environment.
 AGENTBOX = "AGENTBOX"
@@ -44,13 +44,9 @@ worktree broker, which runs outside srt.
 def actions(words: list[str]) -> list[str]:
     """The action of each `git worktree add`, `move` or `remove` call in `words`, in order."""
     found: list[str] = []
-    for index, word in enumerate(words):
-        if program(word) != "git":
-            continue
-        at = index + 1
-        while at < len(words) and words[at].startswith("-"):
-            at += 2 if words[at] in TAKES_VALUE else 1
-        if words[at : at + 1] == ["worktree"] and at + 1 < len(words) and words[at + 1] in ACTIONS:
+    for _, parsed in git_invocations(words):
+        at = parsed.subcommand_index
+        if parsed.subcommand == "worktree" and at + 1 < len(words) and words[at + 1] in ACTIONS:
             found.append(words[at + 1])
     return found
 

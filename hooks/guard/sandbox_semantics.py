@@ -26,7 +26,9 @@ import os
 import re
 from pathlib import Path
 
+from . import git_parse
 from .contract import PASS, Call, Verdict, needs_cwd, strongest
+from .git_parse import parse_global
 from .paths import Place, place, work_tree
 from .shell import (
     REDIRECTION,
@@ -89,8 +91,7 @@ GIT_WRITES = frozenset(
     }
 )
 
-# `git` global options that consume the token after them.
-TAKES_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--exec-path", "--namespace"})
+TAKES_VALUE = git_parse.GLOBAL_VALUE
 
 # The `git` commands whose path arguments Claude Code screens, as (subcommand, action).
 PATH_SCREENED = frozenset(
@@ -244,17 +245,8 @@ def head_word(text: str) -> Head:
 
 def git_subcommand_at(arguments: list[str]) -> tuple[str, int] | None:
     """(subcommand, index) of a `git` invocation, or None."""
-    index = 0
-    while index < len(arguments):
-        token = arguments[index]
-        if token in TAKES_VALUE:
-            index += 2
-            continue
-        if token.startswith("-"):
-            index += 1
-            continue
-        return token, index
-    return None
+    parsed = parse_global(arguments, start=0)
+    return None if parsed.subcommand is None else (parsed.subcommand, parsed.subcommand_index)
 
 
 def git_subcommand(arguments: list[str]) -> str | None:

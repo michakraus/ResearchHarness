@@ -2,7 +2,7 @@
 
 A refspec `:<ref>`, also `+:<ref>`, deletes `<ref>` on the remote; a lone `:` pushes the matching
 branches. The check finds each `git` call of each part of the command, after the global options of
-`git` such as `-C`, also behind another command as in `find -exec`, as `git_writes.is_git` and
+`git` such as `-C`, also behind another command as in `find -exec`, as `git_parse.git_invocations` and
 `git_writes.subcommand` find them: `GIT` and `git 2>&1 push` count, and a subcommand that the
 check cannot know, as in `git pus{h,}` or an alias of the git configuration of the part's
 repository that can run a write, is read as a `push`. It reads each refspec of a
@@ -18,12 +18,16 @@ wildcard is a `:*` that is not at the end of the rule, which Claude Code reports
 `ask` rules of the settings template keep `--delete`, `-d` and `--prune`.
 """
 
+from collections.abc import Collection
+
 from .contract import PASS, Call, Verdict, strongest
+from .git_parse import git_invocations
 from .git_writes import (
+    PartContext,
+    RepositoryResolver,
     command_index,
     configuring,
-    is_git,
-    located,
+    located_with_boundaries,
     may_be_unknown,
     push_option_width,
     subcommand,
@@ -44,7 +48,13 @@ MATCHING = (
 UNREAD = "The check cannot read a command that may hold a `git push` with a deleting refspec."
 
 
-def pushed(words: list[str], directory: str | None = None, *, configured_before: bool = False) -> list[int]:
+def pushed(
+    words: list[str],
+    directory: str | None = None,
+    *,
+    configured_before: bool = False,
+    boundaries: Collection[int] = (),
+) -> list[int]:
     """The index in the part `words` of the first argument after `push` of each `git push` call,
     and after the subcommand of each `git` call whose subcommand the check cannot know
     (`git_writes.subcommand`, which looks up an alias in `directory`, and which reads each call as
@@ -52,12 +62,12 @@ def pushed(words: list[str], directory: str | None = None, *, configured_before:
     configuration, as `export GIT_CONFIG_COUNT=1; git p` does); each call's arguments run to the
     end of the part, whose index stands for a call without arguments, as `git -c alias.p=push`."""
     found: list[int] = []
-    configured = -1 if configured_before else configuring(words)
-    head = command_index(words)
-    for index, word in enumerate(words):
-        if not is_git(word):
-            continue
-        at, unknown = subcommand(words, index, directory, configured, head=head)
+    repos = RepositoryResolver(words, directory)
+    context = PartContext(
+        directory, -1 if configured_before else configuring(words), command_index(words), repos
+    )
+    for index, parsed in git_invocations(words, boundaries=boundaries):
+        at, unknown = subcommand(words, index, context, parsed=parsed)
         if unknown or words[at : at + 1] == ["push"]:
             found.append(min(at + 1, len(words)))
     return found
@@ -94,8 +104,8 @@ def deletions(words: list[str]) -> list[str | None]:
 def verdict_of(tokens: Tokens, cwd: str | None = None) -> Verdict:
     """The verdict on one reading of the command, whose working directory is `cwd`."""
     configured_before = False
-    for words, directory in located(tokens, cwd):
-        starts = pushed(words, directory, configured_before=configured_before)
+    for words, directory, boundaries in located_with_boundaries(tokens, cwd):
+        starts = pushed(words, directory, configured_before=configured_before, boundaries=boundaries)
         found = deletions(words) if starts else []
         for start in starts:
             refspec = found[start]

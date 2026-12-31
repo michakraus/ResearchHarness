@@ -7,7 +7,8 @@ options on `cherry-pick`, `merge` and `apply`. Its text must also be plain
 bash and zsh run the words that the check read; any other text that it would allow asks. It
 reads the state of the repository with `git` in the resolved target directory.
 
-  * **`git worktree remove --force <path>`**, or `-f`, given once: allow when the path identifies
+  * **`git worktree remove --force <path>`**, or `-f`, given once: allow when no `GIT_DIR`,
+    `GIT_WORK_TREE` or `GIT_COMMON_DIR` is inherited in the environment, the path identifies
     a registered linked worktree below `~/Research/.worktrees/`, a remote-tracking ref
     contains the worktree's HEAD (`git for-each-ref --contains HEAD refs/remotes`), and no tracked
     file is modified or staged (`git status --porcelain --untracked-files=no`). Index flags that
@@ -34,7 +35,8 @@ reads the state of the repository with `git` in the resolved target directory.
     prompts rather than denies through `git_kept`.
   * **`git am`**: always ask, even inside a worktree.
   * **`git push --force-with-lease[=<ref>[:<expect>]] origin <branch>`**, or with the refspec
-    `HEAD:refs/heads/<branch>`: allow when every push URL of `origin` is a GitHub repository
+    `HEAD:refs/heads/<branch>`: allow when no `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` is
+    inherited in the environment, every push URL of `origin` is a GitHub repository
     of an own organisation and the lease names no ref, or names `<branch>` (`<branch>` or
     `refs/heads/<branch>`). Otherwise ask. A bare lease takes the expected value from the
     remote-tracking ref; an explicit `<expect>` is checked by `git` on the remote.
@@ -96,17 +98,28 @@ rule for these forms and the check answers both ways.
 
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .contract import PASS, Call, Verdict, strongest
+from .git_parse import (
+    ALIAS_CONFIG,
+    CONFIGURING,
+    GLOBAL_VALUE,
+    INHERITED_SELECTOR,
+    GitSummary,
+    git_invocations,
+    has_git_selector,
+    parse_global,
+    parts_with_boundaries,
+    words_with_boundaries,
+)
 from .paths import Place, is_directory, physical_path, place
 from .rm_scope import (
     DEFAULT_BRANCHES as DEFAULTS,
     GLOB,
-    INHERITED_SELECTOR,
     MISSING,
-    TAKES_VALUE,
     WORKTREES,
     Cwd,
     below,
@@ -115,13 +128,12 @@ from .rm_scope import (
     expand,
     git_directory,
     git_read as git,
-    has_git_selector,
     known_defaults,
     own_origin,
     plain_merge,
 )
 from .sandbox_lift import PLAIN
-from .shell import Tokens, command_word, joined, parts, program, readings, unredirected
+from .shell import Tokens, command_word, joined, program, readings, unredirected
 
 # A branch name the check reads; anything else asks.
 BRANCH = re.compile(r"^(?!-)(?!HEAD$)[A-Za-z0-9._/-]+$")
@@ -135,6 +147,8 @@ LEASE = "--force-with-lease"
 EXPANSIONS = frozenset("$`{*?[")
 # The global options of `git` that name the repository it works on.
 REPOSITORY = ("-C", "--git-dir")
+# Floor on per-part relative `-C` resolution steps before failing closed.
+REPO_BUDGET_MIN = 64
 SHAPE = "`git push --force-with-lease[=<ref>[:<expect>]] origin <branch>`, or with `HEAD:refs/heads/<branch>`"
 # The changed files that a reason names.
 NAMED = 5
@@ -163,7 +177,7 @@ ANSI_C_OPENER = re.compile(r"\$[\\'\"]")
 # redirections, as in `git -C . pus{h,}` or `git 2>&1 pus{h,}`. The value of an option such as the
 # `$dir` of `git -C $dir log` is no subcommand. The redirection's quantifiers are possessive, so
 # that a run of `>` cannot be split between operator and target in many ways, each tried again.
-VALUED_GLOBAL = r"(?:-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)"
+VALUED_GLOBAL = "(?:" + "|".join(re.escape(opt) for opt in sorted(GLOBAL_VALUE, key=len, reverse=True)) + ")"
 GIT_EXPANDED = re.compile(
     r"git(?![\w.-])"
     rf"(?:[ \t]+(?:{VALUED_GLOBAL}[ \t]+\S+|(?!{VALUED_GLOBAL}(?:[ \t]|$))-\S*"
@@ -185,11 +199,6 @@ GIT_NAMED = re.compile(
 CD_WORD = re.compile(r"(?:^|[;&|(])[ \t]*(?:cd|pushd)(?![\w.-])", re.MULTILINE)
 # A lease option, which only `git push` takes (`unread_write`).
 LEASE_WORD = re.compile(r"(?<![\w-])--force-w")
-# An inline config option can define an alias directly or load one from a config include that
-# the guard's independent config lookup cannot see. Git reads config section names in any case.
-ALIAS_CONFIG = re.compile(r"alias\.|include(?:\.path=|if\.)", re.IGNORECASE)
-# The global options of `git` that set a configuration value, `<key>=<value>` in the next word.
-CONFIGURING = ("-c", "--config-env")
 # An assignment of a variable that gives git configuration, and so can define an alias:
 # `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL`, ….
 CONFIG_VARIABLE = re.compile(r"GIT_CONFIG\w*=")
@@ -675,13 +684,9 @@ def moved(directory: str | None, path: str) -> str | None:
 def repository_of(words: list[str], directory: str | None) -> str | None:
     """The directory whose repository the `git` call `words` works on: `directory`, moved by each
     `-C <path>` and `--git-dir[=]<path>` before the subcommand, as `git` moves it."""
-    index = 1
-    while index < len(words) and words[index].startswith("-"):
-        option, eq, attached = words[index].partition("=")
-        value = attached if eq else (words[index + 1] if index + 1 < len(words) else "")
-        if option in REPOSITORY:
-            directory = moved(directory, value) if value else None
-        index += 2 if words[index] in TAKES_VALUE or words[index] in CONFIGURING else 1
+    for option in parse_global(words).options:
+        if option.name in REPOSITORY:
+            directory = moved(directory, option.value) if option.value else None
     return directory
 
 
@@ -740,55 +745,188 @@ def command_index(words: list[str]) -> int:
     return -1 if found is None else found
 
 
+class _Unset:
+    """Sentinel marking a suffix with no `-C` or `--git-dir` reset."""
+
+
+class OverBudget:
+    """Sentinel returned when relative `-C` resolution exceeds the linear per-part step budget."""
+
+
+_UNSET = _Unset()
+OVER_BUDGET = OverBudget()
+
+
+class RepositoryResolver:
+    """Lazy O(N) resolver for `repository_of(words[index:at], directory)` across a part."""
+
+    __slots__ = (
+        "_base",
+        "_budget",
+        "_built",
+        "_cache",
+        "_directory",
+        "_first_rel",
+        "_rel_part",
+        "_tail_rel",
+        "_words",
+    )
+
+    def __init__(self, words: Sequence[str], directory: str | None) -> None:
+        self._words = words
+        self._directory = directory
+        self._built = False
+        self._budget = max(len(words) * 2, REPO_BUDGET_MIN)
+        self._cache: dict[tuple[str, int], str] = {}
+        self._base: list[str | _Unset | None] = []
+        self._first_rel: list[int] = []
+        self._rel_part: list[str] = []
+        self._tail_rel: list[int] = []
+
+    def _build(self) -> None:
+        size = len(self._words)
+        base: list[str | _Unset | None] = [_UNSET] * (size + 1)
+        first_rel = [-1] * (size + 1)
+        rel_part = [""] * (size + 1)
+        tail_rel = [-1] * (size + 1)
+        for index in range(size - 1, -1, -1):
+            word = self._words[index]
+            if not word.startswith("-"):
+                continue
+            name, equals, attached = word.partition("=")
+            if word in GLOBAL_VALUE:
+                value: str | None = self._words[index + 1] if index + 1 < size else ""
+                nxt = min(index + 2, size)
+            else:
+                value = attached if equals else None
+                nxt = index + 1
+            if not isinstance(base[nxt], _Unset):
+                base[index] = base[nxt]
+                first_rel[index] = first_rel[nxt]
+                continue
+            if name not in REPOSITORY:
+                first_rel[index] = first_rel[nxt]
+                continue
+            found = expand(value) if value else None
+            if found is None:
+                base[index] = None
+            elif found.startswith("/"):
+                base[index] = found
+                first_rel[index] = first_rel[nxt]
+            else:
+                rel_part[index] = found
+                tail_rel[index] = first_rel[nxt]
+                first_rel[index] = index
+        self._base = base
+        self._first_rel = first_rel
+        self._rel_part = rel_part
+        self._tail_rel = tail_rel
+        self._built = True
+
+    def at(self, start: int) -> str | OverBudget | None:
+        """Resolve the repository starting at global-option index `start`."""
+        if not self._built:
+            self._build()
+        pos = min(start, len(self._words))
+        base = self._base[pos]
+        node = self._first_rel[pos]
+        if base is None:
+            return None
+        if isinstance(base, _Unset):
+            if self._directory is None or node < 0:
+                return self._directory
+            root = self._directory
+        else:
+            if node < 0:
+                return str(PurePosixPath("/", base))
+            root = base
+        key = (root, node)
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        parts: list[str] = []
+        while node >= 0:
+            self._budget -= 1
+            if self._budget < 0:
+                return OVER_BUDGET
+            parts.append(self._rel_part[node])
+            node = self._tail_rel[node]
+        resolved = str(PurePosixPath(root or "/", *parts))
+        self._cache[key] = resolved
+        return resolved
+
+
+@dataclass(frozen=True, slots=True)
+class PartContext:
+    """Per-part working directory, first git-config assignment index, command-word index, and resolver."""
+
+    directory: str | None = None
+    configured: int | None = None
+    head: int | None = None
+    repos: RepositoryResolver | None = None
+
+    def repository(self, words: list[str], index: int, at: int) -> str | OverBudget | None:
+        """Resolve the target repository for `words[index:at]` using the part resolver when present."""
+        return (
+            repository_of(words[index:at], self.directory) if self.repos is None else self.repos.at(index + 1)
+        )
+
+
 def subcommand(
     words: list[str],
     index: int,
-    directory: str | None = None,
-    configured: int | None = None,
+    directory: str | PartContext | None = None,
     *,
     head: int | None = None,
+    parsed: GitSummary | None = None,
 ) -> tuple[int, bool]:
     """(the index of the subcommand, whether the check cannot know it) of the `git` call at
     `index` of `words`. The subcommand follows the global options, as `git` reads them. It is
     unknown when its word holds a character by which the shell expands it (EXPANSIONS), as
     `pus{h,}` or `${x}push` do; when a `-c` or `--config-env` option defines an alias or adds a
     config include; when a word before `index` assigns a variable of git configuration
-    (`configuring`, which `configured` gives when the caller has it); and, given `head`, the index
-    of the command word of `words`
-    (`command_index`), when the subcommand is a name that is no builtin and that the configuration of
-    the repository of the call, in `directory`, makes an alias that can run a write
-    (`alias_writes`). Where that repository cannot be known, as after `cd $X`, a name that git
-    can read as an alias (ALIAS_NAME) is unknown when the `git` is the command word of `words`; a
-    `git` among the arguments of another command, as in `grep -r git src`, is none. A loop over
-    the `git` calls of a long part finds `head` once, so that it reads the leading assignments of
-    the part once."""
-    at, alias = index + 1, False
-    while at < len(words) and words[at].startswith("-"):
-        option, _, attached = words[at].partition("=")
-        if option in CONFIGURING:
-            value = attached if attached else (words[at + 1] if at + 1 < len(words) else "")
-            alias = alias or ALIAS_CONFIG.match(value) is not None
-            at += 1 if attached else 2
-        else:
-            at += 2 if words[at] in TAKES_VALUE else 1
+    (`configuring`, which `PartContext.configured` gives when the caller has it); and, given `head`
+    (or `PartContext.head`), the index of the command word of `words` (`command_index`), when the
+    subcommand is a name that is no builtin and that the configuration of the repository of the
+    call, in `directory`, makes an alias that can run a write (`alias_writes`). Where that
+    repository cannot be known, as after `cd $X`, a name that git can read as an alias (ALIAS_NAME)
+    is unknown when the `git` is the command word of `words`; a `git` among the arguments of another
+    command, as in `grep -r git src`, is none. A loop over the `git` calls of a long part passes a
+    `PartContext` and a precomputed `GitSummary` so it reads the part in O(N)."""
+    context = directory if isinstance(directory, PartContext) else PartContext(directory, None, head)
+    if parsed is None:
+        full = parse_global(words, index + 1)
+        at = full.subcommand_index
+        alias = any(
+            option.name in CONFIGURING and ALIAS_CONFIG.match(option.value or "") is not None
+            for option in full.options
+        )
+    else:
+        at = parsed.subcommand_index
+        alias = parsed.has_alias
     if at >= len(words):
         return at, alias
+    configured = configuring(words[:index]) if context.configured is None else context.configured
+    if alias or not EXPANSIONS.isdisjoint(words[at]) or configured < index:
+        return at, True
     name = words[at]
-    if alias or not EXPANSIONS.isdisjoint(name):
-        return at, True
-    if (configuring(words[:index]) if configured is None else configured) < index:
-        return at, True
-    if head is None or name in BUILTINS:
+    if context.head is None or name in BUILTINS:
         return at, False
-    repository = repository_of(words[index:at], directory)
+    repository = context.repository(words, index, at)
+    if isinstance(repository, OverBudget):
+        return at, True
     if repository is None:
-        return at, head == index and ALIAS_NAME.fullmatch(name) is not None
+        return at, context.head == index and ALIAS_NAME.fullmatch(name) is not None
     return at, alias_writes(repository, name)
 
 
 def writes(
-    words: list[str], directory: str | None = None, *, configured_before: bool = False
-) -> Iterator[tuple[str, int, int]]:
+    words: list[str],
+    directory: str | None = None,
+    *,
+    configured_before: bool = False,
+    boundaries: Collection[int] = (),
+) -> list[tuple[str, int, int]]:
     """(the write, the index of its `git`, the index of its first argument) for each `git` call of
     `words` that holds a write of the check, in order: `cherry-pick`, `merge`, `apply` or `am`;
     `worktree remove` with any
@@ -803,25 +941,23 @@ def writes(
     options = [index for index, word in enumerate(words) if word.startswith("-")]
     last_option = options[-1] if options else -1
     last_lease = next((index for index in reversed(options) if lease_option(words[index])), -1)
-    configured = -1 if configured_before else configuring(words)
-    head = command_index(words)
-    covered = -1
-    for index, word in enumerate(words):
-        if not is_git(word):
-            continue
-        if index < covered:
-            continue
-        at, unknown = subcommand(words, index, directory, configured, head=head)
-        covered = at
+    repos = RepositoryResolver(words, directory)
+    context = PartContext(
+        directory, -1 if configured_before else configuring(words), command_index(words), repos
+    )
+    found: list[tuple[str, int, int]] = []
+    for index, parsed in git_invocations(words, boundaries=boundaries):
+        at, unknown = subcommand(words, index, context, parsed=parsed)
         name = words[at] if at < len(words) else None
         if unknown:
-            yield ("push" if last_lease > at else "cherry-pick"), index, at + 1
+            found.append(("push" if last_lease > at else "cherry-pick", index, at + 1))
         elif name in LEADING_C_WRITES or name == "am":
-            yield name, index, at + 1
+            found.append((name, index, at + 1))
         elif name == "worktree" and words[at + 1 : at + 2] == ["remove"] and last_option > at + 1:
-            yield "worktree remove", index, at + 2
+            found.append(("worktree remove", index, at + 2))
         elif name == "push" and last_lease > at:
-            yield "push", index, at + 1
+            found.append(("push", index, at + 1))
+    return found
 
 
 def push_option_width(word: str) -> int:
@@ -875,16 +1011,18 @@ def unnamed_target(arguments: list[str]) -> str | None:
     return unnamed_named(positional(arguments))
 
 
-def located(tokens: Tokens, cwd: str | None) -> Iterator[tuple[list[str], str | None]]:
-    """(the words, the working directory) of each part of the command: for a part that holds a
-    `git` word (`is_git`), the directory moved by each `cd` and `pushd` before the part (`moved`);
-    for any other part None, since no check reads its directory. The relative moves since the
-    last part with a `git` word join in one step, so that a long chain of `cd` with no `git` word
-    between them costs a time linear in its length; each part with a `git` word builds the text of
-    its directory again (K266)."""
+def located_with_boundaries(
+    tokens: Tokens, cwd: str | None
+) -> Iterator[tuple[list[str], str | None, frozenset[int]]]:
+    """`(words, directory, boundaries)` for each top-level part of `tokens`.
+
+    For a part that holds a `git` word (`is_git`), `directory` is `cwd` moved by each `cd` and
+    `pushd` before the part (`moved`); for any other part it is `None`. `boundaries` holds word
+    indices immediately preceded by an operator containing `(`.
+    """
     directory = cwd
     pending: list[str] = []
-    for words in parts(unredirected(tokens)):
+    for words, boundaries in parts_with_boundaries(unredirected(tokens)):
         if words[0] in ("cd", "pushd"):
             path = words[1] if len(words) > 1 else "~"
             found = expand(path)
@@ -893,10 +1031,21 @@ def located(tokens: Tokens, cwd: str | None) -> Iterator[tuple[list[str], str | 
             else:
                 directory, pending = moved(directory, path), []
         if not any(is_git(word) for word in words):
-            yield words, None
+            yield words, None, boundaries
             continue
         if pending:
             directory, pending = str(PurePosixPath(directory or "/", *pending)), []
+        yield words, directory, boundaries
+
+
+def located(tokens: Tokens, cwd: str | None) -> Iterator[tuple[list[str], str | None]]:
+    """(the words, the working directory) of each part of the command: for a part that holds a
+    `git` word (`is_git`), the directory moved by each `cd` and `pushd` before the part (`moved`);
+    for any other part None, since no check reads its directory. The relative moves since the
+    last part with a `git` word join in one step, so that a long chain of `cd` with no `git` word
+    between them costs a time linear in its length; each part with a `git` word builds the text of
+    its directory again (K266)."""
+    for words, directory, _ in located_with_boundaries(tokens, cwd):
         yield words, directory
 
 
@@ -922,14 +1071,16 @@ def push_refusal(tokens: Tokens, cwd: str | None) -> Verdict | None:
             return Verdict("deny", DENY_UNNAMED.format(command=command, unnamed=unnamed))
         return None
 
-    for words, directory in located(tokens, cwd):
+    for words, directory, boundaries in located_with_boundaries(tokens, cwd):
         # Every lease push of the part, also after another write, as in `find -exec`; a part
         # before it that assigns a variable of git configuration, as `export GIT_CONFIG_COUNT=1`
         # does, makes each later subcommand unknown.
         prior = configured_before
         configured_before = configured_before or configuring(words) < len(words)
         pushes: list[tuple[int, int]] = []
-        for kind, git_at, first_arg in writes(words, directory, configured_before=prior):
+        for kind, git_at, first_arg in writes(
+            words, directory, configured_before=prior, boundaries=boundaries
+        ):
             if kind == "push" and (not pushes or git_at >= pushes[-1][1]):
                 pushes.append((git_at, first_arg))
         for index, (git_at, first_arg) in enumerate(pushes):
@@ -952,8 +1103,8 @@ def moved_write(tokens: Tokens, cwd: str | None) -> Verdict:
     a directory that the check cannot know, as after `cd $X` (`subcommand`), so it is unknown;
     PASS without one."""
     if not any(
-        next(writes(part, directory), None) is not None
-        for part, directory in located(tokens, cwd)
+        writes(part, directory, boundaries=boundaries)
+        for part, directory, boundaries in located_with_boundaries(tokens, cwd)
         if directory != cwd
     ):
         return PASS
@@ -987,15 +1138,22 @@ def decide_leading_c(
     return apply_patch(arguments, target)
 
 
+def decide_alone(write: str, arguments: list[str], cwd: str) -> Verdict:
+    """The verdict for a standalone `worktree remove` or `lease_push` in `cwd`."""
+    if has_git_selector():
+        return Verdict("ask", INHERITED_SELECTOR)
+    return worktree_remove(arguments, cwd) if write == "worktree remove" else lease_push(arguments, cwd)
+
+
 def decide(tokens: Tokens, cwd: str | None) -> Verdict:
     """The verdict on one reading of the command. A redirection's target is no word of a call
     (`unredirected`), but a redirection keeps the call from being alone. A write that only an alias
     of a directory that a `cd` moved to makes (`located`) is unknown and never alone."""
-    words = [text for kind, text in unredirected(tokens) if kind == "word"]
-    found = next(writes(words, cwd), None)
-    if found is None:
+    words, boundaries = words_with_boundaries(unredirected(tokens))
+    found = writes(words, cwd, boundaries=boundaries)
+    if not found:
         return moved_write(tokens, cwd)
-    write, index, first = found
+    write, index, first = found[0]
     arguments = words[first:]
     refusal = push_refusal(tokens, cwd)
     if refusal is not None:
@@ -1014,7 +1172,7 @@ def decide(tokens: Tokens, cwd: str | None) -> Verdict:
             if not alone
             else f"The check reads `git {write}` against the working directory, and the call names none.",
         )
-    return worktree_remove(arguments, cwd) if write == "worktree remove" else lease_push(arguments, cwd)
+    return decide_alone(write, arguments, cwd)
 
 
 def may_be_unknown(keywords: str) -> bool:
