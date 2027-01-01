@@ -281,6 +281,23 @@
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel ::: 'gh api' ::: '-X DELETE repos/o/r'"}}, "decision": "deny"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel echo gh api -X DELETE repos/o/r ::: a"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel --jobs 4 -k env A=1 gh api -X DELETE repos/o/r/{} ::: a"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel -kj 8 gh api -X DELETE repos/own-org/r/{} ::: a"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel -kj8 gh api -X DELETE repos/own-org/r/{} ::: a"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel --slf hosts gh api -X DELETE repos/own-org/r/{} ::: a"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api {2} repos/own-org/r/{1} ::: a b ::: -XDELETE"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api {-1} repos/own-org/r/{1} ::: a b ::: -XGET -XDELETE"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel -N2 gh api {2} repos/own-org/r/{1} ::: a -XDELETE"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel -N2 gh api -X {2} repos/own-org/r/{1} ::: a DELETE"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api repos/own-org/r ::: -X ::: GET DELETE"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api repos/own-org/r ::: -XDELETE :::"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api repos/own-org/r/pulls/{1}/{2} ::: 1 2 ::: files commits"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api repos/own-org/r/pulls/{1} ::: 1 ::: -XDELETE"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api {-1} ::: -XDELETE ::: repos/own-org/r"}}, "decision": "pass"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel {1} ::: 'gh api -X DELETE repos/own-org/r'"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel {} ::: 'gh api -X DELETE repos/own-org/r'"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api repos/own-org/r/{} -X DELETE -f b=\"it's\" ::: a"}}, "decision": "deny"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel gh api repos/own-org/r/issues/{}/comments -f body=x :::: f"}}, "decision": "ask"}
+{"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "parallel \"gh api repos/own-org/r/issues/3/comments -f body={}\" ::: 'x -X DELETE'"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api repos/own-org/r.jl/pulls -f title=t -f head=topic -f base=main -F body=@pr.md --jq .html_url"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api -X POST repos/own-org/r/issues -f title=t -F body=@issue.md"}}, "decision": "pass"}
 {"tool": "Bash", "stdin": {"tool_name": "Bash", "tool_input": {"command": "gh api repos/other-org/r/pulls -f title=t -f head=topic -f base=main"}}, "decision": "ask"}

@@ -71,6 +71,7 @@ also catches a review post. The decision needs the method and the endpoint toget
 """
 
 import functools
+import itertools
 import os
 import re
 import shlex
@@ -89,8 +90,6 @@ from .sandbox_lift import PLAIN
 from .shell import (
     Quoted,
     Tokens,
-    Wrapper,
-    after_wrapper,
     command_word,
     commands,
     env_short_option,
@@ -199,24 +198,33 @@ TOOLS = ("gh", "glab")
 # The options of `find` that run the words after them as a command.
 FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 # The options of `parallel` that take the next word as their value.
-PARALLEL = Wrapper(
-    frozenset(
-        {"-a", "-C", "-d", "-E", "-I", "-j", "-L", "-N", "-n", "-P", "-S", "-s"}
-        | {"--arg-file", "--arg-sep", "--arg-file-sep", "--basefile", "--bf", "--block", "--block-size"}
-        | {"--colsep", "--compress-program", "--delay", "--delimiter", "--env", "--filter", "--halt"}
-        | {"--halt-on-error", "--header", "--id", "--jobs", "--joblog", "--limit", "--load", "--max-args"}
-        | {"--max-chars", "--max-procs", "--max-replace-args", "--memfree", "--memsuspend", "--nice"}
-        | {"--procs", "--profile", "--recend", "--recstart", "--results", "--retries", "--return", "--rpl"}
-        | {"--semaphore-name", "--semaphore-timeout", "--sshdelay", "--sshlogin", "--sshloginfile"}
-        | {"--tagstring", "--tempdir", "--timeout", "--tmpdir", "--tmpl", "--transferfile", "--trc", "--trim"}
-        | {"--wd", "--workdir"}
-    )
+PARALLEL = frozenset(
+    {"-a", "-B", "-C", "-D", "-d", "-E", "-H", "-I", "-J"}
+    | {"-j", "-L", "-N", "-n", "-P", "-S", "-s", "-U", "-W"}
+    | {"--arg-file", "--arg-file-sep", "--arg-sep", "--argfilesep", "--argsep", "--basefile"}
+    | {"--basenameextensionreplace", "--basenamereplace", "--bf", "--block", "--block-size", "--blocksize"}
+    | {"--bner", "--bnr", "--col-sep", "--colsep", "--compress-program", "--debug", "--decompress-program"}
+    | {"--delay", "--delimiter", "--dirnamereplace", "--dnr", "--env", "--er", "--extensionreplace"}
+    | {"--filter", "--halt", "--halt-on-error", "--header", "--id", "--jl", "--joblog", "--jobs", "--limit"}
+    | {"--linkinputsource", "--load", "--max-args", "--max-chars", "--max-procs", "--max-replace-args"}
+    | {"--memfree", "--memsuspend", "--min-version", "--minversion", "--nice", "--parens", "--procs"}
+    | {"--profile", "--recend", "--recstart", "--res", "--result", "--results", "--retries", "--return"}
+    | {"--rpl", "--rsync-opts", "--semaphore-name", "--semaphore-timeout", "--semaphorename"}
+    | {"--semaphoretimeout", "--seqreplace", "--slf", "--slotreplace", "--sql", "--sqlandworker"}
+    | {"--sqlmaster", "--sqlworker", "--ssh", "--sshdelay", "--sshlogin", "--sshloginfile", "--st"}
+    | {"--tag-string", "--tagstring", "--tempdir", "--term-seq", "--termseq", "--tf", "--timeout"}
+    | {"--tmpdir", "--tmpl", "--transfer-file", "--transfer-files", "--transferfile", "--transferfiles"}
+    | {"--trc", "--trim", "--use-compress-program", "--use-decompress-program", "--wd", "--work-dir"}
+    | {"--workdir", "--xapplyinputsource"}
 )
 # The words of `parallel` that start a source of inputs: a list on the command line, or files.
 LISTED = frozenset({":::", ":::+"})
 INPUTS = LISTED | {"::::", "::::+"}
-# A replacement string of `parallel`, as `{}`, `{.}`, `{/}`, `{1}` or `{#}`; the `{owner}` of `gh` is none.
-PLACE = re.compile(r"\{(?:-?[0-9]+)?(?:/\.|//|/|\.|#|%)?\}")
+# A replacement string of `parallel`, as `{}`, `{.}`, `{/}`, `{1}` or `{#}`, with the number of its
+# source if it has one; the `{owner}` of `gh` is none.
+PLACE = re.compile(r"\{(-?[0-9]{1,9})?(?:/\.|//|/|\.|#|%)?\}")
+# About the most characters that `jobs` writes for one `parallel` command, a second of work.
+MOST_WRITTEN = 1_000_000
 # The character that stands for a backtick while `commands` reads a call whole (`quoted_commands`).
 TICK = "\ue000"
 # Cobra finds the subcommand using the root's flags, before it parses the API flags.
@@ -646,31 +654,40 @@ def run_by(words: list[str]) -> list[list[str]]:
 def jobs(words: list[str]) -> list[list[str]]:
     """The commands that the `parallel` command `words` runs, each as its words are and as the shell
     that `parallel` starts reads them, since its command can be one quoted word. The words before the
-    first of INPUTS are the options and the template. Each input after `:::` takes the place of the
-    replacement strings of the template (PLACE), or follows a template with none, or is the command
-    when there is no template. With more than one source, the inputs follow the template together,
-    and a replacement string stays. The inputs of a file (`::::`) are not read."""
+    first of INPUTS are the options and the template, and each word of INPUTS starts a source. The
+    template runs once for each combination of one input per source, which take the places of its
+    replacement strings (`filled`), or follow it when it has none. The inputs of a file (`::::`) are
+    not read, nor are the combinations after about MOST_WRITTEN characters."""
     split_at = next((at for at, word in enumerate(words) if word in INPUTS), len(words))
-    start = after_wrapper(words, 0, PARALLEL) or split_at
-    template = words[start:split_at]
-    sources = [word for word in words[split_at:] if word in INPUTS]
-    given = [word for word in words[split_at:] if word not in INPUTS] if set(sources) <= LISTED else []
-    placed = any(PLACE.search(word) for word in template)
-    lines: list[tuple[list[str], str]] = []
-    if not template:
-        texts = given if len(sources) == 1 else [" ".join(given)]
-        lines = [([], text) for text in dict.fromkeys(texts)]
-    elif placed and len(sources) == 1:
-        for value in dict.fromkeys(given):
-            # A template that is only `{}` runs the input itself.
-            quote = value if template == ["{}"] else shlex.quote(value)
-            line = PLACE.sub(lambda _, quote=quote: quote, " ".join(template))
-            lines.append(([PLACE.sub(lambda _, value=value: value, word) for word in template], line))
-    elif given and not placed:
-        added = [[value] for value in dict.fromkeys(given)] if len(sources) == 1 else [given]
-        lines = [([*template, *more], " ".join([*template, *map(shlex.quote, more)])) for more in added]
-    if not lines:
-        lines = [(template, " ".join(template))]
+    template = words[template_at(words[:split_at]) : split_at]
+    sources: list[dict[str, None]] = []
+    for word in words[split_at:]:
+        if word in INPUTS:
+            sources.append({})
+        else:
+            sources[-1][word] = None
+    lines = [(template, " ".join(template))]
+    # A source with no input counts as one empty input, so that the other sources are still read.
+    sources = [source or {"": None} for source in sources]
+    if sources and LISTED.issuperset(word for word in words if word in INPUTS):
+        # `parallel` quotes no input when a replacement string is in the command word, or is all of it.
+        quoted = bool(template) and PLACE.search(re.split(r"[ \t\n=]", template[0], maxsplit=1)[0]) is None
+        places = sum(len(PLACE.findall(word)) for word in template)
+        if not places:
+            template = [*template, "{}"]
+        longest = sum(max(map(len, source)) + 1 for source in sources)
+        width = sum(len(word) + 1 for word in template) + max(places, 1) * longest
+        lines = [
+            (
+                [
+                    part
+                    for word in template
+                    for part in (values if word == "{}" else [filled(word, values, quoted=False)])
+                ],
+                " ".join(filled(word, values, quoted=quoted) for word in template),
+            )
+            for values in itertools.islice(itertools.product(*sources), MOST_WRITTEN // width + 1)
+        ]
     found: list[list[str]] = []
     for plain_words, line in lines:
         if (at := command_word(plain_words)) is not None:
@@ -678,6 +695,39 @@ def jobs(words: list[str]) -> list[list[str]]:
         read = readings(line, nested=True) or []
         found.extend(command for tokens in read for command in quoted_commands(tokens))
     return found
+
+
+def template_at(words: list[str]) -> int:
+    """The index in the `parallel` command `words` of the first word after its options. In a cluster
+    such as `-kj`, the first letter that takes a value takes the rest of the word, or the next word."""
+    at = 1
+    while at < len(words) and words[at].startswith("-"):
+        word = words[at]
+        if word.startswith("--"):
+            valued = word in PARALLEL
+        else:
+            letter = next((index for index in range(1, len(word)) if f"-{word[index]}" in PARALLEL), 0)
+            valued = letter == len(word) - 1 > 0
+        at += 2 if valued else 1
+    return min(at, len(words))
+
+
+def filled(word: str, values: tuple[str, ...], *, quoted: bool) -> str:
+    """`word` of a template of `parallel` with one input per source, `values`, in place of each
+    replacement string: that of source n for `{n}`, counted from the end for `{-n}`, and all of them
+    for one with no number. All of them stand for a source that does not exist as well: with `-N2`,
+    `{2}` is the second input of the one source."""
+
+    def chosen(place: re.Match[str]) -> str:
+        found = values
+        if place[1] is not None:
+            at = int(place[1])
+            at = at - 1 if at > 0 else len(values) + at
+            if 0 <= at < len(values):
+                found = (values[at],)
+        return " ".join(map(shlex.quote, found) if quoted else found)
+
+    return PLACE.sub(chosen, word)
 
 
 def verdict_on(
