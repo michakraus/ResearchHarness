@@ -687,3 +687,13 @@ Full mechanisms, remedies, and attributions for `numerical-method.md`. Search by
   known (E1a, a kinetic package)
 - **[NM-139]** **two error scales with the same value in a fixture:** a mutant that uses one for the other
   survives. Give each scale of a fixture its own value (E1a, a kinetic package)
+- **[NM-140]** **a bound that an option brings, applied on the shared path:** an upper clamp of the damping
+  after an accepted step was meant for the new update rules, but it also acted on the default method,
+  which can start a step above the bound after a stalled step. The default iterates changed, and no
+  test started there. Apply the bound only where the option is set, and test a default step that
+  starts outside the bound against the formula of the base (G4 round 1, *the solver package*)
+- **[NM-141]** **an allocation reading of a solve that takes no step:** `solve!(solver, x₀)` writes the root
+  into `x₀`, so the warm-up call moves the start to the root, and each measured call returns after
+  0 steps. The reading is 0 bytes also when each step allocates, and later cases that share `x₀`
+  start at the root too. Restore the iterate from a start that no call writes, and assert that the
+  measured solve takes steps (G4 verify 2, *the solver package*)

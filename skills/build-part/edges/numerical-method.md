@@ -142,3 +142,5 @@ apply inside the clause's range; `1e±8` applies when no range is stated (see `.
 - [NM-137] Change since start read from restarted run
 - [NM-138] Rule tested directly, its caller untested
 - [NM-139] Two scales share one value in a fixture
+- [NM-140] Opt-in clamp also changes the default path
+- [NM-141] Allocation read on a solve of zero steps
