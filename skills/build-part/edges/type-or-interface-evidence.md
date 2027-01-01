@@ -307,8 +307,9 @@ Full mechanisms, remedies, and attributions for `type-or-interface.md`. Search b
   problem's own type, and another `ST` raised a `MethodError`. Allocate with `similar(x, ST)`, and
   test each cache in every other precision (B1 round 2, by the automated review after the critic's
   PASS, *a move of the splitting integrators*)
-- **[TI-63]** **an empty static array whose element type becomes `Union{}`:** a conversion that maps over an
-  empty `SVector` gives the element type `Union{}`, and `Union{} <: Complex` is true. A guard on
+- **[TI-63]** **an empty static array whose element type becomes `Union{}`:** `Adapt.adapt` rebuilds an
+  `SArray` from the tuple of its converted entries, `SArray{S}(ntuple(…))`. An empty tuple carries no
+  element type, so the result has `Union{}`, and `Union{} <: Complex` is true. A guard on
   `eltype(x) <: Complex` then refused a real mass matrix as complex, with an `ArgumentError`. Test
   the entries, `any(w -> w isa Complex, x)`, and run the guard on an empty static input (G5 round 1,
   by both critics, *the solver package*)
