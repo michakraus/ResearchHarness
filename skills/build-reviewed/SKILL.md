@@ -94,11 +94,15 @@ base and the head. **Never pass the builder's report.** For a part whose gate ru
 minutes, spawn `julia-test-runner` on the head in the same message. **The gate of a spec-delta
 part** adds the spec's checks after the gate, as *The gate of a spec-delta part* in `build-part`
 says, and CI: push the branch with `git push -u origin <branch>`, then start and read its jobs as
-the *CI* item of that skill's rule on CI and CodeRabbit says. This part has no draft, so its waiter
-is `gh run watch <id> -R <owner>/<repo> --exit-status --interval 60`, one for each run. A job that
-runs only for a pull request waits for the pull request of the finish, not for the user, and does
-not hold the finish back. Where the finish pushes to `main`, name the job in your report as not run.
-A failed check or CI job fails the gate.
+the *CI* item of that skill's rule on CI and CodeRabbit says, and wait only for *The jobs that
+count* of the same rule. This part has no draft, so its waiter
+is `gh run watch <id> -R <owner>/<repo> --exit-status --interval 60`, one for each run. That command
+waits for every job of the run: for a run with macOS or Windows jobs that do not count, set a
+one-shot timer of 10 minutes instead, where your frontend has a scheduler, read the jobs with
+`gh run view <id> -R <owner>/<repo> --json jobs`, and set it again until each job that counts has
+ended. A job that runs only for a pull request waits for the pull request of the finish, not for the
+user, and does not hold the finish back. Where the finish pushes to `main`, name the job in your
+report as not run. A failed check, or a failed CI job that counts, fails the gate.
 
 The critic's report is finished when it holds `Verdict:` and its evidence table. Otherwise spawn a
 new critic once.
@@ -142,7 +146,7 @@ edit for the caller` where the pull request is open: run that command as step 7 
 **Before the merge, each CodeRabbit comment has an answer**, as step 7 of
 `~/.claude/skills/build-part/SKILL.md` says; for a pull request, its `gh pr checks` waiter takes
 the place of `gh run watch`. Here you sort the comments yourself, and a comment you cannot sort
-goes to the user. When the waiter returns, read each CI job too. The pull request opens only at the
+goes to the user. When the waiter returns, read each CI job that counts too. The pull request opens only at the
 finish, so a comment that names a defect or a failed CI job that is the part's starts one fix round
 after it, one for all of them: a new builder with `Round: fix`, your own check of the fix, as under
 4, and a new finish. A CI job that fails after that fix, or a defect that CodeRabbit finds in its

@@ -19,16 +19,16 @@ is sealed in ~/.config/research-harness/sealed/github.age, `github_token` decryp
 `ghx` does, and every `gh` call runs the real gh with it. Without that file, gh runs from the PATH.
 
 Required checks. There are two static lists of required checks. The packages and experiments
-with a CI.yml and no test/ci-groups.toml require REQUIRED_CHECKS: the checks that CI.yml reports
-on every pull request and merge group, Ubuntu on `min` and `1`, macOS and Windows on `1`, and the
-doctests. CI.yml is byte-identical in every repository, its versions are `min` and `1` rather than
-version numbers, and its job names carry no event suffix. `min` resolves each package's own
-`[compat] julia` floor, so one matrix tests the right versions everywhere, and the check names
-never change. `min` on macOS and Windows runs only on the weekly schedule, a tag, a run by hand
-and any other non-short event (not on a pull request, a merge group or a push to a branch), so it
-is no required check. A required check that never reports leaves every pull request or merge group
-pending, unmergeable, with no error anywhere; so the list is correct only while the workflows are
-canonical, and the subcommand refuses to run unless `verify-workflows.jl` passes.
+with a CI.yml and no test/ci-groups.toml require REQUIRED_CHECKS: the tests on Ubuntu on `min` and
+`1`, and the doctests, which CI.yml reports on every pull request and merge group. CI.yml is
+byte-identical in every repository, its versions are `min` and `1` rather than version numbers,
+and its job names carry no event suffix. `min` resolves each package's own `[compat] julia` floor,
+so one matrix tests the right versions everywhere, and the check names never change. The macOS and
+Windows jobs of CI.yml, `test-other`, are optional: they run and report, and no merge waits for
+them. A macOS job is required only where it is a job of an extra workflow that the group file
+names, such as Metal.yml. A required check that never reports leaves every pull request or merge
+group pending, unmergeable, with no error anywhere; so the list is correct only while the
+workflows are canonical, and the subcommand refuses to run unless `verify-workflows.jl` passes.
 
 A repository with test/ci-groups.toml runs each test job once per group, and CI.yml then ends
 each job name with ` - <group>`. The file's `split = false` runs all groups of a matrix entry in
@@ -36,11 +36,11 @@ one job with the name of a repository without groups, and its `once` names the g
 request, a merge group and a push to a branch run on Ubuntu with `1` alone. CI.yml's matrices are
 the rows that its `groups` job writes from the file at run time, which `workflow_checks` does not
 read, so `required_checks` reads the file of the working tree instead, judges `split` and `once`
-as that job does, and gives the contexts of the rows of a pull request or a merge group. A case
-runs the job's script for a pull request and for a merge group, fills its rows into CI.yml and
-compares the contexts with `required_checks`. The pull request that adds or changes the file still
-runs against the old list, so merge it with the admin bypass and run this subcommand after the
-merge.
+as that job does, and gives the contexts of the Ubuntu rows of a pull request or a merge group. A
+case runs the job's script for a pull request and for a merge group, fills its rows into CI.yml and
+compares the contexts with `required_checks` and the optional ones. The pull request that adds or
+changes the file still runs against the old list, so merge it with the admin bypass and run this
+subcommand after the merge.
 
 `pre` and `nightly` are not required: their job, `prerelease`, continues on error, and requiring
 them would block merges whenever an unreleased Julia breaks upstream. Downgrade.yml is not
@@ -57,7 +57,7 @@ one that matches no branch is repaired, not duplicated. More than one named `mai
 rulesets of other names are left alone. Rulesets need a public repository on the Free plan, and
 organisation-level rulesets need the Team plan, which a free organisation does not have.
 Organisation-owned packages and experiments carry a `merge_queue` rule (`MERGE`, `ALLGREEN`,
-250 min timeout covering the serial `groups`, `test`, and `test-other` chain); user-owned
+250 min timeout, above the serial `groups` and `test` chain); user-owned
 repositories omit it because GitHub rejects `merge_queue` on personal accounts, and the Harness
 omits it because its `"changelog fragment"` check runs on `pull_request` only.
 
@@ -109,18 +109,15 @@ from typing import Any, cast
 # REQUIRED_CHECKS from here, so this module may load while `githooks` is half loaded.
 from . import REPO, HarnessError, changing, fmt, githooks, jsonio, outcome
 
-# The required status checks of a repository without test/ci-groups.toml: the checks that the
-# canonical CI.yml reports on every pull request and merge group and that are not warnings. They
-# are `test` on Ubuntu with `min` and `1`, `test-other` on macOS and Windows with `1`, each with
-# `arch: default`, and the single pinned `doctest` entry. `min` on macOS and Windows runs on no
-# pull request or merge group, and `prerelease` is a warning, so neither is here.
-# verify-workflows.jl prints the same set, and a case derives it from the template.
+# The required status checks of a repository without test/ci-groups.toml: `test` on Ubuntu with
+# `min` and `1`, each with `arch: default`, and the single pinned `doctest` entry. The canonical
+# CI.yml reports them on every pull request and merge group. `test-other` on macOS and Windows is
+# optional and `prerelease` is a warning, so neither is here.
+# verify-workflows.jl prints the same set, and a case compares it with the template.
 # `required_checks` gives a repository with test groups its own list.
 REQUIRED_CHECKS = [
     "Julia min - ubuntu-latest - default",
     "Julia 1 - ubuntu-latest - default",
-    "Julia 1 - macOS-latest - default",
-    "Julia 1 - windows-latest - default",
     "Doctests - ubuntu-latest",
 ]
 
@@ -142,8 +139,8 @@ HARNESS_CHECKS = [
 
 # Parameters of GitHub's `merge_queue` rule for organisation-owned public Packages/ and
 # Experiments/ repositories.
-# `check_response_timeout_minutes` covers the serial `groups` (10 min) + `test` (120 min) +
-# `test-other` (`needs: [groups, test]`, 120 min) chain.
+# `check_response_timeout_minutes` is above the serial `groups` (10 min) + `test` (120 min) chain,
+# with room for the wait for a runner.
 MERGE_QUEUE_PARAMETERS: dict[str, Any] = {
     "merge_method": "MERGE",
     "grouping_strategy": "ALLGREEN",
@@ -658,13 +655,13 @@ class ExpansionBudget:
 
 def required_checks(repo: pathlib.Path) -> list[str]:
     """The required checks of a package or an experiment: REQUIRED_CHECKS without a group file, and
-    with one, the contexts of the rows of `test` and `test-other` that CI.yml's `groups` job writes
-    for a pull request or a merge group, then the doctest check and the checks of each workflow that
+    with one, the contexts of the rows of `test` that CI.yml's `groups` job writes for a pull
+    request or a merge group, then the doctest check and the checks of each workflow that
     the file names in `workflows` (verified by `group_file` / `ci_workflows` to run on every pull
     request and merge group, and by `workflow_checks(..., merge_group=True)` to gate no job on
     `if: github.event_name == 'pull_request'`). With `split` true, each `Julia` check comes once per
     group that its entry runs, ` - <group>` at its end, as CI.yml names its jobs: every group on
-    ONCE_ENTRY, and the groups outside `once` elsewhere. With `split = false`, each comes once, with
+    ONCE_ENTRY, and the groups outside `once` on `min`. With `split = false`, each comes once, with
     no group."""
     plan = group_file(repo)
     if plan is None:

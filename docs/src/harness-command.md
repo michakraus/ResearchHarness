@@ -715,8 +715,9 @@ harness ci-protection [--apply] [--remove-classic]
 ```
 
 Protects the default branch of each repository that has a `CI.yml` with a GitHub ruleset named
-`main`, which requires the status checks that the canonical `CI.yml` reports on every pull request
-and merge group: Julia `min` and `1` on Ubuntu, Julia `1` on macOS and Windows, and the doctests. A
+`main`, which requires these status checks of the canonical `CI.yml`, reported on every pull request
+and merge group: Julia `min` and `1` on Ubuntu, and the doctests. The macOS and Windows jobs of
+`CI.yml` are optional. A
 repository with a `test/ci-groups.toml` requires each of these Julia checks once per test group,
 as `CI.yml` names its jobs there, and the jobs of each workflow that the file names in
 `workflows`, such as `Metal.yml` (each named workflow must run on every pull request and every
@@ -1649,7 +1650,7 @@ approving review), a `merge_queue` rule (`MERGE`, `ALLGREEN`, 250-minute check r
 on organisation-owned repositories (user-owned repositories omit it because GitHub rejects
 `merge_queue` on personal accounts),
 and the required status checks of the canonical `CI.yml`: `REQUIRED_CHECKS`,
-or with a `test/ci-groups.toml` the list of `required_checks`: the checks of the jobs that the
+or with a `test/ci-groups.toml` the list of `required_checks`: the checks of the Ubuntu jobs that the
 `groups` job of `CI.yml` writes for a pull request or merge group, each `Julia` check once per test
 group that its entry runs, or once with `split = false`, plus the jobs of each extra workflow in
 `workflows` (which must run on every pull request and every merge group, with no job gated on

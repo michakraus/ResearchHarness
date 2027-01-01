@@ -1105,7 +1105,7 @@ def ci_cases(check: Check) -> None:
             "doctest": ("Doctests - ${{ matrix.os }}", None),
             "static": ("Static checks", None),
         },
-        f"CI.yml: test and test-other have the names of the required checks, and prerelease alone "
+        f"CI.yml: test and test-other share the name of the required checks, and prerelease alone "
         f"continues on error -> {names}",
     )
     codecov = sorted(

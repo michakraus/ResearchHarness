@@ -98,7 +98,7 @@ matches its template:
 |:--|:--|:--|
 | `groups` | reads `test/ci-groups.toml`, where the file exists, and writes the matrix rows of `test` and `test-other` for the event | no |
 | `test` | the tests on Julia `min` and `1` on Ubuntu, once per test group, or once with `split = false`: on `min`, without the groups of `once` for a pull request, a merge group and a push to a branch | yes |
-| `test-other` | the tests on macOS and Windows once every `test` job passes, once per test group, or once with `split = false`: on Julia `1` for a pull request, a merge group and a push to a branch, without the groups of `once`; on `min` and `1`, with every group, for the weekly run, a tag and a run by hand | yes, on `1` |
+| `test-other` | the tests on macOS and Windows once every `test` job passes, once per test group, or once with `split = false`: on Julia `1` for a pull request, a merge group and a push to a branch, without the groups of `once`; on `min` and `1`, with every group, for the weekly run, a tag and a run by hand | no: a merge does not wait for it |
 | `prerelease` | the tests on Julia `pre` and `nightly` on Ubuntu, on every event | no: information only |
 | `doctest` | the doctests of the docstrings and of the manual, where `docs/Project.toml` exists, and a per-file check that every `jldoctest` block in `src/` is reached | yes |
 | `Downgrade.yml` | the tests with each direct dependency at the lower bound of its `[compat]` entry, once per test group, or once with `split = false`, on a change of `Project.toml` or `test/Project.toml`, on a tag and weekly | no: information only |
@@ -114,7 +114,9 @@ that file, all groups of an entry run in one job, and the checks keep the names 
 without groups; `once` runs its groups on Julia `1` on Ubuntu alone on a pull request, a merge
 group and a push to a branch; see
 [test groups](../components/githooks.md#test-groups). [`harness ci-protection`](../harness-command.md#ci-protection) sets a ruleset on
-the default branch with those names as required checks, and refuses to run while
+the default branch with the names of the `test` and `doctest` checks as required checks, and those
+of each workflow that `test/ci-groups.toml` names, such as `Metal.yml`, without the jobs that are
+warnings (`continue-on-error: true`). It refuses to run while
 `verify-workflows.jl` fails. A red required check stops the merge; the
 [`ci-triage`](../components/agents.md#ci-triage) agent separates a real failure from a known one.
 

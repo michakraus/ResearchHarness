@@ -46,16 +46,20 @@ finding.
 ## The uniform-CI facts this depends on
 
 `CI.yml`, `Downgrade.yml`, `.github/dependabot.yml` and `codecov.yml` are byte-identical across
-every repository, installed from `~/Research/Harness/githooks/workflows/`. There are **five
-required status checks**, and their names were chosen so a matrix or Julia-version change cannot
-invalidate them.
+every repository, installed from `~/Research/Harness/githooks/workflows/`. There are **three
+required status checks**, `Julia min` and `Julia 1` on Ubuntu and the doctests, and their names
+hold through a change of the matrix or of the Julia version. A repository with
+`test/ci-groups.toml` has each `Julia` check once per test group, a group of `once` on `Julia 1`
+alone; with `split = false` the three names stay. It also requires the jobs of a workflow that the
+file names, such as `Metal.yml`, except a job with `continue-on-error: true`. The macOS and Windows jobs of `CI.yml` are optional: a red one is a finding that
+blocks no merge.
 
 Two consequences you must use:
 
 - a check that is **missing** is a different finding from a check that **failed** — a missing
   required context usually means workflow drift, not a code problem. `verify-workflows.jl` is the
-  drift check. The exception: `test-other` starts only after every Ubuntu `Julia` job passes, so a
-  red Ubuntu job leaves the macOS and Windows checks missing;
+  drift check. The optional macOS and Windows checks are missing for another reason: `test-other`
+  starts only after every Ubuntu `Julia` job passes;
 - a failure that appears in *all* repositories at once is almost never 39 bugs. Suspect the shared
   workflow, an action version, or the registry.
 
@@ -93,8 +97,8 @@ Two consequences you must use:
   The gating jobs are the required status checks of the ruleset that protects `main`:
   `gh api repos/<owner>/<repo>/rules/branches/main --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context'`.
   The classic `branches/main/protection` endpoint answers 404 `Branch not protected` where only a
-  ruleset protects the branch. The `Documentation`, `Downgrade`, `pre` and `nightly` jobs are not
-  among the required checks. Attribute each failure
+  ruleset protects the branch. The `Documentation`, `Downgrade`, `pre` and `nightly` jobs and the
+  macOS and Windows jobs of `CI.yml` are not among the required checks. Attribute each failure
   against the same job on `main`. `gh run view --log` refuses while a run is in progress: wait, and
   do not guess the cause.
 - **A `main` run is evidence only for the day it ran.** CI resolves without a manifest, so new

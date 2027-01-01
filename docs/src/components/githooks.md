@@ -374,7 +374,7 @@ package name from `Project.toml` at run time, so one file fits every repository.
 |:--|:--|
 | `groups` | reads `test/ci-groups.toml` and writes the matrix rows of `test` and `test-other` for the event, each with its Julia version, system, architecture, group and test arguments; one row per entry with an empty group where the file does not exist. `test-other` gets `1` on a pull request, a merge group and a push to a branch, `min` and `1` on the weekly run, a tag, a run by hand and every other event. It also gives the test groups of the downgrade job |
 | `test` | the tests on Julia `min` and `1` on Ubuntu, one job per row of `groups` |
-| `test-other` | the tests on macOS and Windows, one job per row of `groups`; it starts only after every job of `test` passes |
+| `test-other` | the tests on macOS and Windows, one job per row of `groups`; it starts only after every job of `test` passes. Its checks are optional: no merge waits for them |
 | `prerelease` | the tests on Julia `pre` and `nightly` on Ubuntu, the whole suite, on every event; information only |
 | `doctest` | `doctest` of the package on Julia `1` on Ubuntu, where `docs/Project.toml` exists, followed by a per-file reachability check of every `jldoctest` block written in `src/` |
 | `static` | `check.jl range` on the base and the head of a pull request, on Julia `1` on Ubuntu, after it installs JuliaFormatter; a pull request only. Its check is `Static checks` |
@@ -386,8 +386,8 @@ the weekly run and a push to `main` do not replace each other's pending run.
 
 The matrix names Julia versions by alias, `min` and `1`, so the names of the checks stay the same
 in every repository without test groups. `test` and `test-other` share one job name, so a check
-has the same name as in one matrix over the three systems. Branch protection needs those fixed
-names. When `min` resolves to the same Julia release as `1`, `test` and `test-other` skip the
+has the same name as in one matrix over the three systems. Branch protection needs the fixed
+names of `test`. When `min` resolves to the same Julia release as `1`, `test` and `test-other` skip the
 cache, build and test steps and pass with a notice, keeping the required check names without
 running the suite twice.
 
@@ -427,12 +427,12 @@ suite in one job either way.
 The file lists `core`, `slow` and the repository's own groups, and `GROUPS` in `runtests.jl`
 runs exactly these groups for empty `ARGS`, so `Pkg.test()` and the `pre-push` hook still run
 every group. The rule `julia-tests`, `scripts/test-layout.jl` and `verify-workflows.jl` check
-this. `harness ci-protection` reads the file and requires the check of each job of a pull
+this. `harness ci-protection` reads the file and requires the check of each `test` job of a pull
 request or merge group: one per group for each required Julia check, unless the keys below change
 the jobs.
 
 Two optional keys of the file plan the jobs. `split = false` runs all groups of a matrix entry
-in one job, with no group in its name, so the required checks are the five of a repository
+in one job, with no group in its name, so the required checks are the three of a repository
 without groups. `once` names groups, never `core` and never every group, that a pull request, a
 merge group and a push to a branch run on Julia `1` on Ubuntu alone; the other entries of such an
 event run the remaining groups. The weekly run, a tag and a run by hand run every group on every
@@ -447,9 +447,9 @@ once = ["quality", "verification"]
 | key | a job of an entry | its test arguments | required checks of a pull request or merge group |
 |:--|:--|:--|:--|
 | neither | one per group | the group | each Julia check once per group |
-| `split = false` | one | every group, joined by a space | the five of a repository without groups |
+| `split = false` | one | every group, joined by a space | the three of a repository without groups |
 | `once` | one per group that the entry runs | the group | each Julia check once per group, a group of `once` on Julia `1` on Ubuntu alone |
-| both | one | every group on Julia `1` on Ubuntu, and on every entry of the weekly run, a tag and a run by hand; the remaining groups on the other entries of a pull request, a merge group and a push to a branch; each joined by a space | the five of a repository without groups |
+| both | one | every group on Julia `1` on Ubuntu, and on every entry of the weekly run, a tag and a run by hand; the remaining groups on the other entries of a pull request, a merge group and a push to a branch; each joined by a space | the three of a repository without groups |
 
 The `groups` job refuses a `split` that is not `true` or `false` and a `once` that is not such a
 list; it then writes nothing, and every test job is skipped. `harness ci-protection` refuses the
@@ -457,7 +457,7 @@ same file with the same text. The downgrade job runs every group, one job per gr
 with `split = false`.
 
 Each job of `test` and `test-other` names the groups that it runs, also with `split = false`. So a
-device group such as `metal`, which the file does not list, does not run in the required macOS
+device group such as `metal`, which the file does not list, does not run in the optional macOS
 jobs, where empty `ARGS` runs it without a group file. The file names the repository's own
 device workflow instead, and `harness ci-protection` requires every job of that workflow that is
 not a warning (the workflow must run on every pull request and every merge group, with no job
@@ -624,7 +624,8 @@ It checks these points:
    repository. The content of `dependents.toml` is the check of `harness dependents`.
 2. The same files on the default branch, for a repository that is on another branch.
 3. `CI.yml` declares `merge_group` under `on:`, and the names of the jobs `test`, `test-other` and
-   `doctest` of `CI.yml` are the names of the required checks.
+   `doctest` of `CI.yml` are the canonical ones, which the required checks of `test` and `doctest`
+   depend on.
 4. No `Register.yml`, `Documentation.yml`, `CompatHelper.yml` or other forbidden file exists.
 5. Each `uses:` names the expected major version of its action.
 6. A `test/ci-groups.toml` lists distinct group names, each group has an `if` in

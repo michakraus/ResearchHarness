@@ -38,12 +38,13 @@ writes the missing fragment itself.
 
 `build-part` opens the pull request as a draft before the critics of round 1 start, with a short body.
 CI and CodeRabbit then read the head that the critics judge, and one fix round gets the findings of
-all of them. In each round of each part with a pull request, every CI job of the head must pass. A job
-that also fails on `main` is excused only when both runs show the same failing test or error. A job
+all of them. In each round of each part with a pull request, every CI job of the head that counts must
+pass. A macOS or Windows job that is no required check does not count, and the skill does not wait for
+it; a required one, such as a job of `Metal.yml`, counts. A job that also fails on `main` is excused only when both runs show the same failing test or error. A job
 that runs only for a pull request needs the run of the pull request: where none starts within 10
 minutes of the push, the part waits for you, with the missing jobs in its state cell. The
 skill reads the comments of CodeRabbit in each round too, and no critic gets one. A round does not
-wait for CodeRabbit without end: 30 minutes after the last CI job, or when CodeRabbit answers the
+wait for CodeRabbit without end: 30 minutes after the last CI job that counts, or when CodeRabbit answers the
 request with its limit, the round goes on and records that there was no review. A notice that
 CodeRabbit is paused or skips a draft does not end the wait. A timer of the frontend's scheduler
 wakes the skill at the end of each wait. In a frontend with no scheduler, each wait ends when the
@@ -52,7 +53,7 @@ critics, the suite and CI have returned.
 Before each round the branch holds `origin/main`, so the critics and CI judge the change on the `main`
 that it merges into. A builder resolves a conflict of that merge, and the critic of the next verify
 round judges the resolution with the fix. After the PASS, the finish builder replaces the
-body of the draft. When every CI job of the finished head passes, the skill marks the pull request
+body of the draft. When every CI job of the finished head that counts passes, the skill marks the pull request
 ready with `gh pr ready`. A part outside your own organisations gets a draft only after your yes. A
 part that commits to the default branch, or that ends in a merge request on GitLab, gets none.
 `build-reviewed` opens no draft: its finish opens the pull request. A CI job that fails there, or a

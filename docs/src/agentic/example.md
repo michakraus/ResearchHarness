@@ -145,8 +145,8 @@ the spec of part B in the spec-delta format, sets its `sections` cell to `spec, 
 your yes, gives it the tier `reviewed`, because nothing in it is open any more.
 
 CI has run on each pushed head of the pull request of part A: the tests on Julia `min` and `1` on
-Ubuntu, then on Julia `1` on macOS and Windows, and the doctests
-([Tests and CI](tests-and-ci.md#the-ci-of-a-package)). You read the diff and the evidence table
+Ubuntu, and the doctests. The tests on Julia `1` on macOS and Windows start after Ubuntu, and
+nothing waits for them ([Tests and CI](tests-and-ci.md#the-ci-of-a-package)). You read the diff and the evidence table
 of the critic, and merge on GitHub.
 
 ## 6. The rest of the task

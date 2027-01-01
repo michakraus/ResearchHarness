@@ -95,11 +95,11 @@ A gate is a command with an exit status. The loop moves on only when the gate pa
 | [`gate.jl`](../components/scripts.md#gate-jl-and-gate-test-jl) | beside each critic round of a Julia part, run by the dispatcher of `build-part` with `--no-sweep` | the steps of `--quick`, the affected tests, the named mutants, the generated mutants | 0 pass, 1 fail, 2 bad arguments, 3 no verdict |
 | [`harness test`](../harness-command.md#test) | every round of a part in the harness itself | the whole Python suite, the hook probe and the verb sweep | 0 when every case passes |
 | the test suite | beside each critic round | the full suite of the repository, run by `julia-test-runner` | the suite's own |
-| CI | each critic round of each `build` part with a pull request, which is a draft from round 1 on, and of a `reviewed` part with a spec-delta spec | every job of the repository's workflows | the job conclusions |
+| CI | each critic round of each `build` part with a pull request, which is a draft from round 1 on, and of a `reviewed` part with a spec-delta spec | every job of the repository's workflows, except macOS and Windows jobs that are no required check | the job conclusions |
 
 A round passes only when the critic says PASS and the suite is green, for a Julia part also when
 `gate.jl` exits 0, for a spec-delta part also when every check passes, and for a part with a pull
-request also when every CI job of the head passes and
+request also when every CI job of the head that counts passes and
 [CodeRabbit is read](review.md#the-draft-pull-request). A failed check or CI job, or a failed step of
 the gate beside the critics, goes to the fix builder as a blocking defect, verbatim, beside the
 critic's defects. A failed step of the quick gate goes back to the last builder before a critic
