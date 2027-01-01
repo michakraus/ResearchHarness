@@ -58,3 +58,8 @@ full mechanisms and remedies.
 - [TI-53] GC during `@allocated` measurement causes CI flake; guard warm call with `GC.enable(false)`
 - [TI-54] Allocation ratio `b_shared / b_fresh` double-counts moved solver state; assert `b_buffers` too
 - [TI-55] `merge(work, (; solver))` with small `Union` widens `NamedTuple`; use union-splitting barrier
+- [TI-56] Shared argument check tightened for one type refuses a valid value (`Inf` as off) of others
+- [TI-57] Change of a point detected by a proxy (a replaced cache) misses an edit; compare the data
+- [TI-58] One leaf of a tree reset while a counter or scalar moment stays shared by all leaves
+- [TI-59] Host copy `Array(x)` in a device step passes `allowscalar(false)`; bound allocations at 2 sizes
+- [TI-60] Printed object does not evaluate: a field's type lacks its own `show`
