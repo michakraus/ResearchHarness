@@ -63,3 +63,5 @@ full mechanisms and remedies.
 - [TI-58] One leaf of a tree reset while a counter or scalar moment stays shared by all leaves
 - [TI-59] Host copy `Array(x)` in a device step passes `allowscalar(false)`; bound allocations at 2 sizes
 - [TI-60] Printed object does not evaluate: a field's type lacks its own `show`
+- [TI-61] Wrapper fills keyword defaults from the given method, before a hook replaces that method
+- [TI-62] Cache asked for in another element type than the problem's; the inner constructor takes one

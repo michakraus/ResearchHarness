@@ -294,3 +294,16 @@ Full mechanisms, remedies, and attributions for `type-or-interface.md`. Search b
   parametric constructor and `eval(Meta.parse(...))` threw a `MethodError`. Where `show` promises
   constructor form, evaluate the printed text for each type that a field can hold (G round 1,
   *Redesign the optimiser package*)
+- **[TI-61]** **a wrapper that fills defaults too early:** a composite integrator read the default solver
+  and initial guess of each method that the caller gave, and passed them on as keywords. The inner
+  constructor first replaces the method through a hook, `initmethod`, and then got the defaults of the
+  old method as if the caller had chosen them. Forward only the values that the caller gives, with
+  `missing` for the others. Test with a method whose hook returns a method with other defaults, and
+  assert that those are in use: with equal defaults the test passes on the wrong code (B1 round 1,
+  by the automated review and by neither critic, *a move of the splitting integrators*)
+- **[TI-62]** **a cache in another element type than the problem's:** `Cache{ST}(problem, method)` takes any
+  `ST`, because a solver asks for a cache of its dual numbers, but the inner constructor took its
+  storage as an `AbstractArray{ST}` and got the initial condition of the problem. Every test used the
+  problem's own type, and another `ST` raised a `MethodError`. Allocate with `similar(x, ST)`, and
+  test each cache in every other precision (B1 round 2, by the automated review after the critic's
+  PASS, *a move of the splitting integrators*)
