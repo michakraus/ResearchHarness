@@ -2,4 +2,4 @@
   as `-kj 8`, behind options such as `--slf hosts`, and with several `:::` lists, as in
   `parallel gh api {2} repos/<owner>/<repo>/{1} ::: a ::: -XDELETE`. Each is refused. The check of a long
   `parallel` command with many replacement strings also takes less time: it stops after about 250,000
-  characters of commands, and a `parallel` that names `gh` or `glab` and has more than that asks.
+  characters of commands, and a `parallel` with more than that asks when the call holds `gh` or `glab`.

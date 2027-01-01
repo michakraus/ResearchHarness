@@ -225,9 +225,6 @@ INPUTS = LISTED | {"::::", "::::+"}
 PLACE = re.compile(r"\{(-?[0-9]+)?(?:/\.|//|/|\.|#|%)?\}")
 # About the most characters that `jobs` writes for one `parallel` command, a fifth of a second of work.
 MOST_WRITTEN = 250_000
-# A word of a `parallel` command that names a tool of TOOLS, read without quotes and backslashes.
-NAMES_TOOL = re.compile(r"\b(?:gh|glab)\b", re.IGNORECASE)
-QUOTING = re.compile(r"[\"'\\]")
 # The character that stands for a backtick while `commands` reads a call whole (`quoted_commands`).
 TICK = "\ue000"
 # Cobra finds the subcommand using the root's flags, before it parses the API flags.
@@ -269,8 +266,8 @@ UNREAD_MESSAGE = (
 )
 
 LONG_MESSAGE = (
-    "This `parallel` command names gh or glab and runs more commands than the check reads, so one of them "
-    "can be a write that the check does not see: give it fewer inputs, or a shorter command."
+    "This `parallel` command runs more than the check reads, so one of its commands can be a gh or glab "
+    "API write that the check does not see: give it fewer inputs, or a shorter command."
 )
 
 
@@ -665,11 +662,11 @@ def jobs(words: list[str]) -> tuple[list[list[str]], bool]:
     that `parallel` starts reads them, since its command can be one quoted word. The words before the
     first of INPUTS are the options and the template, and each word of INPUTS starts a source. The
     template runs once for each combination of one input per source, which take the places of its
-    replacement strings (`filled`), or follow it when it has none. With several sources, the template
-    as it stands, or with all inputs after it when it has no replacement string, is one more command:
-    an input can hide a flag of the template. The inputs of a file (`::::`) are not read. The
-    combinations after about MOST_WRITTEN characters are not read either; the second value says whether
-    there are any, in a command that names a tool (NAMES_TOOL)."""
+    replacement strings (`filled`), or follow it when it has none. With several sources, or one with no
+    input, the template as it stands, or with all inputs after it when it has no replacement string, is
+    one more command: an input can hide a flag of the template. The inputs of a file (`::::`) are not
+    read. The combinations after about MOST_WRITTEN characters are not read either, nor those from one
+    on that alone can be longer; the second value says whether there are any."""
     split_at = next((at for at, word in enumerate(words) if word in INPUTS), len(words))
     template = words[template_at(words[:split_at]) : split_at]
     sources: list[dict[str, None]] = []
@@ -682,7 +679,7 @@ def jobs(words: list[str]) -> tuple[list[list[str]], bool]:
     unread = False
     if sources and LISTED.issuperset(word for word in words if word in INPUTS):
         placed = any(PLACE.search(word) for word in template)
-        if len(sources) == 1:
+        if len(sources) == 1 and sources[0]:
             lines = []
         elif not placed:
             given = [word for word in words[split_at:] if word not in INPUTS]
@@ -693,11 +690,13 @@ def jobs(words: list[str]) -> tuple[list[list[str]], bool]:
         quoted = bool(template) and PLACE.search(re.split(r"[ \t\n=]", template[0], maxsplit=1)[0]) is None
         if not placed:
             template = [*template, "{}"]
-        written = 0
+        written, places = 0, sum(len(PLACE.findall(word)) for word in template)
         # A source with no input counts as one empty input, so that the other sources are still read.
         for values in itertools.product(*(source or {"": None} for source in sources)):
-            if written > MOST_WRITTEN:
-                unread = NAMES_TOOL.search(QUOTING.sub("", " ".join(words))) is not None
+            # With several sources, one combination alone can be too long: each place can take them all.
+            alone = places * len(" ".join(values)) if len(sources) > 1 else 0
+            if max(written, alone) > MOST_WRITTEN:
+                unread = True
                 break
             plain_words = [
                 part
