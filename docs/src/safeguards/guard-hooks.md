@@ -270,7 +270,7 @@ The check also reads a call that `find` runs with `-exec`, `-execdir`, `-ok` or 
 `parallel` runs, also when the command of `parallel` is one quoted word. It puts each input after `:::`
 where `parallel` puts it: in place of `{}`, after a command with no `{}`, or as the command itself. With
 several `:::` lists it reads each combination, and puts the input of list `n` in place of `{n}`. It stops
-after about a million characters of commands. It does not read the inputs of a file (`::::`) or of standard
+after about 250,000 characters of commands for each `parallel`. It does not read the inputs of a file (`::::`) or of standard
 input, and it does not follow an option that changes how `parallel` splits or places an input, such as
 `-N`, `--colsep` or `-I`. A call that `find` or `parallel` runs asks when it needs a query file or an `--input`
 file that the check would have to read. The check does not see a call behind another program that runs a

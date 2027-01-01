@@ -223,8 +223,8 @@ INPUTS = LISTED | {"::::", "::::+"}
 # A replacement string of `parallel`, as `{}`, `{.}`, `{/}`, `{1}` or `{#}`, with the number of its
 # source if it has one; the `{owner}` of `gh` is none.
 PLACE = re.compile(r"\{(-?[0-9]{1,9})?(?:/\.|//|/|\.|#|%)?\}")
-# About the most characters that `jobs` writes for one `parallel` command, a second of work.
-MOST_WRITTEN = 1_000_000
+# About the most characters that `jobs` writes for one `parallel` command, a fifth of a second of work.
+MOST_WRITTEN = 250_000
 # The character that stands for a backtick while `commands` reads a call whole (`quoted_commands`).
 TICK = "\ue000"
 # Cobra finds the subcommand using the root's flags, before it parses the API flags.
@@ -656,8 +656,10 @@ def jobs(words: list[str]) -> list[list[str]]:
     that `parallel` starts reads them, since its command can be one quoted word. The words before the
     first of INPUTS are the options and the template, and each word of INPUTS starts a source. The
     template runs once for each combination of one input per source, which take the places of its
-    replacement strings (`filled`), or follow it when it has none. The inputs of a file (`::::`) are
-    not read, nor are the combinations after about MOST_WRITTEN characters."""
+    replacement strings (`filled`), or follow it when it has none. With several sources, the template
+    as it stands, or with all inputs after it when it has no replacement string, is one more command:
+    an input can hide a flag of the template, and the combinations after about MOST_WRITTEN characters
+    are not read. The inputs of a file (`::::`) are not read either."""
     split_at = next((at for at, word in enumerate(words) if word in INPUTS), len(words))
     template = words[template_at(words[:split_at]) : split_at]
     sources: list[dict[str, None]] = []
@@ -667,27 +669,30 @@ def jobs(words: list[str]) -> list[list[str]]:
         else:
             sources[-1][word] = None
     lines = [(template, " ".join(template))]
-    # A source with no input counts as one empty input, so that the other sources are still read.
-    sources = [source or {"": None} for source in sources]
     if sources and LISTED.issuperset(word for word in words if word in INPUTS):
+        placed = any(PLACE.search(word) for word in template)
+        if len(sources) == 1:
+            lines = []
+        elif not placed:
+            given = [word for word in words[split_at:] if word not in INPUTS]
+            more = map(shlex.quote, given) if template else given
+            lines = [([*template, *given], " ".join([*template, *more]))]
         # `parallel` quotes no input when a replacement string is in the command word, or is all of it.
         quoted = bool(template) and PLACE.search(re.split(r"[ \t\n=]", template[0], maxsplit=1)[0]) is None
-        places = sum(len(PLACE.findall(word)) for word in template)
-        if not places:
+        if not placed:
             template = [*template, "{}"]
-        longest = sum(max(map(len, source)) + 1 for source in sources)
-        width = sum(len(word) + 1 for word in template) + max(places, 1) * longest
-        lines = [
-            (
-                [
-                    part
-                    for word in template
-                    for part in (values if word == "{}" else [filled(word, values, quoted=False)])
-                ],
-                " ".join(filled(word, values, quoted=quoted) for word in template),
-            )
-            for values in itertools.islice(itertools.product(*sources), MOST_WRITTEN // width + 1)
-        ]
+        written = 0
+        # A source with no input counts as one empty input, so that the other sources are still read.
+        for values in itertools.product(*(source or {"": None} for source in sources)):
+            plain_words = [
+                part
+                for word in template
+                for part in (values if word == "{}" else [filled(word, values, quoted=False)])
+            ]
+            lines.append((plain_words, " ".join(filled(word, values, quoted=quoted) for word in template)))
+            written += len(lines[-1][1])
+            if written > MOST_WRITTEN:
+                break
     found: list[list[str]] = []
     for plain_words, line in lines:
         if (at := command_word(plain_words)) is not None:
