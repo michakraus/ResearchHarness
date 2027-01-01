@@ -1,1 +1,0 @@
-- **Enforce path restrictions on both symbolic link names and resolved targets.** The path guard now resolves concrete paths, shell operands, glob matches, and program search matches so a permitted link alias cannot bypass a deny rule.

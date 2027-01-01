@@ -1,1 +1,0 @@
-- **Confine worktree sweep and direct removal Git operations in `srt`.** `hooks/worktree.py` runs sweep and direct removal Git commands under a private no-network cleanup profile and stages worktrees for non-forced removal.

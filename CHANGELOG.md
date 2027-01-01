@@ -1,5 +1,849 @@
 # Changelog
 
+## 2027-01
+
+- **The edge catalogue of `build-part` holds two more classes of a type or an interface.** A wrapper
+  that reads a method's defaults before a hook replaces the method passes on the defaults of the
+  wrong one. A cache that is asked for in another element type than the problem's fails where its
+  constructor takes one element type only. An automated review found both after critics had missed
+  them.
+
+- **The macOS and Windows jobs of `CI.yml` are optional checks.** `harness ci-protection` requires Julia `min` and `1` on Ubuntu and the doctests, and the jobs of each workflow that `test/ci-groups.toml` names, such as `Metal.yml`. `test-other` still runs and reports, but no merge and no merge queue waits for it. Run `harness workflows --apply`, commit the copies, and then run `harness ci-protection --apply` once to update the rulesets.
+- **`build-part` and `build-reviewed` do not wait for optional macOS and Windows jobs.** A round and `gh pr ready` need every other CI job of the head, and a required macOS job such as `Metal` still counts. The waiter of a pull request is `gh pr checks --required --watch`. Two waits still cover the whole run, with its optional jobs: the one after a `build-reviewed` finish that pushes to `main`, and, in a frontend with no scheduler, the one for a job that counts and is not required.
+
+- **The checklist for a type or an interface has five more edges, TI-56 to TI-60.** They cover a
+  shared argument check tightened for one type, a change of a point detected by a proxy, a tree
+  whose leaves share a counter through a partial reset, a host copy inside a device step, and a
+  printed object that does not evaluate.
+
+- **Allow `CLAUDE_CODE_ENTRYPOINT=claude-desktop-3p` in the Claude Code launcher check.**
+  In Developer Mode with an API key, the Code tab of the Claude desktop app sets
+  `CLAUDE_CODE_ENTRYPOINT` to `claude-desktop-3p` rather than `claude-desktop`. `hooks/guard/launcher.py`
+  now accepts both exact values while still requiring `sandbox.enabled: true` in
+  `~/.claude/settings.json`, `scripts/audit/report.jl` counts `main:claude-desktop-3p` dispatcher
+  sessions alongside `main:claude-desktop`, and `hooks/probe.py` covers both positive and negative
+  cases for the new entrypoint.
+
+- **The edge catalogue of `build-part` gains two classes.** A page can state the selection rule of a
+  source table falsely while each number on it is right, and a raised floor in `test/Project.toml`
+  can need a raised floor in the package's own `Project.toml`, which only the Downgrade job shows.
+
+- **A review or comment write through `gh api` asks when it holds an unquoted expansion.** The shell can
+  turn `{-X,DELETE}` or `$X` into a method that the check does not see, so
+  `gh api repos/<owner>/<repo>/pulls/3/comments -f body=x {-X,DELETE}` passed as a comment. The rule
+  covers each write that passes in an own organisation as a review, a comment, a new issue or pull
+  request, a branch update or a force-cancel. Quote the value, as in `-f body="$B"`, or pass
+  `-F body=@<path>`; a quoted body can hold any character. In any other `gh api` or `glab api` call,
+  only a word that starts with an unquoted brace list asks.
+- **The `gh api` check reads a call that `find -exec` or `parallel` runs.**
+  `find . -exec gh api -X PATCH repos/<owner>/<repo>/pulls/3 -f state=closed {} +` passed without a
+  prompt, and so did a DELETE. The PATCH asks, and the DELETE is refused.
+- **The `gh api` check reads the flags after a backtick in a body.** It ended a call at the first
+  backtick, also in quotes, so ``-f body='a `b` c' -X DELETE`` passed as a comment. It is refused.
+  A GraphQL review reply whose quoted text holds a backtick asked, and passes.
+
+- **A local `git merge` in a checkout of an own GitLab group passes without a prompt.** The new
+  optional profile key `gitlab_org` lists the groups, each as `<host>/<group>`, and a group includes
+  its subgroups. The merge check read only GitHub organisations, so it asked for
+  `git merge --no-edit origin/main` on the default branch of every GitLab checkout. The list counts
+  for a merge only: a cherry-pick, a patch and a lease push in such a checkout still ask. Without
+  the key, nothing changes.
+- **A merge of `origin/main` or `origin/master` with `-m <message>` passes in an own repository.** A
+  message only replaces the default one, so the merge is as plain as one with `--no-edit`. A merge
+  of any other ref with a message still asks on a default branch.
+- **`gh api -X PATCH repos/<owner>/<repo>/pulls/<n>` passes in an own organisation when `title` and
+  `body` are its only fields.** `gh pr edit` is allowed but can fail on a GitHub error about classic
+  projects, and the REST call that an agent makes instead asked each time. A PATCH that closes,
+  reopens or retargets a pull request still asks, and so does one in a command that is not plain
+  text, such as `-f body=$B` or a title with a character outside ASCII, or one that `gh` does not
+  lead, as in `sh -c` or behind `xargs`: write such a body to a file and pass `-F body=@<path>`.
+  A call with `--input <path>` passes only as the whole command.
+- **A `gh api` call whose `--input` path starts with `~` or `=` asks.** The shell expands such a word,
+  so the check could read another file than `gh` does. This holds for a GraphQL call too.
+- **A remote URL with a `?`, `#` or `\` before an `@` no longer counts as an own GitHub repository.**
+  Such a character can end the host, so `https://<other host>?@github.com/<org>/<repo>` could name
+  another host. With such an `origin`, a lease push asks, and so do a merge, a cherry-pick and a
+  patch outside a worktree.
+
+- **The edge catalogue of `build-part` gains 24 classes from one plan on numerical methods.** The 21 of
+  a numerical method are mostly about tests and studies that cannot see a fault: a condition tested at
+  the start only, a verdict rule tested on complete tables only, a warm-up run at another size than the
+  timed one. The 3 of a tool that reads files are underscores in a generated Markdown table, a commit
+  read after the run, and a reader that stops early on a pipe under `pipefail`.
+
+- **Consolidate `cd`/`pushd`/`popd` directory tracking and closed-grammar heredoc extraction.**
+  Add stdlib-only `hooks/guard/dir_track.py` (defining `CdMove`, `StackMove`, `cd_move()`,
+  `cd_target()`, `pushd_move()`, `popd_move()`, and `resolve_real()`) and reuse it across
+  `rm_scope.py`, `no_shell_file_write.py`, `sandbox_semantics.py`, and `git_writes.py`, resolving
+  `cd` flags (`-L`, `-P`, `-e`, `-@`, `-q`, `-s`, clusters, and `--`), `pushd --`, and `popd -n`
+  (preserving physical `real`-mode resolution for explicit `cd -P`, retaining the prior directory
+  alongside the moved target on dialect-dependent `cd` flags `-e`, `-@`, `-q`, and `-s` across
+  `no_shell_file_write.py`, `rm_scope.py`, and `sandbox_semantics.py`, retaining the prior
+  directory alongside `None` on unknown `cd` forms in `no_shell_file_write.py`, retaining a
+  persistent unknown-stack sentinel on stack invalidation and retaining `None` when tracked
+  directories overflow `DIRECTORIES` in `sandbox_semantics.py`), failing closed (`None`) on
+  `cd -`, `cd -- -`, unknown flags, two-argument zsh `cd old new`, unresolved glob targets
+  (`*`, `?`, `[`) in `resolve_real()`, and `cd -L` symlink divergence (`not dest.same(real)`) in
+  `real`-mode trackers. Add
+  `extract_heredocs(command, *, placeholder=None)` to `hooks/guard/shell.py` (supporting `<<\EOF`
+  backslash-escaped identifier delimiters, detecting backslash-continued `<<` operators in
+  `last_heredoc()`, splitting strictly on `\n`, and returning `None` on unsupported shell
+  constructs), implement `cut_heredocs()` on top of it, and reuse it in
+  `hooks/guard/no_shell_file_write.py` (running the unmodified raw scan when closed-grammar
+  extraction returns `None`, detecting backslash-continued `<<` across unlexed segment splits,
+  retaining both pre-heredoc `cwd`/variable snapshots and live `cd`/assignment updates with
+  fail-closed overflow flags once an unparsed heredoc operator appears, and failing closed
+  case-insensitively when `python` appears in an unparsed heredoc command, without removing lines
+  before scanning) and `hooks/kaimon-note.py`
+  (returning the command unchanged when `extract_heredocs()` returns `None`, preventing quoted or
+  arithmetic shifts such as `1 << 2` from swallowing following commands).
+
+- **Add `lib/harness/policy.py` and `tests/harness/policy.py` as the canonical security policy and
+  cross-frontend invariant verifier.** The module defines typed secret read-deny and immutable
+  control-path write-deny tables and compiles Antigravity URL grants, while its cases check Claude
+  Code, OpenCode, oh-my-pi, Antigravity, macOS and Linux `srt` sandboxes, and Kaimon's `jobsandbox`
+  against synthetic drift mutations.
+- **Close six cross-frontend secret read-deny gaps across all four frontends and OS sandboxes.**
+  `~/.config/anthropic/credentials`, `~/.gemini/jetski-standalone-oauth-token`,
+  `~/.config/claudex/.claude.json`, `~/.gemini/config/mcp_config.json`, `~/.cache/gh`, and
+  `~/.cache/kaimon/sessions.json` are read-denied across `settings/settings.proposal.json`,
+  `settings/guard-paths.json`, and `adapters/opencode/opencode.jsonc`, while
+  `~/.gemini/config/mcp_config.json` stays readable and write-denied inside `agentbox agy`.
+- **Write-deny immutable control paths across `agentbox`, frontend guards, and Kaimon's daemon
+  sandbox.** `sandbox/policy.toml`, `sandbox/daemon.toml`, `lib/harness/sandbox.py`,
+  `hooks/guard/frontends/omp.py`, and `settings/settings.proposal.json` deny writes to seven
+  control files below `~/.gemini/` in `agentbox agy`, `statusline-command.sh` and its `claudex`
+  twin in `agentbox claude`, `models.yml` and `mcp.json` in `agentbox omp` and the oh-my-pi guard,
+  and `~/Research/.kaimon/tools.json` across the frontends and Kaimon's daemon sandbox (via a new
+  `deny_write_files` key in `sandbox/daemon.toml` emitting `(literal …)` in macOS SBPL and
+  post-write `--ro-bind-try` in Linux `bwrap` with existing-parent pinning in `sandbox/jobbox`).
+- **Absorb 24 public academic hosts into `settings/network.toml` and manage Antigravity URL grants
+  through a sidecar manifest.** `settings/network.toml` adds 24 public academic and research hosts
+  to `allow` (keeping the five existing subdomain entries alongside their parent domains);
+  Antigravity emits `read_url`, `execute_url`, and `download_url` grants for `allow` hosts and
+  `read_url` and `download_url` grants without `execute_url` for `fetch` hosts (withholding
+  `execute_url` and `download_url` when a portless `deny` covers a descendant); and
+  `~/.gemini/config/harness-grants.json` (written after `config.json`) tracks only harness-owned
+  rules without adopting pre-existing user grants, so `harness install --apply` prunes removed
+  managed grants while keeping all user-added grants.
+
+- **Consolidate `git` global-option and `gh` Cobra/pflag guard parsers and fix `commands_of` cache
+  and `GIT_*` selector gaps.** Add stdlib-only `hooks/guard/git_parse.py` (defining canonical
+  `GLOBAL_VALUE` with `--config-env`, `--super-prefix`, and `--attr-source`, `ELSEWHERE`,
+  `CONFIGURING`, `has_git_selector()`, `parse_global()`, and non-overlapping `git_invocations()`)
+  and reuse it across `sandbox_semantics.py`, `rm_scope.py`, `no_blind_stage.py`,
+  `agentbox_worktree.py`, `git_archive_output.py`, `git_writes.py`, `git_no_verify.py`, and
+  `git_push_delete.py` (leaving `sandbox_lift.py`'s narrower `GIT_GLOBAL` allowlist unchanged).
+  Extend inherited `GIT_DIR`, `GIT_WORK_TREE`, and `GIT_COMMON_DIR` selector checks
+  (`has_git_selector()`) to `git rm` in `rm_scope.py` and to `git worktree remove --force` and
+  `git push --force-with-lease` in `git_writes.py`, and skip overlapping `git` global-option
+  headers (`index < covered`, preserving shell-substitution boundaries) in `git_writes.py`,
+  `git_no_verify.py`, `git_push_delete.py`, and `agentbox_worktree.py` without gating fail-closed
+  argument inspection on `command_index()`. Add stdlib-only `hooks/guard/gh_flags.py` and reuse it
+  across `gh_api_writes.py`, `gh_pr_create.py`, and `gh_watch_interval.py`, recognising clustered
+  short flags (`-wi 60`, `-wi60`, `-dR val`), `--` option termination, Cobra/pflag
+  `--watch=false`/`0`/`f`/`F`/`False`/`FALSE` boolean values and rejection of leading-zero octal
+  and oversized (>18-digit) intervals in `gh_watch_interval.py`, and `gh api -i=` unread handling
+  in `gh_api_writes.py`.
+  Include each `Quoted` token's `quote_at` offset in `hooks/guard/shell.py` `commands_of`'s LRU
+  cache key so equal strings with distinct quote positions never collide.
+
+- **Extract shared launcher shell helpers into `sandbox/lib.sh`.** `sandbox/agentbox` and
+  `sandbox/claudex` now share `refuse_as`, `resolve`, `absolute`, and `reject_settings` from
+  `sandbox/lib.sh` instead of duplicating `resolve()` and option/path checks, sourcing the sibling
+  `lib.sh` first (`${0%/*}/lib.sh`, or `./lib.sh` on slashless invocation when `./$0` exists) with
+  fallback to `~/.config/research-harness/sandbox/lib.sh` and exiting 2 with a diagnostic on stderr
+  when neither exists, without assigning any top-level shell variable outside subshells.
+  `lib/harness/sandbox.py` `plan_files()` installs `sandbox/lib.sh` at
+  `~/.config/research-harness/sandbox/lib.sh` whenever any frontend is chosen.
+- **Unify hostname, port, owner, and store-line validation across `network`, `forge`, and
+  `agentbox`.** `lib/harness/network.py` defines `LOWER_LABEL` and `LOWER_HOST` (forbidding
+  trailing hyphens in any label) and validates `deny` ports with `FRONTEND_PORT` and `MAX_PORT`
+  (rejecting leading-zero ports such as `:080`, removing the literal `65536`, and dropping
+  `network` from `[tool.ruff.lint.per-file-ignores]` in `pyproject.toml`, relating to `#866`).
+  `lib/harness/forge.py` reuses `network.LOWER_HOST` and aligns `LINE` to reject `%` and NUL bytes
+  in `<user>` and restrict `<token>` to `[A-Za-z0-9_.-]+`. `sandbox/agentbox` shares host, owner,
+  NUL-byte, and store-line validation across `headers()`, `take()`, and `gitlab()`, rejecting
+  trailing-hyphen host labels (`*[-.]` and `*-.*`), invalid owners, NUL bytes on line 1, and
+  tokens outside `[A-Za-z0-9_.-]+`.
+
+- **Consolidate shared adapter helpers in `frontends` and fold OpenCode `EXTRA:` paths.** Shared
+  helpers for MCP configuration (`KAIMON_URL`, `kaimon_token`, `merge_mcp`, `lean_lsp_entry`),
+  JSON/file reading (`json_value`, `json_object`, `read_regular`), path-list interpreter injection
+  (`interpreted`), generated-agent headers (`generated_comment`), and model-table validation
+  (`validate_council`, `validate_context_limits`) now live once in `lib/harness/frontends.py`, so
+  the Claude Code adapter no longer cross-loads the Antigravity adapter. OpenCode's `EXTRA:`
+  detection now folds paths with `install.fold()`, preventing false `EXTRA:` reports on case- or
+  Unicode-normalisation mismatches on macOS.
+- **Parse oh-my-pi fallback chains with `yaml.safe_load`.** `config_chains` in the oh-my-pi adapter
+  replaces its hand-rolled indentation parser with `yaml.safe_load`, reading inline empty chains
+  such as `[]`, returning an empty mapping on unparseable or deeply nested YAML (`yaml.YAMLError`,
+  `ValueError`, `RecursionError`) or non-mapping documents and tables, and ignoring non-string
+  keys, non-list chain values, and non-string chain entries.
+- **Deduplicate version comparisons between `doctor` and `setup`.** `lib/harness/setup.py` reuses
+  `numbers` and `meets` from `lib/harness/doctor.py`, whose `meets` now accepts both dotted version
+  strings and integer tuples and returns `True` on an empty minimum list. `harness test --changed`
+  maps edits of `lib/harness/doctor.py` to both `doctor:*` and `setup`.
+- **Replace dynamic `exec(compile(...))` loads of `bin/harness` with `SourceFileLoader`.**
+  `install.boot()`, `githooks/pre-commit-wiki`, and `.github/workflows/test.yml` load
+  `bin/harness` through `importlib.machinery.SourceFileLoader` instead of `exec(compile(...))`,
+  removing the `S102` lint suppression for `lib/harness/install.py` while keeping
+  `githooks/pre-commit-wiki` within the closed Python 3.0 syntax subset.
+
+- **Extract inline `selftest()` suites from `adapters/{claude,opencode,omp}/adapter.py` into
+  `tests/adapters/{claude,opencode,omp}.py`.** `selftest()`, all adapter test helpers and test-only
+  constants (`MOVED` in `claude`, `FIXTURES` in `opencode`), and test-only imports move out of the
+  three adapters into `tests/adapters/{claude,opencode,omp}.py`, while keeping all
+  `frontends.MEMBERS` and cross-module production helpers (`claude.rule_matches`,
+  `settings_template`, `render_source`, `roots`, `copies`, `matcher_cases`; `opencode.render_plugin`;
+  `omp.guard_paths`, `render_rule`, `KAIMON_TIMEOUT_MS`) intact with identical runtime behaviour.
+  Each new suite loads its adapter through `frontends.adapter("<name>")` with strict `Protocol`
+  typing, keeps the exact 51-part discovery list in `harness test`, and passes stripped `ruff check`
+  and `basedpyright --baselinemode=discard` with zero `# noqa`, `# type: ignore`, or
+  `cast("Any", ...)`. `lib/harness/install_cases.py`'s `setup_guard_cases()` now loads
+  `layer_cases`, `install_cases`, and `omp_cases` from `tests/adapters/{claude,opencode,omp}.py` via
+  `importlib.util.spec_from_file_location` cached under `harness_test_adapters_<name>`,
+  `tests/harness/testrun.py` updates `_scratch_overlap_cases` to use a synthetic inline adapter
+  and updates `_scratch_adapter_location_cases` and `_scratch_adapter_edge_cases` to match
+  `adapters/opencode/adapter.py` no longer defining inline `selftest()`, and
+  `docs/src/components/adapters.md` and `docs/src/harness-command.md` reflect that adapters keep
+  their test cases in `tests/adapters/<frontend>.py`. `pyproject.toml` narrows
+  `"adapters/*/adapter.py"` in `[tool.ruff.lint.per-file-ignores]` to
+  `"adapters/{antigravity,omp,opencode}/adapter.py" = ["PLR2004"]` and shrinks
+  `extend-per-file-ignores` for `adapters/claude/adapter.py` (20 -> 9),
+  `adapters/opencode/adapter.py` (15 -> 8), `adapters/omp/adapter.py` (12 -> 7), and
+  `lib/harness/install_cases.py` (9 -> 8); `.basedpyright/baseline.json` shrinks from 3,301 to
+  2,761 errors (-540) with zero `tests/` entries and zero new entries.
+
+- **Extract inline `selftest()` suites from the final six non-reserved `lib/harness/` modules into
+  `tests/harness/`.** `selftest()`, test-only helpers, test-only constants, and test-only imports
+  move out of `lib/harness/{docs,repos,skill_triggers,units,install,testrun}.py` into
+  `tests/harness/{docs,repos,skill_triggers,units,install,testrun}.py` (`lib/harness/sweep.py`
+  retains inline `selftest()` as the reserved built-in part), removing `sandbox_test_module()` and
+  the test-only `install_cases` import from `lib/harness/install.py`, loading
+  `tests/harness/sandbox.py`'s `install_file_cases` via `Protocol` in `tests/harness/install.py`,
+  copying `tests/adapters/<frontend>.py` alongside `adapters/<frontend>/adapter.py` in
+  `load_cases()` with a regression check for adapters whose `selftest()` lives externally, updating
+  `_scratch_overlap_cases` in `tests/harness/testrun.py` to use a synthetic inline module instead of
+  assuming `lib/harness/units.py` defines inline `selftest()`, and updating stale references in
+  `lib/harness/cli.py`, `lib/harness/profile.py`, `tests/harness/sandbox.py`, and
+  `docs/src/harness-command.md`. All 51 part names in `harness test` stay unchanged (`docs`,
+  `repos`, `skill_triggers`, `units`, and `testrun` keep their exact case counts and `install` adds
+  one case in `load_cases()`), every new `tests/harness/*.py` suite passes stripped `ruff check`
+  and `basedpyright --baselinemode=discard` with zero `# noqa`, `# type: ignore`, or
+  `cast("Any", ...)`, `pyproject.toml` removes `install`, `testrun`, and `units` from
+  `per-file-ignores` and shrinks all six `extend-per-file-ignores` entries, and
+  `.basedpyright/baseline.json` shrinks from 3,985 to 3,301 errors with zero `tests/` entries.
+
+- **Extract inline `selftest()` suites from six `lib/harness/` modules and move `script_cases.py` to `tests/harness/`.**
+  `selftest()`, test-only helpers, test-only constants, and test-only imports move out of
+  `lib/harness/{githooks,providers,frontmatter,network,environment,dotfiles_kit}.py` into
+  `tests/harness/{githooks,providers,frontmatter,network,environment,dotfiles_kit}.py` (dropping the
+  `githooks_cases` import from `lib/harness/githooks.py`, moving `KEYED` and `keyed` out of
+  `lib/harness/providers.py` with local equivalents in `tests/harness/sandbox.py`, and keeping
+  `outside_syntax` and its syntax tables in `lib/harness/environment.py`), and the test-only module
+  `lib/harness/script_cases.py` moves completely to `tests/harness/script_cases.py` (removing
+  `"script_cases"` from `lib/harness/cli.py` `MODULE_NAMES`, updating `lib/harness/testrun.py`'s
+  `cli.modules()` count from 35 to 34, and updating `docs/src/harness-command.md`,
+  `docs/src/components/scripts.md`, `docs/src/development.md`, `lib/harness/sources.py`, and
+  `lib/harness/githooks_cases.py`). All 51 part names and case counts in `harness test` stay
+  unchanged, every new `tests/harness/*.py` suite passes strict `ruff` and `basedpyright` checks
+  with zero `# noqa`, `# type: ignore`, or `cast("Any", ...)`, `pyproject.toml` removes
+  `dotfiles_kit`, `environment`, `frontmatter`, `providers`, and `script_cases` from
+  `per-file-ignores`, removes `lib/harness/dotfiles_kit.py` from `extend-per-file-ignores`, and
+  shrinks four other `extend-per-file-ignores` entries (`environment.py`, `frontmatter.py`,
+  `network.py`, and `providers.py`), and `.basedpyright/baseline.json` shrinks from 4,279 to 3,985
+  errors (`lib/harness/environment.py` removed completely) with zero `tests/` entries.
+
+- **Extract inline `selftest()` from `adapters/antigravity/adapter.py` into `tests/adapters/antigravity.py`.**
+  `selftest()`, all Antigravity test functions and helpers, test-only constants (`FIXTURES`,
+  `MCP_DEADLINE_S`, `SPECIAL`, `EXAMPLE_TIERS`, `ANTIGRAVITY_TABLE`, `ROUND5`), and test-only
+  imports (`contextlib`, `importlib`, `io`, `subprocess`, `sys`, `tempfile`, `Callable`, `fsutil`,
+  and inline `install_cases`/`tomllib` imports) move from `adapters/antigravity/adapter.py` into
+  `tests/adapters/antigravity.py`, while `random` is removed from `adapters/antigravity/adapter.py`
+  and replaced by a deterministic SplitMix64 `_Rng` helper using `hashlib` in
+  `tests/adapters/antigravity.py`. `rule_matches` and every member of `frontends.MEMBERS` (`NAME`,
+  `TEMPLATES`, `register`, `plan`, `RESTART`) stay in `adapters/antigravity/adapter.py` with
+  identical runtime behaviour. `tests/adapters/antigravity.py` loads the adapter via
+  `frontends.adapter("antigravity")`, keeps the `antigravity` part name and 51-part discovery list
+  in `harness test`, and meets strict `ruff` and `basedpyright` checks without `# noqa`,
+  `# type: ignore`, or `cast("Any", ...)`. `pyproject.toml` shrinks
+  `adapters/antigravity/adapter.py` in `[tool.ruff.lint.extend-per-file-ignores]` from 15 codes to
+  5 (`E501`, `FBT002`, `PLR0912`, `PTH112`, `PTH118`), and `.basedpyright/baseline.json` is
+  regenerated with zero entries for `tests/adapters/antigravity.py` (removing 692 entries from
+  `adapters/antigravity/adapter.py`, from 876 to 184).
+
+- **`gate.jl` includes split sibling and verification mirrors when selecting units for named mutants.** `named_units` in `scripts/gate.jl` picks registered split sibling mirrors (`<dir>/<stem>_*.jl` with no matching file under `src/`) and verification mirrors (`verification/<stem>.jl`, `verification/<stem>_*.jl`) from `test/runtests.jl`, avoiding false survivors when a source file's tests are split across multiple files or paired with a `test/verification/` file.
+
+- **Extract inline `GROUPS` and `selftest()` from `lib/harness/doctor.py` into `tests/harness/doctor.py`.**
+  All doctor test groups (`minimum`, `linux`, `darwin`, `exit`, `process`), `GROUPS`, `selftest()`,
+  test-only helpers (`Fixture`, `stub`, `stubs`, `manifest`, `opencode_documents`, the
+  `opencode_agents` fixture builder — while `Doctor.opencode_agents` remains a production method in
+  `lib/harness/doctor.py` — `below`, `*_cases`, `level_two`, `fix_problems`), test constants, and
+  test-only imports (`json`, `shlex`, `fsutil`, `unittest.mock`, `Collection`, `TypedDict`,
+  `Unpack`) move from `lib/harness/doctor.py` to `tests/harness/doctor.py` (with unused `Any`
+  removed and `Result` switching from `namedtuple` to `typing.NamedTuple`), keeping every
+  `doctor:<group>` part name and case count identical while still refusing bare `--part doctor`.
+  `lib/harness/testrun.py` loads `tests/harness/doctor.py` via `importlib.util.spec_from_file_location`
+  with `sys.modules` caching, validates that `GROUPS` maps non-empty strings to callables and
+  `selftest` is callable, rejects inline `selftest` or `GROUPS` on `harness.doctor` alongside
+  `tests/harness/doctor.py`, and maps `tests/harness/doctor.py` to `doctor:*` in `OWNERS`.
+  `pyproject.toml` shrinks `lib/harness/doctor.py` in `[tool.ruff.lint.extend-per-file-ignores]`
+  from 15 codes to 5 (`PLR0911`, `PTH112`, `PTH113`, `PTH116`, `RUF005`), and
+  `.basedpyright/baseline.json` is regenerated with zero entries for `tests/harness/doctor.py`.
+
+- **Extract inline `selftest()` suites from `setup`, `sandbox`, `jobsandbox`, and `profile` into `tests/harness/`.**
+  Inline `selftest()` functions, test-only helpers, test-only constants, and test-only imports are
+  moved out of `lib/harness/setup.py`, `lib/harness/sandbox.py`, `lib/harness/jobsandbox.py`, and
+  `lib/harness/profile.py` into `tests/harness/{setup,sandbox,jobsandbox,profile}.py`, preserving
+  every part name and test case in `harness test`. `lib/harness/sandbox.py` drops its test-only
+  `install_cases`, `fsutil`, and `jsonio` imports, `lib/harness/install.py` loads
+  `install_file_cases` from `tests/harness/sandbox.py`, `lib/harness/testrun.py` switches its
+  inline/external overlap check from `profile` to `units`, and `pyproject.toml` shrinks
+  `lib/harness/profile.py` in `[tool.ruff.lint.extend-per-file-ignores]` to `["E741", "RUF005"]`.
+
+- **Extract inline `selftest()` suites from 12 `lib/harness/` modules into `tests/harness/`.**
+  Inline `selftest()` functions, test-only helpers, and test-only imports are moved out of the 12
+  already-strict modules (`wikilint`, `changelog`, `protection`, `worktree`, `mutate`, `ownedjson`,
+  `strict`, `autocommit`, `forge`, `update`, `fsutil`, and `fmt`) into matching external suites
+  under `tests/harness/<name>.py`, preserving every part name and test case in `harness test`.
+  Moving the test helpers removes the `install_cases` and `fsutil` imports from
+  `lib/harness/forge.py` and test-only imports (`strict`, `environment`, `install`, `unittest.mock`)
+  from the remaining production modules, and `pyproject.toml` drops the orphaned ruff
+  `per-file-ignores` entries (`changelog`, `protection`, `strict`, `update`) and
+  `extend-per-file-ignores` entries (`lib/harness/changelog.py`, `lib/harness/protection.py`).
+
+- **Split the edge catalogue into an 8 KiB index, per-kind checklists, and searchable evidence files.** `skills/build-part/edges.md` keeps the head rules, the four universal numeric entries, and a `## Kinds of part` index table mapping all eight kinds of part to paired files under `skills/build-part/edges/`: concise `[XX-NN]` checklists capped at 8,192 UTF-8 bytes and uncapped `*-evidence.md` files preserving all 444 entries verbatim with matching `**[XX-NN]**` IDs. `lib/harness/script_cases.py` enforces the 8,192-byte UTF-8 cap, complete pairing with no orphans, and 1-to-1 ID parity in `harness test`, and the loop skills, agent definitions, Claude fixture, docs, and figure pins point to the split layout.
+
+- **Allow own-repository `git merge`, plain `git apply`, and `git -C ... cherry-pick` without
+  approval prompts.** Remove the 11 static `ask` rules for `git merge --abort`, `git -C * merge ...`,
+  and `git -C * cherry-pick *` from `settings/settings.proposal.json` and
+  `adapters/opencode/opencode.jsonc`, and enforce repository, branch, and option safety in
+  `hooks/guard/git_writes.py`, `hooks/guard/rm_scope.py`, and `hooks/guard/sandbox_lift.py`.
+  Plain single-call `git [-C <dir>]` commands now run without prompts for `cherry-pick` and plain
+  `apply` in worktrees and own-organisation checkouts, and for `merge` in worktrees, on non-default
+  branches of own-organisation checkouts whose `refs/remotes/origin/HEAD` is readable, or for
+  `--abort` alone or allowlisted `--ff-only` / `--no-edit` merges (`SAFE_MERGE_FLAGS`) in
+  own-organisation checkouts. Inherited `GIT_DIR`, `GIT_WORK_TREE`, or `GIT_COMMON_DIR` environment
+  variables ask on `cherry-pick`, `merge`, and `apply` (while missing `cwd` on a relative
+  `git merge` still denies first in `rm_scope`). Foreign repositories outside worktrees,
+  default-branch, detached-HEAD, or unknown-`origin/HEAD` non-plain merges outside worktrees, all
+  `git am` invocations, and `git apply` with `--index`, `-3`/`--3way`, `--directory`,
+  `--unsafe-paths`, `--build-fake-ancestor`, or `--exec` (including abbreviations and arguments past
+  `--`) still ask. Antigravity's lift check lifts safe plain `git apply` options before `--` out of
+  its sandbox while keeping `git am` and `--index`/`-3`/`--3way`/`--directory`/unsafe `apply`
+  options before `--` inside (where `git_kept` denies them); option-shaped arguments after a literal
+  `--` (such as `git apply -- --index`, where Git reads `--index` as a patch filename) are lifted by
+  `sandbox_lift.py` and asked by `git_writes.py`, so Antigravity prompts rather than denies through
+  `git_kept`. Standalone `patch` remains unallowed.
+
+- **Remove `scripts/hostile.jl` and `scripts/hostile-test.jl` after the blind 20-PR trial declined
+  adoption.** The replay across 20 merged Julia pull requests caught 0 of 34 serious edge-input
+  findings (against the 40 % adoption threshold) while emitting 27–28 false-alarm `FAIL:` lines
+  (3–4 distinct root causes). Removes the script, its test file, its `.github/workflows/julia.yml`
+  matrix entry, and its `docs/src/components/scripts.md` section.
+
+- **Add lazy CLI subcommand dispatch, external `tests/` discovery in `harness test`, and
+  test-free `jsonio.py` modules.** `lib/harness/cli.py` dispatches known top-level subcommands
+  through a lazy table (`SUBCOMMANDS`) so invocations such as `harness get home` import only their
+  owning module instead of loading all 31 modules in `cli.MODULES` and all four frontend adapters,
+  while preserving `cli.modules()`, `--help`, `strict.py` mocks, and broken-adapter exit 2 on paths
+  that load adapters (`--help`, fallback registration, adapter subcommands, and `install`).
+  `lib/harness/frontends.py` moves single-adapter loading into `adapter(name)` so adapter
+  subcommands and `--part <adapter>` load only the requested adapter, and accepts external adapter
+  suites in `tests/adapters/<frontend>.py` while enforcing exactly one `selftest` location (inline
+  or external). `lib/harness/forge.py` defers its `install_cases` import to its test helper so
+  `harness.forge` cold-imports without a circular import. `lib/harness/testrun.py` discovers
+  external `selftest()` suites under `tests/harness/`, `tests/adapters/`, and
+  `tests/guard/test_*.py` (`guard:<name>`), loads `--part` targets lazily, rejects duplicate
+  external part names and inline/external or built-in `sweep` collisions, and maps `tests/` paths
+  and `hooks/guard/jsonio.py` in `OWNERS`. Inline `selftest()` code is removed from both
+  `lib/harness/jsonio.py` and `hooks/guard/jsonio.py` (which stay stdlib-only and byte-for-byte
+  identical) and moved to `tests/harness/jsonio.py` and `tests/guard/test_jsonio.py`, with `tests/`
+  checked under strict `ruff` and `basedpyright`.
+
+- **Upgrade the pinned `srt` sandbox runtime to `0.0.84` and add Dependabot tracking for the
+  harness.** `sandbox/srt/package.json` and `sandbox/srt/package-lock.json` pin
+  `@anthropic-ai/sandbox-runtime` `0.0.84` (keeping the `node-forge` `1.4.1` override and Node.js
+  `22.12` minimum), so `harness setup` installs `0.0.84` with its upstream HTTP proxy and SOCKS
+  MITM security fixes; `harness test setup` checks the `0.0.84` version and lockfile integrity, and
+  the setup and dependency docs reflect `0.0.84`. `.github/dependabot.yml` tracks weekly updates
+  for `npm` (`/sandbox/srt` and `/docs`), `uv` (`/`), `github-actions` (`/`), and `julia` (`/`
+  ignoring the pinned `Aqua` dependency).
+
+- **Fix definite guard hook bugs across lone surrogates, brace and parenthesis bounds, cross-case
+  bracket ranges, `rm_scope` precedence, redirection targets, subcommand slicing, multi-push
+  inspection, and here-strings.** `hooks/guard/frontends/claude.py` catches `UnicodeEncodeError`
+  on lone UTF-16 surrogates in Bash commands and raises `HarnessError`, `hooks/guard/shell.py`
+  rejects `0xD800..0xDFFF` in `code_point()`, and `hooks/guard/paths.py` catches
+  `UnicodeEncodeError` across its OS lookups. `hooks/guard/path_list.py` bounds brace width before
+  integer parsing in `starred()`, `group_globs()`, and `sequence()`, replaces recursion in
+  `segments()` with a size-bounded explicit stack that fails closed in `ruled()`, and expands
+  bracket character ranges in original code-point order before case-folding across ASCII and
+  Unicode in `overlaps()`, `glob_automaton()`, and `glob_steps()` (handling non-1-to-1 `U+0130`
+  and `U+03A3` folds and failing closed on negated brackets).
+  `hooks/guard/rm_scope.py` records `git rm` and `git merge` `ask` verdicts into `unknown` so a
+  later `rm -rf` `deny` wins. `hooks/guard/sandbox_semantics.py` skips redirection targets in
+  `parts()` and slices subcommand arguments by index via `git_subcommand_at()` in
+  `path_screened()` and `in_work_tree()`. `hooks/guard/git_writes.py` inspects every `push` write
+  in a part in `push_refusal()` (skipping `git` tokens inside an earlier `git` call's global
+  option header in `writes()` and inside an earlier push's option span in `push_refusal()`,
+  checking the full tail on the first push, caching default branches per repository, and parsing
+  positional arguments once per check to stay linear) and consumes `--config-env`'s argument in
+  `repository_of()`. `hooks/guard/shell.py` ignores `<<<` here-strings when computing the heredoc
+  scan boundary in `cut_heredocs()`.
+
+- **Fix eight core library, CLI bootstrap, and worktree hook defects.** `harness repos push` runs
+  `git push --porcelain` without a 60 s cutoff, resolves Git's configured push remote instead of
+  hardcoding `origin`, parses the destination ref(s) reported by `--porcelain`, and verifies every
+  matched destination ref against non-empty `HEAD` via `git ls-remote` (requiring exit status 0 and
+  no rejected or deleted status). Non-Claude `[setup]` profiles skip loading `[claude]`
+  models when `models.toml` omits `[claude]` (while still validating neutral frontmatter), and
+  `harness worktree` falls back to the checkout's `hooks/worktree.py` when a non-Claude frontend
+  is installed without `~/.claude/hooks/worktree.py`. `harness update` invokes
+  `repo / "bin" / "harness"` with `RESEARCH_HARNESS_INTERPRETER` cleared, and `bin/harness` checks
+  the `.harness-sync` stamp against `uv.lock` (preserving `dev` stamps and unstamped `dev`
+  environments when re-syncing outside a session). `network.registrable` matches multi-label
+  suffixes only at label boundaries, and `network.check_entry` rejects single-label hosts in
+  `allow`, `fetch`, and `infrastructure` and non-ASCII port digits. `protection._workflow_triggers`
+  reads both unquoted `on` (`True`) and quoted `"on"` keys. Antigravity's `worktree_rule` embeds
+  `install.python_interpreter()` when `RESEARCH_HARNESS_PYTHON` is set. `hooks/worktree.py` refuses
+  empty or whitespace-only `worktree_path` values before resolving paths and treats unreadable
+  `.git` files in `record_of` as `orphan` rather than aborting sweeps. `hooks/worktree_manifest.py`
+  computes `=X.Y` and `=X` compat bounds as single-version ranges (`bump(v, PATCH)`), verifies
+  manifest string UUIDs case-insensitively against `Project.toml` `[deps]`, and warns cleanly on
+  malformed TOML field types.
+
+- **Julia git hooks and scripts handle multi-byte UTF-8 text, non-ASCII filenames, experiment
+  repositories, custom test groups, rename diffs, and ISO-8601 timestamps reliably.** Error
+  truncation in `explicit-imports.jl` and `format-tree.jl` uses character-safe `first(..., N)`
+  so multi-byte UTF-8 characters do not raise `StringIndexError`, and `format-tree.jl` calls
+  `JuliaFormatter.format` once per file in report-only mode. Git listings and diffs in
+  `run-tests.jl`, `format-tree.jl`, `nfc.jl`, `mutants.jl`, and `pre-commit.jl` pass
+  `-c core.quotePath=false` to disable octal escaping of non-ASCII filenames. `run-tests.jl`
+  `state_code` emits `"began"` and skips only the package-load callback when `Project.toml` lacks
+  `uuid` or `name`, and `mutate.jl --warm` resolves a leading `full` unit as the full suite and
+  other units with custom groups from `test/ci-groups.toml` via `RunTests.group_names(pkg)`.
+  `pre-commit.jl` `added_lines` pins `diff.noprefix=false`, `diff.mnemonicPrefix=false`,
+  `--src-prefix=a/`, and `--dst-prefix=b/`, decodes C-quoted `+++ "b/..."` path headers, and
+  filters `@@` hunks by `diff --git` / `+++` headers before hunk bodies. `transcripts.jl`
+  `minutes` parses whole-second and fractional-second ISO-8601 timestamps (including lowercase `z`
+  and hour-only or hour-minute offsets) without fixed byte slicing, and `instructions.jl`
+  `runs_tsv` filters rows by the half-open `[from, to)` window using parsed UTC timestamps in
+  `inwindow`.
+
+- **Fix eight edge-case defects across shell shims, scripts, workflows, and the dotfiles absorb
+  helper.**
+  `sandbox/shims/ps` rejects `0` and all-zero digit strings via `refuse()` (exit 2) instead of
+  signalling the process group with `kill -0 0`. `adapters/claude/statusline-command.sh` reads its
+  seven `jq` fields one per line via `IFS= read -r` (sanitising embedded newlines) and pins
+  `LC_ALL=C` so empty rate limits never shift later fields and fractional percentages and token
+  counts format consistently under non-C locales. `launchagents/claude-autocommit` refuses `"C"`
+  copy porcelain records alongside `"R"` rename records so source paths are never misparsed as
+  separate status entries. `githooks/workflows/Downgrade.yml` and `githooks/workflows/CI.yml` keep
+  their `groups` jobs in parity by emitting `[{"group": ..., "args": ...}]` matrix rows so
+  `Downgrade.yml` passes explicit group names in `test_args` when `split = false` rather than empty
+  arguments. `scripts/audit/crosscheck.sh` guards the final `printf` on `${#failed[@]} -gt 0` so
+  macOS `/bin/bash` 3.2 under `set -u` exits 0 when no file failed. `scripts/parts-table.awk`
+  parses `## Parts` and `### File collisions` rows and separator lines both with and without a
+  trailing `|`. `scripts/session-tokens.py` exits 0 on empty project trees and zero
+  call/cost/carried totals (reporting `0.0%` share when `total_carried` is zero) and checks
+  `"subagents"` in path components relative to `~/.claude/projects` instead of substring matching.
+  `examples/dotfiles/dot_local/bin/executable_dotfiles-absorb.tmpl` fails
+  `unchanged_in_source` on failed `chezmoi`/`sha256` pipelines or an empty `written` hash so empty
+  outputs never compare equal as unchanged.
+
+- **Add `scripts/hostile.jl` and `scripts/hostile-test.jl` to run base and head side by side on
+  hostile numeric inputs.** The runner evaluates a case file in isolated base and head test
+  environments across `Float32`, `Float64`, `BigFloat`, `Int`, and `ForwardDiff.Dual` (when
+  `ForwardDiff` is loadable in the test environment) and across each case's scale range endpoints
+  and `1.0` when inside that range. It fails on non-finite results from finite inputs, wrong
+  numeric element types (exempting `Bool` and `AbstractArray{Bool}`), or errors on head where base
+  returned a value, and reports other base-head differences beyond `8 * eps(real(T))` as `INFO:`
+  for review.
+
+- **Require full `refs/heads/<branch>` destinations for explicit `git push --no-verify` refspecs.** Rejecting shorthand destinations prevents Git from resolving an explicit push target to a different remote ref than the guard inspects.
+
+- **Parse `git push` options sequentially across all push guards.** Shared option-width parsing prevents values of options like `-o` from hiding subsequent deletion refspecs or `--no-verify` flags.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+- **Antigravity's URL guard honors WebFetch host denials.** A new deny takes effect after reinstall even if the desktop keeps an earlier grant for that host.
+
+- **Validate registered worktree paths before allowing forced removal.** Forced `git worktree remove` now requires the operand to resolve unambiguously to a single registered linked worktree below `~/Research/.worktrees/`.
+
+- **Replace the GraphQL string regex with a linear-time scanner.** The `gh api` GraphQL write guard now handles escaped block-string delimiters without catastrophic backtracking and asks for approval on unterminated strings.
+
+- **Protect both requested and resolved paths in the edit-scope hook.** Symlinks into or across worktree boundaries can no longer bypass approval for hooks and workflows or share session grants across different worktrees.
+
+- **Check index flags before allowing forced worktree removal.** Forced `git worktree remove` now asks for approval when the worktree index holds `assume-unchanged` or `skip-worktree` entries that can hide changes to tracked files.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+- **Protect custom OpenCode installations from session writes.** The generated sandbox policies make the OpenCode configuration directory read-only. Run `harness install --apply` with the same `OPENCODE_CONFIG_DIR` used to launch `agentbox opencode`; choose a dedicated directory for OpenCode's configuration.
+
+- **Reject symlinks in Claude install sources.** The Claude adapter now opens instruction and bundle source paths component by component with `O_NOFOLLOW` and descriptor-pinned reads, so symlinked or concurrently renamed source directories cannot divert installed files.
+
+- **Quote model and effort values in OpenCode agent frontmatter.** `adapters/opencode/adapter.py`
+  now serializes `model`, `variant`, and `reasoningEffort` values with single-line double-quoted
+  YAML strings via `yaml.safe_dump`, preventing multiline or YAML-syntax values in model tables
+  from injecting extra frontmatter keys.
+
+- **Escape control characters in Claude permission reports.** The `settings surface` and `settings compare` commands display transcript text safely while preserving prompt counts.
+
+- **Bound nested `runtests.jl` scanning in `scripts/test-layout.jl`.** `layout` now tracks
+  canonical `realpath` runner paths to detect cyclic nested `runtests.jl` includes, scan shared or
+  symlinked runners only once, and enforce limits of 128 runner files and 4 MiB of total runner
+  source bytes. When a cycle or limit triggers, `layout` returns a `scan_error` that
+  `violations`, `order_violations`, and `githooks/verify-workflows.jl` report under `[D2]` without
+  printing grouped checks, and `scripts/test-census.jl` marks the repository as `(scan incomplete)`.
+
+- **Deny reads of provider key files across Linux sandbox profiles.** Emit `credentials.files` deny entries for `{file:}` provider keys in every generated Linux `srt` profile and reject expanded Linux key paths containing glob characters.
+
+- **Restrict absolute `gh api` endpoints in `scripts/gh-token.py`.** Require HTTPS on `github.com`, `api.github.com`, or `uploads.github.com` at port 443 with no URL credentials before reading tokens or starting `gh`.
+
+- **Pin `harness update` to the reviewed `refs/remotes/origin/main` commit.** Resolve the exact commit SHA once after fetching and use that SHA for diff review, confirmation, and `git merge --ff-only`.
+
+- **Disable Git hooks during `scripts/probe-agentbox.py` setup.** Pass `-c core.hooksPath=/dev/null` to setup `git` calls and configure `core.hooksPath` to `/dev/null` instead of a writable directory in the probe tree.
+
+- **Pin writable ancestors of protected paths in Linux `sandbox/jobbox`.** Bind writable parent directories of static write denies and discovered Git paths onto themselves so a confined job cannot relocate protected paths by renaming an ancestor.
+
+- **Reject path traversal characters in council seat names.** Require every council seat name in `models.toml` to be a single filename component without `/`, `\`, NUL, `.`, or `..`.
+
+- **Enforce Linux job-sandbox write denies on nested directory and file grants.** Keep writable grants that lie inside a `deny_write` path read-only instead of dropping the write deny, while still allowing explicit `allow_write_files` exceptions.
+
+- **Bound YAML alias expansion and depth in `harness wikilint`.** Refuse cyclic YAML aliases, excessive nesting depth, and documents that exceed the expanded-node work budget before exposing frontmatter data.
+
+- **Reject overlapping writable bind aliases in `sandbox/jobbox`.** Refuse Linux bind sources whose resolved paths overlap under different sandbox mappings when either bind is writable, while preserving aligned overlays and pins.
+
+- **Validate token counts and totals in `scripts/audit/crosscheck.sh`.** Reject non-integer or out-of-range jq token values and guard shell arithmetic totals against overflow.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+- **The GitHub CLI wrapper clears inherited Enterprise tokens when it runs without a token.** Commands that the wrapper treats as anonymous no longer authenticate with an inherited GitHub Enterprise Server token.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+- **Keep protected Git metadata in place under the macOS job sandbox.** Directory moves and removals under `~/Research` require an unconfined process.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+- **Bound workflow matrix expansion in `harness ci-protection`.** The command rejects matrices that exceed GitHub's 256 row limit or exhaust the work budget shared by a repository's extra workflows. It reports the workflow and job instead of exhausting local resources.
+
+- **Nine conflicting instruction passages now hold one rule.** `rules/julia-docs.md` leaves the
+  docs build of `julia-builder` to the pull request's Documentation workflow while other sessions
+  run it; `rules/julia-code.md` scopes abstract-field fixes to the structs that the change touches
+  and lists the others in the report; `skills/julia-surgical-fix/SKILL.md` scopes its limits and
+  `git switch` ban to fixing a finding so an agent with a part or branch follows its own
+  definition; `skills/julia-performance/SKILL.md` bars comparing two `@allocated` readings with
+  `==` while permitting a minimum of warm readings to be compared with 0;
+  `skills/julia-release/SKILL.md` marks `git reset --hard origin/master` as a user command;
+  `skills/build-part/SKILL.md` sets `model: large` and removes the sonnet dispatcher paragraph;
+  `agents/julia-pr-shepherd.md` and `adapters/claude/CLAUDE.md` align on `cacheTtl: 1h` while the
+  shepherd still waits for no CI run; `hooks/context-handoff.py` directs a dispatching session to
+  start a new session without asking and a single-task session to finish in place; and
+  `adapters/antigravity/UNDER-ANTIGRAVITY.md` adds a `git` section injected by
+  `adapters/antigravity/adapter.py` into every agent with the `shell` tool.
+- **Suite coverage for the unified rules and hand-off text.** `lib/harness/script_cases.py` adds
+  `one_rule(read)` and its controls, `hooks/probe.py` checks the full hand-off text of
+  `context-handoff.py`, and `adapters/antigravity/adapter.py` tests the `git` section and updates
+  its fixtures (`julia-builder`, `julia-critic` and `reader`).
+
+- **Detect shell function redefinitions of directory builtins.** The shell guard now tracks function definitions shadowing `cd`, `pushd`, `popd`, `exit`, and `builtin` so redefined builtins cannot establish false working directory guarantees.
+
+- **Confine worktree sweep and direct removal Git operations in `srt`.** `hooks/worktree.py` runs sweep and direct removal Git commands under a private no-network cleanup profile and stages worktrees for non-forced removal.
+
+- **Isolate Linux job sandbox devices.** `harness render` replaces `--dev-bind /dev /dev` with a private `/dev` (`--dev /dev`) and binds only detected CUDA and ROCm compute character devices for Kaimon.
+
+- **Pin worktree root and staging directories by file descriptor.** `hooks/worktree.py` opens the worktree root and staging directories with `O_NOFOLLOW` and checks directory inode identity across moves, repairs, and removals.
+
+- **Keep the worktree broker responsive to authenticated requests.** Limit how long incomplete requests can stay open, and check request tokens before handing work to the serial Git worker.
+
+- **Keep hook and workflow installation inside the selected checkout.** The installers refuse symbolic links in destination paths so that copying files, setting execute permissions and removing retired workflows cannot be redirected through them.
+
+- **Give each formatter run its own diagnostics directory.** The formatter keeps its log and retry files open so that existing paths cannot redirect writes. It prints the new log path under the configured output directory.
+
+- **Keep changelog rollups inside the fragment directory.** The CLI rejects a symlink in place of `changelog.d/` and reads and removes fragments through the directory it originally opened.
+
+- **Reject symlinks during changelog rollup.** The rollup reads regular fragments from the repository’s `changelog.d/` and refuses linked fragments or a linked fragment directory before their contents can enter the changelog.
+
+- **Reject redirected Git metadata in linked worktrees.** The sweep and removal hook keep worktrees whose admin path or backlinks use symlinks, so Git cannot read a different repository's configuration through those links.
+
+- **Changelog rollups safely update regular files.** The changelog command rejects symbolic links and other nonregular outputs, and replaces the changelog atomically before deleting fragments.
+
+- **Prompt when nested shell scripts exceed the inspection depth limit.** The shell guard now tracks when nested `sh -c`, `eval`, or `trap` scripts reach the depth cap and prompts for review in `rm_scope` rather than passing unread scripts.
+
+- **Verify heredoc boundaries before stripping them in the shell guard.** `cut_heredocs` now tracks quotes, comments, escapes, and here-strings, leaving uncertain heredocs unstripped and prompting in `rm_scope` when removal commands cannot be safely parsed.
+
+- **Extract `eval` and `trap` scripts across redirections.** The shell guard now skips redirections and their targets when reading `eval` and `trap` arguments, preserves outer redirections, keeps quoted numeric arguments, and does not treat redirection targets as builtins.
+
+- **Inspect split strings in clustered `env` options.** The shell guard now reads the command supplied by `-S` when that option follows another short flag in the same cluster.
+
+- **Restrict Antigravity's Git sandbox lift to approved subcommands and options.** `sandbox_lift` now allowlists all Git subcommands permitted by Claude Code's rules and safe options, while refusing executable-selecting options such as `--upload-pack`, `--extcmd`, `--exec`, `--textconv`, `--template`, and config-editing flags.
+
+- **Disable `core.fsmonitor` in `git check-ignore` probes.** The shell file-write guard passes `-c core.fsmonitor=false` to `git check-ignore` so repository config cannot spawn an fsmonitor helper during preflight checks.
+
+- **Compare the destination tree in `git push --no-verify` checks.** The maintenance-push guard now checks `git diff-tree` from the destination's remote-tracking ref to the pushed tip, so an `-s ours` or combined merge cannot hide source changes.
+
+- **Harden `git push --no-verify` target detection.** The maintenance-push guard now refuses abbreviated bulk options (`--tag`, `--follow-tag`), `--repo` overrides, `remote.*.mirror`, and `push.followTags`.
+
+- **Parse quoted startup `source` targets with the shell lexer.** `startup_dots` now lexes the full argument after `source` or `.` so quoted paths containing spaces are read rather than truncated.
+
+- **Widen directory state across loops that change directories in `rm_scope`.** Loops containing `cd`, `pushd`, or `popd` now widen the possible working directory and clear the saved directory stack at loop entry and exit.
+
+- **`dispatch-delta.jl` fails on public names that a branch leaves without a docstring.** Each side
+  records whether each public name of the package's module tree is undocumented by
+  `Docs.undocumented_names` and its defining module by `Base.binding_module`, so new undocumented
+  public names, new undocumented public submodules and public names that lose their docstring fail
+  as `FAIL: new undocumented public name: <module.>name`. Old undocumented names at the same public
+  path and re-exported names of other packages pass, and a binding public at two paths reports once
+  under its shorter path.
+- **`dispatch-delta.jl` reports uses of removed names in tests, docs, scripts, examples, benchmarks,
+  extensions and `README.md`.** Names defined by the package or its loaded extensions on the base
+  that no module of the package binds on the head (at least four characters by `length` and not
+  operators) are searched as whole words in `.jl` files and in Markdown code spans and fenced code
+  blocks, skipping `docs/build/`, `CHANGELOG.md`, `changelog.d/` and `KNOWN_ISSUES.md`, and
+  reported as `INFO: gone name still used: <name> at <file>:<line>`. `--api` prints neither new
+  line.
+
+- **Resolve symlinks in filesystem order and ask on uncertain globs in `rm_scope`.** Recursive `rm` operands now follow ancestor symlinks before processing `..`, preserve a final symlink unless trailed by `/` or `/.`, and ask on multi-segment or non-simple glob patterns.
+
+- **Bound glob matching time in the path guard.** Multi-wildcard globs now use linear-time run matching instead of backtracking regular expressions in `segment_glob` and `name_pattern`.
+
+- **Deny unparseable shell commands that may contain a `gh` or `glab` API call.** When shell parsing fails on a command mentioning `gh` or `glab`, the API write guard now fails closed instead of passing.
+
+- **Enforce `gh` and `glab` API write guards when flags precede `api`.** The API guard now follows Cobra subcommand parsing so leading flags such as `-X DELETE` or `--method` cannot bypass write or deletion checks.
+
+- **Guard relative GraphQL request files against `env` working directory changes.** The GitHub API guard now asks when an `env` option can change the directory from which `gh` reads a relative `-F query=@<file>` or `--input <file>` path.
+
+- **Antigravity protects the files it actually uses when the profile home differs from the process home.** The guard and native grants cover the actual Kaimon token and MCP configuration, and the guard protects the installed instructions and agent definitions at their real destinations.
+
+- **Skip a leading `--` when parsing `eval` scripts in the shell guard.** `eval_script` strips Bash's option terminator before joining the remaining words, so `eval -- 'rm -rf …'` is classified under the real command.
+
+- **Guard against Git aliases loaded through inline config includes.** The Git write guard now treats `-c` and `--config-env` `include.path` and `includeIf.*` options as potentially defining aliases, so included aliases cannot bypass default-branch push refusals.
+
+- **Reject in-checkout ast-grep configurations for native parser loading.** The pre-commit hook and static gate now resolve `sgconfig.yml` only from `RESEARCH_HARNESS_AST_GREP_CONFIG` or parent directories strictly above the repository root, refusing configurations and symlink targets inside the checkout.
+
+- **Apply shell guards to commands wrapped by `time`.** GNU and macOS timing options no longer hide the command from the recursive removal check. The check asks when it cannot read the timing options and the command mentions a removal.
+
+- **Fix GraphQL comment handling in the GitHub API guard.** Carriage returns end comments, so subsequent operations are still checked against the approval policy.
+
+- **Ask before combining GraphQL request files with shell output redirection.** The guard now asks when a shell redirection could change the request file before GitHub CLI reads it.
+
+- **Check every file in shell editors' scratch exception.** The guard refuses mixed scratch and non-scratch in-place edits and recognizes clustered editor flags in oh-my-pi and OpenCode.
+
+- **The archive guard refuses shell commands it cannot read when they may contain a Git archive call.** An open quote on a later line no longer lets the command skip the archive output check.
+
+- **Protect the oh-my-pi guard in custom installations.** The guard and outer sandbox deny writes to enforcement files in the selected agent directory. Reinstall using the same `PI_CODING_AGENT_DIR` used to launch oh-my-pi, then restart the session.
+
+- **OpenCode's generated configuration is private.** Install writes it with mode 0600 because native provider options can contain credentials, and repairs the mode on existing copies.
+
+- **Guard all reachable paths when `find` cannot safely narrow its selection.** Only a pure conjunction of static name or path predicates (with implicit printing or a trailing `-print`/`-print0`) narrows the check; negated, branched, action-bearing, or unfiltered `find` expressions and `-files0-from` now check every reachable path.
+
+- **Ask before recursive removal when an earlier command may change a zone path.** The removal guard now prompts when an earlier non-read-only command or command substitution in the same shell call could create or replace an ancestor before `rm -rf` runs.
+
+- **Honor the rightmost `--glob` or `--regex` flag when checking `fd` paths.** The shell path guard now evaluates `fd` matching-mode flags in order so a later `--regex` overrides an earlier `-g` or `--glob`.
+
+- **Enforce path restrictions on both symbolic link names and resolved targets.** The path guard now resolves concrete paths, shell operands, glob matches, and program search matches so a permitted link alias cannot bypass a deny rule.
+
+- **Guard unfiltered recursive `rg` and `grep` searches against denied paths.** Recursive searches without a positive inclusion filter now check every reachable path below their search roots instead of skipping the program-level path check.
+
+- **The shell path guard checks literal tilde directories in the working directory.** A quoted
+  or escaped tilde in an assignment stays literal when the variable is used in a glob, so the
+  guard checks the same directory as the shell.
+
+- **Track the working directory after `popd -n`.** The recursive removal guard now checks relative paths from the directory where the shell stays. If directory stack options make that directory uncertain, the guard asks before a relative recursive removal.
+
+- **Worktree creation leaves existing Julia manifests and symbolic links untouched.** The broker seeds compatible manifests inside its sandbox before moving the worktree into place.
+
+- **The shell path guard accounts for ANSI-C quoting when checking glob context.** It checks
+  relative globs in the directories selected by decoded shell commands and includes hidden names
+  when decoded shell options enable them.
+
+- **`gate.jl` runs the static checks of a branch, so they fail before the pull request opens.** The new
+  step `static` runs the stages `changelog` and `tense` of `check.jl`, which blocked only in CI, and
+  the ast-grep rules, which ran only at a commit. A hit of severity `error` on a line that the
+  branch adds fails the step. Where ast-grep gives no verdict, the step gives none, and a missing
+  `ast-grep` is no pass.
+- **`gate.jl` runs the doctests.** Its header said that the step `tests` ran them, and no step did. The
+  new step `doctests` runs the group where the branch changes `src/`, `ext/`, `docs/` or `README.md`.
+- **`gate.jl` runs its cheap steps first, and `--quick` runs only those**: `static`, `format`,
+  `dispatch` and `doctests`. `--quick` takes no `--named` list.
+- **`build-part` runs the quick gate before the critics of each round of a Julia part.** A failed step
+  goes back to the builder that reported last, no critic starts, and the round does not count.
+- **The step `format` of `gate.jl` reads the file list of CI**: the `.jl` files of `<base>...HEAD`, with
+  a renamed file under its new path. A file that a branch renamed and edited was not checked.
+- **The step `format` of `gate.jl` fails for a `.jl` file that does not parse**, as the stage of CI
+  does, and names the file and the error. Such a file passed the step.
+
+- **In a test round, a defect that the branch causes waits for the next PASS.** The rule holds for a
+  reproduced defect in code that a critic lists without blocking on it, also outside every clause.
+  At that PASS the defect takes the route that `build-part` gives to such a defect of a passing
+  critic, so it does not become a follow-up issue only because the round writes tests.
+- **`part-critic` gives each blocking defect a cause**, from the list of `julia-critic` and
+  `python-critic`. The dispatcher of `build-part` reads it to choose the next step.
+- **`build-part` lists the open issues for a spec bundle with a command that the guard accepts.** The
+  command redirected the output of `gh`, which then ran in the sandbox without its token. `harness
+  test` fails on each line with a `gh` or `glab` command in the `bash` blocks of `agents/`,
+  `skills/` and `instructions/` that the guard refuses for this reason.
+- **`harness test` ties the two routes for wrong code in a test round to their conditions**, and
+  reports the loss of the case of a second FAIL in a row that only lacks evidence, and of the stop
+  after the round that follows a test round.
+- **The example plan of the documentation states the range of its numerical clause.**
+- **The edge catalogue gains two entries on rule text**: one rule that several passages state, and a
+  phrase check that leaves out the condition or the verb.
+
+- **A critic round that fails only for lack of evidence gets a test round, not the arbitrator.** When
+  every blocking defect has the cause `evidence`, `build-part` spawns a builder that writes tests and
+  changes no code outside the tests. Such a FAIL does not count towards the second FAIL, `blocked` or
+  the end of the second loop of a `fresh build`. A second one in a row goes to the arbitrator, and so
+  does a test that shows wrong code after a verify round. A named mutant that survives in the gate
+  or in a row of a critic's *Left for the dispatcher* counts as `evidence`.
+- **`build-part` fixes a reproduced defect that a passing critic lists before the finish.** The
+  defect gets a fix round and a verify round when it gives a wrong result inside the range of a
+  clause and the branch causes it. The rule holds at every PASS. A FAIL on such a fix stops the loop
+  after a ruling, and counts towards the second FAIL otherwise; a FAIL that only lacks evidence gets
+  its test round first. A defect in code that the critic did not reproduce, that the branch does not
+  cause, or that lies at a magnitude outside the range that a clause states becomes a follow-up
+  issue. Every other reproduced defect in code or in a test that the branch causes still goes to the
+  arbitrator, through the question of the finish builder.
+- **The `arbitrator` narrows a numerical range itself.** It does so where the failing case overflows,
+  underflows or is subnormal, neither the part nor its plan names an application that reaches a
+  magnitude that the new range leaves out, and the behaviour on `NaN` and `Inf` stays. The decision
+  names the old and the new range, and the pull request lists it. Every other narrower clause still
+  waits for the user.
+- **A numerical clause states the range of magnitudes at which it holds.** `plan-parts` asks for it,
+  and the edge catalogue, the *Hostile inputs* of `evidence.md` and the probes of the `advisor` and
+  the `arbitrator` stay inside it. Where a clause states no range, a critic probes at ordinary
+  magnitudes and at `1e±8`.
+
+- **A part of `build-part` waits for the user when the CI run of its pull request does not start.** A
+  job that runs only on a pull request is skipped in a manual run, so the round had no way to end.
+  When no run has started 10 minutes after the push, the state cell names the missing jobs, and the
+  skill goes on with the next part. A part of `build-reviewed` has no pull request before its finish,
+  so such a job waits for the finish there. When a CI job fails on that pull request, the skill starts
+  one fix round; a job that fails after it goes to the user.
+- **The arbitrator gets the head and the output of a gate or a CI job that fails after a PASS.** Its
+  inputs named only the heads of the critic rounds and the failures of the suite.
+- **`build-reviewed` runs the pull-request command that a finish builder of Antigravity or oh-my-pi
+  returns**, by step 7 of `build-part`, and writes the result of the command into the state cell.
+- **`harness test` reports the loss of more clauses of the round rules of `build-part`**, such as the
+  end of the wait at CodeRabbit's limit and the reviewed head of a comment. Each of them could go
+  with no failing test.
+
+- **The part `githooks` of `harness test` takes less than half the time where `julia` is on the
+  PATH.** In CI it ran close to its limit of 300 s, and a slow runner stopped it with no wrong case.
+  Its doctest runs load the standard libraries from Julia's own caches, and its runs of
+  `verify-workflows.jl` compile without optimisation. The cases and the limit are the same.
+
+- **The edge catalogue of `build-part` names two edges of values that a line search reuses.** A
+  quantity held in a converted form and converted back can carry far more round-off than a fresh
+  evaluation, so a plan measures both on ill-conditioned inputs. A record of evaluated points that
+  is keyed by the step length misses a point that comes again along a rescaled direction, so a plan
+  decides whether "no repeated evaluation" means per step length or per point.
+
+- **`build-part` reads CI and CodeRabbit in every critic round.** The skill opens a draft pull
+  request before the critics of round 1, and a failed CI job or a CodeRabbit comment that names a
+  defect goes to the fix builder beside the critics' defects, not to a loop that reopens after the
+  PASS. This holds for each part that ends in a pull request, not only for a part with a spec-delta
+  spec. A job that also fails on `main` is left out only when both runs show the same failing test or
+  error, and a job that a manual run skips does not count as passed. A comment of a review of an
+  earlier head counts only when it still holds. The wait for CodeRabbit ends 30 minutes after the
+  last CI job, when a timer of the frontend's scheduler wakes the skill; in a frontend with no
+  scheduler it ends with the critics, the suite and CI. It ends earlier at CodeRabbit's hourly limit,
+  which the skill reads in the issue comments of the pull request, and the skill then asks for the
+  review once more.
+- **`build-part` merges `origin/main` into the branch before each critic round**, where the branch
+  lacks a commit of it. A merge with a conflict goes to a builder, and the critic of the next verify
+  round gets its remerge diff. After a PASS, the suite, the gate and CI decide on the merged head.
+- **The builders finish a draft pull request.** `julia-builder`, `python-builder` and `part-builder`
+  replace the body of the branch's pull request and leave `gh pr ready` to their caller; where the
+  branch has none, they open one, with a `--title`. Under Antigravity and oh-my-pi they return the
+  `gh pr edit` or the `gh pr create` command, which `build-part` runs. `build-part` marks the pull
+  request ready when every CI job of the finished head passes.
+- **`julia-pr-shepherd` asks CodeRabbit for one review after its last push.**
+
+- **The `gh api` check reads a word of one-letter flags as `gh` does.** `gh api -iX DELETE …` is
+  refused, and `gh api -iX PUT …/merge`, `-iXPUT` and `-iq <filter> -X POST …` ask, as the same call
+  with separate flags does. Before, the check skipped such a word, so a delete or a merge ran with no
+  question. The same holds for `glab api -iX DELETE`. A word with a one-letter flag that the check
+  does not know asks. An endpoint that holds a newline no longer counts as a review, a comment or
+  another write that passes, so it asks too.
+
+- **The edge catalogue of `build-part` holds two more classes.** An option stored as a `Bool` field
+  of a struct that a device kernel takes can stop the default kernel from compiling, so a plan
+  decides on a type parameter. A line search with a bracket a few ulps wide can evaluate one step
+  twice.
+
+- **The update of a pull request's branch in an own organisation runs without a dialog.** The
+  `gh api` check passes a PUT of `pulls/<n>/update-branch` and a POST of
+  `actions/runs/<id>/force-cancel` in a repository of an own organisation, as the `allow` rules pass
+  `gh pr update-branch` and `gh run cancel`, and a POST of `markdown`, which stores nothing. The
+  settings template allows `gh pr ready` and `gh pr reopen` when a `-R` or `--repo` after the number
+  names an own organisation, and asks when the call names a second repository after the number, or a
+  URL. A merge, a PATCH that closes, reopens or retargets a pull request, the dismissal of a
+  review, and an update or a force-cancel in a repository outside the own organisations still ask.
+
+- **Add `top=` to `jsonio.load`, harden `spec-bundle.py`, and cover `changelog.d/` in `julia-pr-shepherd`.** `harness.jsonio.load` (and the guard's copy) accepts an optional keyword-only `top` type matching `jsonio.loads`, letting `scripts/spec-bundle.py` read `--issues-json` through `jsonio.load(path, top=list)` instead of duplicating regular-file and UTF-8 checks; `scripts/spec-bundle.py` shares CommonMark fence tracking in `headings()`, matches cited intermediate directories against globbed `**Files**` entries in `path_overlaps()`, and resolves `--out` paths with `Path.resolve()` and `write_text()`; and `agents/julia-pr-shepherd.md` covers `changelog.d/` fragments alongside `CHANGELOG.md` in Stage 3 and its prohibitions.
+
+- **`mutate.jl` reports UNKNOWN, not CAUGHT, where no test saw the mutant.** A test environment
+  that did not load, or a mutant that stopped the package from loading, made `run-tests.jl` exit 1,
+  which read as a kill. The test process now records whether the tests began and whether the package
+  loads (`RUN_TESTS_STATE`), and the cold runs decide from that record, as the warm mode already
+  does for a file that does not load. `pins.jl` reads the same record, so a base that does not load
+  is UNKNOWN and no longer FAILS. A smoke mutant that stops the package from loading does not stop
+  the list: every warm kill then runs again cold, because a warm worker does not load the package
+  again. A result file that an earlier version wrote keeps its CAUGHT for a mutant that stops the
+  package from loading: delete the file, which the `result:` line names, and run the list again.
+- **A mutant copy leaves out a manifest in `test/` that git does not track.** `TestEnv` merges
+  `test/Manifest.toml` into the test environment and can stop with `can not merge projects`. The
+  tree hash leaves the file out too, so a plain run does not keep a verdict that was found beside
+  such a manifest; `--only` keeps it, so delete the result file or run the list without `--only`.
+- **The edge catalogue of `build-part` names two edges of numerical tests:** distinct values from
+  `hash` on each supported Julia, and reference tables whose rounding-sensitive cells are found by
+  moved starts only.
+
+- **Strip ASCII C0 and DEL control characters from `scripts/screen-pdf.py` TSV fields and span filtering.** Broken PDF font encodings can emit NUL (`\x00`) and C0 control bytes that cause `grep` and text readers to treat the TSV report as binary; `_sanitise_tsv_field` replaces `[\x00-\x1f\x7f]` with spaces before collapsing whitespace, and `is_hidden_span` and `chunk_texts` drop control-only spans.
+
+- **Update agents, skills, rules, and `spec-bundle.py` for `changelog.d/`, GitHub issues, and dedicated follow-up PRs.** `changelog-scribe` writes `changelog.d/` fragments (with Keep-a-Changelog section suffixes in package and sectioned repositories) when `changelog.d/` exists and gains the `write` tool alongside `**/changelog.d/*.md` in OpenCode's edit override; `julia-release` folds fragments via `harness changelog --root <package-dir> --apply` in step 1; `rules/changelog.md` and `rules/known-issues.md` split GitHub code repositories (fragments plus `## Follow-up issues` filed as deduplicated GitHub issues and resolved in dedicated follow-up PRs) from prose repositories (local `KNOWN_ISSUES.md`); builders, critics, `julia-pr-reviewer`, `julia-branch-verifier`, `python-branch-verifier`, `ci-triage`, `arbitrator`, `build-part`, and `instructions/core.md` match that workflow; and `scripts/spec-bundle.py` accepts `--issues-json <file>` to inject only open GitHub issues whose cited paths overlap `**Files**` or whose `#<number>` appears in the spec.
+
+- **Prefer `pymupdf` over deprecated `fitz` and send `think: false` in `scripts/screen-pdf.py`.** Stage 1 imports `pymupdf` first (falling back to `fitz`), avoiding the PyMuPDF 2.3 deprecation warning, and Stage 3 sets `"think": false` on `/api/chat` so thinking guardian models (`granite4.1-guardian:8b`) score custom criteria directly without overriding them in a reasoning trace.
+
+- **Add `scripts/screen-pdf.py` to screen PDFs for text addressed to an AI agent or reviewer.**
+  The script runs three stages (PyMuPDF white/near-white and sub-2 pt hidden-text detection, a
+  deterministic keyword prefilter, and a local Ollama guardian classifier using `logprobs`), prints
+  one TSV row per flagged passage capped at 300 characters without modifying inputs or blocking,
+  refuses non-localhost Ollama URLs, and includes a cold-process `--measure` mode that reports
+  false alarms, seeded hits, time per chunk, and a one-line verdict against the false-alarm
+  (`< 1%`) and seeded-hit (`> 90%`) bounds.
+
+- **Omit `merge_queue` on personal user-owned repositories in `harness ci-protection`.** `resolve()` now queries `owner { __typename }` and only adds GitHub's `merge_queue` rule to organisation-owned repositories, preventing `Invalid rule 'merge_queue'` validation errors on user-owned repositories.
+
+- **Remove `KNOWN_ISSUES.md` and gate the checkout anchor check in `lib/harness/docs.py`.**
+  Open defects move from the root `KNOWN_ISSUES.md` file to GitHub issues so parallel pull
+  requests do not collide on a single file. `lib/harness/docs.py` keeps `citation_problems` and
+  all of its fixture unit cases intact while gating the checkout read on `KNOWN_ISSUES.is_file()`
+  via `checkout_known_issues_cases`, with unit tests covering both the absent and present paths.
+
+- **The guard answers `allow` on a pass for Antigravity's `webview_browser`.** The built-in
+  browser tool has no tool-level "Always Allow" grant in the app, where Browser Actuation Rules
+  (`execute_url`, `download_url`) govern its domains and downloads, so the guard's `ask` prompted
+  on every browser step. `webview_browser` joins `WEB_TOOLS`, so the web, token and path checks
+  still read its arguments and refuse a call that carries an identity, a token or a denied path.
+
+- **The Julia pre-commit hook strips `GIT_GLOB_PATHSPECS`, `GIT_LITERAL_PATHSPECS` and
+  `GIT_NOGLOB_PATHSPECS` when listing staged files (K154).** Both `githooks/pre-commit` and
+  `staged()` in `githooks/pre-commit.jl` clear these pathspec variables around their `git diff
+  --cached` calls so staged `.jl` files below the repository root are no longer skipped when any
+  of the three variables is set in the environment.
+- **`scripts/test-layout.jl` fixes group-name validation, prefix-pair line tracking, type
+  inference and stale wording (K168, K171, K182, K183).** `CI_GROUP_NAME` now anchors the end of
+  a group name with `\z` instead of `$` so names ending in a newline are rejected (K182);
+  `tests_lines` selects the label child for prefix `(=>)(label, path)` pairs so D10 checks the
+  label's line (K183); `ci_groups`, `ci_workflows` and `ci_once` assert `::Vector{String}` on TOML
+  list conversions so their return types and `ci_options`'s infer concretely (K171); and three
+  comments and docstrings now refer to "an empty selection" instead of "an empty `ARGS`" (K168).
+
 ## 2026-12
 
 - **Core Python, OpenCode adapter, and agentbox probe fixes (K73, K80, K97, K142, K146, K152, K170, K189).**

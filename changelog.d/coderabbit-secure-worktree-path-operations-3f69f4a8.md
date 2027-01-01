@@ -1,1 +1,0 @@
-- **Pin worktree root and staging directories by file descriptor.** `hooks/worktree.py` opens the worktree root and staging directories with `O_NOFOLLOW` and checks directory inode identity across moves, repairs, and removals.

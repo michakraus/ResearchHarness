@@ -1,1 +1,0 @@
-- **Guard unfiltered recursive `rg` and `grep` searches against denied paths.** Recursive searches without a positive inclusion filter now check every reachable path below their search roots instead of skipping the program-level path check.

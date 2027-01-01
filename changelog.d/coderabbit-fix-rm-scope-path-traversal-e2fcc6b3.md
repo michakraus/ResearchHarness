@@ -1,1 +1,0 @@
-- **Resolve symlinks in filesystem order and ask on uncertain globs in `rm_scope`.** Recursive `rm` operands now follow ancestor symlinks before processing `..`, preserve a final symlink unless trailed by `/` or `/.`, and ask on multi-segment or non-simple glob patterns.

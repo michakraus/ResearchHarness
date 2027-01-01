@@ -1,1 +1,0 @@
-- **Deny reads of provider key files across Linux sandbox profiles.** Emit `credentials.files` deny entries for `{file:}` provider keys in every generated Linux `srt` profile and reject expanded Linux key paths containing glob characters.

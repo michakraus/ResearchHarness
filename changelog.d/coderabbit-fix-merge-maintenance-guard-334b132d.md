@@ -1,1 +1,0 @@
-- **Compare the destination tree in `git push --no-verify` checks.** The maintenance-push guard now checks `git diff-tree` from the destination's remote-tracking ref to the pushed tip, so an `-s ours` or combined merge cannot hide source changes.

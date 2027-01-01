@@ -1,1 +1,0 @@
-- **Widen directory state across loops that change directories in `rm_scope`.** Loops containing `cd`, `pushd`, or `popd` now widen the possible working directory and clear the saved directory stack at loop entry and exit.

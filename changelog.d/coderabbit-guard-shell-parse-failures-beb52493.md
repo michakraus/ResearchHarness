@@ -1,1 +1,0 @@
-- **Deny unparseable shell commands that may contain a `gh` or `glab` API call.** When shell parsing fails on a command mentioning `gh` or `glab`, the API write guard now fails closed instead of passing.

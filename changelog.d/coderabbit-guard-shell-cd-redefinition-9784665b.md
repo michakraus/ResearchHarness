@@ -1,1 +1,0 @@
-- **Detect shell function redefinitions of directory builtins.** The shell guard now tracks function definitions shadowing `cd`, `pushd`, `popd`, `exit`, and `builtin` so redefined builtins cannot establish false working directory guarantees.

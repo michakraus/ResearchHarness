@@ -1,1 +1,0 @@
-- **Ask before recursive removal when an earlier command may change a zone path.** The removal guard now prompts when an earlier non-read-only command or command substitution in the same shell call could create or replace an ancestor before `rm -rf` runs.

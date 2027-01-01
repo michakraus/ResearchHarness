@@ -1,1 +1,0 @@
-- **Enforce `gh` and `glab` API write guards when flags precede `api`.** The API guard now follows Cobra subcommand parsing so leading flags such as `-X DELETE` or `--method` cannot bypass write or deletion checks.

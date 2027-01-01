@@ -1,1 +1,0 @@
-- **Restrict Antigravity's Git sandbox lift to approved subcommands and options.** `sandbox_lift` now allowlists all Git subcommands permitted by Claude Code's rules and safe options, while refusing executable-selecting options such as `--upload-pack`, `--extcmd`, `--exec`, `--textconv`, `--template`, and config-editing flags.

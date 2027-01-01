@@ -1,1 +1,0 @@
-- **Require full `refs/heads/<branch>` destinations for explicit `git push --no-verify` refspecs.** Rejecting shorthand destinations prevents Git from resolving an explicit push target to a different remote ref than the guard inspects.

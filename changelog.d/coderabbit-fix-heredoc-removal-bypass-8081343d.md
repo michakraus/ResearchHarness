@@ -1,1 +1,0 @@
-- **Verify heredoc boundaries before stripping them in the shell guard.** `cut_heredocs` now tracks quotes, comments, escapes, and here-strings, leaving uncertain heredocs unstripped and prompting in `rm_scope` when removal commands cannot be safely parsed.

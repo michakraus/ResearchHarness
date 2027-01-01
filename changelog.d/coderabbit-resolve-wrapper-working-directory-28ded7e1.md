@@ -1,1 +1,0 @@
-- **Guard relative GraphQL request files against `env` working directory changes.** The GitHub API guard now asks when an `env` option can change the directory from which `gh` reads a relative `-F query=@<file>` or `--input <file>` path.

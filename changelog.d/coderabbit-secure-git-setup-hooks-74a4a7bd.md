@@ -1,1 +1,0 @@
-- **Disable Git hooks during `scripts/probe-agentbox.py` setup.** Pass `-c core.hooksPath=/dev/null` to setup `git` calls and configure `core.hooksPath` to `/dev/null` instead of a writable directory in the probe tree.

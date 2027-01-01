@@ -1,1 +1,0 @@
-- **Validate registered worktree paths before allowing forced removal.** Forced `git worktree remove` now requires the operand to resolve unambiguously to a single registered linked worktree below `~/Research/.worktrees/`.

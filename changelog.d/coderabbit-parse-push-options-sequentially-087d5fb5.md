@@ -1,1 +1,0 @@
-- **Parse `git push` options sequentially across all push guards.** Shared option-width parsing prevents values of options like `-o` from hiding subsequent deletion refspecs or `--no-verify` flags.

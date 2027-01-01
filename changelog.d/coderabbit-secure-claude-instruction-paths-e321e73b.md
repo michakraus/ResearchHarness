@@ -1,1 +1,0 @@
-- **Reject symlinks in Claude install sources.** The Claude adapter now opens instruction and bundle source paths component by component with `O_NOFOLLOW` and descriptor-pinned reads, so symlinked or concurrently renamed source directories cannot divert installed files.

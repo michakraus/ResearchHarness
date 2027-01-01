@@ -1,1 +1,0 @@
-- **Pin `harness update` to the reviewed `refs/remotes/origin/main` commit.** Resolve the exact commit SHA once after fetching and use that SHA for diff review, confirmation, and `git merge --ff-only`.
