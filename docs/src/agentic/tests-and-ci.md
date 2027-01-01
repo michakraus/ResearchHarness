@@ -115,7 +115,8 @@ without groups; `once` runs its groups on Julia `1` on Ubuntu alone on a pull re
 group and a push to a branch; see
 [test groups](../components/githooks.md#test-groups). [`harness ci-protection`](../harness-command.md#ci-protection) sets a ruleset on
 the default branch with the names of the `test` and `doctest` checks as required checks, and those
-of each workflow that `test/ci-groups.toml` names, such as `Metal.yml`. It refuses to run while
+of each workflow that `test/ci-groups.toml` names, such as `Metal.yml`, without the jobs that are
+warnings (`continue-on-error: true`). It refuses to run while
 `verify-workflows.jl` fails. A red required check stops the merge; the
 [`ci-triage`](../components/agents.md#ci-triage) agent separates a real failure from a known one.
 

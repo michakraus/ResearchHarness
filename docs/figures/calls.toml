@@ -86,7 +86,7 @@ label = "full suite"
 [[call]]
 caller = "build-part"
 callee = "advisor"
-at = "skills/build-part/SKILL.md:657"
+at = "skills/build-part/SKILL.md:659"
 label = "a question"
 
 [[call]]

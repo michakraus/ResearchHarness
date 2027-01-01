@@ -49,8 +49,9 @@ finding.
 every repository, installed from `~/Research/Harness/githooks/workflows/`. There are **three
 required status checks**, `Julia min` and `Julia 1` on Ubuntu and the doctests, and their names
 hold through a change of the matrix or of the Julia version. A repository with
-`test/ci-groups.toml` has one per test group, and the jobs of a workflow that the file names, such
-as `Metal.yml`. The macOS and Windows jobs of `CI.yml` are optional: a red one is a finding that
+`test/ci-groups.toml` has each `Julia` check once per test group, a group of `once` on `Julia 1`
+alone; with `split = false` the three names stay. It also requires the jobs of a workflow that the
+file names, such as `Metal.yml`, except a job with `continue-on-error: true`. The macOS and Windows jobs of `CI.yml` are optional: a red one is a finding that
 blocks no merge.
 
 Two consequences you must use:

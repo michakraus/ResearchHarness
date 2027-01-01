@@ -597,9 +597,11 @@ after the builder reports `PR open`, background
 `gh pr checks <NN> -R <owner>/<repo> --required --watch --interval 60`, the one waiter of the pull
 request. It watches only the required checks that have reported, and returns while others are missing.
 When it returns, read the jobs, and set the timer of *The wake-up* where a job that counts is missing
-or still runs. Where the default branch requires no check, leave out `--required`; where a macOS or
-Windows job runs there too, set that timer in place of the waiter. A
-pull request that CodeRabbit has never reviewed has nothing to answer. Read the comments with GET
+or still runs. In a frontend with no scheduler, background
+`gh run watch <id> -R <owner>/<repo> --exit-status --interval 60` for each run that holds such a job
+instead, and read the jobs again when it ends. Where the default branch requires no check, leave out
+`--required`; where a macOS or Windows job runs there too and the frontend has a scheduler, set that
+timer in place of the waiter. A pull request that CodeRabbit has never reviewed has nothing to answer. Read the comments with GET
 calls, each as a Bash call of its own:
 
 ```bash
