@@ -222,9 +222,12 @@ LISTED = frozenset({":::", ":::+"})
 INPUTS = LISTED | {"::::", "::::+"}
 # A replacement string of `parallel`, as `{}`, `{.}`, `{/}`, `{1}` or `{#}`, with the number of its
 # source if it has one; the `{owner}` of `gh` is none.
-PLACE = re.compile(r"\{(-?[0-9]{1,9})?(?:/\.|//|/|\.|#|%)?\}")
+PLACE = re.compile(r"\{(-?[0-9]+)?(?:/\.|//|/|\.|#|%)?\}")
 # About the most characters that `jobs` writes for one `parallel` command, a fifth of a second of work.
 MOST_WRITTEN = 250_000
+# A word of a `parallel` command that names a tool of TOOLS, read without quotes and backslashes.
+NAMES_TOOL = re.compile(r"\b(?:gh|glab)\b", re.IGNORECASE)
+QUOTING = re.compile(r"[\"'\\]")
 # The character that stands for a backtick while `commands` reads a call whole (`quoted_commands`).
 TICK = "\ue000"
 # Cobra finds the subcommand using the root's flags, before it parses the API flags.
@@ -263,6 +266,11 @@ EXPANSION_MESSAGE = (
 UNREAD_MESSAGE = (
     "{tool} api {flags} holds a one-letter flag that the check does not know, so the check cannot read "
     "the method and the endpoint of the call: give each flag as a word of its own."
+)
+
+LONG_MESSAGE = (
+    "This `parallel` command names gh or glab and runs more commands than the check reads, so one of them "
+    "can be a write that the check does not see: give it fewer inputs, or a shorter command."
 )
 
 
@@ -621,10 +629,11 @@ def expands(arguments: list[str], pattern: re.Pattern[str]) -> bool:
     )
 
 
-def run_by(words: list[str]) -> list[list[str]]:
+def run_by(words: list[str]) -> tuple[list[list[str]], bool]:
     """The commands that the simple command `words` runs, from the command word of each on, when it is
     a `find` or a `parallel` (`jobs`): the words after each option of FIND_RUNS up to its `;`, or, for
-    `-exec` and `-execdir`, up to a `+` right after `{}`; any other `+` is an argument."""
+    `-exec` and `-execdir`, up to a `+` right after `{}`; any other `+` is an argument. And whether
+    `jobs` leaves some of them out."""
     lead = program(words[0])
     if lead == "find":
         found: list[list[str]] = []
@@ -647,19 +656,20 @@ def run_by(words: list[str]) -> list[list[str]]:
             if start is not None:
                 found.append(inner[start:])
             at = end
-        return found
-    return jobs(words) if lead == "parallel" else []
+        return found, False
+    return jobs(words) if lead == "parallel" else ([], False)
 
 
-def jobs(words: list[str]) -> list[list[str]]:
+def jobs(words: list[str]) -> tuple[list[list[str]], bool]:
     """The commands that the `parallel` command `words` runs, each as its words are and as the shell
     that `parallel` starts reads them, since its command can be one quoted word. The words before the
     first of INPUTS are the options and the template, and each word of INPUTS starts a source. The
     template runs once for each combination of one input per source, which take the places of its
     replacement strings (`filled`), or follow it when it has none. With several sources, the template
     as it stands, or with all inputs after it when it has no replacement string, is one more command:
-    an input can hide a flag of the template, and the combinations after about MOST_WRITTEN characters
-    are not read. The inputs of a file (`::::`) are not read either."""
+    an input can hide a flag of the template. The inputs of a file (`::::`) are not read. The
+    combinations after about MOST_WRITTEN characters are not read either; the second value says whether
+    there are any, in a command that names a tool (NAMES_TOOL)."""
     split_at = next((at for at, word in enumerate(words) if word in INPUTS), len(words))
     template = words[template_at(words[:split_at]) : split_at]
     sources: list[dict[str, None]] = []
@@ -669,6 +679,7 @@ def jobs(words: list[str]) -> list[list[str]]:
         else:
             sources[-1][word] = None
     lines = [(template, " ".join(template))]
+    unread = False
     if sources and LISTED.issuperset(word for word in words if word in INPUTS):
         placed = any(PLACE.search(word) for word in template)
         if len(sources) == 1:
@@ -678,41 +689,47 @@ def jobs(words: list[str]) -> list[list[str]]:
             more = map(shlex.quote, given) if template else given
             lines = [([*template, *given], " ".join([*template, *more]))]
         # `parallel` quotes no input when a replacement string is in the command word, or is all of it.
+        # The line with quotes is read as well: the input can be the path of a tool, with a space.
         quoted = bool(template) and PLACE.search(re.split(r"[ \t\n=]", template[0], maxsplit=1)[0]) is None
         if not placed:
             template = [*template, "{}"]
         written = 0
         # A source with no input counts as one empty input, so that the other sources are still read.
         for values in itertools.product(*(source or {"": None} for source in sources)):
+            if written > MOST_WRITTEN:
+                unread = NAMES_TOOL.search(QUOTING.sub("", " ".join(words))) is not None
+                break
             plain_words = [
                 part
                 for word in template
                 for part in (values if word == "{}" else [filled(word, values, quoted=False)])
             ]
-            lines.append((plain_words, " ".join(filled(word, values, quoted=quoted) for word in template)))
+            lines.append((plain_words, " ".join(filled(word, values, quoted=True) for word in template)))
             written += len(lines[-1][1])
-            if written > MOST_WRITTEN:
-                break
+            if not quoted:
+                lines.append(([], " ".join(filled(word, values, quoted=False) for word in template)))
+                written += len(lines[-1][1])
     found: list[list[str]] = []
     for plain_words, line in lines:
         if (at := command_word(plain_words)) is not None:
             found.append(plain_words[at:])
         read = readings(line, nested=True) or []
         found.extend(command for tokens in read for command in quoted_commands(tokens))
-    return found
+    return found, unread
 
 
 def template_at(words: list[str]) -> int:
     """The index in the `parallel` command `words` of the first word after its options. In a cluster
-    such as `-kj`, the first letter that takes a value takes the rest of the word, or the next word."""
+    such as `-kj`, the first letter that takes a value takes the rest of the word, or the next word; the
+    value of `-e` and `-i` is optional, so it is only ever the rest of the word."""
     at = 1
     while at < len(words) and words[at].startswith("-"):
         word = words[at]
         if word.startswith("--"):
             valued = word in PARALLEL
         else:
-            letter = next((index for index in range(1, len(word)) if f"-{word[index]}" in PARALLEL), 0)
-            valued = letter == len(word) - 1 > 0
+            takes = (at for at, char in enumerate(word) if at and (char in "ei" or f"-{char}" in PARALLEL))
+            valued = next(takes, 0) == len(word) - 1 > 0 and word[-1] not in "ei"
         at += 2 if valued else 1
     return min(at, len(words))
 
@@ -726,8 +743,9 @@ def filled(word: str, values: tuple[str, ...], *, quoted: bool) -> str:
     def chosen(place: re.Match[str]) -> str:
         found = values
         if place[1] is not None:
-            at = int(place[1])
-            at = at - 1 if at > 0 else len(values) + at
+            # Nine digits are past any source, and `int` refuses a very long number.
+            at = int(place[1].lstrip("-0")[:9] or "0")
+            at = len(values) - at if at == 0 or place[1].startswith("-") else at - 1
             if 0 <= at < len(values):
                 found = (values[at],)
         return " ".join(map(shlex.quote, found) if quoted else found)
@@ -792,7 +810,9 @@ def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]
             )
             best = strongest((best, verdict_on(words, cwd, others, plain)))
         else:
-            best = strongest((best, *(verdict_on(inner, None, None, plain) for inner in run_by(words))))
+            inner, unread = run_by(words)
+            long = Verdict("ask", LONG_MESSAGE) if unread else PASS
+            best = strongest((best, *(verdict_on(run, None, None, plain) for run in inner), long))
         if best.decision == "deny":
             return best
     return best
