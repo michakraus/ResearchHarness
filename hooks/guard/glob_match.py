@@ -76,6 +76,7 @@ _UNSET = -2
 class BracketMemo:
     """Per-string memo for linear-time repeated `bracket_end` queries."""
 
+    posix_classes: bool = True
     body: dict[int, int] = field(default_factory=dict)
     slash_at: int = _UNSET
     next_close: int = _UNSET
@@ -83,6 +84,7 @@ class BracketMemo:
     last_start: int = -1
     stop_slash: bool | None = None
     escape: bool | None = None
+    last_posix: bool | None = None
 
 
 def _segment_limit(
@@ -103,6 +105,7 @@ def _segment_limit(
         start < memo.last_start
         or (memo.stop_slash is not None and memo.stop_slash != stop_slash)
         or (memo.escape is not None and memo.escape != escape)
+        or (memo.last_posix is not None and memo.last_posix != memo.posix_classes)
     ):
         memo.body.clear()
         memo.posix.clear()
@@ -111,6 +114,7 @@ def _segment_limit(
     memo.last_start = start
     memo.stop_slash = stop_slash
     memo.escape = escape
+    memo.last_posix = memo.posix_classes
     if not stop_slash:
         return len(text)
     if memo.slash_at == _UNSET or (memo.slash_at >= 0 and start >= memo.slash_at):
@@ -151,6 +155,7 @@ def _scan_bracket_body(
     memo: BracketMemo | None,
 ) -> int:
     """Scan a bracket body from `index` to `limit`, recording visited indices in `memo`."""
+    use_posix = True if memo is None else memo.posix_classes
     visited: list[int] = []
     result = -1
     while index < limit:
@@ -166,7 +171,7 @@ def _scan_bracket_body(
         if escape and char == "\\":
             index += 2
             continue
-        if char == "[" and index + 1 < limit and text[index + 1] in POSIX_TAGS:
+        if use_posix and char == "[" and index + 1 < limit and text[index + 1] in POSIX_TAGS:
             close_inner = _find_posix_close(text, text[index + 1], index + 2, limit, memo)
             if close_inner >= 0:
                 index = close_inner + 2
@@ -189,9 +194,10 @@ def bracket_end(
     """Return the index of the `]` closing the bracket expression at `start`, or -1.
 
     Handles optional leading `!` or `^` negation, a literal leading `]` immediately after `[`,
-    `[!`, or `[^`, nested POSIX sub-elements (`[:...:]`, `[....]`, `[=...=]`), and `\\.` escapes
-    when `escape` is True (when False, backslashes are literal bracket members). When `stop_slash`
-    is True, never crosses `/`. Pass one `BracketMemo` across left-to-right queries on the same
+    `[!`, or `[^`, nested POSIX sub-elements (`[:...:]`, `[....]`, `[=...=]`) unless
+    `memo.posix_classes` is False (when False, closes at the first `]`), and `\\.` escapes when
+    `escape` is True (when False, backslashes are literal bracket members). When `stop_slash` is
+    True, never crosses `/`. Pass one `BracketMemo` across left-to-right queries on the same
     string for guaranteed linear total time.
     """
     if start < 0 or start >= len(text) or text[start] != "[":
@@ -214,9 +220,11 @@ def bracket_end(
     return _scan_bracket_body(text, index, limit, escape=escape, memo=memo)
 
 
-def bracket_closes(text: str, *, stop_slash: bool = True, escape: bool = True) -> dict[int, int]:
+def bracket_closes(
+    text: str, *, stop_slash: bool = True, escape: bool = True, posix: bool = True
+) -> dict[int, int]:
     """Map each opening `[` index in `text` that closes to its matching `]` index in linear time."""
-    memo = BracketMemo()
+    memo = BracketMemo(posix_classes=posix)
     closes: dict[int, int] = {}
     for index, char in enumerate(text):
         if char == "[":
@@ -251,10 +259,10 @@ def literal_prefix(glob: str) -> str:
     return glob if found is None else glob[: max(glob.rfind("/", 0, found.start()), 0)]
 
 
-def glob_tokens(name: str, *, stop_slash: bool = True, escape: bool = True) -> list[str]:
+def glob_tokens(name: str, *, stop_slash: bool = True, escape: bool = True, posix: bool = True) -> list[str]:
     """The tokens of the glob `name`, as `glob_automaton` reads them: a bracket expression `[...]`
     closed by `bracket_end`, an escape `\\x`, or one character."""
-    memo = BracketMemo()
+    memo = BracketMemo(posix_classes=posix)
     tokens: list[str] = []
     index = 0
     while index < len(name):
@@ -266,6 +274,42 @@ def glob_tokens(name: str, *, stop_slash: bool = True, escape: bool = True) -> l
         tokens.append(name[index:end])
         index = end
     return tokens
+
+
+def glob_token_variants(
+    name: str,
+    *,
+    stop_slash: bool = True,
+    include_non_posix: bool = False,
+) -> tuple[list[str], ...]:
+    """Return deduplicated `glob_tokens` readings of `name`.
+
+    Always returns the default `(escape=True, posix=True)` reading first. When `"[" in name`,
+    also includes `escape=False` when `"\\" in name` (for tools where backslashes inside `[...]`
+    are literal) and `posix=False` readings when `include_non_posix` is True and `name` holds a
+    POSIX sub-element opener (`[:`, `[.`, `[=`) (for tools such as `rg` and `fd` that close at the
+    first `]`).
+    """
+    primary = glob_tokens(name, stop_slash=stop_slash, escape=True, posix=True)
+    if "[" not in name:
+        return (primary,)
+    has_backslash = "\\" in name
+    has_posix_open = include_non_posix and any(f"[{tag}" in name for tag in POSIX_TAGS)
+    if not has_backslash and not has_posix_open:
+        return (primary,)
+    variants: list[list[str]] = [primary]
+    modes: list[tuple[bool, bool]] = []
+    if has_backslash:
+        modes.append((False, True))
+    if has_posix_open:
+        modes.append((True, False))
+        if has_backslash:
+            modes.append((False, False))
+    for escape_mode, posix_mode in modes:
+        alt = glob_tokens(name, stop_slash=stop_slash, escape=escape_mode, posix=posix_mode)
+        if alt not in variants:
+            variants.append(alt)
+    return tuple(variants)
 
 
 def collapsed(word: str) -> str:
@@ -930,33 +974,37 @@ def overlaps(path: str, glob: str, *, free: bool = False, dots: bool = False) ->
     return bool(states) and crossing(glob, states, path[cut:], free=free, dots=dots)
 
 
-def _tokens_are_wildcards(tail: str, *, stop_slash: bool, escape: bool) -> bool:
-    """Whether every token of `tail` under `(stop_slash, escape)` is a wildcard or separator."""
-    if stop_slash:
-        return all(
-            piece in SPANS or piece == "?" or (piece.startswith("[") and piece.endswith("]"))
-            for name in tail.replace(DEEP, "/").split("/")
-            for piece in glob_tokens(name, stop_slash=True, escape=escape)
-        )
+def _tokens_are_wildcards(tokens: list[str], *, stop_slash: bool) -> bool:
+    """Whether every token in `tokens` is a wildcard (or `/` when `not stop_slash`)."""
+    allowed = ("?",) if stop_slash else ("?", "/")
     return all(
-        piece in SPANS or piece in ("?", "/") or (piece.startswith("[") and piece.endswith("]"))
-        for piece in glob_tokens(tail, stop_slash=False, escape=escape)
+        piece in SPANS or piece in allowed or (piece.startswith("[") and piece.endswith("]"))
+        for piece in tokens
     )
 
 
-def wildcards_only(path: str, *, stop_slash: bool = True) -> bool:
+def wildcards_only(path: str, *, stop_slash: bool = True, include_non_posix: bool = False) -> bool:
     """Whether each name of the glob part of the absolute path `path`, from the name of its first
-    glob character on, is made of wildcards alone (`glob_tokens`): `*`, `?`, a bracket expression,
-    DOT_STAR and DEEP, as `*`, `?*` and `[a-z]*`. Such a glob names no text of a denied name, so
-    the anchored test of `overlaps` passes it."""
+    glob character on, is made of wildcards alone (`glob_token_variants`): `*`, `?`, a bracket
+    expression, DOT_STAR and DEEP, as `*`, `?*` and `[a-z]*`. Such a glob names no text of a
+    denied name, so the anchored test of `overlaps` passes it."""
     first = WILDCARD.search(path)
     if first is None:
         return False
     cut = path.rfind("/", 0, first.start()) + 1
     tail = path[cut:]
-    if _tokens_are_wildcards(tail, stop_slash=stop_slash, escape=True):
-        return True
-    return "[" in tail and "\\" in tail and _tokens_are_wildcards(tail, stop_slash=stop_slash, escape=False)
+    if stop_slash:
+        return all(
+            any(
+                _tokens_are_wildcards(tokens, stop_slash=True)
+                for tokens in glob_token_variants(name, stop_slash=True, include_non_posix=include_non_posix)
+            )
+            for name in tail.replace(DEEP, "/").split("/")
+        )
+    return any(
+        _tokens_are_wildcards(tokens, stop_slash=False)
+        for tokens in glob_token_variants(tail, stop_slash=False, include_non_posix=include_non_posix)
+    )
 
 
 def spent_on(shape: str, glob: int, spent: list[int] | None) -> str | None:
@@ -980,14 +1028,10 @@ def spent_on(shape: str, glob: int, spent: list[int] | None) -> str | None:
     return None
 
 
-@functools.lru_cache(maxsize=256)
-def glob_steps(pattern: str, *, escape: bool = True) -> tuple[Test | None, ...]:
-    """The steps of the glob `pattern` as a program matches it, in lower case (`stepped`): None for a
-    `*`, and for any other token of `glob_tokens(..., stop_slash=False)` the test of one character:
-    `?` any character, a bracket expression its characters (scanning across `/`), `\\x` and any
-    other character itself; each also a `/`."""
+def _tokens_to_steps(tokens: list[str]) -> tuple[Test | None, ...]:
+    """Convert pre-tokenized glob pieces into `stepped` tests."""
     steps: list[Test | None] = []
-    for piece in glob_tokens(pattern, stop_slash=False, escape=escape):
+    for piece in tokens:
         if piece == "*":
             steps.append(None)
         elif piece == "?":
@@ -999,6 +1043,28 @@ def glob_steps(pattern: str, *, escape: bool = True) -> tuple[Test | None, ...]:
         else:
             steps.extend(Test(frozenset({char}), slash=True) for char in piece[-1].lower())
     return tuple(steps)
+
+
+@functools.lru_cache(maxsize=256)
+def glob_steps(pattern: str, *, escape: bool = True, posix: bool = True) -> tuple[Test | None, ...]:
+    """The steps of the glob `pattern` as a program matches it, in lower case (`stepped`): None for a
+    `*`, and for any other token of `glob_tokens(..., stop_slash=False)` the test of one character:
+    `?` any character, a bracket expression its characters (scanning across `/`), `\\x` and any
+    other character itself; each also a `/`."""
+    return _tokens_to_steps(glob_tokens(pattern, stop_slash=False, escape=escape, posix=posix))
+
+
+@functools.lru_cache(maxsize=256)
+def glob_step_variants(
+    pattern: str, *, include_non_posix: bool = True
+) -> tuple[tuple[Test | None, ...], ...]:
+    """Return deduplicated `stepped` test tuples for every token variant of `pattern`."""
+    return tuple(
+        dict.fromkeys(
+            _tokens_to_steps(tokens)
+            for tokens in glob_token_variants(pattern, stop_slash=False, include_non_posix=include_non_posix)
+        )
+    )
 
 
 def stepped(steps: tuple[Test | None, ...], text: str) -> bool:

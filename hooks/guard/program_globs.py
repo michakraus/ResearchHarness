@@ -27,8 +27,8 @@ from .glob_match import (
     Rule,
     collapsed,
     fitted,
-    glob_steps,
-    glob_tokens,
+    glob_step_variants,
+    glob_token_variants,
     named_glob,
     overlaps,
     spent_on,
@@ -332,8 +332,7 @@ def program_matcher(glob: ProgramGlob) -> Callable[[str], bool]:
     texts = [item.lstrip("/") for item in items] if glob.target == "relative" else items
     if glob.target == "relative":
         texts = [*texts, *(text[3:] for text in texts if text.startswith("**/"))]
-    steps = [glob_steps(text) for text in texts]
-    steps.extend(glob_steps(text, escape=False) for text in texts if "[" in text and "\\" in text)
+    steps = [each for text in texts for each in glob_step_variants(text, include_non_posix=True)]
     return lambda text: any(stepped(each, text.lower()) for each in steps)
 
 
@@ -393,19 +392,43 @@ def program_paths(
     return found
 
 
-def _rewrite_program_glob(item: str, *, for_path: bool, escape: bool) -> str:
-    """Translate a program glob tokenized across `/` into a form safe for slash-bounded `overlaps`."""
-    tokens = glob_tokens(item, stop_slash=False, escape=escape)
-    if for_path:
-        return "".join(
-            DEEP
-            if token in ("*", "?") or (token.startswith("[") and token.endswith("]") and "/" in token)
-            else token
-            for token in tokens
-        )
-    return "".join(
-        "?" if token.startswith("[") and token.endswith("]") and "/" in token else token for token in tokens
-    )
+def _bracket_admits_slash(token: str) -> bool:
+    """Whether a closed positive bracket token `[...]` can match `/`."""
+    if not (token.startswith("[") and token.endswith("]")):
+        return False
+    body = token[1:-1]
+    if not body or body[0] in ("!", "^"):
+        return False
+    if "/" in body:
+        return True
+    index = 0
+    while index + 2 < len(body):
+        if body[index + 1] == "-":
+            if body[index] <= "/" <= body[index + 2]:
+                return True
+            index += 3
+        else:
+            index += 1
+    return False
+
+
+def _rewrite_program_tokens(tokens: list[str], *, for_path: bool) -> str:
+    """Translate pre-tokenized program glob pieces into a form safe for slash-bounded `overlaps`."""
+    out: list[str] = []
+    for token in tokens:
+        is_bracket = token.startswith("[") and token.endswith("]")
+        if for_path:
+            if token in ("*", "?") or (is_bracket and ("/" in token or _bracket_admits_slash(token))):
+                out.append(DEEP)
+            elif is_bracket and "[" in token[1:-1]:
+                out.append("?")
+            else:
+                out.append(token)
+        elif is_bracket and ("/" in token or "[" in token[1:-1]):
+            out.append("?")
+        else:
+            out.append(token)
+    return "".join(out)
 
 
 def program_free_texts(glob: ProgramGlob, bases: list[str]) -> list[str]:
@@ -421,23 +444,23 @@ def program_free_texts(glob: ProgramGlob, bases: list[str]) -> list[str]:
         names = [DOT_STAR]
     elif glob.syntax == "fixed":
         names = [DOT_STAR + re.sub(r"([*?\[\\])", r"\\\1", glob.pattern) + DOT_STAR]
-    else:
-        names = list(
-            dict.fromkeys(
-                _rewrite_program_glob(item, for_path=False, escape=esc)
-                for item in items
-                for esc in ((True, False) if "[" in item and "\\" in item else (True,))
-            )
-        )
-    if glob.syntax == "glob" and items is not None and glob.target != "name":
+    elif glob.target != "name":
         patterns = list(
             dict.fromkeys(
-                _rewrite_program_glob(item, for_path=True, escape=esc)
+                _rewrite_program_tokens(tokens, for_path=True)
                 for item in items
-                for esc in ((True, False) if "[" in item and "\\" in item else (True,))
+                for tokens in glob_token_variants(item, stop_slash=False, include_non_posix=True)
             )
         )
         return [f"{base}/{DEEP}{pattern}" for base in bases for pattern in patterns]
+    else:
+        names = list(
+            dict.fromkeys(
+                _rewrite_program_tokens(tokens, for_path=False)
+                for item in items
+                for tokens in glob_token_variants(item, stop_slash=False, include_non_posix=True)
+            )
+        )
     return [text for base in bases for name in names for text in (f"{base}/{name}", f"{base}/{DEEP}/{name}")]
 
 
@@ -458,7 +481,7 @@ def program_starts(
     unplaced: list[str] = []
     expander = expand or disk.expand or expand_path
     alone = glob.syntax == "every" or (
-        glob.syntax == "glob" and wildcards_only("/" + glob.pattern, stop_slash=False)
+        glob.syntax == "glob" and wildcards_only("/" + glob.pattern, stop_slash=False, include_non_posix=True)
     )
     for start in glob.starts:
         text = expander(start)
@@ -661,6 +684,23 @@ def tree_globs(arguments: list[str]) -> list[tuple[ProgramGlob, int]]:
     ]
 
 
+def _search_targets(value: str) -> tuple[str, ...]:
+    """Classify a `rg`/`grep` glob as `'relative'`, `'name'`, or both."""
+    has_sep = False
+    has_bracket_slash = False
+    for tokens in glob_token_variants(value, stop_slash=False, include_non_posix=True):
+        if any(token in ("/", "\\/") for token in tokens):
+            has_sep = True
+            break
+        if any(_bracket_admits_slash(token) for token in tokens):
+            has_bracket_slash = True
+    if has_sep:
+        return ("relative",)
+    if has_bracket_slash:
+        return ("relative", "name")
+    return ("name",)
+
+
 def search_globs(arguments: list[str], *, ripgrep: bool) -> list[tuple[ProgramGlob, int]]:
     """The globs of the `rg` (`ripgrep`) or the `grep` with the words `arguments`
     (`program_globs`): rg's positive `-g`, `--glob` and `--iglob`, and grep's `--include` when it
@@ -688,14 +728,10 @@ def search_globs(arguments: list[str], *, ripgrep: bool) -> list[tuple[ProgramGl
         return []
     taken = {"-g", "--glob", "--iglob"} if ripgrep else {"--include"}
     globs = [
-        (
-            ProgramGlob(
-                value, "glob", "relative" if "/" in glob_tokens(value, stop_slash=False) else "name", starts
-            ),
-            index,
-        )
+        (ProgramGlob(value, "glob", target, starts), index)
         for name, value, index in options
         if name in taken and value and not (ripgrep and value.startswith("!"))
+        for target in _search_targets(value)
     ]
     if not ripgrep and below:
         # GNU grep searches unmatched files when the first file filter is an exclusion.

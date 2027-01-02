@@ -9876,6 +9876,185 @@ def path_list_fix_regression_cases(
         ok=home_hit is not None and "d1b_sentinel.dat" in home_hit,
         line=f"exp deny naming d1b_sentinel.dat got {home_hit!r}  [path_list]  denied passes path_list.HOME",
     )
+    path_list_variant_cases(path_list, contract, env_deny, report)
+    path_list_program_slash_cases(path_list, contract, env_deny, report)
+
+
+def path_list_variant_cases(
+    path_list: Any,
+    contract: Any,
+    env_deny: tuple[tuple[str, Any, str], ...],
+    report: Callable[..., None],
+) -> None:
+    """Verify glob_token_variants boundaries, dual-mode program_free_texts, negated, and wildcards_only."""
+    gtv = getattr(path_list, "glob_token_variants", None)
+    gtv_cases: tuple[tuple[str, tuple[list[str], ...]], ...] = (
+        ("", ([],)),
+        ("a", (["a"],)),
+        ("a\\b", (["a", "\\b"],)),
+        ("[ab]", (["[ab]"],)),
+        ("[a\\\\]", (["[a\\\\]"],)),
+    )
+    for text, expected in gtv_cases:
+        got = None if gtv is None else gtv(text)
+        report(
+            ok=got == expected,
+            line=f"exp {expected!r} got {got!r}  [path_list]  glob_token_variants({text!r})",
+        )
+    v_slash = None if gtv is None else gtv("a[x\\]/sub/.en[v]", stop_slash=False)
+    v_neg = None if gtv is None else gtv(".[!/\\]nv", stop_slash=False)
+    v_nonposix = None if gtv is None else gtv(".e[[:n:]v", stop_slash=False, include_non_posix=True)
+    v_eq = None if gtv is None else gtv(".e[[=n=]v", stop_slash=False, include_non_posix=True)
+    v_both = None if gtv is None else gtv("a[[:x:]/.e[n\\]v", stop_slash=False, include_non_posix=True)
+    report(
+        ok=v_slash is not None
+        and len(v_slash) == 2
+        and "/" not in v_slash[0]
+        and "/" in v_slash[1]
+        and v_neg is not None
+        and len(v_neg) == 2
+        and "[!/\\]" not in v_neg[0]
+        and "[!/\\]" in v_neg[1]
+        and v_nonposix is not None
+        and len(v_nonposix) == 2
+        and "[[:n:]" not in v_nonposix[0]
+        and "[[:n:]" in v_nonposix[1]
+        and v_eq is not None
+        and len(v_eq) == 2
+        and "[[=n=]" in v_eq[1]
+        and v_both is not None
+        and any("[[:x:]" in toks and "/" in toks and "[n\\]" in toks for toks in v_both),
+        line="exp 2-tuples  [path_list]  glob_token_variants escape=False and non-POSIX readings",
+    )
+    t0 = time.monotonic()
+    v_20k = None if gtv is None else gtv("[" * 20000)
+    elapsed_20k = time.monotonic() - t0
+    report(
+        ok=v_20k is not None and len(v_20k) == 1 and len(v_20k[0]) == 20000 and elapsed_20k < 0.5,
+        line=f"exp 1-tuple len=20000 <0.5s got {elapsed_20k:.3f}s  [path_list]  glob_token_variants 20k",
+    )
+    posix_memo = path_list.BracketMemo()
+    p1 = path_list.bracket_end(".e[[:n:]v", 2, stop_slash=False, memo=posix_memo)
+    posix_memo.posix_classes = False
+    p2 = path_list.bracket_end(".e[[:n:]v", 2, stop_slash=False, memo=posix_memo)
+    report(
+        ok=p1 == -1 and p2 == 7,
+        line=f"exp (-1, 7) got ({p1}, {p2})  [path_list]  BracketMemo resets on posix change",
+    )
+    sub_dir = pathlib.Path(FIXTURE.name, "fix-round-sub-only")
+    f18_texts = path_list.program_free_texts(
+        path_list.ProgramGlob("sub/.[!/]nv", "glob", "relative", ("$UNPLACED",)), ["/d"]
+    )
+    f18_denied = path_list.denied(
+        contract.Call("shell", "rg -g 'sub/.[!/]nv' x $UNPLACED", (), str(sub_dir), "main"), env_deny
+    )
+    f19_texts = path_list.program_free_texts(
+        path_list.ProgramGlob("[a\\]/.en[v]", "glob", "name", ("$UNPLACED",)), ["/d"]
+    )
+    f20_texts = path_list.program_free_texts(
+        path_list.ProgramGlob("sub/.[!/\\]nv", "glob", "relative", ("$UNPLACED",)), ["/d"]
+    )
+    f20_denied = path_list.denied(
+        contract.Call("shell", "rg -g 'sub/.[!/\\]nv' x $UNPLACED", (), str(sub_dir), "main"), env_deny
+    )
+    report(
+        ok="sub/." + path_list.DEEP + "nv" in f18_texts[0]
+        and f18_denied is not None
+        and any(path_list.overlaps(t, "**/.env", free=True, dots=True) for t in f19_texts)
+        and any(path_list.overlaps(t, "**/.env", free=True, dots=True) for t in f20_texts)
+        and f20_denied is not None,
+        line="exp True  [path_list]  program_free_texts dual-mode and slash-bracket rewrites",
+    )
+    listed_dir = pathlib.Path(FIXTURE.name, "fix-round-unlisted")
+    listed_dir.mkdir(exist_ok=True)
+    for idx in range(path_list.LISTED + 2):
+        (listed_dir / f"u{idx}.txt").write_text("x\n", encoding="utf-8")
+    f25_wt = path_list.word_texts(".[e\\]^n]v", excluding=False, negation=True)[0]
+    f25_denied = path_list.denied(
+        contract.Call("shell", "cat .[e\\\\]^n]v", (), str(listed_dir), "main"), env_deny
+    )
+    f26_glob = path_list.ProgramGlob("[e\\]*", "glob", "name", ("/nonexistent-d1b-f26",))
+    f26_starts = path_list.program_starts(f26_glob, path_list.Disk())[1]
+    f26_refused = path_list.program_refused(f26_glob, path_list.Disk(), ("deny", env_deny), [0], [1000])
+    cr_wild_glob = path_list.ProgramGlob("[[:n:]*", "glob", "name", ("/nonexistent-d1b-cr",))
+    cr_wild_starts = path_list.program_starts(cr_wild_glob, path_list.Disk())[1]
+    report(
+        ok=".[e\\]*" in f25_wt
+        and f25_denied is not None
+        and path_list.wildcards_only("/[e\\]*") is True
+        and f26_starts == ["/nonexistent-d1b-f26"]
+        and f26_refused is not None
+        and cr_wild_starts == ["/nonexistent-d1b-cr"],
+        line="exp True  [path_list]  negated escape=False and wildcards_only dual-mode starts",
+    )
+
+
+def path_list_program_slash_cases(
+    path_list: Any,
+    contract: Any,
+    env_deny: tuple[tuple[str, Any, str], ...],
+    report: Callable[..., None],
+) -> None:
+    """Verify search_globs slash classification and non-POSIX first-] closing in rg/fd globs."""
+    other = pathlib.Path(FIXTURE.name, "fix-round-other")
+    for name in ("ax", "ay"):
+        (other / name / "sub").mkdir(parents=True, exist_ok=True)
+        (other / name / "sub" / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (other / "sub").mkdir(parents=True, exist_ok=True)
+    (other / "sub" / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (other / "sub" / "server.key").write_text("SECRET=1\n", encoding="utf-8")
+    key_deny = (("**/*.key", path_list.rule("**/*.key"), path_list.literal_prefix("**/*.key").lower()),)
+    for pat in ("a[x\\]/sub/.en[v]", "a[!x\\]/sub/.en[v]"):
+        g = path_list.search_globs(["-g", pat, "SECRET", str(other)], ripgrep=True)[0][0]
+        hit = path_list.program_refused(g, path_list.Disk(), ("deny", env_deny), [0], [1000])
+        report(
+            ok=g.target == "relative" and hit is not None,
+            line=f"exp relative+deny got ({g.target!r}, {hit!r})  [path_list]  search_globs({pat!r})",
+        )
+    g_nonposix_rel = path_list.search_globs(
+        ["-g", "a[![=x=]/sub/.en[v]", "SECRET", str(other)], ripgrep=True
+    )[0][0]
+    g_bang = path_list.search_globs(["-g", ".[!/]nv", "SECRET", "."], ripgrep=True)[0][0]
+    report(
+        ok=g_nonposix_rel.target == "relative" and g_bang.target == "name",
+        line=(
+            f"exp ('relative', 'name') got ({g_nonposix_rel.target!r}, {g_bang.target!r})"
+            "  [path_list]  search_globs non-POSIX slash and negated slash bracket"
+        ),
+    )
+    for label, command, rules, want_deny in (
+        ("rg sub\\/serv* placed", "rg -g 'sub\\/serv*' SECRET .", key_deny, True),
+        ("rg sub/serv* placed", "rg -g 'sub/serv*' SECRET .", key_deny, True),
+        ("rg sub[/].env placed", "rg --hidden -g 'sub[/].env' SECRET .", env_deny, True),
+        ("rg sub[.-0].env placed", "rg --hidden -g 'sub[.-0].env' SECRET .", env_deny, True),
+        ("rg sub\\/serv* unplaced", "rg -g 'sub\\/serv*' SECRET $UNPLACED", key_deny, True),
+        ("rg sub[/].env unplaced", "rg --hidden -g 'sub[/].env' SECRET $UNPLACED", env_deny, True),
+        ("rg sub[.-0].env unplaced", "rg --hidden -g 'sub[.-0].env' SECRET $UNPLACED", env_deny, True),
+        ("grep .[a/e]nv subdir", "grep -r --include='.[a/e]nv' x .", env_deny, True),
+        ("rg sub\\/other* safe", "rg -g 'sub\\/other*' SECRET .", key_deny, False),
+        ("rg sub[/].other safe", "rg --hidden -g 'sub[/].other' SECRET .", env_deny, False),
+        ("rg .e[[:n:]v placed", "rg --hidden -g '.e[[:n:]v' SECRET .", env_deny, True),
+        ("rg .e[[=n=]v placed", "rg --hidden -g '.e[[=n=]v' SECRET .", env_deny, True),
+        ("rg .e[[.n.]v placed", "rg --hidden -g '.e[[.n.]v' SECRET .", env_deny, True),
+        ("fd .e[[:n:]v placed", "fd -H -g '.e[[:n:]v' .", env_deny, True),
+        ("fd .e[[=n=]v placed", "fd -H -g '.e[[=n=]v' .", env_deny, True),
+        ("rg sub/.e[[:n:]v placed", "rg --hidden -g 'sub/.e[[:n:]v' SECRET .", env_deny, True),
+        ("rg .e[[:n:]v unplaced", "rg --hidden -g '.e[[:n:]v' SECRET $UNPLACED", env_deny, True),
+        ("rg .e[[=n=]v unplaced", "rg --hidden -g '.e[[=n=]v' SECRET $UNPLACED", env_deny, True),
+        ("fd .e[[:n:]v unplaced", "fd -H -g '.e[[:n:]v' $UNPLACED", env_deny, True),
+        ("fd .e[[=n=]v unplaced", "fd -H -g '.e[[=n=]v' $UNPLACED", env_deny, True),
+        ("rg sub/.e[[:n:]v unplaced", "rg --hidden -g 'sub/.e[[:n:]v' SECRET $UNPLACED", env_deny, True),
+        ("find .e[[:lower:]]v posix", "find . -name '.e[[:lower:]]v'", env_deny, True),
+        ("grep .e[[:lower:]]v posix", "grep -r --include='.e[[:lower:]]v' x .", env_deny, True),
+        ("rg .e[[:n:]x safe", "rg --hidden -g '.e[[:n:]x' SECRET .", env_deny, False),
+        ("fd .e[[:n:]x safe", "fd -H -g '.e[[:n:]x' .", env_deny, False),
+        ("rg [[:lower:]]*.py safe", "rg --hidden -g '[[:lower:]]*.py' SECRET $UNPLACED", env_deny, False),
+    ):
+        got = path_list.denied(contract.Call("shell", command, (), str(other), "main"), rules)
+        report(
+            ok=(got is not None) is want_deny,
+            line=f"exp deny={want_deny} got {got!r}  [path_list]  {label}",
+        )
 
 
 def path_list_edge_cases(report: Callable[..., None]) -> None:

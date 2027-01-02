@@ -2999,3 +2999,7 @@
 {"frontend": "opencode", "tool": "shell", "input": {"command": "x=safe; x+=.env; cat $x*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cd -Z sub && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "pushd -n sub && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "rg --hidden -g '.e[[:n:]v' SECRET ."}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "fd -H -g '.e[[:n:]v' ."}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "rg -g 'sub\\/serv*' SECRET ."}, "directory": "@@GLOBKEYS@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "rg --hidden -g 'sub[/]server.key' SECRET ."}, "directory": "@@GLOBKEYS@@", "decision": "deny"}
