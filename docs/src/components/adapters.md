@@ -548,11 +548,13 @@ UI tools (`update_focus`, `update_steps`, `ask_question`), agent tools (`send_me
 `schedule`, `manage_task`, `manage_subagents`, `invoke_subagent`, `define_subagent`, `finish`),
 read-only MCP resource listing (`list_resources`), web search
 (`search_web`), built-in browser tool (`webview_browser`) and `read_resource` on a local `file://`
-URI resolving inside `~/Research` `allow`, and a pass on any other tool (including `read_resource`
-outside `~/Research` or on non-file URIs, `run_workflow`, `swarm`, `list_plugin_accounts` and
-`search_marketplace`) `ask`, which leaves Antigravity's own rules in force. `run_workflow`'s
-`ScriptPath` and `read_resource`'s decoded `file://` path still meet the path list, so denied
-paths are refused. It fails closed: a payload that it cannot
+URI without query, fragment, carriage return, newline, tab, backslash or `..` segment resolving
+inside `~/Research` `allow`, and a pass on any other tool (including `read_resource` with any of
+those URI forms, outside `~/Research` or on non-file URIs, `run_workflow`, `swarm`,
+`list_plugin_accounts` and `search_marketplace`) `ask`, which leaves Antigravity's own rules in
+force. `run_workflow`'s `ScriptPath` and `read_resource`'s decoded local `file://` path still meet
+the path list, so matching denied paths are refused (remote `file://` authorities do not
+contribute a path and remain `ask`). It fails closed: a payload that it cannot
 read, a path list that
 is missing or malformed, and a relative path of a call with no workspace give `deny`, and a guard
 that raises prints no decision, which Antigravity reads as a block. A `run_command` that it does

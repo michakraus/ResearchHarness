@@ -16,9 +16,10 @@ Antigravity's UI tools (`UI_TOOLS`), agent tools (`AGENT_TOOLS`) and read-only r
 (`MCP_META_TOOLS`) carry no file path, command or network request and have no "Always Allow" grant
 in the app, so `ask` prompts on each call; a pass on them answers `allow` while a denial or ask
 from any check still wins. `read_resource` answers `allow` on a pass only when its `Uri` is a
-local `file://` URI that resolves at or below `~/Research` (after decoding and symlink resolution),
-and `ask` for every other URI; its decoded file path also meets the path list, so a denied path
-inside or outside `~/Research` is still refused. The web search
+local `file://` URI without query, fragment, carriage return, newline, tab, backslash or `..`
+segment that resolves at or below `~/Research` (after decoding and symlink resolution), and `ask`
+for every other URI; for local `file://` URIs its decoded file path also meets the path list, so a
+denied path inside or outside `~/Research` is still refused. The web search
 `search_web` (`SEARCH_TOOLS`) has no such grant either, and Claude Code's template allows its
 `WebSearch`, so a pass on it, after the web check, answers `allow` too. The built-in browser tool
 `webview_browser` (`BROWSER_TOOLS`) has no tool-level "Always Allow" grant either — the app's
@@ -88,6 +89,7 @@ from guard import (
     no_blind_stage,
     no_shell_file_write,
     path_list,
+    paths,
     rm_scope,
     sandbox_lift,
     sandbox_semantics,
@@ -298,20 +300,20 @@ def resource_file_path(uri: object) -> str | None:
 
 
 def resource_in_research(args: dict[str, JsonValue]) -> bool:
-    """True when `args['Uri']` is a local `file://` URI without query, fragment or stripped control
-    characters that resolves at or below `~/Research`."""
+    """True when `args['Uri']` is a local `file://` URI without query, fragment, stripped control
+    characters, backslashes or `..` segments that resolves at or below `~/Research`."""
     uri = args.get("Uri")
     if not isinstance(uri, str) or any(char in uri for char in "?#\r\n\t"):
         return False
     path = resource_file_path(uri)
-    if path is None:
+    if path is None or "\\" in path or ".." in path.split("/"):
         return False
     try:
-        root = Path(Path.home(), "Research").resolve()
-        target = Path(path).resolve()
+        root = paths.physical_path(str(Path(Path.home(), "Research")), allow_missing=True)
+        target = paths.physical_path(path, allow_missing=True)
     except OSError, RuntimeError, ValueError:
         return False
-    return target.is_relative_to(root)
+    return PurePosixPath(target).is_relative_to(PurePosixPath(root))
 
 
 def call_of(name: str, args: dict[str, JsonValue], workspace: str | None) -> Call:

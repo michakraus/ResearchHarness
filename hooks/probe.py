@@ -7343,6 +7343,24 @@ def agy_unit_cases(report: AgyReport, home: str) -> None:
             "ask",
         ),
         (
+            "read_resource in-root .. segment answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/sub/../note.md"},
+            "ask",
+        ),
+        (
+            "read_resource backslash in path answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/..\\Outside/other.md"},
+            "ask",
+        ),
+        (
+            "read_resource percent-encoded backslash answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/..%5cOutside/other.md"},
+            "ask",
+        ),
+        (
             "read_resource symlink escaping ~/Research answers ask",
             "read_resource",
             {"ServerName": "kaimon", "Uri": escape_link.as_uri()},
