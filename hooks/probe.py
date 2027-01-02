@@ -7240,21 +7240,145 @@ def agy_unit_cases(report: AgyReport, home: str) -> None:
         == {
             "update_focus",
             "update_steps",
+            "ask_question",
             "send_message",
             "schedule",
             "manage_task",
             "manage_subagents",
             "invoke_subagent",
+            "define_subagent",
             "finish",
+            "list_resources",
             "search_web",
             "webview_browser",
         }
         and all(table.ACTIONS.get(tool, "subagent") == "subagent" for tool in allowed)
         and allowed & set(table.WEB_TOOLS) == {"search_web", "webview_browser"},
-        line=f"exp the progress and agent tools, search_web and webview_browser, none with an action "
-        f"but subagent, read_url_content not among them, got {sorted(allowed)}  [agy-guard]  the "
-        f"tools on which a pass answers allow",
+        line=f"exp the UI, agent, resource-listing, search_web and webview_browser tools, none with "
+        f"an action but subagent, read_url_content and read_resource not among them, got "
+        f"{sorted(allowed)}  [agy-guard]  the tools on which a pass answers allow",
     )
+    # Tool-level allow/ask/deny behaviour for the new Antigravity tools and read_resource scoping.
+    research_dir = pathlib.Path(home, "Research")
+    research_dir.mkdir(parents=True, exist_ok=True)
+    outside_dir = pathlib.Path(home, "Outside")
+    outside_dir.mkdir(parents=True, exist_ok=True)
+    sibling_dir = pathlib.Path(home, "ResearchOther")
+    sibling_dir.mkdir(parents=True, exist_ok=True)
+    (research_dir / "note.md").write_text("ok\n", encoding="utf-8")
+    (research_dir / "space note.md").write_text("ok\n", encoding="utf-8")
+    (research_dir / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (outside_dir / "other.md").write_text("outside\n", encoding="utf-8")
+    (sibling_dir / "note.md").write_text("sibling\n", encoding="utf-8")
+    escape_link = research_dir / "escape-link"
+    if not escape_link.exists():
+        escape_link.symlink_to(outside_dir / "other.md")
+    ssh_link = research_dir / "ssh-link"
+    if not ssh_link.exists():
+        ssh_link.symlink_to(pathlib.Path(home, ".ssh", "id_rsa"))
+    research_uri = research_dir.as_uri()
+    outside_uri = outside_dir.as_uri()
+    sibling_uri = sibling_dir.as_uri()
+    localhost_note_uri = "file://localhost" + str(research_dir / "note.md")
+    remote_note_uri = "file://example.com" + str(research_dir / "note.md")
+    tool_cases: tuple[tuple[str, str, dict[str, Any], str], ...] = (
+        ("define_subagent passes with allow", "define_subagent", {"Name": "helper"}, "allow"),
+        ("ask_question passes with allow", "ask_question", {"questions": []}, "allow"),
+        ("list_resources passes with allow", "list_resources", {"ServerName": "kaimon"}, "allow"),
+        ("swarm stays at ask", "swarm", {"action": "status"}, "ask"),
+        ("list_plugin_accounts stays at ask", "list_plugin_accounts", {}, "ask"),
+        ("search_marketplace stays at ask", "search_marketplace", {"queries": ["julia"]}, "ask"),
+        (
+            "run_workflow safe ScriptPath stays at ask",
+            "run_workflow",
+            {"ScriptPath": str(research_dir / "run.py")},
+            "ask",
+        ),
+        (
+            "run_workflow denied ScriptPath is denied",
+            "run_workflow",
+            {"ScriptPath": str(pathlib.Path(home, ".ssh", "id_rsa"))},
+            "deny",
+        ),
+        (
+            "read_resource inside ~/Research answers allow",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/note.md"},
+            "allow",
+        ),
+        (
+            "read_resource percent-encoded inside ~/Research answers allow",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/space%20note.md"},
+            "allow",
+        ),
+        (
+            "read_resource localhost file URI inside ~/Research answers allow",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": localhost_note_uri},
+            "allow",
+        ),
+        (
+            "read_resource denied file inside ~/Research is denied",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/.env"},
+            "deny",
+        ),
+        (
+            "read_resource outside ~/Research answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{outside_uri}/other.md"},
+            "ask",
+        ),
+        (
+            "read_resource sibling ResearchOther answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{sibling_uri}/note.md"},
+            "ask",
+        ),
+        (
+            "read_resource traversal escaping ~/Research answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/../Outside/other.md"},
+            "ask",
+        ),
+        (
+            "read_resource symlink escaping ~/Research answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": escape_link.as_uri()},
+            "ask",
+        ),
+        (
+            "read_resource symlink to denied ~/.ssh is denied",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": ssh_link.as_uri()},
+            "deny",
+        ),
+        (
+            "read_resource remote file host answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": remote_note_uri},
+            "ask",
+        ),
+        (
+            "read_resource query string answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/note.md?raw=1"},
+            "ask",
+        ),
+        (
+            "read_resource non-file URI answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": "kaimon://sessions"},
+            "ask",
+        ),
+    )
+    for label, tool, args, want_decision in tool_cases:
+        got = agy_reply(home, agy_payload(tool, args, str(research_dir)))
+        report(
+            ok=got.decision == want_decision,
+            line=f"exp {want_decision} got {got.decision}  [agy-guard]  {label}: {(got.reason or '')[:60]!r}",
+        )
     config = pathlib.Path(home, ".gemini", "config")
     proc = subprocess.run(
         [sys.executable, "-c", AGY_RAISES, str(config / "hooks"), str(config / "hooks" / "guard")],

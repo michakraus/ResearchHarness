@@ -544,10 +544,15 @@ words of a segment from any word, so an assignment, a wrapper such as `env` or a
 or edits a file, `multi_replace_file_content` included, it also applies the `edit` list, the
 template's Edit denies, and the `ask` list, its Edit asks. The `deny` list holds the files of the
 layer itself. A refusal becomes `deny`, an ask `force_ask`, a pass on Antigravity's
-progress-display tools (`update_focus`, `update_steps`), agent tools (`send_message`,
-`schedule`, `manage_task`, `manage_subagents`, `invoke_subagent`, `finish`), web search
-(`search_web`) and built-in browser tool (`webview_browser`) `allow`, and a pass on any other tool
-`ask`, which leaves Antigravity's own rules in force. It fails closed: a payload that it cannot
+UI tools (`update_focus`, `update_steps`, `ask_question`), agent tools (`send_message`,
+`schedule`, `manage_task`, `manage_subagents`, `invoke_subagent`, `define_subagent`, `finish`),
+read-only MCP resource listing (`list_resources`), web search
+(`search_web`), built-in browser tool (`webview_browser`) and `read_resource` on a local `file://`
+URI resolving inside `~/Research` `allow`, and a pass on any other tool (including `read_resource`
+outside `~/Research` or on non-file URIs, `run_workflow`, `swarm`, `list_plugin_accounts` and
+`search_marketplace`) `ask`, which leaves Antigravity's own rules in force. `run_workflow`'s
+`ScriptPath` and `read_resource`'s decoded `file://` path still meet the path list, so denied
+paths are refused. It fails closed: a payload that it cannot
 read, a path list that
 is missing or malformed, and a relative path of a call with no workspace give `deny`, and a guard
 that raises prints no decision, which Antigravity reads as a block. A `run_command` that it does
