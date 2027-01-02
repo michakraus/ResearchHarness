@@ -307,3 +307,14 @@ Full mechanisms, remedies, and attributions for `type-or-interface.md`. Search b
   problem's own type, and another `ST` raised a `MethodError`. Allocate with `similar(x, ST)`, and
   test each cache in every other precision (B1 round 2, by the automated review after the critic's
   PASS, *a move of the splitting integrators*)
+- **[TI-63]** **an empty static array whose element type becomes `Union{}`:** `Adapt.adapt` rebuilds an
+  `SArray` from the tuple of its converted entries, `SArray{S}(ntuple(…))`. An empty tuple carries no
+  element type, so the result has `Union{}`, and `Union{} <: Complex` is true. A guard on
+  `eltype(x) <: Complex` then refused a real mass matrix as complex, with an `ArgumentError`. Test
+  the entries, `any(w -> w isa Complex, x)`, and run the guard on an empty static input (G5 round 1,
+  by both critics, *the solver package*)
+- **[TI-64]** **a generated problem without a field that one option reads:** the outer problem of an in-place
+  block elimination has no field `J`, and the measured slope of a reused factor reads it, so that
+  option raised a `FieldError`. The default options never read the field, and their tests passed.
+  Run each option that reads the problem on each problem type that a wrapper generates (G1, in the
+  review of its pull request, *the solver package*)

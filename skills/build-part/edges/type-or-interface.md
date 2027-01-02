@@ -65,3 +65,5 @@ full mechanisms and remedies.
 - [TI-60] Printed object does not evaluate: a field's type lacks its own `show`
 - [TI-61] Wrapper fills keyword defaults from the given method, before a hook replaces that method
 - [TI-62] Cache asked for in another element type than the problem's; the inner constructor takes one
+- [TI-63] `Adapt.adapt` gives an empty `SArray` the eltype `Union{}`, which passes each `<: T` test
+- [TI-64] Generated outer problem lacks a field that one option reads; default options never read it
