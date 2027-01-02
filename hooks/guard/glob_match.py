@@ -68,7 +68,7 @@ STARS = "***"
 NESTED = 32
 # POSIX bracket sub-element tag characters (`[:...:]`, `[....]`, `[=...=]`).
 POSIX_TAGS = frozenset({":", ".", "="})
-# Minimum offset where `no_close_until` or `slash_at` is unset in `BracketMemo`.
+# Minimum offset where `next_close` or `slash_at` is unset in `BracketMemo`.
 _UNSET = -2
 
 
@@ -78,28 +78,32 @@ class BracketMemo:
 
     body: dict[int, int] = field(default_factory=dict)
     slash_at: int = _UNSET
-    no_close_until: int = -1
+    next_close: int = _UNSET
     posix: dict[str, tuple[int, int]] = field(default_factory=dict)
     last_start: int = -1
+    stop_slash: bool | None = None
 
 
 def _segment_limit(text: str, start: int, *, stop_slash: bool, memo: BracketMemo | None) -> int:
     """Exclusive upper bound for a bracket scan starting at `start`."""
-    if not stop_slash:
-        return len(text)
     if memo is None:
+        if not stop_slash:
+            return len(text)
         slash = text.find("/", start + 1)
         return len(text) if slash < 0 else slash
-    if start < memo.last_start:
+    if start < memo.last_start or (memo.stop_slash is not None and memo.stop_slash != stop_slash):
         memo.body.clear()
         memo.posix.clear()
         memo.slash_at = _UNSET
-        memo.no_close_until = -1
+        memo.next_close = _UNSET
     memo.last_start = start
+    memo.stop_slash = stop_slash
+    if not stop_slash:
+        return len(text)
     if memo.slash_at == _UNSET or (memo.slash_at >= 0 and start >= memo.slash_at):
         memo.slash_at = text.find("/", start + 1)
         memo.posix.clear()
-        memo.no_close_until = -1
+        memo.next_close = _UNSET
     return len(text) if memo.slash_at < 0 else memo.slash_at
 
 
@@ -171,8 +175,6 @@ def bracket_end(
     if start < 0 or start >= len(text) or text[start] != "[":
         return -1
     limit = _segment_limit(text, start, stop_slash=stop_slash, memo=memo)
-    if memo is not None and start < memo.no_close_until:
-        return -1
     index = start + 1
     if index < limit and text[index] in ("!", "^"):
         index += 1
@@ -182,9 +184,11 @@ def bracket_end(
         return -1
     if memo is not None and index in memo.body:
         return memo.body[index]
-    if memo is not None and text.find("]", index, limit) < 0:
-        memo.no_close_until = limit
-        return -1
+    if memo is not None:
+        if memo.next_close == _UNSET or (0 <= memo.next_close < index):
+            memo.next_close = text.find("]", index, limit)
+        if memo.next_close < 0 or memo.next_close >= limit:
+            return -1
     return _scan_bracket_body(text, index, limit, memo)
 
 

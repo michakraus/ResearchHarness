@@ -9235,6 +9235,7 @@ def path_list_bracket_cases(path_list: Any, report: Callable[..., None]) -> None
         ("20k open brackets", "[" * 20000, 20000),
         ("2k unclosed posix", "[[:lower:]" * 2000, 4000),
         ("2k repeated posix open", "[[:a" * 2000 + ":]", 7998),
+        ("20k repeated posix open", "[[:a" * 20000 + ":]", 79998),
     ):
         t0 = time.monotonic()
         toks = path_list.glob_tokens(text)
@@ -9356,14 +9357,16 @@ def path_list_known_and_move_cases(path_list: Any, contract: Any, report: Callab
     env_deny = (("**/.env", path_list.rule("**/.env"), path_list.literal_prefix("**/.env").lower()),)
     clean_dir = pathlib.Path(FIXTURE.name, "known-append-clean")
     clean_dir.mkdir(exist_ok=True)
-    for command, want_deny in (
-        ("x=safe; x+=.env; cat $x*", True),
-        ("x=safe; cat $x*", False),
+    for command, want_deny, want_token in (
+        ("x=safe; x+=.env; cat $x*", True, None),
+        ("x=.en; x+=v; cat $x*", True, "$x*"),
+        ("x=safe; cat $x*", False, None),
     ):
         got = path_list.denied(contract.Call("shell", command, (), str(clean_dir), "main"), env_deny)
+        token_ok = want_token is None or (got is not None and want_token in got)
         report(
-            ok=(got is not None) is want_deny,
-            line=f"exp deny={want_deny} got {got is not None}  [path_list]  denied({command!r})",
+            ok=(got is not None) is want_deny and token_ok,
+            line=f"exp deny={want_deny} got {got!r}  [path_list]  denied({command!r})",
         )
     sample_dir = "/work/dir"
     for word, args, pushed, homed, expected in (
