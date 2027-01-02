@@ -7,14 +7,19 @@ JSON object on stdout and exit 0:
 
     {"decision": "deny", "reason": …}       a check refuses the call
     {"decision": "force_ask", "reason": …}  a check asks the user
-    {"decision": "allow"}                   every check passes for a tool of ALLOWED_TOOLS
+    {"decision": "allow"}                   every check passes for ALLOWED_TOOLS or in-Research read_resource
     {"decision": "ask"}                     every check passes for any other tool
 
 `ask` leaves Antigravity's own policy in force: its permission rules and its preset decide, as with
 no hook. A neutral `allow` is answered as a pass, so a check grants nothing beyond that policy.
-Antigravity's progress-display tools (`UI_TOOLS`) and agent tools (`AGENT_TOOLS`) carry no path,
-command or network request and have no "Always Allow" grant in the app, so `ask` prompts on each
-call; a pass on them answers `allow` while a denial or ask from any check still wins. The web search
+Antigravity's UI tools (`UI_TOOLS`), agent tools (`AGENT_TOOLS`) and read-only resource listing
+(`MCP_META_TOOLS`) carry no file path, command or network request and have no "Always Allow" grant
+in the app, so `ask` prompts on each call; a pass on them answers `allow` while a denial or ask
+from any check still wins. `read_resource` answers `allow` on a pass only when its `Uri` is a
+local `file://` URI without query, fragment, carriage return, newline, tab, backslash or `..`
+segment that resolves at or below `~/Research` (after decoding and symlink resolution), and `ask`
+for every other URI; for local `file://` URIs its decoded file path also meets the path list, so a
+denied path inside or outside `~/Research` is still refused. The web search
 `search_web` (`SEARCH_TOOLS`) has no such grant either, and Claude Code's template allows its
 `WebSearch`, so a pass on it, after the web check, answers `allow` too. The built-in browser tool
 `webview_browser` (`BROWSER_TOOLS`) has no tool-level "Always Allow" grant either — the app's
@@ -38,7 +43,8 @@ the sandbox; `x=$(git …)` is refused, because its reading has `x=$` as an assi
 THE CALL. The working directory is the call's `Cwd`, its home form expanded and resolved against
 the first of `workspacePaths`, else that first path (a sub-agent's `run_command` has a `Cwd`, the
 main agent's does not); with neither, the call names none, and a check that must place a relative
-path refuses it. The paths of a call are its arguments of PATH_KEYS; those of WIDE_KEYS, and the
+path refuses it. The paths of a call are its arguments of PATH_KEYS (plus the decoded local
+`file://` path of `Uri` for `read_resource`); those of WIDE_KEYS, and the
 working directory that a `Cwd` names, are paths that the call reads below. Each tool of ACTIONS has
 its neutral action; `call_mcp_tool` is the `mcp` call `<ServerName>.<ToolName>`, whose `Arguments`,
 an object or the JSON text of one, a Kaimon `ex` or `manage_repl` call must hold and any other
@@ -83,6 +89,7 @@ from guard import (
     no_blind_stage,
     no_shell_file_write,
     path_list,
+    paths,
     rm_scope,
     sandbox_lift,
     sandbox_semantics,
@@ -124,7 +131,7 @@ ACTIONS: dict[str, Action] = {
     "invoke_subagent": "subagent",
 }
 # The arguments that hold a path, and those that hold a path below which the call reads.
-PATH_KEYS = ("Path", "AbsolutePath", "TargetFile", "SearchDirectory", "DirectoryPath")
+PATH_KEYS = ("Path", "AbsolutePath", "TargetFile", "SearchDirectory", "DirectoryPath", "ScriptPath")
 WIDE_KEYS = ("SearchPath",)
 # The Kaimon tools whose call must hold `Arguments`; the check reads the `Arguments` of any Kaimon
 # call that holds them.
@@ -136,17 +143,28 @@ WEB_TOOLS = {
     "search_web": "web.search",
     "webview_browser": "web.fetch",
 }
-# Antigravity's progress-display tools: side-effect-free UI updates that have no "Always Allow"
-# grant in the app, so the guard answers `allow` once every check passes.
-UI_TOOLS: frozenset[str] = frozenset(("update_focus", "update_steps"))
+# Antigravity's UI tools: side-effect-free progress updates and user prompts that have no
+# "Always Allow" grant in the app, so the guard answers `allow` once every check passes.
+UI_TOOLS: frozenset[str] = frozenset(("update_focus", "update_steps", "ask_question"))
 # Antigravity's agent tools: a message to another agent of the session, a wake-up of the agent
-# itself, the list, status or stop of its own background tasks and subagents, the start of a
-# subagent, and the structured result with which a subagent ends. They carry no path, command or
-# network request and have no "Always Allow" grant in the app either; each tool call of a started
-# subagent passes the guard on its own.
+# itself, the list, status or stop of its own background tasks and subagents, the definition or
+# start of a subagent, and the structured result with which a subagent ends. They carry no path,
+# command or network request and have no "Always Allow" grant in the app either; each tool call of
+# a started subagent passes the guard on its own.
 AGENT_TOOLS: frozenset[str] = frozenset(
-    ("send_message", "schedule", "manage_task", "manage_subagents", "invoke_subagent", "finish")
+    (
+        "send_message",
+        "schedule",
+        "manage_task",
+        "manage_subagents",
+        "invoke_subagent",
+        "define_subagent",
+        "finish",
+    )
 )
+# Read-only MCP resource discovery that carries no file path, command or network request and has
+# no "Always Allow" grant in the app.
+MCP_META_TOOLS: frozenset[str] = frozenset(("list_resources",))
 # Antigravity's web search: Claude Code's template allows `WebSearch`, and the app has no
 # "Always Allow" grant for `search_web`, so the guard answers `allow` once every check passes; the
 # web check reads the query first. `read_url_content` keeps `ask` after the network deny check,
@@ -157,8 +175,8 @@ SEARCH_TOOLS: frozenset[str] = frozenset(("search_web",))
 # guard answers `allow` once every check passes; the web, token and path checks still read its
 # arguments first.
 BROWSER_TOOLS: frozenset[str] = frozenset(("webview_browser",))
-# The tools on which a pass answers `allow`.
-ALLOWED_TOOLS: frozenset[str] = UI_TOOLS | AGENT_TOOLS | SEARCH_TOOLS | BROWSER_TOOLS
+# The tools on which every pass answers `allow`.
+ALLOWED_TOOLS: frozenset[str] = UI_TOOLS | AGENT_TOOLS | MCP_META_TOOLS | SEARCH_TOOLS | BROWSER_TOOLS
 # The reason of `git_kept`.
 GIT_KEPT_MESSAGE = """Refused: git in a line that stays in Antigravity's sandbox
 
@@ -265,10 +283,47 @@ def kaimon_arguments(args: dict[str, JsonValue]) -> tuple[tuple[str, str], ...]:
     return tuple((key, value) for key, value in given.items() if isinstance(value, str))
 
 
+def resource_file_path(uri: object) -> str | None:
+    """The decoded absolute POSIX path of a local `file://` URI, or None for any other URI."""
+    if not isinstance(uri, str):
+        return None
+    try:
+        parsed = urlsplit(uri)
+        if parsed.scheme.lower() != "file" or parsed.netloc.lower() not in ("", "localhost"):
+            return None
+        decoded = unquote(parsed.path, errors="strict")
+    except ValueError:
+        return None
+    if not decoded.startswith("/") or "\0" in decoded:
+        return None
+    return decoded
+
+
+def resource_in_research(args: dict[str, JsonValue]) -> bool:
+    """True when `args['Uri']` is a local `file://` URI without query, fragment, stripped control
+    characters, backslashes or `..` segments that resolves at or below `~/Research`."""
+    uri = args.get("Uri")
+    if not isinstance(uri, str) or any(char in uri for char in "?#\r\n\t"):
+        return False
+    path = resource_file_path(uri)
+    if path is None or "\\" in path or ".." in path.split("/"):
+        return False
+    try:
+        root = paths.physical_path(str(Path(Path.home(), "Research")), allow_missing=True)
+        target = paths.physical_path(path, allow_missing=True)
+    except OSError, RuntimeError, ValueError:
+        return False
+    return PurePosixPath(target).is_relative_to(PurePosixPath(root))
+
+
 def call_of(name: str, args: dict[str, JsonValue], workspace: str | None) -> Call:
     """The `Call` of the tool `name` with the arguments `args`."""
     cwd = working_directory(args, workspace)
     paths = tuple(value for key in PATH_KEYS if isinstance(value := args.get(key), str))
+    if name == "read_resource":
+        resource_path = resource_file_path(args.get("Uri"))
+        if resource_path is not None:
+            paths += (resource_path,)
     wide = tuple(value for key in WIDE_KEYS if isinstance(value := args.get(key), str))
     given = args.get("Cwd")
     if isinstance(given, str):
@@ -344,7 +399,7 @@ def decide(data: bytes) -> tuple[Verdict, bool, bool]:
     """The guard's verdict on the payload bytes `data`, the strongest verdict of the tool's checks,
     with the `sandbox` of `sandbox_lift` on a shell call that it does not deny, and `git_kept` on
     one that stays in the sandbox; whether the call is a shell call; and whether a pass answers
-    `allow` (true for `ALLOWED_TOOLS` alone)."""
+    `allow` (true for `ALLOWED_TOOLS` and for `read_resource` inside `~/Research`)."""
     name, args, workspace = read(data)
     call = call_of(name, args, workspace)
     verdict = strongest(check(call) for check in CHECKS[call.action])
@@ -356,7 +411,8 @@ def decide(data: bytes) -> tuple[Verdict, bool, bool]:
         if sandbox == "keep":
             verdict = strongest((verdict, git_kept(call.command)))
         verdict = replace(verdict, sandbox=sandbox)
-    return verdict, shell, name in ALLOWED_TOOLS
+    allow = name in ALLOWED_TOOLS or (name == "read_resource" and resource_in_research(args))
+    return verdict, shell, allow
 
 
 def render(verdict: Verdict, *, shell: bool, allow: bool = False) -> dict[str, object]:
