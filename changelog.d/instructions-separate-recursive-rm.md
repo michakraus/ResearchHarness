@@ -1,0 +1,1 @@
+- **Instruct sessions to run recursive `rm` in a separate shell call.** Adds the rule to `instructions/core.md` so chaining `rm -r` or `rm -rf` after another command stops triggering avoidable path-change approval prompts.

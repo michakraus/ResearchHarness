@@ -96,6 +96,9 @@ moved `HEAD` means another session committed in between.
 
 ## Git and the shell
 
+**Run a recursive `rm` in a shell call of its own.** Chaining `rm -r` or `rm -rf` after another
+command in one shell call triggers the guard's path-change prompt.
+
 **`git push --no-verify` is for maintenance commits only**: a commit that changes the generated git
 hooks or workflows, or other CI machinery, and no source, test or documentation file. It skips the
 `pre-push` suite. Never use it to push code the suite has not passed.
