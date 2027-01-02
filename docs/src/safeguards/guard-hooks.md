@@ -268,10 +268,17 @@ after a quote in the same word, as in `""{-X,DELETE}`. It also does not see a fl
 
 The check also reads a call that `find` runs with `-exec`, `-execdir`, `-ok` or `-okdir`, and one that
 `parallel` runs, also when the command of `parallel` is one quoted word. It puts each input after `:::`
-where `parallel` puts it: in place of `{}`, after a command with no `{}`, or as the command itself. It does
-not read the inputs of a file (`::::`) or of standard input. Such a call asks when it needs a query
-file or an `--input` file that the check would have to read. The check does not see a call behind
-another program that runs a command, such as `fd -x` or `watch`.
+where `parallel` puts it: in place of `{}`, after a command with no `{}`, or as the command itself. With
+several `:::` lists it reads each combination, and puts the input of list `n` in place of `{n}`. It stops
+after about 250,000 characters, which all `parallel` commands of the call share: the commands that they
+run, and the inputs of each combination of several lists. A call with more than that asks when its text
+holds `gh` or `glab`, also inside a word such as `height`, and also when each of its commands is a read,
+unless the check finds a DELETE. After the stop it still reads each call outside `parallel`, and the
+command of each `parallel` without its inputs. The check does not read the
+inputs of a file (`::::`) or of standard input, and it does not follow an option that changes how
+`parallel` splits or places an input, such as `-N`, `--colsep` or `-I`. A call that `find` or `parallel` runs asks when it needs a query file or an `--input`
+file that the check would have to read. The check does not see a call behind another program that runs a
+command, such as `fd -x` or `watch`, or behind a `parallel` that `find` runs.
 
 A PATCH of `…/pulls/<n>` passes under the same conditions when `title` and `body` are its only
 fields, so an agent can edit a pull request where `gh pr edit` fails. The fields are those of the

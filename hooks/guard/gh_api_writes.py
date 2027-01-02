@@ -71,6 +71,7 @@ also catches a review post. The decision needs the method and the endpoint toget
 """
 
 import functools
+import itertools
 import os
 import re
 import shlex
@@ -89,8 +90,6 @@ from .sandbox_lift import PLAIN
 from .shell import (
     Quoted,
     Tokens,
-    Wrapper,
-    after_wrapper,
     command_word,
     commands,
     env_short_option,
@@ -199,24 +198,34 @@ TOOLS = ("gh", "glab")
 # The options of `find` that run the words after them as a command.
 FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 # The options of `parallel` that take the next word as their value.
-PARALLEL = Wrapper(
-    frozenset(
-        {"-a", "-C", "-d", "-E", "-I", "-j", "-L", "-N", "-n", "-P", "-S", "-s"}
-        | {"--arg-file", "--arg-sep", "--arg-file-sep", "--basefile", "--bf", "--block", "--block-size"}
-        | {"--colsep", "--compress-program", "--delay", "--delimiter", "--env", "--filter", "--halt"}
-        | {"--halt-on-error", "--header", "--id", "--jobs", "--joblog", "--limit", "--load", "--max-args"}
-        | {"--max-chars", "--max-procs", "--max-replace-args", "--memfree", "--memsuspend", "--nice"}
-        | {"--procs", "--profile", "--recend", "--recstart", "--results", "--retries", "--return", "--rpl"}
-        | {"--semaphore-name", "--semaphore-timeout", "--sshdelay", "--sshlogin", "--sshloginfile"}
-        | {"--tagstring", "--tempdir", "--timeout", "--tmpdir", "--tmpl", "--transferfile", "--trc", "--trim"}
-        | {"--wd", "--workdir"}
-    )
+PARALLEL = frozenset(
+    {"-a", "-B", "-C", "-D", "-d", "-E", "-H", "-I", "-J"}
+    | {"-j", "-L", "-N", "-n", "-P", "-S", "-s", "-U", "-W"}
+    | {"--arg-file", "--arg-file-sep", "--arg-sep", "--argfilesep", "--argsep", "--basefile"}
+    | {"--basenameextensionreplace", "--basenamereplace", "--bf", "--block", "--block-size", "--blocksize"}
+    | {"--bner", "--bnr", "--col-sep", "--colsep", "--compress-program", "--debug", "--decompress-program"}
+    | {"--delay", "--delimiter", "--dirnamereplace", "--dnr", "--env", "--er", "--extensionreplace"}
+    | {"--filter", "--halt", "--halt-on-error", "--header", "--id", "--jl", "--joblog", "--jobs", "--limit"}
+    | {"--linkinputsource", "--load", "--max-args", "--max-chars", "--max-procs", "--max-replace-args"}
+    | {"--memfree", "--memsuspend", "--min-version", "--minversion", "--nice", "--parens", "--procs"}
+    | {"--profile", "--recend", "--recstart", "--res", "--result", "--results", "--retries", "--return"}
+    | {"--rpl", "--rsync-opts", "--semaphore-name", "--semaphore-timeout", "--semaphorename"}
+    | {"--semaphoretimeout", "--seqreplace", "--slf", "--slotreplace", "--sql", "--sqlandworker"}
+    | {"--sqlmaster", "--sqlworker", "--ssh", "--sshdelay", "--sshlogin", "--sshloginfile", "--st"}
+    | {"--tag-string", "--tagstring", "--tempdir", "--term-seq", "--termseq", "--tf", "--timeout"}
+    | {"--tmpdir", "--tmpl", "--transfer-file", "--transfer-files", "--transferfile", "--transferfiles"}
+    | {"--trc", "--trim", "--use-compress-program", "--use-decompress-program", "--wd", "--work-dir"}
+    | {"--workdir", "--xapplyinputsource"}
 )
 # The words of `parallel` that start a source of inputs: a list on the command line, or files.
 LISTED = frozenset({":::", ":::+"})
 INPUTS = LISTED | {"::::", "::::+"}
-# A replacement string of `parallel`, as `{}`, `{.}`, `{/}`, `{1}` or `{#}`; the `{owner}` of `gh` is none.
-PLACE = re.compile(r"\{(?:-?[0-9]+)?(?:/\.|//|/|\.|#|%)?\}")
+# A replacement string of `parallel`, as `{}`, `{.}`, `{/}`, `{1}` or `{#}`, with the number of its
+# source if it has one; the `{owner}` of `gh` is none.
+PLACE = re.compile(r"\{(-?[0-9]+)?(?:/\.|//|/|\.|#|%)?\}")
+# About the most characters that `jobs` handles for all `parallel` commands of one call (`Budget`), a
+# fifth of a second of work.
+MOST_WRITTEN = 250_000
 # The character that stands for a backtick while `commands` reads a call whole (`quoted_commands`).
 TICK = "\ue000"
 # Cobra finds the subcommand using the root's flags, before it parses the API flags.
@@ -256,6 +265,18 @@ UNREAD_MESSAGE = (
     "{tool} api {flags} holds a one-letter flag that the check does not know, so the check cannot read "
     "the method and the endpoint of the call: give each flag as a word of its own."
 )
+
+LONG_MESSAGE = (
+    "The `parallel` commands of this call run more than the check reads, so one of them can be a gh or "
+    "glab API write that the check does not see: give them fewer inputs, or split the call."
+)
+
+
+@dataclass(slots=True)
+class Budget:
+    """The characters that `jobs` can still handle in one call, shared by its `parallel` commands."""
+
+    left: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -613,10 +634,11 @@ def expands(arguments: list[str], pattern: re.Pattern[str]) -> bool:
     )
 
 
-def run_by(words: list[str]) -> list[list[str]]:
+def run_by(words: list[str], budget: Budget) -> tuple[list[list[str]], bool]:
     """The commands that the simple command `words` runs, from the command word of each on, when it is
     a `find` or a `parallel` (`jobs`): the words after each option of FIND_RUNS up to its `;`, or, for
-    `-exec` and `-execdir`, up to a `+` right after `{}`; any other `+` is an argument."""
+    `-exec` and `-execdir`, up to a `+` right after `{}`; any other `+` is an argument. And whether
+    `jobs` leaves some of them out."""
     lead = program(words[0])
     if lead == "find":
         found: list[list[str]] = []
@@ -639,45 +661,106 @@ def run_by(words: list[str]) -> list[list[str]]:
             if start is not None:
                 found.append(inner[start:])
             at = end
-        return found
-    return jobs(words) if lead == "parallel" else []
+        return found, False
+    return jobs(words, budget) if lead == "parallel" else ([], False)
 
 
-def jobs(words: list[str]) -> list[list[str]]:
+def jobs(words: list[str], budget: Budget) -> tuple[list[list[str]], bool]:
     """The commands that the `parallel` command `words` runs, each as its words are and as the shell
     that `parallel` starts reads them, since its command can be one quoted word. The words before the
-    first of INPUTS are the options and the template. Each input after `:::` takes the place of the
-    replacement strings of the template (PLACE), or follows a template with none, or is the command
-    when there is no template. With more than one source, the inputs follow the template together,
-    and a replacement string stays. The inputs of a file (`::::`) are not read."""
+    first of INPUTS are the options and the template, and each word of INPUTS starts a source. The
+    template runs once for each combination of one input per source, which take the places of its
+    replacement strings (`filled`), or follow it when it has none. With several sources, or one with no
+    input, the template as it stands, or with all inputs after it when it has no replacement string, is
+    one more command: an input can hide a flag of the template. The inputs of a file (`::::`) are not
+    read. Each combination takes the characters of its commands from `budget`, and with several sources
+    those of its inputs too. The combinations from the first one that `budget` cannot hold are not read
+    either, but the template is; the second value says whether there are any."""
     split_at = next((at for at, word in enumerate(words) if word in INPUTS), len(words))
-    start = after_wrapper(words, 0, PARALLEL) or split_at
-    template = words[start:split_at]
-    sources = [word for word in words[split_at:] if word in INPUTS]
-    given = [word for word in words[split_at:] if word not in INPUTS] if set(sources) <= LISTED else []
-    placed = any(PLACE.search(word) for word in template)
-    lines: list[tuple[list[str], str]] = []
-    if not template:
-        texts = given if len(sources) == 1 else [" ".join(given)]
-        lines = [([], text) for text in dict.fromkeys(texts)]
-    elif placed and len(sources) == 1:
-        for value in dict.fromkeys(given):
-            # A template that is only `{}` runs the input itself.
-            quote = value if template == ["{}"] else shlex.quote(value)
-            line = PLACE.sub(lambda _, quote=quote: quote, " ".join(template))
-            lines.append(([PLACE.sub(lambda _, value=value: value, word) for word in template], line))
-    elif given and not placed:
-        added = [[value] for value in dict.fromkeys(given)] if len(sources) == 1 else [given]
-        lines = [([*template, *more], " ".join([*template, *map(shlex.quote, more)])) for more in added]
-    if not lines:
-        lines = [(template, " ".join(template))]
+    template = words[template_at(words[:split_at]) : split_at]
+    sources: list[dict[str, None]] = []
+    for word in words[split_at:]:
+        if word in INPUTS:
+            sources.append({})
+        else:
+            sources[-1][word] = None
+    lines = [(template, " ".join(template))]
+    unread = False
+    if sources and LISTED.issuperset(word for word in words if word in INPUTS):
+        placed = any(PLACE.search(word) for word in template)
+        if len(sources) == 1 and sources[0]:
+            lines = []
+        elif not placed:
+            given = [word for word in words[split_at:] if word not in INPUTS]
+            more = map(shlex.quote, given) if template else given
+            lines = [([*template, *given], " ".join([*template, *more]))]
+        # `parallel` quotes no input when a replacement string is in the command word, or is all of it.
+        # The line with quotes is read as well: the input can be the path of a tool, with a space.
+        quoted = bool(template) and PLACE.search(re.split(r"[ \t\n=]", template[0], maxsplit=1)[0]) is None
+        if not placed:
+            template = [*template, "{}"]
+        places = sum(len(PLACE.findall(word)) for word in template)
+        # A source with no input counts as one empty input, so that the other sources are still read.
+        for values in itertools.product(*(source or {"": None} for source in sources)):
+            # With several sources, one combination alone can be too long: each place can take them all.
+            inputs = len(" ".join(values)) if len(sources) > 1 else 0
+            if places * inputs > budget.left:
+                lines.append((template, " ".join(template)))
+                unread = True
+                break
+            budget.left -= inputs
+            plain_words = [
+                part
+                for word in template
+                for part in (values if word == "{}" else [filled(word, values, quoted=False)])
+            ]
+            lines.append((plain_words, " ".join(filled(word, values, quoted=True) for word in template)))
+            budget.left -= len(lines[-1][1])
+            if not quoted:
+                lines.append(([], " ".join(filled(word, values, quoted=False) for word in template)))
+                budget.left -= len(lines[-1][1])
     found: list[list[str]] = []
     for plain_words, line in lines:
         if (at := command_word(plain_words)) is not None:
             found.append(plain_words[at:])
         read = readings(line, nested=True) or []
         found.extend(command for tokens in read for command in quoted_commands(tokens))
-    return found
+    return found, unread
+
+
+def template_at(words: list[str]) -> int:
+    """The index in the `parallel` command `words` of the first word after its options. In a cluster
+    such as `-kj`, the first letter that takes a value takes the rest of the word, or the next word; the
+    value of `-e` and `-i` is optional, so it is only ever the rest of the word."""
+    at = 1
+    while at < len(words) and words[at].startswith("-"):
+        word = words[at]
+        if word.startswith("--"):
+            valued = word in PARALLEL
+        else:
+            takes = (at for at, char in enumerate(word) if at and (char in "ei" or f"-{char}" in PARALLEL))
+            valued = next(takes, 0) == len(word) - 1 > 0 and word[-1] not in "ei"
+        at += 2 if valued else 1
+    return min(at, len(words))
+
+
+def filled(word: str, values: tuple[str, ...], *, quoted: bool) -> str:
+    """`word` of a template of `parallel` with one input per source, `values`, in place of each
+    replacement string: that of source n for `{n}`, counted from the end for `{-n}`, and all of them
+    for one with no number. All of them stand for a source that does not exist as well: with `-N2`,
+    `{2}` is the second input of the one source."""
+
+    def chosen(place: re.Match[str]) -> str:
+        found = values
+        if place[1] is not None:
+            # Nine digits are past any source, and `int` refuses a very long number.
+            at = int(place[1].lstrip("-0")[:9] or "0")
+            at = len(values) - at if at == 0 or place[1].startswith("-") else at - 1
+            if 0 <= at < len(values):
+                found = (values[at],)
+        return " ".join(map(shlex.quote, found) if quoted else found)
+
+    return PLACE.sub(chosen, word)
 
 
 def verdict_on(
@@ -716,7 +799,7 @@ def verdict_on(
     return verdict
 
 
-def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]]) -> Verdict:
+def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]], budget: Budget) -> Verdict:
     """The strongest verdict across the `gh api` and `glab api` calls of `tokens`, a reading of a
     command whose plain calls are `plain` (`plain_calls`); a relative path resolves against `cwd`
     unless a part moves the working directory. A call that `find` or `parallel` runs (`run_by`) reads
@@ -737,7 +820,9 @@ def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]
             )
             best = strongest((best, verdict_on(words, cwd, others, plain)))
         else:
-            best = strongest((best, *(verdict_on(inner, None, None, plain) for inner in run_by(words))))
+            inner, unread = run_by(words, budget)
+            long = Verdict("ask", LONG_MESSAGE) if unread else PASS
+            best = strongest((best, *(verdict_on(run, None, None, plain) for run in inner), long))
         if best.decision == "deny":
             return best
     return best
@@ -782,4 +867,5 @@ def check(call: Call) -> Verdict:
         )
     cwd = None if any(env_may_move(tokens) for tokens in found) else call.cwd
     plain = plain_calls(command)
-    return strongest(verdict_of(tokens, cwd, plain) for tokens in found)
+    budget = Budget(MOST_WRITTEN)
+    return strongest(verdict_of(tokens, cwd, plain, budget) for tokens in found)
