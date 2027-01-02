@@ -2986,3 +2986,11 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "git apply --unsafe-paths patch.diff"}, "cwd": "@@R@@/Packages/Own", "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git -C @@R@@/Packages/Own am 0001.patch"}, "cwd": "@@R@@/Packages/Own", "decision": "ask"}
 {"frontend": "omp", "tool": "bash", "input": {"command": "git -C @@R@@/Packages/Foreign am 0001.patch"}, "cwd": "@@R@@/Packages/Own", "decision": "ask"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .[[:lower:]]nv"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .[!]]nv"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .[\\]e]nv"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .[[:lower:]]#"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .[!Z-f]nv"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "x=safe; x+=.env; cat $x*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cd -Z sub && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "pushd -n sub && cat *"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}

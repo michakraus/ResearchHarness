@@ -9179,6 +9179,295 @@ def path_list_fold_cases(path_list: Any, contract: Any, report: Callable[..., No
     )
 
 
+def path_list_bracket_cases(path_list: Any, report: Callable[..., None]) -> None:
+    """Verify unified bracket scanning, fail-closed negated brackets, and linear scaling."""
+    bracket_end = getattr(path_list, "bracket_end", None)
+    for text, start, stop_slash, expected in (
+        ("[[:lower:]]", 0, True, 10),
+        ("[[.ch.]]", 0, True, 7),
+        ("[[=a=]]", 0, True, 6),
+        ("[[.].]]", 0, True, 6),
+        ("[!]]", 0, True, 3),
+        ("[^]]", 0, True, 3),
+        ("[]]", 0, True, 2),
+        ("[]", 0, True, -1),
+        ("[!]", 0, True, -1),
+        ("[^]", 0, True, -1),
+        ("[\\]]", 0, True, 3),
+        ("[\\]e]", 0, True, 4),
+        ("[\\]", 0, True, -1),
+        ("[[]]", 0, True, 2),
+        ("[a-]", 0, True, 3),
+        ("[-a]", 0, True, 3),
+        ("[a/b]", 0, True, -1),
+        ("[a/b]", 0, False, 4),
+        ("[\\/]", 0, True, -1),
+        ("[[:a/b:]]", 0, True, -1),
+        ("[\\[:lower:]]", 0, True, 10),
+        ("abc", 0, True, -1),
+        ("ab]", 0, True, -1),
+        ("[a]", 5, True, -1),
+    ):
+        got = None if bracket_end is None else bracket_end(text, start, stop_slash=stop_slash)
+        report(
+            ok=got == expected,
+            line=f"exp {expected} got {got}  [path_list]  bracket_end({text!r}, {start}, {stop_slash})",
+        )
+    for text, expected in (
+        ("[[:lower:]]", ["[[:lower:]]"]),
+        ("[[.ch.]]", ["[[.ch.]]"]),
+        ("[[=a=]]", ["[[=a=]]"]),
+        ("[!]]", ["[!]]"]),
+        ("[^]]", ["[^]]"]),
+        ("[]]", ["[]]"]),
+        ("[\\]]", ["[\\]]"]),
+        ("[\\]e]", ["[\\]e]"]),
+        ("[[]]", ["[[]", "]"]),
+        ("[a/b]", ["[", "a", "/", "b", "]"]),
+    ):
+        got = path_list.glob_tokens(text)
+        report(
+            ok=got == expected,
+            line=f"exp {expected!r} got {got!r}  [path_list]  glob_tokens({text!r})",
+        )
+    max_seconds = 0.5
+    for label, text, want_len in (
+        ("20k open brackets", "[" * 20000, 20000),
+        ("2k unclosed posix", "[[:lower:]" * 2000, 4000),
+        ("2k repeated posix open", "[[:a" * 2000 + ":]", 7998),
+    ):
+        t0 = time.monotonic()
+        toks = path_list.glob_tokens(text)
+        elapsed = time.monotonic() - t0
+        report(
+            ok=len(toks) == want_len and elapsed < max_seconds,
+            line=f"exp len={want_len}, <0.5s got len={len(toks)}, {elapsed:.3f}s  [path_list]  {label}",
+        )
+    for item, expected in (
+        ("[[:lower:]]#", "*"),
+        ("[!]]#", "*"),
+        ("[^]]#", "*"),
+        ("[]]#", "*"),
+        ("[\\]]#", "*"),
+        ("[a/b]#", "[a/b*"),
+        ("[a]##", "*"),
+    ):
+        got = path_list.repeated(item)
+        report(
+            ok=got == expected,
+            line=f"exp {expected!r} got {got!r}  [path_list]  repeated({item!r})",
+        )
+    for path_glob, rule_glob, expected in (
+        ("/[[:lower:]]", "/a", True),
+        ("/[!]]x", "/ax", True),
+        ("/[^]]x", "/ax", True),
+        ("/[\\]e]x", "/ex", True),
+        ("/[\\]e]x", "/ax", True),
+        ("/[\\]e]x", "/ey", False),
+        ("/[a/b]", "/[a/b]", True),
+        ("/[a/b]", "/a", False),
+    ):
+        got = path_list.overlaps(path_glob, rule_glob, free=True)
+        report(
+            ok=got is expected,
+            line=f"exp {expected} got {got}  [path_list]  overlaps({path_glob!r}, {rule_glob!r}, free=True)",
+        )
+    path_list_bracket_matcher_cases(path_list, report)
+
+
+def path_list_bracket_matcher_cases(path_list: Any, report: Callable[..., None]) -> None:
+    """Verify segment_glob, bracket_pattern, and name_pattern fail closed on negated/POSIX brackets."""
+    for pat in ("[!Z-f]", "[^Z-f]", "[!]]", "[^]]", "[[:lower:]]", "[\\]e]", "[a\\b]"):
+        for label, matcher in (
+            ("segment_glob", path_list.segment_glob(pat)),
+            ("name_pattern", path_list.name_pattern(pat, dots=True)),
+        ):
+            ok = matcher is None or all(matcher(ch) for ch in ("z", "A", "a", "g"))
+            report(
+                ok=ok,
+                line=f"exp all True got {ok}  [path_list]  {label}({pat!r}) fails closed",
+            )
+    for label, matcher in (
+        ("segment_glob", path_list.segment_glob("[Z-f]")),
+        ("name_pattern", path_list.name_pattern("[Z-f]", dots=True)),
+    ):
+        ok = matcher is not None and all(matcher(ch) for ch in ("a", "z", "A", "Z", "_")) and not matcher("g")
+        report(ok=ok, line=f"exp positive [Z-f] match got {ok}  [path_list]  {label}('[Z-f]')")
+    sg_around = path_list.segment_glob("a[!Z-f]b")
+    report(
+        ok=sg_around is not None and sg_around("azb") and sg_around("aAb") and not sg_around("azc"),
+        line="exp True/True/False  [path_list]  segment_glob('a[!Z-f]b') preserves literals",
+    )
+    np_nodot = path_list.name_pattern("[!a]x", dots=False)
+    report(
+        ok=np_nodot is not None and not np_nodot(".x") and np_nodot("ax") and np_nodot("bx"),
+        line="exp False/True/True  [path_list]  name_pattern('[!a]x', dots=False) skips leading dot",
+    )
+    for body, expected in (
+        ("!Z-f", "."),
+        ("^Z-f", "."),
+        ("[:lower:]", "."),
+        ("\\]e", "."),
+        ("Z-f", "[Z-f]"),
+    ):
+        got = path_list.bracket_pattern(body)
+        report(
+            ok=got == expected,
+            line=f"exp {expected!r} got {got!r}  [path_list]  bracket_pattern({body!r})",
+        )
+    for label, matcher, sample in (
+        ("segment_glob U+0130", path_list.segment_glob("\u0130"), "i\u0307"),
+        ("name_pattern U+0130", path_list.name_pattern("\u0130", dots=True), "i\u0307"),
+        ("segment_glob [A-U+0130]", path_list.segment_glob("[A-\u0130]"), "i\u0307"),
+        ("name_pattern [U+0130]", path_list.name_pattern("[\u0130]", dots=True), "i\u0307"),
+        ("segment_glob U+03A3 final", path_list.segment_glob("\u03a3"), "\u03c2"),
+        ("name_pattern U+03A3 final", path_list.name_pattern("\u03a3", dots=True), "\u03c2"),
+    ):
+        ok = matcher is not None and matcher(sample)
+        report(ok=ok, line=f"exp True got {ok}  [path_list]  {label} on {sample!r}")
+
+
+def path_list_known_and_move_cases(path_list: Any, contract: Any, report: Callable[..., None]) -> None:
+    """Verify += invalidation in known_values, dir_track move_target parsing, and submodule exports."""
+    sys.path.insert(0, HOOKS)
+    try:
+        shell: Any = importlib.import_module("guard.shell")
+    finally:
+        sys.path.remove(HOOKS)
+    for command, var, expected in (
+        ("x=.en; x+=v; cat $x*", "x", None),
+        ("x+=.env; cat $x", "x", None),
+        ("x=safe; cat $x*", "x", "safe"),
+        ("x=safe; y+=v; cat $x* $y*", "x", "safe"),
+        ("x=safe; y+=v; cat $x* $y*", "y", None),
+    ):
+        toks = shell.lex(command, "bash")
+        states, _ = path_list.known_values([(k == "word", w) for k, w in toks])
+        present = var in states[-1] and var in states[0]
+        got = states[-1].get(var)
+        ok = present and got == expected and (expected is not None or states[0][var] is None)
+        report(
+            ok=ok,
+            line=(
+                f"exp {expected!r} (present) got {got!r} ({present})  "
+                f"[path_list]  known_values({command!r})[{var!r}]"
+            ),
+        )
+    env_deny = (("**/.env", path_list.rule("**/.env"), path_list.literal_prefix("**/.env").lower()),)
+    clean_dir = pathlib.Path(FIXTURE.name, "known-append-clean")
+    clean_dir.mkdir(exist_ok=True)
+    for command, want_deny in (
+        ("x=safe; x+=.env; cat $x*", True),
+        ("x=safe; cat $x*", False),
+    ):
+        got = path_list.denied(contract.Call("shell", command, (), str(clean_dir), "main"), env_deny)
+        report(
+            ok=(got is not None) is want_deny,
+            line=f"exp deny={want_deny} got {got is not None}  [path_list]  denied({command!r})",
+        )
+    sample_dir = "/work/dir"
+    for word, args, pushed, homed, expected in (
+        ("cd", ["-Z", sample_dir], False, True, None),
+        ("pushd", ["-n", sample_dir], False, True, None),
+        ("pushd", ["-Z", sample_dir], False, True, None),
+        ("cd", ["--", sample_dir], False, True, sample_dir),
+        ("chdir", ["-P", sample_dir], False, True, sample_dir),
+        ("cd", ["-L", "-P", sample_dir], False, True, sample_dir),
+        ("cd", ["old", "new"], False, True, None),
+        ("cd", ["-"], False, True, None),
+        ("cd", ["+1"], False, True, None),
+        ("cd", [], False, True, path_list.HOME),
+        ("cd", [], False, False, None),
+        ("cd", ["~/sub"], False, False, None),
+        ("cd", ["$HOME/sub"], False, False, None),
+        ("cd", [""], False, True, ""),
+        ("cd", ["--", "-1"], False, True, None),
+        ("pushd", ["--", sample_dir], False, True, sample_dir),
+        ("pushd", [], False, True, None),
+        ("popd", [], True, True, ""),
+        ("popd", [], False, True, None),
+        ("popd", ["-n"], True, True, ""),
+        ("popd", ["-Z"], True, True, None),
+        ("popd", ["+1"], True, True, None),
+    ):
+        got = path_list.move_target(word, args, pushed=pushed, homed=homed)
+        report(
+            ok=got == expected,
+            line=(
+                f"exp {expected!r} got {got!r}  "
+                f"[path_list]  move_target({word!r}, {args!r}, {pushed}, {homed})"
+            ),
+        )
+    sys.path.insert(0, HOOKS)
+    try:
+        submodules: dict[str, Any] = {}
+        for mod_name in ("guard.glob_match", "guard.word_expand", "guard.program_globs"):
+            try:
+                submodules[mod_name] = importlib.import_module(mod_name)
+            except ModuleNotFoundError:
+                submodules[mod_name] = None
+    finally:
+        sys.path.remove(HOOKS)
+    missing_mods = [k for k, v in submodules.items() if v is None]
+    report(
+        ok=not missing_mods,
+        line=f"exp all 3 submodules importable got {missing_mods!r}  [path_list]",
+    )
+    required = (
+        "DOT_STAR",
+        "DEEP",
+        "bracket",
+        "overlaps",
+        "glob_tokens",
+        "glob_steps",
+        "stepped",
+        "segment_glob",
+        "name_pattern",
+        "ProgramGlob",
+        "program_matcher",
+        "starred",
+        "group_globs",
+        "sequence",
+        "segments",
+        "repeated",
+        "negated",
+        "inner_texts",
+        "substitution_bodies",
+        "READ_ONLY",
+        "SUBSTITUTION",
+        "expanded",
+        "normal",
+        "kept",
+        "anchored",
+        "policy_names",
+        "Reading",
+        "Lists",
+        "NeedsCwdError",
+        "check",
+        "check_paths",
+        "in_place",
+    )
+    missing = [name for name in required if not hasattr(path_list, name)]
+    report(
+        ok=not missing,
+        line=f"exp no missing facade exports got {missing!r}  [path_list]  facade re-exports",
+    )
+    walk_cap_dir = pathlib.Path(FIXTURE.name, "walk-cap-per-glob")
+    for sub in ("d1", "d2"):
+        (walk_cap_dir / sub).mkdir(parents=True, exist_ok=True)
+        for idx in range(4):
+            (walk_cap_dir / sub / f"f{idx}.txt").write_text("x\n", encoding="utf-8")
+    key_deny = (("**/*.key", path_list.rule("**/*.key"), path_list.literal_prefix("**/*.key").lower()),)
+    cap_starts = (str(walk_cap_dir / "d1"), str(walk_cap_dir / "d2"))
+    cap_glob = path_list.ProgramGlob("*.key", "glob", "name", cap_starts)
+    cap_hit = path_list.program_refused(cap_glob, path_list.Disk(walked=5), ("deny", key_deny), [0], [20])
+    report(
+        ok=cap_hit is not None,
+        line=f"exp deny got {cap_hit!r}  [path_list]  program_refused respects disk.walked",
+    )
+    path_list_bracket_cases(path_list, report)
+
+
 def path_list_edge_cases(report: Callable[..., None]) -> None:
     """Bound giant brace ranges, avoid recursion on deep parentheses, and fold cross-case brackets."""
     sys.path.insert(0, HOOKS)
@@ -9272,6 +9561,7 @@ def path_list_edge_cases(report: Callable[..., None]) -> None:
     )
     segment_budget_cases(path_list, report)
     path_list_fold_cases(path_list, contract, report)
+    path_list_known_and_move_cases(path_list, contract, report)
 
 
 def rm_sandbox_cases(report: Callable[..., None]) -> None:
