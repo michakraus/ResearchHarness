@@ -211,7 +211,7 @@ def expansions(word: str) -> list[str]:
     return items
 
 
-def repeated(item: str) -> str:
+def repeated(item: str, *, escape: bool = True) -> str:
     """`item` with each character or bracket expression that zsh's `extendedglob` repeats, `x#` or
     `x##`, and its `#` as a `*`: a bracket expression `[...]` scanned by `bracket_end` without
     crossing `/`, an escaped character other than a newline, or any character but `#` and `/`, each
@@ -223,7 +223,7 @@ def repeated(item: str) -> str:
     index = 0
     while index < len(item):
         char = item[index]
-        close = bracket_end(item, index, stop_slash=True, memo=memo) if char == "[" else -1
+        close = bracket_end(item, index, stop_slash=True, escape=escape, memo=memo) if char == "[" else -1
         if close >= 0 and item.startswith("#", close + 1):
             end = close + 1
         elif char == "\\" and index + 2 < len(item) and item[index + 1] != "\n" and item[index + 2] == "#":
@@ -241,7 +241,7 @@ def repeated(item: str) -> str:
     return "".join(out)
 
 
-def negated(item: str) -> str:
+def negated(item: str, *, escape: bool = True) -> str:
     """`item` with each name that holds a `^` outside a bracket expression and an escape, which
     zsh's `extendedglob` reads as a pattern that matches any text but the rest of the name, cut at
     that `^` and ended with a `*` (`glob_tokens`): `^a.py` as `*`, `s^x` as `s*`."""
@@ -249,7 +249,7 @@ def negated(item: str) -> str:
         return item
     names: list[str] = []
     for name in item.split("/"):
-        tokens = glob_tokens(name) if "^" in name else []
+        tokens = glob_tokens(name, escape=escape) if "^" in name else []
         names.append("".join(tokens[: tokens.index("^")]) + "*" if "^" in tokens else name)
     return "/".join(names)
 
@@ -276,12 +276,18 @@ def word_texts(
         items, large = [], True
     seeds = dict.fromkeys((text, *items))
     if negation:
-        seeds.update(dict.fromkeys([negated(item) for item in seeds]))
+        extras = [negated(item) for item in seeds]
+        extras.extend(
+            negated(item, escape=False) for item in seeds if "[" in item and "\\" in item and "^" in item
+        )
+        seeds.update(dict.fromkeys(extras))
     found: dict[str, None] = {}
     for item in seeds:
-        parts = (
-            (item, item.split("#", 1)[0]) if excluding else (item, repeated(item), *re.split(r"[=:,#]", item))
-        )
+        if excluding:
+            parts: tuple[str, ...] = (item, item.split("#", 1)[0])
+        else:
+            rep_alt = (repeated(item, escape=False),) if "[" in item and "\\" in item and "#" in item else ()
+            parts = (item, repeated(item), *rep_alt, *re.split(r"[=:,#]", item))
         for part in parts:
             found[part] = None
             tilde = part.find("~", _LITERAL_TILDE_OFFSET if literal_lead and part.startswith("./~") else 1)

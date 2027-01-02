@@ -2988,7 +2988,12 @@
 {"frontend": "omp", "tool": "bash", "input": {"command": "git -C @@R@@/Packages/Foreign am 0001.patch"}, "cwd": "@@R@@/Packages/Own", "decision": "ask"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat .[[:lower:]]nv"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat .[!]]nv"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
-{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .[\\]e]nv"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat '.[\\]e]nv'"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .[e\\\\]nv"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "cat .['e\\']nv"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "grep -r --include='.[!/]nv' x ."}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "rg -g '.[!/]nv' x ."}, "directory": "@@GLOBFULL@@", "decision": "deny"}
+{"frontend": "opencode", "tool": "shell", "input": {"command": "fd -g '.[!/]nv' ."}, "directory": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat .[[:lower:]]#"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "cat .[!Z-f]nv"}, "directory": "@@GLOBFULL@@", "decision": "deny"}
 {"frontend": "opencode", "tool": "shell", "input": {"command": "x=safe; x+=.env; cat $x*"}, "directory": "@@GLOBCLEAN@@", "decision": "deny"}

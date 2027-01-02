@@ -1897,6 +1897,7 @@ def denied(call: Call, deny: tuple[Rule, ...], reading: Reading | None = None) -
         dots=DOTS.search(plain) is not None or lettered_dots(plain) or startup_dots(),
         spent=[0],
         walked=WALKED,
+        expand=expanded,
     )
     disks = {False: disk, True: replace(disk, loose=True)}
     globs: list[ProgramGlob] = []

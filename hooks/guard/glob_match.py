@@ -82,22 +82,35 @@ class BracketMemo:
     posix: dict[str, tuple[int, int]] = field(default_factory=dict)
     last_start: int = -1
     stop_slash: bool | None = None
+    escape: bool | None = None
 
 
-def _segment_limit(text: str, start: int, *, stop_slash: bool, memo: BracketMemo | None) -> int:
+def _segment_limit(
+    text: str,
+    start: int,
+    *,
+    stop_slash: bool,
+    escape: bool,
+    memo: BracketMemo | None,
+) -> int:
     """Exclusive upper bound for a bracket scan starting at `start`."""
     if memo is None:
         if not stop_slash:
             return len(text)
         slash = text.find("/", start + 1)
         return len(text) if slash < 0 else slash
-    if start < memo.last_start or (memo.stop_slash is not None and memo.stop_slash != stop_slash):
+    if (
+        start < memo.last_start
+        or (memo.stop_slash is not None and memo.stop_slash != stop_slash)
+        or (memo.escape is not None and memo.escape != escape)
+    ):
         memo.body.clear()
         memo.posix.clear()
         memo.slash_at = _UNSET
         memo.next_close = _UNSET
     memo.last_start = start
     memo.stop_slash = stop_slash
+    memo.escape = escape
     if not stop_slash:
         return len(text)
     if memo.slash_at == _UNSET or (memo.slash_at >= 0 and start >= memo.slash_at):
@@ -129,7 +142,14 @@ def _find_posix_close(text: str, tag: str, start: int, limit: int, memo: Bracket
     return found_at
 
 
-def _scan_bracket_body(text: str, index: int, limit: int, memo: BracketMemo | None) -> int:
+def _scan_bracket_body(
+    text: str,
+    index: int,
+    limit: int,
+    *,
+    escape: bool,
+    memo: BracketMemo | None,
+) -> int:
     """Scan a bracket body from `index` to `limit`, recording visited indices in `memo`."""
     visited: list[int] = []
     result = -1
@@ -143,7 +163,7 @@ def _scan_bracket_body(text: str, index: int, limit: int, memo: BracketMemo | No
         if char == "]":
             result = index
             break
-        if char == "\\":
+        if escape and char == "\\":
             index += 2
             continue
         if char == "[" and index + 1 < limit and text[index + 1] in POSIX_TAGS:
@@ -163,18 +183,20 @@ def bracket_end(
     start: int,
     *,
     stop_slash: bool = True,
+    escape: bool = True,
     memo: BracketMemo | None = None,
 ) -> int:
     """Return the index of the `]` closing the bracket expression at `start`, or -1.
 
     Handles optional leading `!` or `^` negation, a literal leading `]` immediately after `[`,
-    `[!`, or `[^`, nested POSIX sub-elements (`[:...:]`, `[....]`, `[=...=]`), and `\\.` escapes.
-    When `stop_slash` is True, never crosses `/`. Pass one `BracketMemo` across left-to-right
-    queries on the same string for guaranteed linear total time.
+    `[!`, or `[^`, nested POSIX sub-elements (`[:...:]`, `[....]`, `[=...=]`), and `\\.` escapes
+    when `escape` is True (when False, backslashes are literal bracket members). When `stop_slash`
+    is True, never crosses `/`. Pass one `BracketMemo` across left-to-right queries on the same
+    string for guaranteed linear total time.
     """
     if start < 0 or start >= len(text) or text[start] != "[":
         return -1
-    limit = _segment_limit(text, start, stop_slash=stop_slash, memo=memo)
+    limit = _segment_limit(text, start, stop_slash=stop_slash, escape=escape, memo=memo)
     index = start + 1
     if index < limit and text[index] in ("!", "^"):
         index += 1
@@ -189,16 +211,16 @@ def bracket_end(
             memo.next_close = text.find("]", index, limit)
         if memo.next_close < 0 or memo.next_close >= limit:
             return -1
-    return _scan_bracket_body(text, index, limit, memo)
+    return _scan_bracket_body(text, index, limit, escape=escape, memo=memo)
 
 
-def bracket_closes(text: str, *, stop_slash: bool = True) -> dict[int, int]:
+def bracket_closes(text: str, *, stop_slash: bool = True, escape: bool = True) -> dict[int, int]:
     """Map each opening `[` index in `text` that closes to its matching `]` index in linear time."""
     memo = BracketMemo()
     closes: dict[int, int] = {}
     for index, char in enumerate(text):
         if char == "[":
-            end = bracket_end(text, index, stop_slash=stop_slash, memo=memo)
+            end = bracket_end(text, index, stop_slash=stop_slash, escape=escape, memo=memo)
             if end >= 0:
                 closes[index] = end
     return closes
@@ -229,15 +251,17 @@ def literal_prefix(glob: str) -> str:
     return glob if found is None else glob[: max(glob.rfind("/", 0, found.start()), 0)]
 
 
-def glob_tokens(name: str) -> list[str]:
+def glob_tokens(name: str, *, stop_slash: bool = True, escape: bool = True) -> list[str]:
     """The tokens of the glob `name`, as `glob_automaton` reads them: a bracket expression `[...]`
-    closed by `bracket_end` without crossing `/`, an escape `\\x`, or one character."""
+    closed by `bracket_end`, an escape `\\x`, or one character."""
     memo = BracketMemo()
     tokens: list[str] = []
     index = 0
     while index < len(name):
         char = name[index]
-        close = bracket_end(name, index, stop_slash=True, memo=memo) if char == "[" else -1
+        close = (
+            bracket_end(name, index, stop_slash=stop_slash, escape=escape, memo=memo) if char == "[" else -1
+        )
         end = close + 1 if close >= 0 else index + 2 if char == "\\" and index + 1 < len(name) else index + 1
         tokens.append(name[index:end])
         index = end
@@ -279,7 +303,10 @@ def shortest(name: str) -> int:
     `]` after it, else its length less its `*`, DOT_STAR and `\\`, a count that costs no tokens."""
     if "[" not in name or "]" not in name[name.find("[") :]:
         return len(name) - name.count("*") - name.count(DOT_STAR) - name.count("\\")
-    return sum(token not in SPANS for token in glob_tokens(name))
+    count = sum(token not in SPANS for token in glob_tokens(name))
+    if "\\" in name:
+        return min(count, sum(token not in SPANS for token in glob_tokens(name, escape=False)))
+    return count
 
 
 def fitted(word: str) -> int:
@@ -302,30 +329,71 @@ def no_name(_name: str) -> bool:
     return False
 
 
-def match_runs(runs: tuple[re.Pattern[str], ...], name: str, *, dotall: bool) -> bool:
-    """Match fixed-width runs separated by stars. Keep only the reachable positions after each
-    run, merging all ways of reaching a position. Each run tries each position at most once."""
-    first = runs[0].match(name)
-    if first is None:
-        return False
-    ends = {first.end()}
-    for run in runs[1:]:
+type PieceRun = tuple[tuple[re.Pattern[str], re.Pattern[str] | None], ...]
+type Run = re.Pattern[str] | PieceRun
+_TURKISH_PREFIX = "(?:i\u0307|"
+
+
+def _advance_run(run: Run, name: str, starts: set[int]) -> set[int]:
+    """Return every end position in `name` reachable by matching `run` from any start in `starts`."""
+    if isinstance(run, re.Pattern):
+        return {found.end() for at in starts if (found := run.match(name, at)) is not None}
+    positions = starts
+    for primary, alternate in run:
         following: set[int] = set()
+        for pos in positions:
+            if (found := primary.match(name, pos)) is not None:
+                following.add(found.end())
+            if alternate is not None and (found := alternate.match(name, pos)) is not None:
+                following.add(found.end())
+        if not following:
+            return set()
+        positions = following
+    return positions
+
+
+def match_runs(runs: tuple[Run, ...], name: str, *, dotall: bool, leading: bool = True) -> bool:
+    """Match runs separated by stars, retaining every reachable end position of variable-width
+    runs. Keep only the reachable positions after each run, merging all ways of reaching a
+    position."""
+    if not leading and name.startswith("."):
+        return False
+    ends = _advance_run(runs[0], name, {0})
+    if not ends:
+        return False
+    for run in runs[1:]:
+        starts: set[int] = set()
         star = False
         for at in range(min(ends), len(name) + 1):
             star = at in ends or (star and (dotall or name[at - 1] != "\n"))
-            if star and (found := run.match(name, at)) is not None:
-                following.add(found.end())
-        if not following:
+            if star:
+                starts.add(at)
+        ends = _advance_run(run, name, starts)
+        if not ends:
             return False
-        ends = following
     return len(name) in ends
 
 
+def _compile_run(pieces: list[str], flags: re.RegexFlag) -> Run:
+    """Compile one star-free run into a single regex when fixed-width, or per-piece matchers when
+    any piece has variable-width U+0130 folding."""
+    if not any(piece.startswith(_TURKISH_PREFIX) and piece.endswith(")") for piece in pieces):
+        return re.compile("".join(pieces), flags)
+    compiled: list[tuple[re.Pattern[str], re.Pattern[str] | None]] = []
+    for piece in pieces:
+        if piece.startswith(_TURKISH_PREFIX) and piece.endswith(")"):
+            one = piece[len(_TURKISH_PREFIX) : -1]
+            compiled.append((re.compile(one, flags), re.compile("i\u0307", flags)))
+        elif piece:
+            compiled.append((re.compile(piece, flags), None))
+    return tuple(compiled)
+
+
 def compile_name(pieces: list[str | None], *, leading: bool, flags: re.RegexFlag) -> NameMatcher | None:
-    """Compile fixed-width pieces separated by stars (None), with a direct regex for a name
-    with at most one star, where there is no competing repetition to backtrack into."""
+    """Compile pieces separated by stars (None), with a direct regex for a fixed-width name with
+    at most one star, and DP over reachable end positions for multi-star or variable-width names."""
     runs: list[list[str]] = [[]]
+    variable = False
     try:
         for piece in pieces:
             if piece is None:
@@ -335,15 +403,16 @@ def compile_name(pieces: list[str | None], *, leading: bool, flags: re.RegexFlag
                 if "[" in piece:
                     # A malformed class must not consume syntax from a later piece.
                     re.compile(piece, flags)
+                if piece.startswith(_TURKISH_PREFIX) and piece.endswith(")"):
+                    variable = True
                 runs[-1].append(piece)
-        runs[0].insert(0, "" if leading else r"(?!\.)")
-        patterns = ["".join(run) for run in runs]
-        stars = len(patterns) - 1
-        if stars <= 1:
-            simple = re.compile(".*".join(patterns), flags)
+        stars = len(runs) - 1
+        if stars <= 1 and not variable:
+            runs[0].insert(0, "" if leading else r"(?!\.)")
+            simple = re.compile(".*".join("".join(run) for run in runs), flags)
             return lambda name: simple.fullmatch(name) is not None
-        compiled = tuple(re.compile(pattern, flags) for pattern in patterns)
-        return functools.partial(match_runs, compiled, dotall=bool(flags & re.DOTALL))
+        compiled = tuple(_compile_run(run, flags) for run in runs)
+        return functools.partial(match_runs, compiled, dotall=bool(flags & re.DOTALL), leading=leading)
     except re.error:
         return None
 
@@ -382,22 +451,25 @@ def bracket_pattern(body: str) -> str:
     return f"(?:i\u0307|{klass})" if has_turkish_i else klass
 
 
-def segment_glob(segment: str) -> NameMatcher | None:
-    """The shell glob `segment`, one name of a path, as a pattern that ignores case: `*` any text, a
-    leading dot too, `?` one character, `[...]` a bracket expression (failing closed to `.` on
-    negated, nested `[`, or `\\`), `\\x` the character x, DOT_STAR any text. None for a segment
-    that it cannot read, a brace expansion or DEEP included, which then reaches every name."""
+def _segment_glob_one(segment: str, *, escape: bool) -> tuple[NameMatcher | None, set[int]]:
+    """Compile `segment` for one backslash-in-bracket mode, returning `(matcher, diff_indices)`."""
     memo = BracketMemo()
+    alt_memo = BracketMemo() if "\\" in segment else None
+    diffs: set[int] = set()
     out: list[str | None] = []
     index = 0
     while index < len(segment):
         char = segment[index]
-        end = bracket_end(segment, index, stop_slash=True, memo=memo) if char == "[" else -1
+        end = bracket_end(segment, index, stop_slash=True, escape=escape, memo=memo) if char == "[" else -1
+        if char == "[" and alt_memo is not None:
+            alt_end = bracket_end(segment, index, stop_slash=True, escape=not escape, memo=alt_memo)
+            if alt_end != end:
+                diffs.add(index)
         if char == "\\" and index + 1 < len(segment):
             out.append(_literal_regex(segment[index + 1]))
             index += 1
         elif char in ("{", DEEP):
-            return None
+            return None, diffs
         elif char in ("*", "?", DOT_STAR):
             out.append("." if char == "?" else None)
         elif end >= 0:
@@ -406,21 +478,38 @@ def segment_glob(segment: str) -> NameMatcher | None:
         else:
             out.append(_literal_regex(char))
         index += 1
-    return compile_name(out, leading=True, flags=re.IGNORECASE | re.DOTALL)
+    return compile_name(out, leading=True, flags=re.IGNORECASE | re.DOTALL), diffs
 
 
-@functools.lru_cache(maxsize=4096)
-def name_pattern(segment: str, *, dots: bool) -> NameMatcher | None:
-    """The shell glob `segment`, one name of a path, as a pattern that ignores case, as the shell
-    matches it against the names of a directory: `*` and DOT_STAR any text, `?` one character,
-    `[...]` a bracket expression, `\\x` the character x; a wildcard matches no leading dot unless
-    `dots`, or the segment starts with a `.` or a DOT_STAR. None for a segment that it cannot read."""
+def segment_glob(segment: str) -> NameMatcher | None:
+    """The shell glob `segment`, one name of a path, as a pattern that ignores case: `*` any text, a
+    leading dot too, `?` one character, `[...]` a bracket expression (failing closed to `.` on
+    negated, nested `[`, or `\\`, and matching both escaped and literal-backslash bracket closings),
+    `\\x` the character x, DOT_STAR any text. None for a segment that it cannot read, a brace
+    expansion or DEEP included, which then reaches every name."""
+    primary, diffs = _segment_glob_one(segment, escape=True)
+    if primary is None or not diffs:
+        return primary
+    literal_matcher, alt_diffs = _segment_glob_one(segment, escape=False)
+    if literal_matcher is None or len(diffs | alt_diffs) > 1:
+        return None
+    return lambda name: primary(name) or literal_matcher(name)
+
+
+def _name_pattern_one(segment: str, *, dots: bool, escape: bool) -> tuple[NameMatcher | None, set[int]]:
+    """Compile `segment` as a directory-entry matcher for one backslash-in-bracket mode."""
     memo = BracketMemo()
+    alt_memo = BracketMemo() if "\\" in segment else None
+    diffs: set[int] = set()
     out: list[str | None] = []
     index = 0
     while index < len(segment):
         char = segment[index]
-        end = bracket_end(segment, index, stop_slash=True, memo=memo) if char == "[" else -1
+        end = bracket_end(segment, index, stop_slash=True, escape=escape, memo=memo) if char == "[" else -1
+        if char == "[" and alt_memo is not None:
+            alt_end = bracket_end(segment, index, stop_slash=True, escape=not escape, memo=alt_memo)
+            if alt_end != end:
+                diffs.add(index)
         if char == "\\" and index + 1 < len(segment):
             out.append(_literal_regex(segment[index + 1]))
             index += 1
@@ -435,7 +524,23 @@ def name_pattern(segment: str, *, dots: bool) -> NameMatcher | None:
             out.append(_literal_regex(char))
         index += 1
     leading = dots or segment.startswith((".", "\\.", DOT_STAR))
-    return compile_name(out, leading=leading, flags=re.IGNORECASE | re.DOTALL)
+    return compile_name(out, leading=leading, flags=re.IGNORECASE | re.DOTALL), diffs
+
+
+@functools.lru_cache(maxsize=4096)
+def name_pattern(segment: str, *, dots: bool) -> NameMatcher | None:
+    """The shell glob `segment`, one name of a path, as a pattern that ignores case, as the shell
+    matches it against the names of a directory: `*` and DOT_STAR any text, `?` one character,
+    `[...]` a bracket expression (matching both escaped and literal-backslash closings), `\\x` the
+    character x; a wildcard matches no leading dot unless `dots`, or the segment starts with a `.`
+    or a DOT_STAR. None for a segment that it cannot read."""
+    primary, diffs = _name_pattern_one(segment, dots=dots, escape=True)
+    if primary is None or not diffs:
+        return primary
+    literal_matcher, alt_diffs = _name_pattern_one(segment, dots=dots, escape=False)
+    if literal_matcher is None or len(diffs | alt_diffs) > 1:
+        return None
+    return lambda name: primary(name) or literal_matcher(name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -592,39 +697,66 @@ def glob_automaton(glob: str) -> Automaton:
     """The automaton of the shell glob `glob`, with literals and expanded bracket ranges folded to
     lower case, from the start of a name: `*` any text and `?` one character of a name, `[...]` a
     bracket expression, each a WILD move; DOT_STAR any text of a name and DEEP any text, each a
-    DOTTED move; `\\x` the literal x, and a `[` that no `]` of its name closes a literal."""
-    memo = BracketMemo()
+    DOTTED move; `\\x` the literal x, and a `[` that no `]` of its name closes a literal. When a
+    backslash inside `[...]` changes where the bracket closes, both the escaped and
+    literal-backslash readings are kept as parallel NFA branches."""
+    memo_esc = BracketMemo()
+    memo_lit = BracketMemo() if "\\" in glob else None
     build = Builder()
-    heads = {0}
-    index = 0
-    while index < len(glob):
-        state = build.state()
-        char = glob[index]
-        end = bracket_end(glob, index, stop_slash=True, memo=memo) if char == "[" else -1
+    positions: dict[int, int] = {0: build.state()}
+    heads = {positions[0]}
+
+    def state_for(pos: int) -> int:
+        state = positions.get(pos)
+        if state is None:
+            state = build.state()
+            positions[pos] = state
+        return state
+
+    def add_literal(from_state: int, char: str, next_pos: int) -> None:
+        moves = literal_moves(char)
+        target = state_for(next_pos)
+        cur = from_state
+        for offset, found in enumerate(moves):
+            nxt = target if offset + 1 == len(moves) else build.state()
+            build.move(cur, found, nxt)
+            cur = nxt
+        if char == "/":
+            heads.add(target)
+
+    for index, char in enumerate(glob):
+        state = positions.get(index)
+        if state is None:
+            continue
         if char in (DOT_STAR, DEEP):
+            nxt = state_for(index + 1)
             build.move(state, (ANY if char == DEEP else NAME, 0, DOTTED), state)
-            build.skips[state].append(state + 1)
+            build.skips[state].append(nxt)
             if char == DEEP or state in heads:
-                heads.update((state, state + 1))
+                heads.update((state, nxt))
         elif char == "*":
+            nxt = state_for(index + 1)
             build.move(state, (NAME, 0, WILD), state)
-            build.skips[state].append(state + 1)
+            build.skips[state].append(nxt)
         elif char == "?":
-            build.move(state, (NAME, 0, WILD), state + 1)
-        elif end >= 0:
-            build.move(state, (bracket(glob[index + 1 : end]), 0, WILD), state + 1)
-            index = end
+            build.move(state, (NAME, 0, WILD), state_for(index + 1))
+        elif char == "[":
+            end_esc = bracket_end(glob, index, stop_slash=True, escape=True, memo=memo_esc)
+            end_lit = (
+                bracket_end(glob, index, stop_slash=True, escape=False, memo=memo_lit)
+                if memo_lit is not None
+                else end_esc
+            )
+            for end in (end_esc,) if end_esc == end_lit else (end_esc, end_lit):
+                if end >= 0:
+                    build.move(state, (bracket(glob[index + 1 : end]), 0, WILD), state_for(end + 1))
+                else:
+                    add_literal(state, "[", index + 1)
+        elif char == "\\" and index + 1 < len(glob):
+            add_literal(state, glob[index + 1], index + 2)
         else:
-            if char == "\\" and index + 1 < len(glob):
-                index += 1
-                char = glob[index]
-            for offset, found in enumerate(literal_moves(char)):
-                cur = state if offset == 0 else build.state()
-                build.move(cur, found, cur + 1)
-            if char == "/":
-                heads.add(state + 1)
-        index += 1
-    return build.built(build.state(), frozenset(heads))
+            add_literal(state, char, index + 1)
+    return build.built(state_for(len(glob)), frozenset(heads))
 
 
 @functools.cache
@@ -798,7 +930,21 @@ def overlaps(path: str, glob: str, *, free: bool = False, dots: bool = False) ->
     return bool(states) and crossing(glob, states, path[cut:], free=free, dots=dots)
 
 
-def wildcards_only(path: str) -> bool:
+def _tokens_are_wildcards(tail: str, *, stop_slash: bool, escape: bool) -> bool:
+    """Whether every token of `tail` under `(stop_slash, escape)` is a wildcard or separator."""
+    if stop_slash:
+        return all(
+            piece in SPANS or piece == "?" or (piece.startswith("[") and piece.endswith("]"))
+            for name in tail.replace(DEEP, "/").split("/")
+            for piece in glob_tokens(name, stop_slash=True, escape=escape)
+        )
+    return all(
+        piece in SPANS or piece in ("?", "/") or (piece.startswith("[") and piece.endswith("]"))
+        for piece in glob_tokens(tail, stop_slash=False, escape=escape)
+    )
+
+
+def wildcards_only(path: str, *, stop_slash: bool = True) -> bool:
     """Whether each name of the glob part of the absolute path `path`, from the name of its first
     glob character on, is made of wildcards alone (`glob_tokens`): `*`, `?`, a bracket expression,
     DOT_STAR and DEEP, as `*`, `?*` and `[a-z]*`. Such a glob names no text of a denied name, so
@@ -807,11 +953,10 @@ def wildcards_only(path: str) -> bool:
     if first is None:
         return False
     cut = path.rfind("/", 0, first.start()) + 1
-    return all(
-        piece in SPANS or piece == "?" or (piece.startswith("[") and piece.endswith("]"))
-        for name in path[cut:].replace(DEEP, "/").split("/")
-        for piece in glob_tokens(name)
-    )
+    tail = path[cut:]
+    if _tokens_are_wildcards(tail, stop_slash=stop_slash, escape=True):
+        return True
+    return "[" in tail and "\\" in tail and _tokens_are_wildcards(tail, stop_slash=stop_slash, escape=False)
 
 
 def spent_on(shape: str, glob: int, spent: list[int] | None) -> str | None:
@@ -836,12 +981,13 @@ def spent_on(shape: str, glob: int, spent: list[int] | None) -> str | None:
 
 
 @functools.lru_cache(maxsize=256)
-def glob_steps(pattern: str) -> tuple[Test | None, ...]:
+def glob_steps(pattern: str, *, escape: bool = True) -> tuple[Test | None, ...]:
     """The steps of the glob `pattern` as a program matches it, in lower case (`stepped`): None for a
-    `*`, and for any other token of `glob_tokens` the test of one character: `?` any character, a
-    bracket expression its characters, `\\x` and any other character itself; each also a `/`."""
+    `*`, and for any other token of `glob_tokens(..., stop_slash=False)` the test of one character:
+    `?` any character, a bracket expression its characters (scanning across `/`), `\\x` and any
+    other character itself; each also a `/`."""
     steps: list[Test | None] = []
-    for piece in glob_tokens(pattern):
+    for piece in glob_tokens(pattern, stop_slash=False, escape=escape):
         if piece == "*":
             steps.append(None)
         elif piece == "?":

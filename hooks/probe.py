@@ -9402,15 +9402,62 @@ def path_list_bracket_cases(path_list: Any, report: Callable[..., None]) -> None
         ("[\\]e]", ["[\\]e]"]),
         ("[[]]", ["[[]", "]"]),
         ("[a/b]", ["[", "a", "/", "b", "]"]),
+        ("[[:a]/[[:lower:]]", ["[[:a]", "/", "[[:lower:]]"]),
+        ("[[:a]/[[:b:]]", ["[[:a]", "/", "[[:b:]]"]),
     ):
         got = path_list.glob_tokens(text)
         report(
             ok=got == expected,
             line=f"exp {expected!r} got {got!r}  [path_list]  glob_tokens({text!r})",
         )
+    shared_memo = path_list.BracketMemo()
+    memo_text = "[[:a]/[[:lower:]]"
+    memo_first = path_list.bracket_end(memo_text, 0, stop_slash=True, memo=shared_memo)
+    memo_second = path_list.bracket_end(memo_text, 6, stop_slash=True, memo=shared_memo)
+    report(
+        ok=memo_first == 4 and memo_second == 16,
+        line=f"exp (4, 16) got ({memo_first}, {memo_second})  [path_list]  BracketMemo resets posix at /",
+    )
+    esc_memo = path_list.BracketMemo()
+    esc_first = path_list.bracket_end(".[e\\]nv", 1, escape=True, memo=esc_memo)
+    esc_second = path_list.bracket_end(".[e\\]nv", 1, escape=False, memo=esc_memo)
+    report(
+        ok=esc_first == -1 and esc_second == 4,
+        line=f"exp (-1, 4) got ({esc_first}, {esc_second})  [path_list]  BracketMemo resets on escape change",
+    )
+    for text, stop_slash, escape, expected in (
+        ("[[:lower:]]", True, True, {0: 10, 1: 9}),
+        ("[a/b][c]", True, True, {5: 7}),
+        ("[a/b][c]", False, True, {0: 4, 5: 7}),
+        (".[e\\]nv", True, True, {}),
+        (".[e\\]nv", True, False, {1: 4}),
+    ):
+        got = path_list.bracket_closes(text, stop_slash=stop_slash, escape=escape)
+        report(
+            ok=got == expected,
+            line=(
+                f"exp {expected!r} got {got!r}  [path_list]  bracket_closes({text!r}, {stop_slash}, {escape})"
+            ),
+        )
+    report(
+        ok=path_list.bracket_end(".[e\\]nv", 1, escape=True) == -1
+        and path_list.bracket_end(".[e\\]nv", 1, escape=False) == 4,
+        line="exp (-1, 4)  [path_list]  bracket_end escape=True vs escape=False on '.[e\\\\]nv'",
+    )
+    report(
+        ok=path_list.glob_tokens(".[!/]nv", stop_slash=False) == [".", "[!/]", "n", "v"]
+        and path_list.stepped(path_list.glob_steps(".[!/]nv"), ".env")
+        and not path_list.stepped(path_list.glob_steps(".[!/]nv"), ".foo")
+        and path_list.stepped(path_list.glob_steps(".[a/e]nv"), ".env")
+        and path_list.program_matcher(path_list.ProgramGlob(".[e\\]nv", "glob", "name", (".",)))(".env")
+        and path_list.program_matcher(path_list.ProgramGlob(".[\\]e]nv", "glob", "name", (".",)))(".env")
+        and not path_list.program_matcher(path_list.ProgramGlob(".[e\\]nv", "glob", "name", (".",)))(".foo"),
+        line="exp True  [path_list]  glob_steps and program_matcher handle slash and backslash brackets",
+    )
     max_seconds = 0.5
     for label, text, want_len in (
         ("20k open brackets", "[" * 20000, 20000),
+        ("50k open brackets", "[" * 50000, 50000),
         ("2k unclosed posix", "[[:lower:]" * 2000, 4000),
         ("2k repeated posix open", "[[:a" * 2000 + ":]", 7998),
         ("20k repeated posix open", "[[:a" * 20000 + ":]", 79998),
@@ -9422,6 +9469,16 @@ def path_list_bracket_cases(path_list: Any, report: Callable[..., None]) -> None
             ok=len(toks) == want_len and elapsed < max_seconds,
             line=f"exp len={want_len}, <0.5s got len={len(toks)}, {elapsed:.3f}s  [path_list]  {label}",
         )
+    t0 = time.monotonic()
+    empty_closes = path_list.bracket_closes("[" * 20000)
+    elapsed_closes = time.monotonic() - t0
+    report(
+        ok=empty_closes == {} and elapsed_closes < max_seconds,
+        line=(
+            f"exp {{}}, <0.5s got len={len(empty_closes)}, {elapsed_closes:.3f}s"
+            "  [path_list]  bracket_closes 20k"
+        ),
+    )
     for item, expected in (
         ("[[:lower:]]#", "*"),
         ("[!]]#", "*"),
@@ -9445,12 +9502,34 @@ def path_list_bracket_cases(path_list: Any, report: Callable[..., None]) -> None
         ("/[\\]e]x", "/ey", False),
         ("/[a/b]", "/[a/b]", True),
         ("/[a/b]", "/a", False),
+        ("/.[e\\]nv", "**/.env", True),
+        ("/.[e\\]a]nv", "**/.env", True),
+        ("/.[e\\]a]nv", "**/.ea]nv", True),
+        ("/.[\\]e]nv", "**/.env", True),
+        ("/.[e\\]nv/.[\\]e]nv", "**/.env/.env", True),
     ):
         got = path_list.overlaps(path_glob, rule_glob, free=True)
         report(
             ok=got is expected,
             line=f"exp {expected} got {got}  [path_list]  overlaps({path_glob!r}, {rule_glob!r}, free=True)",
         )
+    report(
+        ok=path_list.overlaps("/.[e\\]nv", "**/.env", free=False) is True
+        and path_list.overlaps("/.[a\\]bc", "**/.env", free=False) is False
+        and path_list.repeated(".[e\\]#nv", escape=False) == ".*nv"
+        and ".*nv" in path_list.word_texts(".[e\\]#nv", excluding=False)[0]
+        and path_list.shortest(".[e\\]nv") == 4
+        and path_list.wildcards_only("/[!/]*", stop_slash=False) is True
+        and bool(
+            path_list.program_starts(
+                path_list.ProgramGlob("[!/]*", "glob", "name", ("/nonexistent-d1b-dir",)),
+                path_list.Disk(),
+            )[1]
+        )
+        and path_list.segment_glob(".[e\\]n[\\]v]") is None
+        and path_list.name_pattern(".[e\\]n[\\]v]", dots=False) is None,
+        line="exp True  [path_list]  literal backslash bracket overlaps, repeated, shortest, wildcards_only",
+    )
     path_list_bracket_matcher_cases(path_list, report)
 
 
@@ -9461,7 +9540,7 @@ def path_list_bracket_matcher_cases(path_list: Any, report: Callable[..., None])
             ("segment_glob", path_list.segment_glob(pat)),
             ("name_pattern", path_list.name_pattern(pat, dots=True)),
         ):
-            ok = matcher is None or all(matcher(ch) for ch in ("z", "A", "a", "g"))
+            ok = matcher is None or all(matcher(ch) for ch in ("z", "A", "a", "g", "\n"))
             report(
                 ok=ok,
                 line=f"exp all True got {ok}  [path_list]  {label}({pat!r}) fails closed",
@@ -9501,9 +9580,51 @@ def path_list_bracket_matcher_cases(path_list: Any, report: Callable[..., None])
         ("name_pattern [U+0130]", path_list.name_pattern("[\u0130]", dots=True), "i\u0307"),
         ("segment_glob U+03A3 final", path_list.segment_glob("\u03a3"), "\u03c2"),
         ("name_pattern U+03A3 final", path_list.name_pattern("\u03a3", dots=True), "\u03c2"),
+        ("segment_glob literal-backslash bracket", path_list.segment_glob(".[e\\]nv"), ".env"),
+        ("name_pattern literal-backslash bracket", path_list.name_pattern(".[e\\]nv", dots=False), ".env"),
+        ("segment_glob escaped-close bracket", path_list.segment_glob(".[\\]e]nv"), ".env"),
+        ("name_pattern escaped-close bracket", path_list.name_pattern(".[\\]e]nv", dots=False), ".env"),
+        (
+            "name_pattern *[U+0130]*? on U+0130+U+0307",
+            path_list.name_pattern("*[\u0130]*?", dots=False),
+            "\u0130\u0307",
+        ),
+        (
+            "name_pattern [U+0130]*? on U+0130+U+0307",
+            path_list.name_pattern("[\u0130]*?", dots=False),
+            "\u0130\u0307",
+        ),
+        (
+            "name_pattern U+0130*U+0130*? multi-star",
+            path_list.name_pattern("\u0130*\u0130*?", dots=False),
+            "\u0130\u0307\u0130\u0307",
+        ),
+        ("segment_glob *[U+0130]*? on U+0130+U+0307", path_list.segment_glob("*[\u0130]*?"), "\u0130\u0307"),
+        (
+            "name_pattern *[U+0130]*? dots=True on .U+0130+U+0307",
+            path_list.name_pattern("*[\u0130]*?", dots=True),
+            ".\u0130\u0307",
+        ),
     ):
         ok = matcher is not None and matcher(sample)
         report(ok=ok, line=f"exp True got {ok}  [path_list]  {label} on {sample!r}")
+    for label, matcher, sample in (
+        (
+            "name_pattern *[U+0130]*? rejects bare U+0130",
+            path_list.name_pattern("*[\u0130]*?", dots=False),
+            "\u0130",
+        ),
+        (
+            "name_pattern *[U+0130]*? dots=False skips leading dot",
+            path_list.name_pattern("*[\u0130]*?", dots=False),
+            ".\u0130\u0307",
+        ),
+        ("segment_glob *[U+0130]*? rejects bare U+0130", path_list.segment_glob("*[\u0130]*?"), "\u0130"),
+        ("name_pattern .[e\\]nv rejects .foo", path_list.name_pattern(".[e\\]nv", dots=False), ".foo"),
+        ("segment_glob .[e\\]nv rejects .foo", path_list.segment_glob(".[e\\]nv"), ".foo"),
+    ):
+        ok = matcher is not None and not matcher(sample)
+        report(ok=ok, line=f"exp False got {not ok}  [path_list]  {label}")
 
 
 def path_list_known_and_move_cases(path_list: Any, contract: Any, report: Callable[..., None]) -> None:
@@ -9642,11 +9763,119 @@ def path_list_known_and_move_cases(path_list: Any, contract: Any, report: Callab
     cap_starts = (str(walk_cap_dir / "d1"), str(walk_cap_dir / "d2"))
     cap_glob = path_list.ProgramGlob("*.key", "glob", "name", cap_starts)
     cap_hit = path_list.program_refused(cap_glob, path_list.Disk(walked=5), ("deny", key_deny), [0], [20])
+    cap_paths = path_list.program_paths(str(walk_cap_dir / "d1"), "d1", cap_glob, [20], walked=3)
     report(
-        ok=cap_hit is not None,
-        line=f"exp deny got {cap_hit!r}  [path_list]  program_refused respects disk.walked",
+        ok=cap_hit is not None and cap_paths is None,
+        line=(
+            f"exp (deny, None) got ({cap_hit!r}, {cap_paths!r})"
+            "  [path_list]  program_refused respects disk.walked"
+        ),
     )
+    path_list_fix_regression_cases(path_list, contract, clean_dir, env_deny, report)
     path_list_bracket_cases(path_list, report)
+
+
+def path_list_fix_regression_cases(
+    path_list: Any,
+    contract: Any,
+    clean_dir: pathlib.Path,
+    env_deny: tuple[tuple[str, Any, str], ...],
+    report: Callable[..., None],
+) -> None:
+    """Verify literal/escaped backslash brackets, multi-star U+0130 runs, and slash brackets in programs."""
+    report(
+        ok=("sub", True) in path_list.cd_words([(True, "X+=1"), (True, "cd"), (True, "sub")])
+        and path_list.excluded([(True, "X+=1"), (True, "grep"), (True, "--exclude=*.tmp")]) == {2},
+        line="exp True  [path_list]  cd_words and excluded recognise += assignments",
+    )
+    prev_env = os.environ.get("D1B_APPEND_VAR")
+    os.environ["D1B_APPEND_VAR"] = "safe"
+    try:
+        inner_words = {
+            w for w, _, _ in path_list.command_words("D1B_APPEND_VAR+=x; sh -c 'cat $D1B_APPEND_VAR*'")
+        }
+    finally:
+        if prev_env is None:
+            os.environ.pop("D1B_APPEND_VAR", None)
+        else:
+            os.environ["D1B_APPEND_VAR"] = prev_env
+    report(
+        ok="$D1B_APPEND_VAR*" in inner_words and "safe*" not in inner_words,
+        line=(
+            f"exp $D1B_APPEND_VAR* unresolved got {sorted(inner_words)!r}"
+            "  [path_list]  command_words += assigning"
+        ),
+    )
+    fix_dir = pathlib.Path(FIXTURE.name, "fix-round-brackets")
+    (fix_dir / "sub").mkdir(parents=True, exist_ok=True)
+    (fix_dir / ".env").write_text("x\n", encoding="utf-8")
+    (fix_dir / "sub" / ".env").write_text("x\n", encoding="utf-8")
+    sub_only = pathlib.Path(FIXTURE.name, "fix-round-sub-only")
+    (sub_only / "sub").mkdir(parents=True, exist_ok=True)
+    (sub_only / "sub" / ".env").write_text("x\n", encoding="utf-8")
+    for label, workdir, command, want_deny in (
+        ("cat .[e\\\\]nv literal backslash", fix_dir, "cat .[e\\\\]nv", True),
+        ("cat .['e\\']nv quoted backslash", fix_dir, "cat .['e\\']nv", True),
+        ("cat '.[\\]e]nv' escaped close", fix_dir, "cat '.[\\]e]nv'", True),
+        ("find -name '.[e\\]nv' literal backslash", fix_dir, "find . -name '.[e\\]nv'", True),
+        ("find -name '.[\\]e]nv' escaped close", fix_dir, "find . -name '.[\\]e]nv'", True),
+        ("grep --include='.[e\\]nv' literal backslash", fix_dir, "grep -r --include='.[e\\]nv' x .", True),
+        ("grep --include='.[\\]e]nv' escaped close", fix_dir, "grep -r --include='.[\\]e]nv' x .", True),
+        ("rg -g '.[e\\]nv' literal backslash", fix_dir, "rg -g '.[e\\]nv' x .", True),
+        ("fd -g '.[e\\]nv' literal backslash", fix_dir, "fd -g '.[e\\]nv' .", True),
+        ("cat .[a\\\\]bc unrelated", fix_dir, "cat .[a\\\\]bc", False),
+        ("grep --include='.[!/]nv' root", fix_dir, "grep -r --include='.[!/]nv' x .", True),
+        ("grep --include='.[!/]nv' subdir", sub_only, "grep -r --include='.[!/]nv' x .", True),
+        ("rg -g '.[!/]nv'", fix_dir, "rg -g '.[!/]nv' x .", True),
+        ("fd -g '.[!/]nv'", fix_dir, "fd -g '.[!/]nv' .", True),
+        ("find -name '.[!/]nv'", fix_dir, "find . -name '.[!/]nv'", True),
+        ("grep --include='.[!/]nv' unplaced", fix_dir, "grep -r --include='.[!/]nv' x $UNPLACED", True),
+        ("rg -g '.[!/]nv' unplaced", fix_dir, "rg -g '.[!/]nv' x $UNPLACED", True),
+        ("fd -g '.[!/]nv' unplaced", fix_dir, "fd -g '.[!/]nv' $UNPLACED", True),
+        ("grep --include='.[!/]ab' unrelated", fix_dir, "grep -r --include='.[!/]ab' x .", False),
+    ):
+        got = path_list.denied(contract.Call("shell", command, (), str(workdir), "main"), env_deny)
+        report(
+            ok=(got is not None) is want_deny,
+            line=f"exp deny={want_deny} got {got!r}  [path_list]  {label}",
+        )
+    turkish_dir = pathlib.Path(FIXTURE.name, "fix-round-turkish")
+    turkish_dir.mkdir(parents=True, exist_ok=True)
+    turkish_name = "\u0130\u0307"
+    (turkish_dir / turkish_name).write_text("secret\n", encoding="utf-8")
+    turkish_rule = f"**/{turkish_name}"
+    turkish_deny = (
+        (turkish_rule, path_list.rule(turkish_rule), path_list.literal_prefix(turkish_rule).lower()),
+    )
+    for command in ("cat *[\u0130]*?", "cat *[\u0130]*"):
+        got = path_list.denied(contract.Call("shell", command, (), str(turkish_dir), "main"), turkish_deny)
+        report(
+            ok=got is not None,
+            line=f"exp deny got {got!r}  [path_list]  {command!r} on U+0130+U+0307",
+        )
+    home_sub = fix_dir / "d1b_home_sub"
+    home_sub.mkdir(exist_ok=True)
+    (home_sub / "d1b_sentinel.dat").write_text("k\n", encoding="utf-8")
+    sentinel_deny = (
+        (
+            "**/d1b_sentinel.dat",
+            path_list.rule("**/d1b_sentinel.dat"),
+            path_list.literal_prefix("**/d1b_sentinel.dat").lower(),
+        ),
+    )
+    orig_home = path_list.HOME
+    path_list.HOME = str(fix_dir)
+    try:
+        home_hit = path_list.denied(
+            contract.Call("shell", "fd -e dat '' ~/d1b_home_sub", (), str(clean_dir), "main"),
+            sentinel_deny,
+        )
+    finally:
+        path_list.HOME = orig_home
+    report(
+        ok=home_hit is not None and "d1b_sentinel.dat" in home_hit,
+        line=f"exp deny naming d1b_sentinel.dat got {home_hit!r}  [path_list]  denied passes path_list.HOME",
+    )
 
 
 def path_list_edge_cases(report: Callable[..., None]) -> None:

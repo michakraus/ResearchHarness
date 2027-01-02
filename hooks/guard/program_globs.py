@@ -226,7 +226,8 @@ class Disk:
     `dots` (`DOTS`); `loose` when a listing cannot settle the expansion of the word, as after a
     part that can write into its directory first (`Word`); `spent`, the characters of glob parts
     that the textual test has read in the call, or None for no bound of the call (`spent_on`);
-    `walked`, the per-glob directory entry cap for program walks (`WALKED`)."""
+    `walked`, the per-glob directory entry cap for program walks (`WALKED`); `expand`, the
+    home-expansion helper used by `program_starts` (`expand_path`)."""
 
     by_segment: bool = False
     expands: bool = False
@@ -235,6 +236,7 @@ class Disk:
     loose: bool = False
     spent: list[int] | None = None
     walked: int = WALKED
+    expand: Callable[[str], str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,6 +333,7 @@ def program_matcher(glob: ProgramGlob) -> Callable[[str], bool]:
     if glob.target == "relative":
         texts = [*texts, *(text[3:] for text in texts if text.startswith("**/"))]
     steps = [glob_steps(text) for text in texts]
+    steps.extend(glob_steps(text, escape=False) for text in texts if "[" in text and "\\" in text)
     return lambda text: any(stepped(each, text.lower()) for each in steps)
 
 
@@ -390,12 +393,27 @@ def program_paths(
     return found
 
 
+def _rewrite_program_glob(item: str, *, for_path: bool, escape: bool) -> str:
+    """Translate a program glob tokenized across `/` into a form safe for slash-bounded `overlaps`."""
+    tokens = glob_tokens(item, stop_slash=False, escape=escape)
+    if for_path:
+        return "".join(
+            DEEP
+            if token in ("*", "?") or (token.startswith("[") and token.endswith("]") and "/" in token)
+            else token
+            for token in tokens
+        )
+    return "".join(
+        "?" if token.startswith("[") and token.endswith("]") and "/" in token else token for token in tokens
+    )
+
+
 def program_free_texts(glob: ProgramGlob, bases: list[str]) -> list[str]:
     """The absolute globs that the full test reads for the program glob `glob` below each directory
     of `bases`: the start itself and any descendant for a pattern of every path, any name below it
     for a pattern whose braces expand too far, any name that holds the text of a fixed one; a glob
-    of a path with each `*` and `?` as DEEP, any text, after any text below the directory; for a
-    glob, each item of its braces too (`program_items`)."""
+    of a path with each `*`, `?` and slash-containing bracket as DEEP, any text, after any text
+    below the directory; for a glob, each item of its braces too (`program_items`)."""
     if glob.syntax == "every":
         return [text for base in bases for text in (base, base.rstrip("/") + "/" + DEEP)]
     items = program_items(glob.pattern) if glob.syntax == "glob" else []
@@ -404,11 +422,21 @@ def program_free_texts(glob: ProgramGlob, bases: list[str]) -> list[str]:
     elif glob.syntax == "fixed":
         names = [DOT_STAR + re.sub(r"([*?\[\\])", r"\\\1", glob.pattern) + DOT_STAR]
     else:
-        names = items
+        names = list(
+            dict.fromkeys(
+                _rewrite_program_glob(item, for_path=False, escape=esc)
+                for item in items
+                for esc in ((True, False) if "[" in item and "\\" in item else (True,))
+            )
+        )
     if glob.syntax == "glob" and items is not None and glob.target != "name":
-        patterns = [
-            "".join(DEEP if token in ("*", "?") else token for token in glob_tokens(item)) for item in items
-        ]
+        patterns = list(
+            dict.fromkeys(
+                _rewrite_program_glob(item, for_path=True, escape=esc)
+                for item in items
+                for esc in ((True, False) if "[" in item and "\\" in item else (True,))
+            )
+        )
         return [f"{base}/{DEEP}{pattern}" for base in bases for pattern in patterns]
     return [text for base in bases for name in names for text in (f"{base}/{name}", f"{base}/{DEEP}/{name}")]
 
@@ -417,7 +445,7 @@ def program_starts(
     glob: ProgramGlob,
     disk: Disk,
     *,
-    expand: Callable[[str], str] = expand_path,
+    expand: Callable[[str], str] | None = None,
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """(each start directory of `glob` that the check places and that exists, as an absolute path
     and as the command names it, a relative one in each of `disk.directories`; the directories
@@ -428,9 +456,12 @@ def program_starts(
     test too)."""
     placed: list[tuple[str, str]] = []
     unplaced: list[str] = []
-    alone = glob.syntax == "every" or (glob.syntax == "glob" and wildcards_only("/" + glob.pattern))
+    expander = expand or disk.expand or expand_path
+    alone = glob.syntax == "every" or (
+        glob.syntax == "glob" and wildcards_only("/" + glob.pattern, stop_slash=False)
+    )
     for start in glob.starts:
-        text = expand(start)
+        text = expander(start)
         if any(char in text for char in "$`") or text.startswith("~"):
             unplaced.append("/" + DEEP)
         elif text.startswith("/"):
@@ -657,7 +688,12 @@ def search_globs(arguments: list[str], *, ripgrep: bool) -> list[tuple[ProgramGl
         return []
     taken = {"-g", "--glob", "--iglob"} if ripgrep else {"--include"}
     globs = [
-        (ProgramGlob(value, "glob", "relative" if "/" in value else "name", starts), index)
+        (
+            ProgramGlob(
+                value, "glob", "relative" if "/" in glob_tokens(value, stop_slash=False) else "name", starts
+            ),
+            index,
+        )
         for name, value, index in options
         if name in taken and value and not (ripgrep and value.startswith("!"))
     ]
