@@ -7,7 +7,7 @@ JSON object on stdout and exit 0:
 
     {"decision": "deny", "reason": …}       a check refuses the call
     {"decision": "force_ask", "reason": …}  a check asks the user
-    {"decision": "allow"}                   every check passes for a tool of ALLOWED_TOOLS
+    {"decision": "allow"}                   every check passes for ALLOWED_TOOLS or in-Research read_resource
     {"decision": "ask"}                     every check passes for any other tool
 
 `ask` leaves Antigravity's own policy in force: its permission rules and its preset decide, as with
@@ -42,7 +42,8 @@ the sandbox; `x=$(git …)` is refused, because its reading has `x=$` as an assi
 THE CALL. The working directory is the call's `Cwd`, its home form expanded and resolved against
 the first of `workspacePaths`, else that first path (a sub-agent's `run_command` has a `Cwd`, the
 main agent's does not); with neither, the call names none, and a check that must place a relative
-path refuses it. The paths of a call are its arguments of PATH_KEYS; those of WIDE_KEYS, and the
+path refuses it. The paths of a call are its arguments of PATH_KEYS (plus the decoded local
+`file://` path of `Uri` for `read_resource`); those of WIDE_KEYS, and the
 working directory that a `Cwd` names, are paths that the call reads below. Each tool of ACTIONS has
 its neutral action; `call_mcp_tool` is the `mcp` call `<ServerName>.<ToolName>`, whose `Arguments`,
 an object or the JSON text of one, a Kaimon `ex` or `manage_repl` call must hold and any other
@@ -172,7 +173,7 @@ SEARCH_TOOLS: frozenset[str] = frozenset(("search_web",))
 # guard answers `allow` once every check passes; the web, token and path checks still read its
 # arguments first.
 BROWSER_TOOLS: frozenset[str] = frozenset(("webview_browser",))
-# The tools on which a pass answers `allow`.
+# The tools on which every pass answers `allow`.
 ALLOWED_TOOLS: frozenset[str] = UI_TOOLS | AGENT_TOOLS | MCP_META_TOOLS | SEARCH_TOOLS | BROWSER_TOOLS
 # The reason of `git_kept`.
 GIT_KEPT_MESSAGE = """Refused: git in a line that stays in Antigravity's sandbox
@@ -288,8 +289,6 @@ def resource_file_path(uri: object) -> str | None:
         parsed = urlsplit(uri)
         if parsed.scheme.lower() != "file" or parsed.netloc.lower() not in ("", "localhost"):
             return None
-        if parsed.query or parsed.fragment:
-            return None
         decoded = unquote(parsed.path, errors="strict")
     except ValueError:
         return None
@@ -299,8 +298,12 @@ def resource_file_path(uri: object) -> str | None:
 
 
 def resource_in_research(args: dict[str, JsonValue]) -> bool:
-    """True when `args['Uri']` is a local `file://` URI that resolves at or below `~/Research`."""
-    path = resource_file_path(args.get("Uri"))
+    """True when `args['Uri']` is a local `file://` URI without query, fragment or stripped control
+    characters that resolves at or below `~/Research`."""
+    uri = args.get("Uri")
+    if not isinstance(uri, str) or any(char in uri for char in "?#\r\n\t"):
+        return False
+    path = resource_file_path(uri)
     if path is None:
         return False
     try:

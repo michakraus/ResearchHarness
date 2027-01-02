@@ -7271,10 +7271,10 @@ def agy_unit_cases(report: AgyReport, home: str) -> None:
     (outside_dir / "other.md").write_text("outside\n", encoding="utf-8")
     (sibling_dir / "note.md").write_text("sibling\n", encoding="utf-8")
     escape_link = research_dir / "escape-link"
-    if not escape_link.exists():
+    if not escape_link.is_symlink():
         escape_link.symlink_to(outside_dir / "other.md")
     ssh_link = research_dir / "ssh-link"
-    if not ssh_link.exists():
+    if not ssh_link.is_symlink():
         ssh_link.symlink_to(pathlib.Path(home, ".ssh", "id_rsa"))
     research_uri = research_dir.as_uri()
     outside_uri = outside_dir.as_uri()
@@ -7365,6 +7365,42 @@ def agy_unit_cases(report: AgyReport, home: str) -> None:
             "read_resource",
             {"ServerName": "kaimon", "Uri": f"{research_uri}/note.md?raw=1"},
             "ask",
+        ),
+        (
+            "read_resource fragment answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/note.md#sec"},
+            "ask",
+        ),
+        (
+            "read_resource bare trailing query answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/note.md?"},
+            "ask",
+        ),
+        (
+            "read_resource bare trailing fragment answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/note.md#"},
+            "ask",
+        ),
+        (
+            "read_resource newline in URI answers ask",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/note.md\n"},
+            "ask",
+        ),
+        (
+            "read_resource denied file with query string is denied",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/.env?raw=1"},
+            "deny",
+        ),
+        (
+            "read_resource denied file with fragment is denied",
+            "read_resource",
+            {"ServerName": "kaimon", "Uri": f"{research_uri}/.env#sec"},
+            "deny",
         ),
         (
             "read_resource non-file URI answers ask",
