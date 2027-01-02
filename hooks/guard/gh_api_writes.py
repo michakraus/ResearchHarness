@@ -223,7 +223,8 @@ INPUTS = LISTED | {"::::", "::::+"}
 # A replacement string of `parallel`, as `{}`, `{.}`, `{/}`, `{1}` or `{#}`, with the number of its
 # source if it has one; the `{owner}` of `gh` is none.
 PLACE = re.compile(r"\{(-?[0-9]+)?(?:/\.|//|/|\.|#|%)?\}")
-# About the most characters that `jobs` writes for one `parallel` command, a fifth of a second of work.
+# About the most characters that `jobs` handles for all `parallel` commands of one call (`Budget`), a
+# fifth of a second of work.
 MOST_WRITTEN = 250_000
 # The character that stands for a backtick while `commands` reads a call whole (`quoted_commands`).
 TICK = "\ue000"
@@ -266,9 +267,16 @@ UNREAD_MESSAGE = (
 )
 
 LONG_MESSAGE = (
-    "This `parallel` command runs more than the check reads, so one of its commands can be a gh or glab "
-    "API write that the check does not see: give it fewer inputs, or a shorter command."
+    "The `parallel` commands of this call run more than the check reads, so one of them can be a gh or "
+    "glab API write that the check does not see: give them fewer inputs, or split the call."
 )
+
+
+@dataclass(slots=True)
+class Budget:
+    """The characters that `jobs` can still handle in one call, shared by its `parallel` commands."""
+
+    left: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -626,7 +634,7 @@ def expands(arguments: list[str], pattern: re.Pattern[str]) -> bool:
     )
 
 
-def run_by(words: list[str]) -> tuple[list[list[str]], bool]:
+def run_by(words: list[str], budget: Budget) -> tuple[list[list[str]], bool]:
     """The commands that the simple command `words` runs, from the command word of each on, when it is
     a `find` or a `parallel` (`jobs`): the words after each option of FIND_RUNS up to its `;`, or, for
     `-exec` and `-execdir`, up to a `+` right after `{}`; any other `+` is an argument. And whether
@@ -654,10 +662,10 @@ def run_by(words: list[str]) -> tuple[list[list[str]], bool]:
                 found.append(inner[start:])
             at = end
         return found, False
-    return jobs(words) if lead == "parallel" else ([], False)
+    return jobs(words, budget) if lead == "parallel" else ([], False)
 
 
-def jobs(words: list[str]) -> tuple[list[list[str]], bool]:
+def jobs(words: list[str], budget: Budget) -> tuple[list[list[str]], bool]:
     """The commands that the `parallel` command `words` runs, each as its words are and as the shell
     that `parallel` starts reads them, since its command can be one quoted word. The words before the
     first of INPUTS are the options and the template, and each word of INPUTS starts a source. The
@@ -665,8 +673,9 @@ def jobs(words: list[str]) -> tuple[list[list[str]], bool]:
     replacement strings (`filled`), or follow it when it has none. With several sources, or one with no
     input, the template as it stands, or with all inputs after it when it has no replacement string, is
     one more command: an input can hide a flag of the template. The inputs of a file (`::::`) are not
-    read. The combinations after about MOST_WRITTEN characters are not read either, nor those from one
-    on that alone can be longer; the second value says whether there are any."""
+    read. Each combination takes the characters of its commands from `budget`, and with several sources
+    those of its inputs too. The combinations from the first one that `budget` cannot hold are not read
+    either, but the template is; the second value says whether there are any."""
     split_at = next((at for at, word in enumerate(words) if word in INPUTS), len(words))
     template = words[template_at(words[:split_at]) : split_at]
     sources: list[dict[str, None]] = []
@@ -690,24 +699,26 @@ def jobs(words: list[str]) -> tuple[list[list[str]], bool]:
         quoted = bool(template) and PLACE.search(re.split(r"[ \t\n=]", template[0], maxsplit=1)[0]) is None
         if not placed:
             template = [*template, "{}"]
-        written, places = 0, sum(len(PLACE.findall(word)) for word in template)
+        places = sum(len(PLACE.findall(word)) for word in template)
         # A source with no input counts as one empty input, so that the other sources are still read.
         for values in itertools.product(*(source or {"": None} for source in sources)):
             # With several sources, one combination alone can be too long: each place can take them all.
-            alone = places * len(" ".join(values)) if len(sources) > 1 else 0
-            if max(written, alone) > MOST_WRITTEN:
+            inputs = len(" ".join(values)) if len(sources) > 1 else 0
+            if places * inputs > budget.left:
+                lines.append((template, " ".join(template)))
                 unread = True
                 break
+            budget.left -= inputs
             plain_words = [
                 part
                 for word in template
                 for part in (values if word == "{}" else [filled(word, values, quoted=False)])
             ]
             lines.append((plain_words, " ".join(filled(word, values, quoted=True) for word in template)))
-            written += len(lines[-1][1])
+            budget.left -= len(lines[-1][1])
             if not quoted:
                 lines.append(([], " ".join(filled(word, values, quoted=False) for word in template)))
-                written += len(lines[-1][1])
+                budget.left -= len(lines[-1][1])
     found: list[list[str]] = []
     for plain_words, line in lines:
         if (at := command_word(plain_words)) is not None:
@@ -788,7 +799,7 @@ def verdict_on(
     return verdict
 
 
-def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]]) -> Verdict:
+def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]], budget: Budget) -> Verdict:
     """The strongest verdict across the `gh api` and `glab api` calls of `tokens`, a reading of a
     command whose plain calls are `plain` (`plain_calls`); a relative path resolves against `cwd`
     unless a part moves the working directory. A call that `find` or `parallel` runs (`run_by`) reads
@@ -809,7 +820,7 @@ def verdict_of(tokens: Tokens, cwd: str | None, plain: frozenset[tuple[str, ...]
             )
             best = strongest((best, verdict_on(words, cwd, others, plain)))
         else:
-            inner, unread = run_by(words)
+            inner, unread = run_by(words, budget)
             long = Verdict("ask", LONG_MESSAGE) if unread else PASS
             best = strongest((best, *(verdict_on(run, None, None, plain) for run in inner), long))
         if best.decision == "deny":
@@ -856,4 +867,5 @@ def check(call: Call) -> Verdict:
         )
     cwd = None if any(env_may_move(tokens) for tokens in found) else call.cwd
     plain = plain_calls(command)
-    return strongest(verdict_of(tokens, cwd, plain) for tokens in found)
+    budget = Budget(MOST_WRITTEN)
+    return strongest(verdict_of(tokens, cwd, plain, budget) for tokens in found)
